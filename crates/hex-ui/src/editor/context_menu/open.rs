@@ -121,12 +121,12 @@ impl EditorView {
                         })),
                     },
                 }));
-                if let Some(track) = after_track.filter(|id| {
-                    state
-                        .project
-                        .track(*id)
-                        .is_some_and(|track| track.is_group())
-                }) {
+                if let Some(group_track) = after_track
+                    .and_then(|id| state.project.track(id))
+                    .filter(|track| track.is_group())
+                {
+                    let track = group_track.id();
+                    let active_theme = crate::theme::ActiveTheme::get(cx);
                     menu.items.push(MenuItem {
                         label: "ungroup tracks",
                         swatch: None,
@@ -136,6 +136,20 @@ impl EditorView {
                             revision,
                             command: Box::new(Command::from(
                                 hex_project::TrackCommand::UngroupTrack(track),
+                            )),
+                        },
+                    });
+                    menu.items.push(MenuItem {
+                        label: "apply group color to tracks",
+                        swatch: Some(
+                            crate::theme::element_colors(active_theme, group_track.color()).accent,
+                        ),
+                        checked: false,
+                        action: EditorContextAction::TrackGroup {
+                            generation,
+                            revision,
+                            command: Box::new(Command::from(
+                                hex_project::TrackCommand::ApplyGroupColorToTracks(track),
                             )),
                         },
                     });

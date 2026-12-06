@@ -331,6 +331,7 @@ impl Command {
                 | TrackCommand::DuplicateTracks { .. }
                 | TrackCommand::SetTuning(..)
                 | TrackCommand::SetTrackColor { .. }
+                | TrackCommand::ApplyGroupColorToTracks(..)
                 | TrackCommand::ToggleTrackFocalRange { .. }
                 | TrackCommand::RemoveTrackFocalRange { .. }
                 | TrackCommand::SeedDefaultMarkTypes

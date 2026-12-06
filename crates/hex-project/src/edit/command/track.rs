@@ -34,6 +34,9 @@ pub enum TrackCommand {
         track: TrackId,
         color: crate::ElementColor,
     },
+    /// Copy a group's color to every descendant track in its subtree in one
+    /// undoable edit. Rejects missing or non-group targets before mutation.
+    ApplyGroupColorToTracks(TrackId),
     /// Toggle or paint a visual Arrangement mark range across the selected tracks.
     ToggleTrackFocalRange {
         tracks: Vec<TrackId>,

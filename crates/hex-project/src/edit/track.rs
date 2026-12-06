@@ -140,6 +140,7 @@ impl Project {
                 self.track_mut(track)?.color = color;
                 Ok(Created::None)
             }
+            TrackCommand::ApplyGroupColorToTracks(group) => self.apply_group_color_to_tracks(group),
             TrackCommand::ToggleTrackFocalRange {
                 tracks,
                 start,

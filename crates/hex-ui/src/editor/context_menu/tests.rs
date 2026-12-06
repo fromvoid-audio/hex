@@ -1785,3 +1785,259 @@ fn track_header_clear_muted_clips_refuses_stale_and_mode_mismatched_actions(
         );
     });
 }
+
+#[gpui::test]
+fn group_context_menu_applies_group_color_to_descendant_tracks_with_single_undo(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::pump;
+    use super::super::track_reorder_ui_test::live_tracks;
+    use hex_project::{TrackCommand, TrackSelectionIds};
+
+    let (mut visual, editor, ids) = live_tracks(cx, 4, false);
+    pump(&editor, &mut visual);
+    let [t1, t2, t3, outside] = [ids[0], ids[1], ids[2], ids[3]];
+    let apply = |visual: &mut VisualTestContext, command: TrackCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, visual);
+    };
+
+    for (track, color) in [
+        (t1, ElementColor::Red),
+        (t2, ElementColor::Amber),
+        (t3, ElementColor::Green),
+        (outside, ElementColor::Violet),
+    ] {
+        apply(&mut visual, TrackCommand::SetTrackColor { track, color });
+    }
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t1, t2]).unwrap(),
+            name: "inner".into(),
+        },
+    );
+    let inner = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::SetTrackColor {
+            track: inner,
+            color: ElementColor::Rose,
+        },
+    );
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[inner, t3]).unwrap(),
+            name: "outer".into(),
+        },
+    );
+    let outer = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.id() != inner)
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::SetTrackColor {
+            track: outer,
+            color: ElementColor::Cyan,
+        },
+    );
+
+    // Ordinary tracks do not offer the group-color action.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), outside, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(
+                !menu
+                    .items
+                    .iter()
+                    .any(|item| item.label == "apply group color to tracks")
+            );
+            view.open_track_context_menu(point(px(100.0), px(100.0)), Some(outside), window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(
+                !menu
+                    .items
+                    .iter()
+                    .any(|item| item.label == "apply group color to tracks")
+            );
+        })
+    });
+
+    // Session header menu on the group offers the action with the group's color swatch.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Session;
+        cx.notify();
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let expected_swatch = crate::theme::element_colors(
+                crate::theme::ActiveTheme::get(cx),
+                ElementColor::Cyan,
+            )
+            .accent;
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), outer, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            let item = menu
+                .items
+                .iter()
+                .find(|item| item.label == "apply group color to tracks")
+                .expect("session group menu offers apply group color to tracks");
+            assert_eq!(item.swatch, Some(expected_swatch));
+        })
+    });
+
+    // Arrangement track context menu on the group applies the color atomically.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Arrangement;
+        cx.notify();
+    });
+    let before = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+    let action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_context_menu(point(px(100.0), px(100.0)), Some(outer), window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "apply group color to tracks")
+                .expect("arrangement group menu offers apply group color to tracks")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| view.select_context_item(action, window, cx))
+    });
+    pump(&editor, &mut visual);
+    let after = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        for id in [outer, inner, t1, t2, t3] {
+            assert_eq!(project.track(id).unwrap().color(), ElementColor::Cyan);
+        }
+        assert_eq!(
+            project.track(outside).unwrap().color(),
+            ElementColor::Violet
+        );
+        project.snapshot()
+    });
+
+    // Single Undo restores all previous colors; Redo reapplies them.
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after);
+    });
+}
+
+#[gpui::test]
+fn stale_apply_group_color_action_is_refused_after_revision_change(cx: &mut TestAppContext) {
+    use super::super::drag::group_drag_ui_test::pump;
+    use super::super::track_reorder_ui_test::live_tracks;
+    use hex_project::{TrackCommand, TrackSelectionIds};
+
+    let (mut visual, editor, ids) = live_tracks(cx, 2, false);
+    pump(&editor, &mut visual);
+    let [t1, t2] = [ids[0], ids[1]];
+    let apply = |visual: &mut VisualTestContext, command: TrackCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, visual);
+    };
+    apply(
+        &mut visual,
+        TrackCommand::SetTrackColor {
+            track: t1,
+            color: ElementColor::Red,
+        },
+    );
+    apply(
+        &mut visual,
+        TrackCommand::SetTrackColor {
+            track: t2,
+            color: ElementColor::Green,
+        },
+    );
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t1, t2]).unwrap(),
+            name: "group".into(),
+        },
+    );
+    let group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .unwrap()
+            .id()
+    });
+    let action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_context_menu(point(px(100.0), px(100.0)), Some(group), window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "apply group color to tracks")
+                .unwrap()
+                .action
+                .clone()
+        })
+    });
+    apply(
+        &mut visual,
+        TrackCommand::SetTrackColor {
+            track: group,
+            color: ElementColor::Cyan,
+        },
+    );
+    let before = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| view.select_context_item(action, window, cx))
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+        assert_eq!(view.worker_requests_pending, 0);
+    });
+}
