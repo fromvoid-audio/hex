@@ -118,9 +118,25 @@ fn try_own(journal: &Path) -> Result<Option<File>, StorageError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = options.open(owner)?;
+    let file = match options.open(owner) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(StorageError::Invalid(
+                "untitled slot owner must be a regular non-symbolic file",
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(StorageError::Invalid(
+            "untitled slot owner must be a regular non-symbolic file",
+        ));
+    }
     match fs2::FileExt::try_lock_exclusive(&file) {
         Ok(()) => Ok(Some(file)),
         Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
@@ -305,5 +321,21 @@ mod tests {
         let error = UntitledSlotClaim::claim(&dir.0).expect_err("bounded");
         assert!(error.to_string().contains("close one and retry"));
         drop(claims);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn try_own_rejects_symlink_and_directory_as_invalid() {
+        let dir = Temp::new();
+        let journal = untitled_slot_path(&dir.0, 0);
+        let owner = untitled_owner_path(&journal).expect("owner path");
+        let decoy = dir.0.join("decoy");
+        fs::write(&decoy, b"x").expect("decoy");
+        std::os::unix::fs::symlink(&decoy, &owner).expect("symlink");
+        assert!(matches!(try_own(&journal), Err(StorageError::Invalid(_))));
+
+        fs::remove_file(&owner).expect("unlink");
+        fs::create_dir(&owner).expect("dir");
+        assert!(matches!(try_own(&journal), Err(StorageError::Invalid(_))));
     }
 }

@@ -334,7 +334,11 @@ impl DevicePackageCatalog {
             use rustix::fs::{Mode, OFlags, open};
             let fd = open(
                 &lock_path,
-                OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW,
+                OFlags::CREATE
+                    | OFlags::RDWR
+                    | OFlags::NOFOLLOW
+                    | OFlags::CLOEXEC
+                    | OFlags::NONBLOCK,
                 Mode::from_raw_mode(0o600),
             )
             .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
@@ -620,5 +624,38 @@ pub(super) fn acquire_with_backoff(
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_hardening_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn catalog_lock_fd_has_cloexec_and_rejects_symlink() {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "hex-pkg-lock-hardening-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = DevicePackageCatalog::open_and_recover(&dir).unwrap();
+        let file = store.open_lock_file().unwrap();
+        let flags = rustix::io::fcntl_getfd(&file).unwrap();
+        assert!(
+            flags.contains(rustix::io::FdFlags::CLOEXEC),
+            "catalog lock fd must set FD_CLOEXEC"
+        );
+        drop(file);
+
+        let lock_path = dir.join(".installer.lock");
+        let target = dir.join("decoy");
+        fs::write(&target, b"x").unwrap();
+        fs::remove_file(&lock_path).unwrap();
+        std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+        assert!(store.open_lock_file().is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

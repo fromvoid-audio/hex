@@ -158,10 +158,28 @@ impl DraftWriter {
                 file.write_all(&chain)
             })?;
             drop(source);
-            let mut file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&temporary.path)?;
+            let mut open_options = OpenOptions::new();
+            open_options.read(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                open_options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+            }
+            let mut file = match open_options.open(&temporary.path) {
+                Ok(file) => file,
+                #[cfg(unix)]
+                Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+                    return Err(StorageError::Invalid(
+                        "automation draft staging file must be a regular non-symbolic file",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !file.metadata()?.is_file() {
+                return Err(StorageError::Invalid(
+                    "automation draft staging file must be a regular non-symbolic file",
+                ));
+            }
             fs2::FileExt::try_lock_exclusive(&file)?;
             file.seek(SeekFrom::End(0))?;
             // The open locked handle must stay bound to the published draft,

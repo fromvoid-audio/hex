@@ -79,7 +79,7 @@ pub(super) fn reserve_stage_at(parent: &Path) -> io::Result<(OwnedFd, String, Pa
     let parent_fd = rustix::fs::openat(
         rustix::fs::CWD,
         parent,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
@@ -107,7 +107,7 @@ fn verify_dir_fd_empty(stage_fd: &OwnedFd) -> Result<(), StorageError> {
     let scan_fd = rustix::fs::openat(
         stage_fd,
         ".",
-        OFlags::RDONLY | OFlags::DIRECTORY,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
@@ -134,7 +134,7 @@ pub(super) fn initialize_stage_at(
     let stage_fd = rustix::fs::openat(
         &parent_fd,
         stage_name.as_str(),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
@@ -146,7 +146,7 @@ pub(super) fn initialize_stage_at(
     let marker_fd = rustix::fs::openat(
         &stage_fd,
         MARKER,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::from_bits_truncate(0o600),
     )
     .map_err(io::Error::from)?;
@@ -168,7 +168,7 @@ fn open_sample_directory_at(stage_fd: &OwnedFd, subpath: &Path) -> io::Result<Ow
     let mut current = rustix::fs::openat(
         stage_fd,
         SAMPLES,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
@@ -185,7 +185,7 @@ fn open_sample_directory_at(stage_fd: &OwnedFd, subpath: &Path) -> io::Result<Ow
         current = rustix::fs::openat(
             &current,
             component,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(io::Error::from)?;
@@ -219,7 +219,7 @@ pub(super) fn collect_sample_at(
     match rustix::fs::openat(
         &dir_fd,
         name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     ) {
         Ok(existing_fd) => {
@@ -250,7 +250,7 @@ pub(super) fn collect_sample_at(
         match rustix::fs::openat(
             &dir_fd,
             temp_name.as_str(),
-            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_bits_truncate(0o600),
         ) {
             Ok(fd) => {
@@ -294,7 +294,7 @@ pub(super) fn save_document_at(
         match rustix::fs::openat(
             stage_fd,
             temp_name.as_str(),
-            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_bits_truncate(0o600),
         ) {
             Ok(fd) => {
