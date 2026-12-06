@@ -250,6 +250,7 @@ struct PersistentHost {
   }
 
   static const void* extension(const clap_host_t*, const char* id) {
+    if (!id) return nullptr;
     static const clap_host_thread_check_t tc{is_main, is_audio};
     static const clap_host_note_ports_t np{supported_dialects, rescan};
     static const clap_host_latency_t lat{latency_changed};

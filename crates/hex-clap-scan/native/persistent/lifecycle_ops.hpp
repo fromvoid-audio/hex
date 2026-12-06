@@ -99,15 +99,24 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           }
           session.plugin_id = chosen->id;
           session.plugin_name = chosen->name;
+          if (session.plugin_id.empty() || session.plugin_id.size() > 512 ||
+              session.plugin_name.size() > 512) {
+            fail_init("descriptor id or name exceeds text capacity");
+            break;
+          }
           session.api_version[0] = chosen->clap_version.major;
           session.api_version[1] = chosen->clap_version.minor;
           session.api_version[2] = chosen->clap_version.revision;
 
-          session.plugin = factory->create_plugin(factory, &session.host.host,
-                                                  session.plugin_id.c_str());
-          auto* p = session.plugin;
-          if (!p || !p->desc || !p->desc->id || session.plugin_id != p->desc->id ||
-              !p->init || !p->destroy || !p->activate || !p->deactivate ||
+          auto* p = factory->create_plugin(factory, &session.host.host,
+                                           session.plugin_id.c_str());
+          if (!p || !p->destroy) {
+            fail_init("incomplete clap_plugin instance vtable");
+            break;
+          }
+          session.plugin = p;
+          if (!p->desc || !p->desc->id || session.plugin_id != p->desc->id ||
+              !p->init || !p->activate || !p->deactivate ||
               !p->start_processing || !p->stop_processing || !p->process ||
               !p->get_extension || !p->on_main_thread) {
             fail_init("incomplete clap_plugin instance vtable");

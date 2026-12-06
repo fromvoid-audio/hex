@@ -5,6 +5,7 @@
 #include "../offline_wire.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <errno.h>
 #include <string>
@@ -120,19 +121,32 @@ bool send_frame(const std::vector<uint8_t>& payload) {
 void write_error(uint64_t instance_gen, uint64_t op_gen, uint8_t opcode,
                  uint16_t err_code, bool faulted, const std::string& msg,
                  const std::vector<std::string>& lifecycle = {}) {
-  Writer w;
-  w.u(instance_gen, 8);
-  w.u(op_gen, 8);
-  w.u(opcode, 1);
-  w.u(0, 1);
-  w.u(err_code, 2);
-  w.u(faulted ? 1 : 0, 1);
-  std::string clipped = msg.size() > 500 ? msg.substr(0, 500) : msg;
-  w.text(clipped);
-  size_t lc = std::min(lifecycle.size(), MAX_LIFECYCLE_LOG);
-  w.u(lc, 4);
-  for (size_t i = 0; i < lc; ++i) w.text(lifecycle[i]);
-  send_frame(w.b);
+  auto build = [&](bool include_lifecycle) {
+    Writer w;
+    w.u(instance_gen, 8);
+    w.u(op_gen, 8);
+    w.u(opcode, 1);
+    w.u(0, 1);
+    w.u(err_code, 2);
+    w.u(faulted ? 1 : 0, 1);
+    std::string clipped = msg.size() > 500 ? msg.substr(0, 500) : msg;
+    w.text(clipped);
+    if (include_lifecycle) {
+      size_t lc = std::min(lifecycle.size(), MAX_LIFECYCLE_LOG);
+      w.u(lc, 4);
+      for (size_t i = 0; i < lc; ++i) w.text(lifecycle[i]);
+    } else {
+      w.u(0, 4);
+    }
+    return w;
+  };
+  Writer w = build(true);
+  if (w.b.size() > MAX_FRAME_PAYLOAD) {
+    w = build(false);
+  }
+  if (!send_frame(w.b)) {
+    std::_Exit(4);
+  }
 }
 
 void write_ok(uint64_t instance_gen, uint64_t op_gen, uint8_t opcode,
@@ -143,7 +157,14 @@ void write_ok(uint64_t instance_gen, uint64_t op_gen, uint8_t opcode,
   w.u(opcode, 1);
   w.u(1, 1);
   if (!body.b.empty()) w.raw(body.b.data(), body.b.size());
-  send_frame(w.b);
+  if (w.b.size() > MAX_FRAME_PAYLOAD) {
+    write_error(instance_gen, op_gen, opcode, ERR_PROTOCOL, false,
+                "response frame exceeds maximum payload size");
+    return;
+  }
+  if (!send_frame(w.b)) {
+    std::_Exit(4);
+  }
 }
 
 }  // namespace PersistentHelper

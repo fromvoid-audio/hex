@@ -102,6 +102,9 @@ int main(int argc, char** argv) {
       }
     } catch (const std::exception& e) {
       write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, session.faulted, e.what());
+    } catch (...) {
+      write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, session.faulted,
+                  "plugin threw non-standard exception");
     }
   }
   return 0;

@@ -181,7 +181,8 @@ struct AudioWorker {
             return;
           }
         }
-        job.reported_tail = job.tail_ext ? job.tail_ext->get(job.plugin) : 0;
+        job.reported_tail =
+            (job.tail_ext && job.tail_ext->get) ? job.tail_ext->get(job.plugin) : 0;
         if (job.reported_tail > MAX_TAIL_FRAMES) {
           job.error = "plugin reported unbounded tail";
           return;
@@ -211,6 +212,9 @@ struct AudioWorker {
       }
     } catch (const std::exception& e) {
       job.error = e.what();
+      job.ok = false;
+    } catch (...) {
+      job.error = "plugin threw non-standard exception";
       job.ok = false;
     }
   }

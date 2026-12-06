@@ -51,6 +51,7 @@ namespace Controlled   {
       return audio_thread;
     }
     static const void* extension(const clap_host_t* p,const char* id)  {
+      if(!p||!p->host_data||!id)return nullptr;
       static const clap_host_thread_check_t check=  {
         is_main,is_audio
       };
