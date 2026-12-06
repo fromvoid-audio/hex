@@ -38,7 +38,7 @@ impl PersistentClapSession {
                 })
             }
             ParsedResponse::Ok(mut r) => {
-                let plugin_id = r.text(256)?;
+                let plugin_id = r.text(512)?;
                 let audio_in_count = r.u32()?;
                 let audio_out_count = r.u32()?;
                 let audio_in_channels = r.u32()?;

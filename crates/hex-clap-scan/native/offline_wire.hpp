@@ -28,6 +28,7 @@ namespace Controlled   {
       this,write
     };
     static int64_t read(const clap_istream_t* s,void* p,uint64_t n)  {
+      if(!s||!s->ctx)return -1;
       auto& x=*static_cast<Stream*>(s->ctx);
       if((!p&&n)||x.at>x.bytes.size())  {
         x.fault=true;
@@ -40,6 +41,7 @@ namespace Controlled   {
       return int64_t(count);
     }
     static int64_t write(const clap_ostream_t* s,const void* p,uint64_t n)  {
+      if(!s||!s->ctx)return -1;
       auto& x=*static_cast<Stream*>(s->ctx);
       if((!p&&n)||n>65536||x.bytes.size()>65536)  {
         x.fault=true;
@@ -59,9 +61,11 @@ namespace Controlled   {
       this,size,get
     };
     static uint32_t size(const clap_input_events_t* p)  {
+      if(!p||!p->ctx)return 0;
       return uint32_t(static_cast<Events*>(p->ctx)->values.size());
     }
     static const clap_event_header_t* get(const clap_input_events_t* p,uint32_t i)  {
+      if(!p||!p->ctx)return nullptr;
       auto& v=static_cast<Events*>(p->ctx)->values;
       return i<v.size()?&v[i].header:nullptr;
     }
@@ -70,7 +74,7 @@ namespace Controlled   {
       this,push
     };
     static bool push(const clap_output_events_t* p,const clap_event_header_t*)  {
-      static_cast<Events*>(p->ctx)->rejected=true;
+      if(p&&p->ctx)static_cast<Events*>(p->ctx)->rejected=true;
       return false;
     }
   };
@@ -111,6 +115,7 @@ namespace Controlled   {
       return audio_thread&&x.active;
     }
     static bool push(const clap_output_events_t* list,const clap_event_header_t* h) {
+      if(!list||!list->ctx)return false;
       auto& x=*static_cast<OutputEvents*>(list->ctx);
       if(x.rejected.load())return false;
       if(!active_audio(x)) {
@@ -143,9 +148,11 @@ namespace Controlled   {
       this,size,get
     };
     static uint32_t size(const clap_input_events_t* p) {
+      if(!p||!p->ctx)return 0;
       return static_cast<MidiEvents*>(p->ctx)->count;
     }
     static const clap_event_header_t* get(const clap_input_events_t* p,uint32_t index) {
+      if(!p||!p->ctx)return nullptr;
       auto& x=*static_cast<MidiEvents*>(p->ctx);
       if(index>=x.count)return nullptr;
       return std::visit([](const auto& e) {

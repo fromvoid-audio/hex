@@ -204,12 +204,16 @@ static int delay_attempt(const uint8_t* header,char** argv,uint64_t expected)  {
       }
     }catch(const std::exception& e) {
       failure=e.what();
+    }catch(...) {
+      failure="plugin threw non-standard exception";
     }
     if(processing) {
       try {
         owner.host.phase=Host::stopping;p->stop_processing(p);owner.host.phase=Host::active;query_tail();audio_lifecycle.push_back("stop audio");
       }catch(const std::exception& e) {
-        failure=e.what();
+        if(failure.empty())failure=e.what();
+      }catch(...) {
+        if(failure.empty())failure="plugin threw non-standard exception during stop";
       }
     }
     audio_thread=false;

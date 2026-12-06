@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -12,6 +13,7 @@ static void read_all(void* p,size_t n) {
   auto b=static_cast<uint8_t*>(p);
   while(n) {
     auto k=read(0,b,n);
+    if(k<0&&errno==EINTR)continue;
     check(k>0,"request read failed");
     b+=k;
     n-=size_t(k);
@@ -21,6 +23,7 @@ static void write_all(const std::vector<uint8_t>& b) {
   size_t at=0;
   while(at<b.size()) {
     auto n=write(0,b.data()+at,b.size()-at);
+    if(n<0&&errno==EINTR)continue;
     check(n>0,"response write failed");
     at+=size_t(n);
   }
@@ -48,7 +51,9 @@ static Request read_request(uint64 expected) {
   std::vector<uint8_t>b(n);
   read_all(b.data(),b.size());
   uint8_t extra;
-  check(read(0,&extra,1)==0,"request trailing bytes");
+  ssize_t tail_read=0;
+  do { tail_read=read(0,&extra,1); } while(tail_read<0&&errno==EINTR);
+  check(tail_read==0,"request trailing bytes");
   Reader r {
     b
   };
@@ -439,6 +444,15 @@ int main(int argc,char** argv) {
       owner.cleanup();
     }catch(const std::exception& cleanup) {
       std::fprintf(stderr,"offline cleanup: %s\n",cleanup.what());
+    }catch(...) {
+      std::fputs("offline cleanup: unknown exception\n",stderr);
+    }return 2;
+  }catch(...) {
+    std::fputs("offline helper: unknown exception\n",stderr);
+    try {
+      owner.cleanup();
+    }catch(...) {
+      std::fputs("offline cleanup: unknown exception\n",stderr);
     }return 2;
   }
 }
