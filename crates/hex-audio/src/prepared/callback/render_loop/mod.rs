@@ -238,13 +238,13 @@ impl Callback {
         if matches!(scheduled, section_launch::ScheduledCutRender::NotHandled) {
             self.render_project(output, 0)?;
         }
-        if self.capture.rolling_recorder().wants_main() {
+        let valid_output = !self.transport.status().closing.load(Acquire)
+            && !self.transport.status().render_fault.load(Acquire)
+            && !self.native_effects_revoked();
+        if valid_output && self.capture.rolling_recorder().wants_main() {
             self.capture.rolling_recorder_mut().observe_main(output);
         }
-        self.capture.rolling_recorder_mut().finish(
-            !self.transport.status().closing.load(Acquire)
-                && !self.transport.status().render_fault.load(Acquire),
-        );
+        self.capture.rolling_recorder_mut().finish(valid_output);
         self.report_sampler_keyboard_rejection();
         if !self.transport.status().closing.load(Acquire) {
             self.capture.sample_preview_mut().mix(output);

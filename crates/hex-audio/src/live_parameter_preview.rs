@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
 pub const COMMAND_CAPACITY: usize = 32;
-pub const RECEIPT_CAPACITY: usize = 16;
+pub const RECEIPT_CAPACITY: usize = 64;
 pub const MAX_COMMANDS_PER_BLOCK: usize = COMMAND_CAPACITY;
 
 /// Source-fenced identity for one interactive live-preview gesture.
@@ -280,6 +280,7 @@ impl Callback {
     ) -> Action {
         let mut action = Action::None;
         let mut drained = 0usize;
+        let mut last_terminal: Option<Receipt> = None;
         while drained < MAX_COMMANDS_PER_BLOCK {
             let Ok(command) = self.commands.pop() else {
                 break;
@@ -292,7 +293,11 @@ impl Callback {
                     batch,
                 } => {
                     if let Err(reason) = validate(target) {
-                        self.emit(Receipt::Rejected { target, reason });
+                        let receipt = Receipt::Rejected { target, reason };
+                        if last_terminal != Some(receipt) {
+                            self.emit(receipt);
+                            last_terminal = Some(receipt);
+                        }
                         if self.active == Some(target) {
                             self.active = None;
                             action = Action::Clear;
@@ -311,7 +316,11 @@ impl Callback {
                         self.active = None;
                         action = Action::Clear;
                     }
-                    self.emit(Receipt::Cleared { target });
+                    let receipt = Receipt::Cleared { target };
+                    if last_terminal != Some(receipt) {
+                        self.emit(receipt);
+                        last_terminal = Some(receipt);
+                    }
                 }
             }
         }
@@ -322,10 +331,13 @@ impl Callback {
             && let Err(reason) = validate(active)
         {
             self.active = None;
-            self.emit(Receipt::Rejected {
+            let receipt = Receipt::Rejected {
                 target: active,
                 reason,
-            });
+            };
+            if last_terminal != Some(receipt) {
+                self.emit(receipt);
+            }
             action = Action::Clear;
         }
         action
@@ -343,11 +355,14 @@ impl Callback {
     }
 
     pub(crate) fn invalidate(&mut self, reason: RejectReason) {
+        let mut last_terminal: Option<Receipt> = None;
         if let Some(active) = self.active.take() {
-            self.emit(Receipt::Rejected {
+            let receipt = Receipt::Rejected {
                 target: active,
                 reason,
-            });
+            };
+            self.emit(receipt);
+            last_terminal = Some(receipt);
         }
         // Drain any racing queued commands so control receives terminal receipts
         // instead of hanging when render_fault or device_fault is latched.
@@ -357,13 +372,13 @@ impl Callback {
                 break;
             };
             drained += 1;
-            match command {
-                Command::Set { target, .. } => {
-                    self.emit(Receipt::Rejected { target, reason });
-                }
-                Command::Clear { target } => {
-                    self.emit(Receipt::Cleared { target });
-                }
+            let receipt = match command {
+                Command::Set { target, .. } => Receipt::Rejected { target, reason },
+                Command::Clear { target } => Receipt::Cleared { target },
+            };
+            if last_terminal != Some(receipt) {
+                self.emit(receipt);
+                last_terminal = Some(receipt);
             }
         }
     }
@@ -811,5 +826,85 @@ mod tests {
             );
             assert_eq!(control.live_parameter_preview.active_target(), None);
         }
+    }
+
+    #[test]
+    fn full_command_burst_invalidation_delivers_tail_terminal_receipt_without_overflow() {
+        use std::sync::atomic::Ordering::Release;
+        let (_editor, _audio, revision, identity, node_id) = eq_fixture();
+        let batch = NativeTransientBatch::single(
+            identity,
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                value: ParameterValue::Float(2_500.0),
+            }),
+        );
+        let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+        control
+            .configure_device_resource_publication_on_control(
+                hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 512,
+                    handle_rows: 256,
+                    root_rows: 128,
+                    max_retained_bytes: 32_000_000,
+                    max_construction_peak_bytes: 32_000_000,
+                },
+            )
+            .unwrap();
+        let playback = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+        control
+            .publish_with_admission_and_source_on_control(
+                playback,
+                PublicationPolicy::InheritRuntime,
+                AudioSourceContext {
+                    project_generation: 1,
+                    editor_revision: 1,
+                },
+                |_| Ok::<(), ()>(()),
+            )
+            .unwrap();
+        let mut block = [[0.0f32; 2]; 128];
+        callback.begin_block();
+        callback.render(&mut block).unwrap();
+
+        let source = control.status.recording_source().unwrap();
+        let mut last_target = Target {
+            source,
+            gesture_serial: 1,
+        };
+        // Fill all 32 command slots with distinct gesture serials (worst-case non-coalesceable burst).
+        for serial in 1..=(COMMAND_CAPACITY as u64) {
+            last_target = Target {
+                source,
+                gesture_serial: serial,
+            };
+            control
+                .live_parameter_preview
+                .set(last_target, batch)
+                .unwrap();
+        }
+        assert_eq!(
+            control.live_parameter_preview.active_target(),
+            Some(last_target)
+        );
+
+        control.status.device_fault.store(true, Release);
+        callback.begin_block();
+        callback.render(&mut block).unwrap();
+
+        let mut receipts = Vec::new();
+        control
+            .live_parameter_preview
+            .drain_receipts(|r| receipts.push(r));
+        assert_eq!(receipts.len(), COMMAND_CAPACITY);
+        assert!(receipts.contains(&Receipt::Rejected {
+            target: last_target,
+            reason: RejectReason::OutputFault,
+        }));
+        assert_eq!(
+            control.live_parameter_preview.active_target(),
+            None,
+            "newest target at tail of full 32-command burst must not be stranded by receipt overflow"
+        );
     }
 }

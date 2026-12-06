@@ -383,6 +383,7 @@ impl Callback {
         use crate::live_parameter_preview::{Action, RejectReason};
         let source = self.transport.status().recording_source();
         let unsupported_output = self.plugins.output_transport().is_some();
+        let native_effects_revoked = self.native_effects_revoked();
         let status = self.transport.status();
         let mut active = self
             .custody
@@ -392,7 +393,10 @@ impl Callback {
             if status.closing.load(Acquire) {
                 return Err(RejectReason::OutputClosed);
             }
-            if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
+            if status.device_fault.load(Acquire)
+                || status.render_fault.load(Acquire)
+                || native_effects_revoked
+            {
                 return Err(RejectReason::OutputFault);
             }
             if unsupported_output {

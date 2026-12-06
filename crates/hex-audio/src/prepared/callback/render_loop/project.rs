@@ -9,6 +9,15 @@ impl Callback {
     ) -> Result<(), Invalid> {
         if self.native_effects_revoked() {
             self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
+            self.capture
+                .sample_recording_mut()
+                .end(crate::sample_recording::End::OutputFailed);
+            if !output.is_empty() {
+                self.prepare_gain_recording_quantum();
+                self.prepare_native_parameter_quantum();
+                self.prepare_live_parameter_preview_quantum();
+            }
+            self.reconcile_processor_audition();
             output.fill([0.0; 2]);
             return if self.transport.status().playing.load(Relaxed) {
                 Err(Invalid("native effect callback is revoked"))

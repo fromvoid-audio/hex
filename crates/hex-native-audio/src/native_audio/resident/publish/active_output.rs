@@ -540,9 +540,10 @@ impl NativeAudioSink {
                         source_origin: metadata.source_origin,
                         section_loop,
                     });
-                    // The newly submitted graph revision fences off any live
-                    // preview on the callback atomically at swap time.
-                    self.resident.active_live_preview = None;
+                    // Keep `active_live_preview` intact until the callback
+                    // actually installs `audio_revision` and emits `SourceChanged`;
+                    // if the candidate graph is rejected, `clear_live_parameter_preview`
+                    // must still be able to send `Command::Clear` to the predecessor.
                     self.resident.capture_target = observation.native_parameter_input_target();
                     self.lifecycle.output_identity = Some(output_identity);
                     self.resident.observations[observation_slot] = Some(Arc::clone(&observation));
