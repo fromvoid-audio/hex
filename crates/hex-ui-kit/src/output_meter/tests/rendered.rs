@@ -65,6 +65,7 @@ fn output_meter_uses_shared_level_colors_and_click_clear_clipping_caps(cx: &mut 
             text: hex_preferences::RgbColor::new(20, 20, 20),
             primary: hex_preferences::RgbColor::new(180, 110, 20),
             secondary: hex_preferences::RgbColor::new(20, 120, 70),
+            ..hex_preferences::ThemePreferences::default()
         },
     ] {
         visual

@@ -1422,6 +1422,7 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
                 text: hex_preferences::RgbColor::new(24, 27, 34),
                 primary: hex_preferences::RgbColor::new(145, 25, 45),
                 secondary: hex_preferences::RgbColor::new(16, 70, 145),
+                ..hex_preferences::ThemePreferences::default()
             },
         ),
     ] {

@@ -107,6 +107,7 @@ impl Project {
         command: TrackCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            TrackCommand::WithAutoGroupColor(inner) => self.apply_with_auto_group_color(*inner),
             TrackCommand::RetrospectiveCapture {
                 commands,
                 session_notes,
@@ -435,6 +436,33 @@ impl Project {
             } => crate::track_clipboard::paste(self, &clipboard, destination),
         }
     }
+
+    fn apply_with_auto_group_color(&mut self, command: Command) -> Result<Created, Invalid> {
+        let command = command.into_without_auto_group_color();
+        let mut before_parents = Vec::new();
+        before_parents
+            .try_reserve_exact(self.tracks.len())
+            .map_err(|_| Invalid("could not reserve track group membership snapshot"))?;
+        for track in &self.tracks {
+            before_parents.push((track.id(), track.parent_group()));
+        }
+        let created = self.apply(command)?;
+        // Preorder guarantees every parent group appears before its children, so
+        // updating in order propagates any newly assigned color deterministically.
+        for index in 0..self.tracks.len() {
+            let Some(group_id) = self.tracks[index].parent_group() else {
+                continue;
+            };
+            let track_id = self.tracks[index].id();
+            let already_in_group = before_parents
+                .iter()
+                .any(|(id, parent)| *id == track_id && *parent == Some(group_id));
+            if !already_in_group && let Some(group_color) = self.track(group_id).map(Track::color) {
+                self.tracks[index].color = group_color;
+            }
+        }
+        Ok(created)
+    }
 }
 
 #[cfg(test)]
@@ -454,5 +482,178 @@ mod tests {
         let before = project.clone();
         assert!(insert_track_before(&mut project, "audio".into(), Some(TrackId(999))).is_err());
         assert_eq!(project, before);
+    }
+
+    #[test]
+    fn auto_group_color_applies_to_group_entry_creation_and_grouping_with_single_step_undo() {
+        use crate::{Editor, ElementColor, TrackDestination, TrackSelectionIds};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(t1) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t1".into() }))
+            .unwrap()
+        else {
+            panic!("t1");
+        };
+        let Created::Track(t2) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t2".into() }))
+            .unwrap()
+        else {
+            panic!("t2");
+        };
+        let Created::Track(t3) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t3".into() }))
+            .unwrap()
+        else {
+            panic!("t3");
+        };
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: t1,
+                color: ElementColor::Cyan,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: t2,
+                color: ElementColor::Rose,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: t3,
+                color: ElementColor::Amber,
+            }))
+            .unwrap();
+
+        // Grouping t1 and t2 with auto-group-color gives the new group and both children Cyan.
+        let Created::Track(group) = editor
+            .execute(
+                Command::from(TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&[t1, t2]).unwrap(),
+                    name: "drums".into(),
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap()
+        else {
+            panic!("group");
+        };
+        assert_eq!(
+            editor.project().track(group).unwrap().color(),
+            ElementColor::Cyan
+        );
+        assert_eq!(
+            editor.project().track(t1).unwrap().color(),
+            ElementColor::Cyan
+        );
+        assert_eq!(
+            editor.project().track(t2).unwrap().color(),
+            ElementColor::Cyan
+        );
+
+        // Manually recoloring t2 inside the group is preserved when reordering inside the same group.
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: t2,
+                color: ElementColor::Violet,
+            }))
+            .unwrap();
+        editor
+            .execute(
+                Command::from(TrackCommand::ReparentTracks {
+                    tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+                    destination: TrackDestination {
+                        parent_group: Some(group),
+                        before: Some(t1),
+                    },
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap();
+        assert_eq!(
+            editor.project().track(t2).unwrap().color(),
+            ElementColor::Violet
+        );
+
+        // Reparenting t3 (Amber) into the Cyan group adopts Cyan in one undoable step.
+        editor
+            .execute(
+                Command::from(TrackCommand::ReparentTracks {
+                    tracks: TrackSelectionIds::new(&[t3]).unwrap(),
+                    destination: TrackDestination {
+                        parent_group: Some(group),
+                        before: None,
+                    },
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap();
+        assert_eq!(
+            editor.project().track(t3).unwrap().parent_group(),
+            Some(group)
+        );
+        assert_eq!(
+            editor.project().track(t3).unwrap().color(),
+            ElementColor::Cyan
+        );
+
+        // Single undo restores both parent_group (None) and original color (Amber).
+        assert!(editor.undo());
+        assert_eq!(editor.project().track(t3).unwrap().parent_group(), None);
+        assert_eq!(
+            editor.project().track(t3).unwrap().color(),
+            ElementColor::Amber
+        );
+        assert!(editor.redo());
+        assert_eq!(
+            editor.project().track(t3).unwrap().parent_group(),
+            Some(group)
+        );
+        assert_eq!(
+            editor.project().track(t3).unwrap().color(),
+            ElementColor::Cyan
+        );
+
+        // Inserting a new track inside the group inherits Cyan.
+        let Created::Track(t4) = editor
+            .execute(
+                Command::from(TrackCommand::InsertDefaultTrackWithGain {
+                    before_track: Some(t1),
+                    gain: 0.5,
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap()
+        else {
+            panic!("t4");
+        };
+        assert_eq!(
+            editor.project().track(t4).unwrap().parent_group(),
+            Some(group)
+        );
+        assert_eq!(
+            editor.project().track(t4).unwrap().color(),
+            ElementColor::Cyan
+        );
+
+        // Exiting the group keeps the track's color unchanged.
+        editor
+            .execute(
+                Command::from(TrackCommand::ReparentTracks {
+                    tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+                    destination: TrackDestination {
+                        parent_group: None,
+                        before: None,
+                    },
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap();
+        assert_eq!(editor.project().track(t2).unwrap().parent_group(), None);
+        assert_eq!(
+            editor.project().track(t2).unwrap().color(),
+            ElementColor::Violet
+        );
     }
 }

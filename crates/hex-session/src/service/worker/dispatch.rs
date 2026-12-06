@@ -38,6 +38,7 @@ impl WorkerLoop {
                     mut track_clipboard,
                     mut device_clipboard,
                     automation_locked,
+                    auto_color_group_tracks,
                     pending_recovery_notifications,
                 },
             media:
@@ -286,6 +287,7 @@ impl WorkerLoop {
                         track_clipboard,
                         device_clipboard,
                         automation_locked: Arc::clone(&automation_locked),
+                        auto_color_group_tracks: Arc::clone(&auto_color_group_tracks),
                         defaults_root,
                     },
                     media: WorkerMediaState {
@@ -522,6 +524,7 @@ impl WorkerLoop {
                     track_clipboard,
                     device_clipboard,
                     automation_locked,
+                    auto_color_group_tracks,
                     pending_recovery_notifications,
                 },
                 media: CoreMediaState {

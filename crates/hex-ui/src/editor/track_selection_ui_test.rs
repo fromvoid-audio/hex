@@ -534,6 +534,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
                 text: hex_preferences::RgbColor::new(16, 16, 16),
                 primary: hex_preferences::RgbColor::new(166, 65, 47),
                 secondary: hex_preferences::RgbColor::new(40, 88, 170),
+                ..hex_preferences::ThemePreferences::default()
             },
             0x2858aa,
         ),

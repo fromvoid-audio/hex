@@ -415,7 +415,11 @@ impl EditorView {
             && device_panel::finalize_controls(self, cx)
         {
             self.focus.focus(window);
-            self.enqueue(Request::Edit(command));
+            let auto_color = matches!(
+                command.as_track(),
+                Some(hex_project::TrackCommand::GroupTracks { .. })
+            ) && self.settings.track_defaults.auto_color_group_tracks();
+            self.enqueue(Request::Edit(command.with_auto_group_color(auto_color)));
             cx.notify();
         }
     }

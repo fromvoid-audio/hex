@@ -3,104 +3,126 @@ use super::EditorView;
 use crate::theme;
 use gpui::{AnyWindowHandle, Context, Entity, FocusHandle, Subscription, Window};
 use hex_preferences::ThemePreferences;
+use hex_project::ElementColor;
 use hex_widgets::{ColorPicker, HsvColor, NumericControl, RgbColor};
 use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(super) enum ThemeChannel {
-    BackgroundRed,
-    BackgroundGreen,
-    BackgroundBlue,
-    TextRed,
-    TextGreen,
-    TextBlue,
-    PrimaryRed,
-    PrimaryGreen,
-    PrimaryBlue,
-    SecondaryRed,
-    SecondaryGreen,
-    SecondaryBlue,
+pub(super) enum RgbChannel {
+    Red,
+    Green,
+    Blue,
 }
 
-impl ThemeChannel {
-    pub(super) const ALL: [Self; 12] = [
-        Self::BackgroundRed,
-        Self::BackgroundGreen,
-        Self::BackgroundBlue,
-        Self::TextRed,
-        Self::TextGreen,
-        Self::TextBlue,
-        Self::PrimaryRed,
-        Self::PrimaryGreen,
-        Self::PrimaryBlue,
-        Self::SecondaryRed,
-        Self::SecondaryGreen,
-        Self::SecondaryBlue,
-    ];
+impl RgbChannel {
+    pub(super) const ALL: [Self; 3] = [Self::Red, Self::Green, Self::Blue];
 
-    pub(super) fn color_name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
-            Self::BackgroundRed | Self::BackgroundGreen | Self::BackgroundBlue => "background",
-            Self::TextRed | Self::TextGreen | Self::TextBlue => "text",
-            Self::PrimaryRed | Self::PrimaryGreen | Self::PrimaryBlue => "primary",
-            Self::SecondaryRed | Self::SecondaryGreen | Self::SecondaryBlue => "secondary",
+            Self::Red => "r",
+            Self::Green => "g",
+            Self::Blue => "b",
         }
     }
 
-    pub(super) fn channel_name(self) -> &'static str {
+    pub(super) fn get(self, color: hex_preferences::RgbColor) -> u8 {
         match self {
-            Self::BackgroundRed | Self::TextRed | Self::PrimaryRed | Self::SecondaryRed => "r",
-            Self::BackgroundGreen | Self::TextGreen | Self::PrimaryGreen | Self::SecondaryGreen => {
-                "g"
-            }
-            Self::BackgroundBlue | Self::TextBlue | Self::PrimaryBlue | Self::SecondaryBlue => "b",
+            Self::Red => color.red,
+            Self::Green => color.green,
+            Self::Blue => color.blue,
         }
     }
 
-    pub(super) fn get(self, colors: ThemePreferences) -> u8 {
-        let color = match self {
-            Self::BackgroundRed | Self::BackgroundGreen | Self::BackgroundBlue => colors.background,
-            Self::TextRed | Self::TextGreen | Self::TextBlue => colors.text,
-            Self::PrimaryRed | Self::PrimaryGreen | Self::PrimaryBlue => colors.primary,
-            Self::SecondaryRed | Self::SecondaryGreen | Self::SecondaryBlue => colors.secondary,
-        };
-        match self.channel_name() {
-            "r" => color.red,
-            "g" => color.green,
-            _ => color.blue,
-        }
-    }
-
-    pub(super) fn set(self, colors: &mut ThemePreferences, value: u8) {
-        let color = match self {
-            Self::BackgroundRed | Self::BackgroundGreen | Self::BackgroundBlue => {
-                &mut colors.background
-            }
-            Self::TextRed | Self::TextGreen | Self::TextBlue => &mut colors.text,
-            Self::PrimaryRed | Self::PrimaryGreen | Self::PrimaryBlue => &mut colors.primary,
-            Self::SecondaryRed | Self::SecondaryGreen | Self::SecondaryBlue => {
-                &mut colors.secondary
-            }
-        };
-        match self.channel_name() {
-            "r" => color.red = value,
-            "g" => color.green = value,
-            _ => color.blue = value,
+    pub(super) fn set(self, color: &mut hex_preferences::RgbColor, value: u8) {
+        match self {
+            Self::Red => color.red = value,
+            Self::Green => color.green = value,
+            Self::Blue => color.blue = value,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct ThemeChannel {
+    pub(super) role: ThemeRole,
+    pub(super) component: RgbChannel,
+}
+
+impl ThemeChannel {
+    pub(super) const fn new(role: ThemeRole, component: RgbChannel) -> Self {
+        Self { role, component }
+    }
+
+    pub(super) fn color_name(self) -> &'static str {
+        self.role.name()
+    }
+
+    pub(super) fn channel_name(self) -> &'static str {
+        self.component.name()
+    }
+
+    pub(super) fn get(self, colors: ThemePreferences) -> u8 {
+        self.component.get(self.role.color(colors))
+    }
+
+    pub(super) fn set(self, colors: &mut ThemePreferences, value: u8) {
+        let mut color = self.role.color(*colors);
+        self.component.set(&mut color, value);
+        self.role.set(colors, color);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ThemeRole {
     Background,
     Text,
     Primary,
     Secondary,
+    Element(ElementColor),
+}
+
+impl std::hash::Hash for ThemeRole {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+    }
 }
 
 impl ThemeRole {
-    pub(super) const ALL: [Self; 4] =
+    pub(super) const CORE: [Self; 4] =
         [Self::Background, Self::Text, Self::Primary, Self::Secondary];
+
+    pub(super) const ELEMENTS_ROW_ONE: [Self; 5] = [
+        Self::Element(ElementColor::Red),
+        Self::Element(ElementColor::Orange),
+        Self::Element(ElementColor::Amber),
+        Self::Element(ElementColor::Olive),
+        Self::Element(ElementColor::Green),
+    ];
+
+    pub(super) const ELEMENTS_ROW_TWO: [Self; 5] = [
+        Self::Element(ElementColor::Cyan),
+        Self::Element(ElementColor::Blue),
+        Self::Element(ElementColor::Violet),
+        Self::Element(ElementColor::Rose),
+        Self::Element(ElementColor::Gray),
+    ];
+
+    pub(super) const ALL: [Self; 14] = [
+        Self::Background,
+        Self::Text,
+        Self::Primary,
+        Self::Secondary,
+        Self::Element(ElementColor::Red),
+        Self::Element(ElementColor::Orange),
+        Self::Element(ElementColor::Amber),
+        Self::Element(ElementColor::Olive),
+        Self::Element(ElementColor::Green),
+        Self::Element(ElementColor::Cyan),
+        Self::Element(ElementColor::Blue),
+        Self::Element(ElementColor::Violet),
+        Self::Element(ElementColor::Rose),
+        Self::Element(ElementColor::Gray),
+    ];
 
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -108,6 +130,7 @@ impl ThemeRole {
             Self::Text => "text",
             Self::Primary => "primary",
             Self::Secondary => "secondary",
+            Self::Element(color) => color.key(),
         }
     }
 
@@ -117,6 +140,16 @@ impl ThemeRole {
             Self::Text => colors.text,
             Self::Primary => colors.primary,
             Self::Secondary => colors.secondary,
+            Self::Element(ElementColor::Gray) => colors.elements.gray,
+            Self::Element(ElementColor::Red) => colors.elements.red,
+            Self::Element(ElementColor::Orange) => colors.elements.orange,
+            Self::Element(ElementColor::Amber) => colors.elements.amber,
+            Self::Element(ElementColor::Olive) => colors.elements.olive,
+            Self::Element(ElementColor::Green) => colors.elements.green,
+            Self::Element(ElementColor::Cyan) => colors.elements.cyan,
+            Self::Element(ElementColor::Blue) => colors.elements.blue,
+            Self::Element(ElementColor::Violet) => colors.elements.violet,
+            Self::Element(ElementColor::Rose) => colors.elements.rose,
         }
     }
 
@@ -126,6 +159,16 @@ impl ThemeRole {
             Self::Text => colors.text = color,
             Self::Primary => colors.primary = color,
             Self::Secondary => colors.secondary = color,
+            Self::Element(ElementColor::Gray) => colors.elements.gray = color,
+            Self::Element(ElementColor::Red) => colors.elements.red = color,
+            Self::Element(ElementColor::Orange) => colors.elements.orange = color,
+            Self::Element(ElementColor::Amber) => colors.elements.amber = color,
+            Self::Element(ElementColor::Olive) => colors.elements.olive = color,
+            Self::Element(ElementColor::Green) => colors.elements.green = color,
+            Self::Element(ElementColor::Cyan) => colors.elements.cyan = color,
+            Self::Element(ElementColor::Blue) => colors.elements.blue = color,
+            Self::Element(ElementColor::Violet) => colors.elements.violet = color,
+            Self::Element(ElementColor::Rose) => colors.elements.rose = color,
         }
     }
 }
@@ -296,12 +339,13 @@ mod model_tests {
     #[test]
     fn theme_channel_and_role_round_trips_preserve_sibling_channels() {
         let mut prefs = ThemePreferences::default();
-        for (idx, channel) in ThemeChannel::ALL.into_iter().enumerate() {
-            let value = ((idx as u8) * 19).wrapping_add(17);
-            channel.set(&mut prefs, value);
-            assert_eq!(channel.get(prefs), value);
-        }
-        for role in ThemeRole::ALL {
+        for (role_idx, role) in ThemeRole::ALL.into_iter().enumerate() {
+            for (comp_idx, component) in RgbChannel::ALL.into_iter().enumerate() {
+                let channel = ThemeChannel::new(role, component);
+                let value = (((role_idx * 3 + comp_idx) as u8).wrapping_mul(19)).wrapping_add(17);
+                channel.set(&mut prefs, value);
+                assert_eq!(channel.get(prefs), value);
+            }
             let custom = PrefRgb::new(12, 34, 56);
             role.set(&mut prefs, custom);
             assert_eq!(role.color(prefs), custom);

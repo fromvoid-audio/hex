@@ -2,7 +2,7 @@
 
 use super::elements::{
     ClipWaveformInks, ElementColors, INACTIVE_CLIP_FILL, arrangement_clip_activity_body_fill,
-    muted_clip_fill, resolve_element_colors, waveform_ink_for_background,
+    element_hue, muted_clip_fill, resolve_element_colors, waveform_ink_for_background,
 };
 
 /// Editable palette roles used throughout the native UI.
@@ -63,10 +63,11 @@ impl ThemeTokens {
         let background = colors.background.packed();
         let text = colors.text.packed();
         let primary = colors.primary.packed();
-        let elements = hex_project::ElementColor::ALL
-            .map(|identity| resolve_element_colors(identity, lighten(background, 5)));
-        let muted_clip_fills = elements.map(|colors| muted_clip_fill(colors.accent));
         let surface = lighten(background, 5);
+        let elements = hex_project::ElementColor::ALL.map(|identity| {
+            resolve_element_colors(identity, element_hue(colors.elements, identity), surface)
+        });
+        let muted_clip_fills = elements.map(|colors| muted_clip_fill(colors.accent));
         let event_fill = mix(background, text, 0.15);
         let clip_waveform_inks = std::array::from_fn(|index| {
             ClipWaveformInks::resolve(
@@ -76,7 +77,12 @@ impl ThemeTokens {
                 event_fill,
             )
         });
-        let neutral = elements[hex_project::ElementColor::Gray as usize].accent;
+        let neutral = resolve_element_colors(
+            hex_project::ElementColor::Gray,
+            hex_preferences::ElementPalette::default().gray.packed(),
+            surface,
+        )
+        .accent;
         let inactive_waveform_inks = [false, true].map(|selected| {
             let fill = arrangement_clip_activity_body_fill(INACTIVE_CLIP_FILL, selected, false);
             mix(fill, waveform_ink_for_background(neutral, fill), 0.62)

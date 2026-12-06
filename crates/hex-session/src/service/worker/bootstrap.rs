@@ -20,6 +20,7 @@ impl WorkerLoop {
             arrangement_edit_views,
             clip_audition,
             automation_locked,
+            auto_color_group_tracks,
         } = init;
         let revision = 0_u64;
         let unsaved = false;
@@ -60,6 +61,7 @@ impl WorkerLoop {
                     track_clipboard: None,
                     device_clipboard: None,
                     automation_locked,
+                    auto_color_group_tracks,
                     pending_recovery_notifications: Vec::new(),
                 },
                 media: CoreMediaState {

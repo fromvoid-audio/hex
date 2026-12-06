@@ -1,17 +1,60 @@
-//! Independent four-color application theme preferences.
+//! Independent application theme preferences covering core UI roles and the
+//! ten semantic element colors used for tracks, clips, sections, and collections.
+//!
+//! Existing v1 four-color documents load losslessly with the shipped element
+//! palette. Customized element palettes persist as v2 documents; default element
+//! palettes continue writing v1 so older readers remain compatible. Malformed
+//! and future-version documents are rejected without modification.
 use crate::storage::{
-    DOCUMENT_VERSION, PreferencesError, VersionedDocument, app_support_dir_from, load_versioned,
-    save_versioned,
+    MAX_DOCUMENT_BYTES, PreferencesError, app_support_dir_from, atomic_save, read_document,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Stable app-support location for the independent four-color theme.
+const THEME_DOCUMENT_VERSION_V1: u32 = 1;
+const THEME_DOCUMENT_VERSION_V2: u32 = 2;
+
+/// Stable app-support location for the independent application theme.
 pub fn theme_preferences_path(home: &Path) -> PathBuf {
     app_support_dir_from(home).join("theme.json")
 }
 
-/// The four editable colors of the application palette.
+/// The ten editable semantic element colors used for tracks, clips, sections,
+/// browser collections, tags, focal points, and modulators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ElementPalette {
+    pub gray: RgbColor,
+    pub red: RgbColor,
+    pub orange: RgbColor,
+    pub amber: RgbColor,
+    pub olive: RgbColor,
+    pub green: RgbColor,
+    pub cyan: RgbColor,
+    pub blue: RgbColor,
+    pub violet: RgbColor,
+    pub rose: RgbColor,
+}
+
+impl Default for ElementPalette {
+    fn default() -> Self {
+        Self {
+            gray: RgbColor::new(0xa4, 0xa4, 0xa4),
+            red: RgbColor::new(0xce, 0x79, 0x67),
+            orange: RgbColor::new(0xd7, 0x96, 0x59),
+            amber: RgbColor::new(0xc5, 0xae, 0x5b),
+            olive: RgbColor::new(0x95, 0xb5, 0x6b),
+            green: RgbColor::new(0x6b, 0xb6, 0x8b),
+            cyan: RgbColor::new(0x6b, 0xb3, 0xaa),
+            blue: RgbColor::new(0x80, 0x9f, 0xca),
+            violet: RgbColor::new(0xb7, 0x80, 0xad),
+            rose: RgbColor::new(0xd3, 0x7c, 0x94),
+        }
+    }
+}
+
+/// The editable colors of the application palette: four core UI roles plus the
+/// ten semantic element colors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemePreferences {
@@ -19,6 +62,8 @@ pub struct ThemePreferences {
     pub text: RgbColor,
     pub primary: RgbColor,
     pub secondary: RgbColor,
+    #[serde(default)]
+    pub elements: ElementPalette,
 }
 
 impl Default for ThemePreferences {
@@ -28,7 +73,16 @@ impl Default for ThemePreferences {
             text: RgbColor::new(0xd2, 0xd2, 0xd2),
             primary: RgbColor::new(0x3b, 0x95, 0xdf),
             secondary: RgbColor::new(0x75, 0xba, 0xff),
+            elements: ElementPalette::default(),
         }
+    }
+}
+
+impl ThemePreferences {
+    /// True when this palette uses the shipped element colors and can persist
+    /// losslessly in the v1 four-color schema.
+    pub fn is_v1_compatible(&self) -> bool {
+        self.elements == ElementPalette::default()
     }
 }
 
@@ -51,25 +105,71 @@ impl RgbColor {
     }
 }
 
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: u32,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoreColorsV1 {
+    background: RgbColor,
+    text: RgbColor,
+    primary: RgbColor,
+    secondary: RgbColor,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ThemePreferencesDocument {
+struct ThemeDocumentV1 {
     version: u32,
-    colors: ThemePreferences,
+    colors: CoreColorsV1,
 }
 
-impl VersionedDocument for ThemePreferencesDocument {
-    fn version(&self) -> u32 {
-        self.version
-    }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThemeDocumentV2 {
+    version: u32,
+    colors: CoreColorsV1,
+    elements: ElementPalette,
 }
 
-/// Load theme colors. Missing settings use the shipped palette; malformed or
-/// future-version documents are returned as errors without modification.
+/// Load theme colors. Missing settings use the shipped palette; v1 documents
+/// load with default element colors; malformed or future-version documents are
+/// returned as errors without modification.
 pub fn load_theme_preferences(path: &Path) -> Result<ThemePreferences, PreferencesError> {
-    load_versioned::<ThemePreferencesDocument, _>(path, ThemePreferences::default, |document| {
-        Ok(document.colors)
-    })
+    let Some(bytes) = read_document(path)? else {
+        return Ok(ThemePreferences::default());
+    };
+    let header: VersionHeader = serde_json::from_slice(&bytes)
+        .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+    match header.version {
+        THEME_DOCUMENT_VERSION_V1 => {
+            let document: ThemeDocumentV1 = serde_json::from_slice(&bytes)
+                .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+            Ok(ThemePreferences {
+                background: document.colors.background,
+                text: document.colors.text,
+                primary: document.colors.primary,
+                secondary: document.colors.secondary,
+                elements: ElementPalette::default(),
+            })
+        }
+        THEME_DOCUMENT_VERSION_V2 => {
+            let document: ThemeDocumentV2 = serde_json::from_slice(&bytes)
+                .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+            Ok(ThemePreferences {
+                background: document.colors.background,
+                text: document.colors.text,
+                primary: document.colors.primary,
+                secondary: document.colors.secondary,
+                elements: document.elements,
+            })
+        }
+        other => Err(PreferencesError::InvalidDocument(format!(
+            "unsupported version {other}"
+        ))),
+    }
 }
 
 /// Atomically save theme colors without replacing malformed or future settings.
@@ -77,15 +177,32 @@ pub fn save_theme_preferences(
     path: &Path,
     colors: &ThemePreferences,
 ) -> Result<(), PreferencesError> {
-    let document = ThemePreferencesDocument {
-        version: DOCUMENT_VERSION,
-        colors: *colors,
+    let _ = load_theme_preferences(path)?;
+    let core = CoreColorsV1 {
+        background: colors.background,
+        text: colors.text,
+        primary: colors.primary,
+        secondary: colors.secondary,
     };
-    save_versioned(
-        path,
-        |existing| load_theme_preferences(existing).map(|_| ()),
-        &document,
-    )
+    let bytes = if colors.is_v1_compatible() {
+        serde_json::to_vec(&ThemeDocumentV1 {
+            version: THEME_DOCUMENT_VERSION_V1,
+            colors: core,
+        })
+    } else {
+        serde_json::to_vec(&ThemeDocumentV2 {
+            version: THEME_DOCUMENT_VERSION_V2,
+            colors: core,
+            elements: colors.elements,
+        })
+    }
+    .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(PreferencesError::DocumentTooLarge {
+            maximum: MAX_DOCUMENT_BYTES,
+        });
+    }
+    atomic_save(path, &bytes)
 }
 
 #[cfg(test)]
@@ -103,15 +220,49 @@ mod tests {
             load_theme_preferences(&path).expect("missing theme"),
             defaults
         );
-        let custom = ThemePreferences {
+        let custom_core = ThemePreferences {
             background: RgbColor::new(0x18, 0x20, 0x29),
             text: RgbColor::new(0xd9, 0xdf, 0xe6),
             primary: RgbColor::new(0xff, 0x74, 0x55),
             secondary: RgbColor::new(0x61, 0xdf, 0xd5),
+            elements: ElementPalette::default(),
         };
-        save_theme_preferences(&path, &custom).expect("save theme");
-        assert_eq!(load_theme_preferences(&path).expect("load theme"), custom);
-        assert_eq!(custom.primary.packed(), 0xff7455);
+        save_theme_preferences(&path, &custom_core).expect("save v1 theme");
+        let v1_json = fs::read_to_string(&path).expect("read v1 json");
+        assert!(v1_json.contains("\"version\":1"));
+        assert!(!v1_json.contains("\"elements\""));
+        assert_eq!(
+            load_theme_preferences(&path).expect("load v1 theme"),
+            custom_core
+        );
+        assert_eq!(custom_core.primary.packed(), 0xff7455);
+
+        let mut custom_elements = custom_core;
+        custom_elements.elements.red = RgbColor::new(0xff, 0x22, 0x44);
+        custom_elements.elements.cyan = RgbColor::new(0x10, 0xcc, 0xdd);
+        custom_elements.elements.gray = RgbColor::new(0x88, 0x90, 0x98);
+        save_theme_preferences(&path, &custom_elements).expect("save v2 theme");
+        let v2_json = fs::read_to_string(&path).expect("read v2 json");
+        assert!(v2_json.contains("\"version\":2"));
+        assert!(v2_json.contains("\"elements\""));
+        assert_eq!(
+            load_theme_preferences(&path).expect("load v2 theme"),
+            custom_elements
+        );
+    }
+
+    #[test]
+    fn legacy_v1_theme_document_loads_with_default_element_palette() {
+        let directory = TestDirectory::new("hex-theme-prefs");
+        let path = directory.0.join("theme.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"colors":{"background":{"red":24,"green":32,"blue":41},"text":{"red":217,"green":223,"blue":230},"primary":{"red":255,"green":116,"blue":85},"secondary":{"red":97,"green":223,"blue":213}}}"#,
+        )
+        .expect("write v1 fixture");
+        let loaded = load_theme_preferences(&path).expect("load legacy v1");
+        assert_eq!(loaded.background, RgbColor::new(24, 32, 41));
+        assert_eq!(loaded.elements, ElementPalette::default());
     }
 
     #[test]
@@ -121,6 +272,8 @@ mod tests {
         for bytes in [
             b"not json".as_slice(),
             br#"{"version":99,"colors":{"background":{"red":1,"green":2,"blue":3},"text":{"red":4,"green":5,"blue":6},"primary":{"red":7,"green":8,"blue":9},"secondary":{"red":10,"green":11,"blue":12}}}"#.as_slice(),
+            br#"{"version":2,"colors":{"background":{"red":1,"green":2,"blue":3},"text":{"red":4,"green":5,"blue":6},"primary":{"red":7,"green":8,"blue":9},"secondary":{"red":10,"green":11,"blue":12}}}"#.as_slice(),
+            br#"{"version":1,"colors":{"background":{"red":1,"green":2,"blue":3},"text":{"red":4,"green":5,"blue":6},"primary":{"red":7,"green":8,"blue":9},"secondary":{"red":10,"green":11,"blue":12}},"elements":{}}"#.as_slice(),
         ] {
             fs::write(&path, bytes).expect("write invalid theme fixture");
             assert!(matches!(

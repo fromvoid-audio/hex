@@ -86,6 +86,9 @@ impl Session {
         }
         match command {
             Command::Track(track) => match track.as_ref() {
+                TrackCommand::WithAutoGroupColor(inner) => {
+                    self.uses_ordinary_worker_publication_for_command(inner)
+                }
                 TrackCommand::RetrospectiveCapture { commands, .. } => commands.iter().any(|cmd| {
                     matches!(
                         cmd.as_midi(),

@@ -201,7 +201,11 @@ fn valid_theme_save_persists_and_returns_focus_to_editor(cx: &mut TestAppContext
     visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
     editor.update(cx, |view, cx| {
-        view.update_theme_channel(ThemeChannel::PrimaryRed, 235.0, cx)
+        view.update_theme_channel(
+            ThemeChannel::new(ThemeRole::Primary, RgbChannel::Red),
+            235.0,
+            cx,
+        )
     });
     visual.run_until_parked();
     click_bounds(&mut visual, "save theme settings");
@@ -285,6 +289,16 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
         "theme-role-text",
         "theme-role-primary",
         "theme-role-secondary",
+        "theme-role-red",
+        "theme-role-orange",
+        "theme-role-amber",
+        "theme-role-olive",
+        "theme-role-green",
+        "theme-role-cyan",
+        "theme-role-blue",
+        "theme-role-violet",
+        "theme-role-rose",
+        "theme-role-gray",
         "theme-color-picker-field",
         "theme-color-picker-hue",
         "theme-hsb-h-slider",
@@ -412,6 +426,69 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
 }
 
 #[gpui::test]
+fn element_color_swatches_preview_save_and_reset_in_settings(cx: &mut TestAppContext) {
+    let defaults = ThemePreferences::default();
+    cx.update(|cx| theme::apply_preferences_in(cx, defaults));
+    let directory = TestDirectory::new();
+    let (handle, editor) = editor_fixture(cx, &directory);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+
+    let default_red_accent = theme::element_colors(&visual, hex_project::ElementColor::Red).accent;
+    click_bounds(&mut visual, "theme-role-red");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.settings.theme.selected_role,
+            ThemeRole::Element(hex_project::ElementColor::Red)
+        );
+    });
+    assert!(visual.debug_bounds("theme-red-r-slider").is_some());
+
+    editor.update(cx, |view, cx| {
+        view.update_theme_channel(
+            ThemeChannel::new(
+                ThemeRole::Element(hex_project::ElementColor::Red),
+                RgbChannel::Red,
+            ),
+            40.0,
+            cx,
+        );
+        view.update_theme_channel(
+            ThemeChannel::new(
+                ThemeRole::Element(hex_project::ElementColor::Red),
+                RgbChannel::Blue,
+            ),
+            220.0,
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    let edited_red_accent = theme::element_colors(&visual, hex_project::ElementColor::Red).accent;
+    assert_ne!(edited_red_accent, default_red_accent);
+
+    click_bounds(&mut visual, "save theme settings");
+    visual.run_until_parked();
+    let saved = hex_preferences::load_theme_preferences(&directory.0.join("theme.json"))
+        .expect("saved element theme");
+    assert_eq!(saved.elements.red.red, 40);
+    assert_eq!(saved.elements.red.blue, 220);
+
+    // Reopen and reset restores shipped element colors too.
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    click_bounds(&mut visual, "reset theme colors");
+    visual.run_until_parked();
+    assert_eq!(theme::preferences_in(&visual), defaults);
+    assert_eq!(
+        theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
+        default_red_accent
+    );
+}
+
+#[gpui::test]
 fn changing_picker_role_with_equal_rgb_retires_the_old_pointer(cx: &mut TestAppContext) {
     cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
@@ -505,7 +582,11 @@ fn window_close_is_refused_while_theme_preferences_are_saving(cx: &mut TestAppCo
     visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
     editor.update(cx, |view, cx| {
-        view.update_theme_channel(ThemeChannel::SecondaryBlue, 120.0, cx);
+        view.update_theme_channel(
+            ThemeChannel::new(ThemeRole::Secondary, RgbChannel::Blue),
+            120.0,
+            cx,
+        );
         view.settings.theme.saving = true;
     });
 
@@ -539,7 +620,11 @@ fn failed_theme_save_keeps_the_editable_preview_and_error_visible(cx: &mut TestA
         // Loading used the valid missing-file path; point the save at a directory so the
         // asynchronous atomic publisher deterministically reports a recoverable I/O error.
         view.settings.theme.path = Some(directory.0.path().to_path_buf());
-        view.update_theme_channel(ThemeChannel::PrimaryRed, 220.0, cx)
+        view.update_theme_channel(
+            ThemeChannel::new(ThemeRole::Primary, RgbChannel::Red),
+            220.0,
+            cx,
+        )
     });
     click_bounds(&mut visual, "save theme settings");
     visual.run_until_parked();

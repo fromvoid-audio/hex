@@ -1,10 +1,41 @@
 //! Theme settings modal overlay, color swatches, and action bindings.
-use super::model::{HsbChannel, ThemeChannel, ThemeRole};
+use super::model::{HsbChannel, RgbChannel, ThemeChannel, ThemeRole};
 use super::{EditorView, ThemeSettingsEscape};
 use crate::theme::{self, PaletteRole};
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
 impl EditorView {
+    fn theme_role_swatch(
+        &self,
+        role: ThemeRole,
+        height: f32,
+        colors: hex_preferences::ThemePreferences,
+        style: hex_widgets::ControlStyle,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let color = role.color(colors);
+        let selected = role == self.settings.theme.selected_role;
+        let id = format!("theme-role-{}", role.name());
+        div()
+            .id(gpui::SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .flex_1()
+            .h(px(height))
+            .px(px(4.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .border_1()
+            .border_color(rgb(if selected { style.accent } else { style.border }))
+            .bg(rgb(color.packed()))
+            .hover(|hover| hover.border_color(rgb(style.accent)))
+            .text_xs()
+            .text_color(rgb(theme::readable_text(color.packed(), style.text)))
+            .on_click(cx.listener(move |view, _, _, cx| view.select_theme_role(role, cx)))
+            .child(theme::text(role.name()))
+    }
+
     pub(in super::super) fn render_theme_settings(
         &mut self,
         cx: &mut Context<Self>,
@@ -19,39 +50,37 @@ impl EditorView {
         let writable = self.settings.theme.writable;
         let saving = self.settings.theme.saving;
         let mut rows = div().flex().gap(px(6.0));
-        for role in ThemeRole::ALL {
-            let color = role.color(colors);
-            let selected = role == self.settings.theme.selected_role;
-            let id = format!("theme-role-{}", role.name());
-            rows = rows.child(
-                div()
-                    .id(gpui::SharedString::from(id.clone()))
-                    .debug_selector(move || id.clone())
-                    .flex_1()
-                    .h(px(28.0))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(rgb(if selected { style.accent } else { style.border }))
-                    .bg(rgb(color.packed()))
-                    .hover(|hover| hover.border_color(rgb(style.accent)))
-                    .text_xs()
-                    .text_color(rgb(theme::readable_text(color.packed(), style.text)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_theme_role(role, cx)))
-                    .child(theme::text(role.name())),
-            );
+        for role in ThemeRole::CORE {
+            rows = rows.child(self.theme_role_swatch(role, 24.0, colors, style, cx));
         }
+        let mut element_row_one = div().flex().gap(px(4.0));
+        for role in ThemeRole::ELEMENTS_ROW_ONE {
+            element_row_one =
+                element_row_one.child(self.theme_role_swatch(role, 20.0, colors, style, cx));
+        }
+        let mut element_row_two = div().flex().gap(px(4.0));
+        for role in ThemeRole::ELEMENTS_ROW_TWO {
+            element_row_two =
+                element_row_two.child(self.theme_role_swatch(role, 20.0, colors, style, cx));
+        }
+        let element_swatches = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(style.muted))
+                    .child(theme::text("track & element colors")),
+            )
+            .child(element_row_one)
+            .child(element_row_two);
         let role = self.settings.theme.selected_role;
         let color = role.color(colors);
         let hex = format!("#{:02x}{:02x}{:02x}", color.red, color.green, color.blue);
         let mut controls = div().flex().gap(px(4.0));
-        for channel in ThemeChannel::ALL
-            .into_iter()
-            .filter(|channel| channel.color_name() == role.name())
-        {
+        for component in RgbChannel::ALL {
+            let channel = ThemeChannel::new(role, component);
             if let Some(control) = self.settings.theme.controls.get(&channel) {
                 control.entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
@@ -149,7 +178,7 @@ impl EditorView {
             .max_w(px(600.0))
             .max_h(gpui::relative(1.0))
             .p(px(10.0))
-            .gap(px(8.0))
+            .gap(px(6.0))
             .flex()
             .flex_col()
             .border_1()
@@ -168,6 +197,7 @@ impl EditorView {
             )
             .child(div().text_sm().child(theme::text("theme colors")))
             .child(rows)
+            .child(element_swatches)
             .child(content);
         if let Some(error) = error {
             card = card.child(

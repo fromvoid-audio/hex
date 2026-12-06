@@ -28,6 +28,7 @@ mod unit_tests {
                 primary: hex_preferences::RgbColor::new(121, 121, 121),
                 text: hex_preferences::RgbColor::new(255, 255, 255),
                 secondary: hex_preferences::RgbColor::new(255, 255, 255),
+                ..hex_preferences::ThemePreferences::default()
             },
         ] {
             assert!(theme::colors_are_legible(colors));

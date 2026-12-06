@@ -37,9 +37,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 })
             };
             match command.and_then(|prepared| {
+                let auto_color = ctx
+                    .worker
+                    .doc
+                    .auto_color_group_tracks
+                    .load(Ordering::Acquire);
                 resident_audio::device_insert::submit_browser_edit_with_originals(
                     &mut ctx.worker.doc.session,
-                    prepared.command,
+                    prepared.command.with_auto_group_color(auto_color),
                     prepared.originals,
                     resident_audio::device_insert::BrowserEditRequest {
                         state: &ctx.worker.doc.state,

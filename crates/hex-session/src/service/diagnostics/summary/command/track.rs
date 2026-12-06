@@ -5,6 +5,11 @@ use hex_project::TrackCommand;
 
 pub(super) fn track_command(value: &TrackCommand) -> Description {
     match value {
+        TrackCommand::WithAutoGroupColor(inner) => {
+            let mut description = describe!("with_auto_group_color"; []; omitted="");
+            description.nested("command", super::command(inner));
+            description
+        }
         TrackCommand::RetrospectiveCapture { commands, .. } => {
             describe!("retrospective_capture"; ["command_count" => commands.len()]; omitted="commands,session_notes")
         }

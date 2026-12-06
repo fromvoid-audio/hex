@@ -1,5 +1,5 @@
 use super::{
-    elements::{INACTIVE_CLIP_FILL, resolve_element_colors},
+    elements::{INACTIVE_CLIP_FILL, element_hue, resolve_element_colors},
     palette::{ThemeTokens, lighten, locked_marker_colors_for, mix},
     *,
 };
@@ -236,6 +236,7 @@ fn illegible_draft_is_rejected_without_replacing_any_saved_color_role() {
         text: hex_preferences::RgbColor::new(31, 31, 31),
         primary: hex_preferences::RgbColor::new(200, 80, 60),
         secondary: hex_preferences::RgbColor::new(40, 180, 190),
+        ..hex_preferences::ThemePreferences::default()
     };
     assert!(!colors_are_legible(selected));
     let before = hex_preferences::ThemePreferences::default();
@@ -404,8 +405,13 @@ fn verbatim_preserves_mixed_case_user_and_file_names_inside_lowercase_chrome() {
 
 #[test]
 fn neutral_markers_do_not_inherit_custom_surface_tint() {
+    let default_elements = hex_preferences::ElementPalette::default();
     for surface in [0x000000, 0x202020, 0xf5f0e6, 0x2a1438] {
-        let colors = resolve_element_colors(hex_project::ElementColor::Gray, surface);
+        let colors = resolve_element_colors(
+            hex_project::ElementColor::Gray,
+            default_elements.gray.packed(),
+            surface,
+        );
         for fill in [colors.muted, colors.accent] {
             assert_eq!(fill >> 16 & 255, fill >> 8 & 255);
             assert_eq!(fill >> 8 & 255, fill & 255);
@@ -425,7 +431,17 @@ fn both_flavors_keep_ink_legible_and_identities_distinct() {
         assert!(contrast_ratio(colors.muted, colors.muted_text) >= 4.5);
         assert!(contrast_ratio(colors.accent, colors.accent_text) >= 4.5);
         assert!(contrast_ratio(colors.muted, 0x000000) >= 4.5);
-        assert!(contrast_ratio(resolve_element_colors(identity, 0x000000).muted, 0x000000) >= 4.5);
+        assert!(
+            contrast_ratio(
+                resolve_element_colors(
+                    identity,
+                    element_hue(hex_preferences::ElementPalette::default(), identity),
+                    0x000000
+                )
+                .muted,
+                0x000000
+            ) >= 4.5
+        );
     }
     assert_eq!(hues.len(), 10);
 }
@@ -448,6 +464,7 @@ fn active_theme_global_isolates_distinct_gpui_apps(
         text: hex_preferences::RgbColor::new(24, 27, 34),
         primary: hex_preferences::RgbColor::new(145, 25, 45),
         secondary: hex_preferences::RgbColor::new(16, 70, 145),
+        ..hex_preferences::ThemePreferences::default()
     };
     let dark = hex_preferences::ThemePreferences::default();
 
@@ -473,4 +490,59 @@ fn active_theme_global_isolates_distinct_gpui_apps(
         color_in(&*first, PaletteRole::ClipOutline),
         ActiveTheme::from_preferences(light).color(PaletteRole::ClipOutline)
     );
+}
+
+#[test]
+fn custom_element_palette_updates_elements_clips_and_keeps_contrast_legible() {
+    let mut custom = hex_preferences::ThemePreferences::default();
+    custom.elements.red = hex_preferences::RgbColor::new(0x18, 0x2a, 0x55);
+    custom.elements.orange = hex_preferences::RgbColor::new(0xff, 0xaa, 0x20);
+    custom.elements.cyan = hex_preferences::RgbColor::new(0x10, 0xf0, 0xd0);
+    custom.elements.gray = hex_preferences::RgbColor::new(0x90, 0x80, 0xa0);
+
+    let default_theme = ActiveTheme::default();
+    let custom_theme = ActiveTheme::from_preferences(custom);
+
+    assert_ne!(
+        element_colors(custom_theme, hex_project::ElementColor::Red).accent,
+        element_colors(default_theme, hex_project::ElementColor::Red).accent
+    );
+    assert_eq!(
+        custom_theme.color(PaletteRole::WarmAccent),
+        element_colors(custom_theme, hex_project::ElementColor::Orange).accent
+    );
+    // Dark custom element hue keeps white foreground legible and still distinguishes
+    // muted vs accent clip fills.
+    let dark_red = element_colors(custom_theme, hex_project::ElementColor::Red);
+    assert_eq!(dark_red.accent_text, 0xffffff);
+    assert!(contrast_ratio(dark_red.accent, dark_red.accent_text) >= 4.5);
+    assert!(contrast_ratio(dark_red.muted, dark_red.muted_text) >= 4.5);
+    let muted_clip = clip_fill(
+        custom_theme,
+        hex_project::ElementColor::Red,
+        hex_project::ClipFlavor::Muted,
+        false,
+    );
+    let accent_clip = clip_fill(
+        custom_theme,
+        hex_project::ElementColor::Red,
+        hex_project::ClipFlavor::Accent,
+        false,
+    );
+    assert_ne!(muted_clip, accent_clip);
+    assert!(contrast_ratio(muted_clip, dark_red.muted_text) >= 4.5);
+    // Inactive waveform ink remains neutral even when ElementColor::Gray is tinted.
+    for selected in [false, true] {
+        let ink = clip_waveform_ink(
+            custom_theme,
+            hex_project::ElementColor::Red,
+            ClipWaveformBackground::Arrangement {
+                flavor: hex_project::ClipFlavor::Muted,
+                selected,
+            },
+            false,
+        );
+        assert_eq!(ink >> 16, (ink >> 8) & 255);
+        assert_eq!(ink >> 16, ink & 255);
+    }
 }

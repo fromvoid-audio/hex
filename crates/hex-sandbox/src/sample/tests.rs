@@ -380,6 +380,7 @@ fn theme_rebuild_cancels_live_bar_stroke_and_preserves_committed_color(cx: &mut 
                 text: hex_preferences::RgbColor::new(24, 27, 34),
                 primary: hex_preferences::RgbColor::new(145, 25, 45),
                 secondary: hex_preferences::RgbColor::new(16, 70, 145),
+                ..hex_preferences::ThemePreferences::default()
             },
         );
     });

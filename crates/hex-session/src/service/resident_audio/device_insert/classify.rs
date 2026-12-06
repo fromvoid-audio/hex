@@ -236,6 +236,9 @@ pub(in crate::service) fn resident_graph_edit_operation(
     use hex_project::{DeviceCommand, TrackCommand};
     match command {
         Command::Track(cmd) => match cmd.as_ref() {
+            TrackCommand::WithAutoGroupColor(inner) => {
+                resident_graph_edit_operation(inner, controlled)
+            }
             TrackCommand::RemoveReturnTrack(_) => Some(GraphEditOperation::RemoveTrack),
             // Resident route edits share exact receipt custody; the catalog/Verified
             // dispatcher keeps its existing route publication path.
@@ -285,6 +288,9 @@ pub(super) fn catalog_graph_edit_operation(
             _ => None,
         },
         Command::Track(cmd) => match cmd.as_ref() {
+            TrackCommand::WithAutoGroupColor(inner) => {
+                catalog_graph_edit_operation(inner, controlled)
+            }
             TrackCommand::InsertTrackWithDevice { .. }
             | TrackCommand::InsertDefaultTrackWithDevice { .. }
             | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. } => {
