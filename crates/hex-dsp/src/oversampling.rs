@@ -471,12 +471,9 @@ impl Oversampler8x {
     /// two independent `Oversampler8x` channel states using a caller-owned
     /// reusable [`Oversample8xScratch`], eliminating per-block stack zeroing.
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub fn process_stereo_block_with_scratch(
-        left_stage: &mut Self,
-        right_stage: &mut Self,
-        left: &mut [f32],
-        right: &mut [f32],
+        [left_stage, right_stage]: [&mut Self; 2],
+        [left, right]: [&mut [f32]; 2],
         drive: f64,
         kernel: &KaiserOversample8xKernel,
         shaper: &impl AdaaShaper,
@@ -541,10 +538,8 @@ impl Oversampler8x {
     ) {
         let mut scratch = Oversample8xScratch::new();
         Self::process_stereo_block_with_scratch(
-            left_stage,
-            right_stage,
-            left,
-            right,
+            [left_stage, right_stage],
+            [left, right],
             drive,
             kernel,
             shaper,
