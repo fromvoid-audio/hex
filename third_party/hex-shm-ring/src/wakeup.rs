@@ -124,15 +124,17 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-mod imp {
+#[cfg(any(not(target_os = "macos"), test))]
+mod pipe_imp {
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     pub struct RtWakeup {
         read_fd: OwnedFd,
         write_fd: OwnedFd,
+        pending: AtomicBool,
     }
 
     fn set_nonblock_cloexec(fd: RawFd) -> io::Result<()> {
@@ -166,36 +168,58 @@ mod imp {
             let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
             set_nonblock_cloexec(read_fd.as_raw_fd())?;
             set_nonblock_cloexec(write_fd.as_raw_fd())?;
-            Ok(Self { read_fd, write_fd })
+            Ok(Self {
+                read_fd,
+                write_fd,
+                pending: AtomicBool::new(false),
+            })
         }
 
         #[inline]
         pub fn signal(&self) {
-            let byte: u8 = 1;
-            // SAFETY: Non-blocking 1-byte write into live pipe descriptor; EAGAIN
-            // simply means a wakeup token is already queued.
-            let _ = unsafe {
-                libc::write(
-                    self.write_fd.as_raw_fd(),
-                    (&byte as *const u8).cast::<libc::c_void>(),
-                    1,
-                )
-            };
+            if !self.pending.swap(true, Ordering::AcqRel) {
+                let byte: u8 = 1;
+                // SAFETY: Non-blocking 1-byte write into live pipe descriptor; EAGAIN
+                // simply means a wakeup token is already queued.
+                let _ = unsafe {
+                    libc::write(
+                        self.write_fd.as_raw_fd(),
+                        (&byte as *const u8).cast::<libc::c_void>(),
+                        1,
+                    )
+                };
+            }
         }
 
-        pub fn wait_timeout(&self, timeout: Duration) -> bool {
+        fn drain_all(&self) -> bool {
             let mut drain = [0_u8; 64];
-            let mut read_once = || {
+            let mut woke = false;
+            loop {
                 // SAFETY: `read_fd` is a valid non-blocking pipe descriptor.
-                unsafe {
+                let n = unsafe {
                     libc::read(
                         self.read_fd.as_raw_fd(),
                         drain.as_mut_ptr().cast::<libc::c_void>(),
                         drain.len(),
                     )
+                };
+                if n > 0 {
+                    woke = true;
+                    continue;
                 }
-            };
-            if read_once() > 0 {
+                if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if woke {
+                self.pending.store(false, Ordering::Release);
+            }
+            woke
+        }
+
+        pub fn wait_timeout(&self, timeout: Duration) -> bool {
+            if self.drain_all() {
                 return true;
             }
             let deadline = Instant::now().checked_add(timeout);
@@ -213,7 +237,7 @@ mod imp {
                 // SAFETY: `pfd` points to one valid `pollfd`.
                 let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
                 if rc > 0 {
-                    return read_once() > 0;
+                    return self.drain_all();
                 }
                 if rc == 0 {
                     return false;
@@ -232,6 +256,9 @@ mod imp {
         }
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+use pipe_imp as imp;
 
 /// Real-time-safe cross-thread wakeup signal (Mach kernel semaphore on macOS,
 /// non-blocking pipe on other Unix targets).
@@ -284,6 +311,27 @@ mod tests {
         assert!(
             wakeup.wait_timeout(Duration::from_millis(50)),
             "signal after drain must wake"
+        );
+    }
+
+    #[test]
+    fn pipe_wakeup_coalesces_bursts_and_drains_completely() {
+        let wakeup = pipe_imp::RtWakeup::new().expect("create pipe wakeup");
+        for _ in 0..10_000 {
+            wakeup.signal();
+        }
+        assert!(
+            wakeup.wait_timeout(Duration::from_millis(50)),
+            "coalesced pipe burst must wake once"
+        );
+        assert!(
+            !wakeup.wait_timeout(Duration::from_millis(5)),
+            "coalesced pipe burst must not leave excess queued wakeups"
+        );
+        wakeup.signal();
+        assert!(
+            wakeup.wait_timeout(Duration::from_millis(50)),
+            "pipe signal after drain must wake"
         );
     }
 }
