@@ -1396,9 +1396,7 @@ fn compensated_parameter_gestures_match_scalar_pcm_and_receipts() {
 
 #[test]
 fn parallel_wave_executes_return_buses_behind_512_frame_pdc() {
-    use crate::wave_executor::{
-        SerialWaveExecutor, WaveClockWindow, WaveExecutor, WaveStageArrival,
-    };
+    use crate::wave_executor::{SerialWaveExecutor, WaveClockWindow, WaveExecutor};
     use hex_lattice::NativeRuntimeChain;
     use hex_lattice_contract::{DeviceContractError, DeviceTypeId};
     use hex_project::{Command, Created};
@@ -1417,26 +1415,11 @@ fn parallel_wave_executes_return_buses_behind_512_frame_pdc() {
         }
         fn push_task(
             &mut self,
-            owner_index: usize,
-            chain: NativeRuntimeChain,
             audio: &[Frame],
-            frame_offset: usize,
-            stage_start: usize,
-            stage_end: usize,
-            compensated: bool,
-            stage_arrivals: &[WaveStageArrival],
+            spec: crate::wave_executor::WaveSlotSpec<'_>,
         ) -> Result<usize, NativeRuntimeChain> {
             self.tasks += 1;
-            self.inner.push_task(
-                owner_index,
-                chain,
-                audio,
-                frame_offset,
-                stage_start,
-                stage_end,
-                compensated,
-                stage_arrivals,
-            )
+            self.inner.push_task(audio, spec)
         }
         fn execute_staged(&mut self) {
             self.waves += 1;

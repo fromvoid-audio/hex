@@ -1316,18 +1316,9 @@ fn sampler_with_native_effect_on_control() {
     )
     .unwrap();
     let dry_revision = Arc::new(
-        hex_engine::PreparedRevision::prepare_with_device_resources(
-            f.editor.project(),
-            &f.media,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &transforms,
-            &dry_resources,
-            dry_resources
+        hex_engine::PreparedRevision::prepare_with_device_resources(f.editor.project(), &f.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &transforms, resources: &dry_resources, max_scan_frames: dry_resources
                 .compiler_scan_work_on_control(f.editor.project())
-                .unwrap(),
-            &cancel,
-        )
+                .unwrap(), cancel: &cancel })
         .unwrap(),
     );
     let mut dry = hex_engine::playback::Playback::try_from_prepared_with_device_resources(
@@ -2297,17 +2288,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
     let compiler = hex_engine::AudioCandidateEffects::new(&registry);
     let revision = Arc::new(
         compiler
-            .prepare_registered_revision(
-                &project,
-                &fixture.media,
-                Arc::new(hex_devices::SineTable::new()),
-                None,
-                &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                0,
-                &cancel,
-                None,
-            )
+            .prepare_registered_revision(&project, &fixture.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(), resources: &resources, max_scan_frames: 0, cancel: &cancel }, None)
             .unwrap(),
     );
     let mut runtime =

@@ -561,17 +561,7 @@ mod tests {
         let revision =
             OfflineEffectPreparation::prepare_revision_on_control(&stages, &mut |effects| {
                 compiles += 1;
-                effects.prepare_registered_revision(
-                    editor.project(),
-                    &BTreeMap::new(),
-                    Arc::new(hex_devices::SineTable::new()),
-                    None,
-                    &Default::default(),
-                    &resources,
-                    0,
-                    &cancel,
-                    None,
-                )
+                effects.prepare_registered_revision(editor.project(), &BTreeMap::new(), hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &Default::default(), resources: &resources, max_scan_frames: 0, cancel: &cancel }, None)
             })
             .unwrap();
         assert_eq!(compiles, 1);

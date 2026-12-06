@@ -488,14 +488,16 @@ impl SessionPlayback {
                             &mut scratch.audio[..BLOCK_FRAMES]
                         };
                         let res = exec.stage_task_in_place(
-                            index,
-                            moved,
                             fallback_slice,
-                            track_ctx_offset,
-                            0,
-                            device_count,
-                            true,
-                            &track_arrivals[index][..device_count],
+                            crate::wave_executor::WaveSlotSpec {
+                                owner_index: index,
+                                chain: moved,
+                                frame_offset: track_ctx_offset,
+                                stage_start: 0,
+                                stage_end: device_count,
+                                compensated: true,
+                                stage_arrivals: &track_arrivals[index][..device_count],
+                            },
                             &mut |audio| {
                                 let track = &self.revision.arrangement().tracks()[index];
                                 if !track.try_render_raw_audio_overwrite(track_ctx_arr, audio) {
@@ -600,14 +602,16 @@ impl SessionPlayback {
                     );
                     let owner_key = track_count + index;
                     match exec.push_task(
-                        owner_key,
-                        moved,
                         ret_audio,
-                        r_offset,
-                        0,
-                        device_count,
-                        true,
-                        &arrivals[..device_count],
+                        crate::wave_executor::WaveSlotSpec {
+                            owner_index: owner_key,
+                            chain: moved,
+                            frame_offset: r_offset,
+                            stage_start: 0,
+                            stage_end: device_count,
+                            compensated: true,
+                            stage_arrivals: &arrivals[..device_count],
+                        },
                     ) {
                         Ok(slot) => {
                             staged_slots[staged_len] = slot;
@@ -651,14 +655,16 @@ impl SessionPlayback {
                 );
                 let owner_key = track_count + return_count;
                 match exec.push_task(
-                    owner_key,
-                    moved,
                     &pending_main_in[b_m & 1],
-                    m_offset,
-                    0,
-                    main_device_count,
-                    true,
-                    &arrivals[..main_device_count],
+                    crate::wave_executor::WaveSlotSpec {
+                        owner_index: owner_key,
+                        chain: moved,
+                        frame_offset: m_offset,
+                        stage_start: 0,
+                        stage_end: main_device_count,
+                        compensated: true,
+                        stage_arrivals: &arrivals[..main_device_count],
+                    },
                 ) {
                     Ok(slot) => {
                         staged_slots[staged_len] = slot;

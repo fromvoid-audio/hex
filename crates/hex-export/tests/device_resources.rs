@@ -280,12 +280,14 @@ fn fixture(midi_loop: bool) -> Fixture {
         PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &media,
-            Arc::new(SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            work,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: work,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );

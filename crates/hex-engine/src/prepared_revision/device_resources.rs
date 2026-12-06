@@ -11,32 +11,15 @@ impl PreparedRevision {
     /// currently has three factory invocations, each with two PCM scans (two invocations when
     /// bypassed). Consumers must reserve this separate bounded work without reducing or increasing
     /// their original resident import/storage extent limit.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_device_resources(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
-        sine_table: Arc<SineTable>,
-        previous_session: Option<&PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        max_scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: PreparedDeviceResourcesInputs<'_>,
     ) -> Result<Self, Invalid> {
         let effects = hex_devices::native_registry()
             .map_err(|_| Invalid("invalid built-in native device registry"))?;
         Self::prepare_with_device_resources_and_effect_registry(
-            project,
-            media,
-            PreparedDeviceResourcesInputs {
-                sine_table,
-                previous_session,
-                transforms,
-                resources,
-                max_scan_frames,
-                cancel,
-            },
-            &effects,
-            None,
+            project, media, inputs, &effects, None,
         )
     }
 
@@ -106,20 +89,22 @@ impl PreparedRevision {
     /// and instrument registries (including admitted installed native packages,
     /// `#3002`). Retains exact `PreparedDeviceResources` custody, scan budgets,
     /// cancellation, and runtime lease obligations with zero alternate scheduler.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_device_resources_and_registries(
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
-        sine_table: Arc<SineTable>,
-        previous_session: Option<&PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        max_scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: PreparedDeviceResourcesInputs<'_>,
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
         instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, Invalid> {
+        let PreparedDeviceResourcesInputs {
+            sine_table,
+            previous_session,
+            transforms,
+            resources,
+            max_scan_frames,
+            cancel,
+        } = inputs;
         resources.validate_project(project)?;
         let preparation = crate::native_device_resources::CompilerDeviceResources::new(
             resources,
@@ -145,17 +130,11 @@ impl PreparedRevision {
     /// Prepare mixed resident/file-backed clips through the full ordinary native-resource
     /// compiler. Resource identity, factory scans, authored MIDI and runtime budgets retain
     /// their ordinary contracts. Source facts alone grant no page readiness or publication.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_prepared_audio_sources_and_device_resources(
         project: &Project,
         sources: &BTreeMap<AssetId, PreparedAudioSource>,
         expected_generation: u64,
-        sine_table: Arc<SineTable>,
-        previous_session: Option<&PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        max_scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: PreparedDeviceResourcesInputs<'_>,
     ) -> Result<Self, Invalid> {
         let effects = hex_devices::native_registry()
             .map_err(|_| Invalid("invalid built-in native device registry"))?;
@@ -163,14 +142,7 @@ impl PreparedRevision {
             project,
             sources,
             expected_generation,
-            PreparedDeviceResourcesInputs {
-                sine_table,
-                previous_session,
-                transforms,
-                resources,
-                max_scan_frames,
-                cancel,
-            },
+            inputs,
             &effects,
             None,
         )

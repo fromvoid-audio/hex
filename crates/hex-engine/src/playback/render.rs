@@ -164,12 +164,10 @@ impl Playback {
 
     /// Render one bounded physical callback with a borrowed live track block.
     /// Track input follows transport fades; only timing-only project taps are admitted.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_live_track_audio(
         &mut self,
         output: &mut [Frame],
-        track: hex_project::TrackId,
-        input: &[Frame],
+        live: crate::LiveTrackAudioInput<'_>,
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
@@ -178,8 +176,8 @@ impl Playback {
         self.render_live_audio(
             output,
             LiveAudioRenderInputs {
-                track,
-                input,
+                track: live.track,
+                input: live.input,
                 sources: None,
             },
             pages,

@@ -51,12 +51,14 @@ fn compile_with_resources(
             project,
             &sources,
             generation,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &cancel,
+            },
         )
         .unwrap();
     let playback =
@@ -338,12 +340,14 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
     let resident = hex_engine::PreparedRevision::prepare_with_device_resources(
         &retained,
         &BTreeMap::from([(asset, audio)]),
-        Arc::new(hex_devices::SineTable::new()),
-        None,
-        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        100_000,
-        &AtomicBool::new(false),
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(hex_devices::SineTable::new()),
+            previous_session: None,
+            transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: 100_000,
+            cancel: &AtomicBool::new(false),
+        },
     )
     .unwrap();
     let mut oracle =
@@ -725,12 +729,14 @@ fn ordinary_publication_reports_changed_source_after_catalog_admission() {
     let revision = hex_engine::PreparedRevision::prepare_with_device_resources(
         &project,
         &BTreeMap::from([(asset, audio)]),
-        Arc::new(hex_devices::SineTable::new()),
-        None,
-        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        100_000,
-        &AtomicBool::new(false),
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(hex_devices::SineTable::new()),
+            previous_session: None,
+            transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: 100_000,
+            cancel: &AtomicBool::new(false),
+        },
     )
     .unwrap();
     let donor =
@@ -985,12 +991,14 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
             asset,
             hex_engine::Audio::new(48_000, vec![[0.25; 2]; frames]).unwrap(),
         )]),
-        Arc::new(hex_devices::SineTable::new()),
-        None,
-        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        100_000,
-        &AtomicBool::new(false),
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(hex_devices::SineTable::new()),
+            previous_session: None,
+            transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: 100_000,
+            cancel: &AtomicBool::new(false),
+        },
     )
     .unwrap();
     let oracle_revision = Arc::new(oracle_revision);

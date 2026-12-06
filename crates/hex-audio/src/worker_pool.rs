@@ -22,8 +22,8 @@ use crossbeam_queue::ArrayQueue;
 use hex_engine::{
     Frame, Invalid,
     wave_executor::{
-        MAX_WAVE_TASKS, PARALLEL_WAVE_MIN_TASKS, WaveClockWindow, WaveExecutor, WaveStageArrival,
-        WaveTaskSlot, WaveUniformClock,
+        MAX_WAVE_TASKS, PARALLEL_WAVE_MIN_TASKS, WaveClockWindow, WaveExecutor, WaveTaskSlot,
+        WaveUniformClock,
     },
 };
 use hex_lattice::NativeRuntimeChain;

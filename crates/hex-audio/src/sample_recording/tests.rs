@@ -701,8 +701,10 @@ fn timing_only_recording_keeps_live_input_out_of_capture() {
     playback
         .render_with_live_track_audio(
             &mut output,
-            track,
-            &[[0.25, -0.5]; 64],
+            hex_engine::LiveTrackAudioInput {
+                track,
+                input: &[[0.25, -0.5]; 64],
+            },
             None,
             None,
             Some(&mut tap),

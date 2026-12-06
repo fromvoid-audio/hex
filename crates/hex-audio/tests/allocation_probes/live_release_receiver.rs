@@ -28,12 +28,14 @@ fn prepare(
     let revision = PreparedRevision::prepare_with_device_resources(
         project,
         &BTreeMap::new(),
-        Arc::new(SineTable::new()),
-        None,
-        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        resources.compiler_scan_work_on_control(project).unwrap(),
-        &cancel,
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(SineTable::new()),
+            previous_session: None,
+            transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: resources.compiler_scan_work_on_control(project).unwrap(),
+            cancel: &cancel,
+        },
     )
     .unwrap();
     (Arc::new(revision), resources)

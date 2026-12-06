@@ -1,9 +1,10 @@
 //! Synchronous borrowing facade for the actual native CURRENT source root.
 use super::*;
 
-pub(super) struct LiveTrackAudioInput<'a> {
-    pub(super) track: hex_project::TrackId,
-    pub(super) input: &'a [crate::Frame],
+/// Borrowed live stereo audio input targeted at one track during a callback.
+pub struct LiveTrackAudioInput<'a> {
+    pub track: hex_project::TrackId,
+    pub input: &'a [crate::Frame],
 }
 
 impl RuntimeOwner {

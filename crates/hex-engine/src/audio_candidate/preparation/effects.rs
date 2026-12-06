@@ -105,30 +105,17 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
 
     /// Compile resident clips with the original registered instrument resource
     /// set. This borrows facts only; native custody remains in the audio owner.
-    #[allow(clippy::too_many_arguments)] // Existing complete registered preparation inputs.
     pub fn prepare_registered_revision(
         &self,
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         self.prepare_registered_revision_with_external_inputs(
             project,
             media,
-            crate::PreparedDeviceResourcesInputs {
-                sine_table: table,
-                previous_session: previous,
-                transforms,
-                resources,
-                max_scan_frames: scan_frames,
-                cancel,
-            },
+            inputs,
             native_input,
             &[],
         )

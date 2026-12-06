@@ -147,12 +147,14 @@ fn resident_result_stays_private_and_completion_follows_actual_retirement() {
         PreparedRevision::prepare_with_device_resources(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );
@@ -790,12 +792,14 @@ fn resident_history_mode_honors_budget_and_forwards_file_policy_without_coercion
         PreparedRevision::prepare_with_device_resources(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );

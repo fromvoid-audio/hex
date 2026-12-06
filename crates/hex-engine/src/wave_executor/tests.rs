@@ -12,17 +12,50 @@ fn serial_wave_executor_preserves_chain_ownership_and_enforces_bounds() {
 
     let audio = [[0.25_f32, -0.5_f32]; 16];
     let s0 = exec
-        .push_task(0, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+        .push_task(
+            &audio,
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: 0,
+                chain: NativeRuntimeChain::empty(),
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 0,
+                compensated: false,
+                stage_arrivals: &[],
+            },
+        )
         .ok()
         .unwrap();
     let s1 = exec
-        .push_task(1, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+        .push_task(
+            &audio,
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: 1,
+                chain: NativeRuntimeChain::empty(),
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 0,
+                compensated: false,
+                stage_arrivals: &[],
+            },
+        )
         .ok()
         .unwrap();
     // Capacity bound returns the chain safely without dropping it.
     assert!(
-        exec.push_task(2, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
-            .is_err()
+        exec.push_task(
+            &audio,
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: 2,
+                chain: NativeRuntimeChain::empty(),
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 0,
+                compensated: false,
+                stage_arrivals: &[]
+            }
+        )
+        .is_err()
     );
     exec.execute_staged();
 
@@ -45,7 +78,18 @@ fn reclaim_task_in_place_matches_reclaim_and_skips_consume_on_error() {
     assert!(exec.prepare_clock().is_some());
     let audio = [[0.25_f32, -0.5_f32]; 8];
     let s0 = exec
-        .push_task(7, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+        .push_task(
+            &audio,
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: 7,
+                chain: NativeRuntimeChain::empty(),
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 0,
+                compensated: false,
+                stage_arrivals: &[],
+            },
+        )
         .ok()
         .unwrap();
     exec.execute_staged();
@@ -63,7 +107,18 @@ fn reclaim_task_in_place_matches_reclaim_and_skips_consume_on_error() {
 
     // Recorded slot error skips `consume` and surfaces the exact error.
     let mut slot = WaveTaskSlot::new_idle();
-    slot.load(9, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[]);
+    slot.load(
+        &audio,
+        WaveSlotSpec {
+            owner_index: 9,
+            chain: NativeRuntimeChain::empty(),
+            frame_offset: 0,
+            stage_start: 0,
+            stage_end: 0,
+            compensated: false,
+            stage_arrivals: &[],
+        },
+    );
     slot.error = Some(DeviceContractError::InvalidDescriptor);
     let mut called = false;
     let (err_owner, _chain, slot_err) = slot.take_result_in_place(&mut |_| {
@@ -387,14 +442,16 @@ fn stage_task_in_place_matches_push_and_preserves_slot_on_abort() {
     let mut fallback = [[0.0_f32; 2]; 4];
     // Aborted fill must return Err(chain) without consuming a slot.
     let aborted = exec.stage_task_in_place(
-        7,
-        NativeRuntimeChain::empty(),
         &mut fallback,
-        0,
-        0,
-        0,
-        false,
-        &[],
+        crate::wave_executor::WaveSlotSpec {
+            owner_index: 7,
+            chain: NativeRuntimeChain::empty(),
+            frame_offset: 0,
+            stage_start: 0,
+            stage_end: 0,
+            compensated: false,
+            stage_arrivals: &[],
+        },
         &mut |_| false,
     );
     assert!(aborted.is_err());
@@ -402,14 +459,16 @@ fn stage_task_in_place_matches_push_and_preserves_slot_on_abort() {
     // Subsequent in-place stage takes slot 0 and writes directly into the slot buffer.
     let slot = exec
         .stage_task_in_place(
-            7,
-            NativeRuntimeChain::empty(),
             &mut fallback,
-            0,
-            0,
-            0,
-            false,
-            &[],
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: 7,
+                chain: NativeRuntimeChain::empty(),
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 0,
+                compensated: false,
+                stage_arrivals: &[],
+            },
             &mut |buf| {
                 for (i, frame) in buf.iter_mut().enumerate() {
                     *frame = [i as f32 * 0.25, -(i as f32) * 0.5];

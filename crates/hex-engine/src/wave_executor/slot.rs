@@ -13,6 +13,17 @@ pub struct WaveStageArrival {
     pub output_delay: u32,
 }
 
+/// Borrowed descriptor specifying how to populate a preallocated [`WaveTaskSlot`].
+pub struct WaveSlotSpec<'a> {
+    pub owner_index: usize,
+    pub chain: NativeRuntimeChain,
+    pub frame_offset: usize,
+    pub stage_start: usize,
+    pub stage_end: usize,
+    pub compensated: bool,
+    pub stage_arrivals: &'a [WaveStageArrival],
+}
+
 /// Preallocated wave task slot owning a stereo audio scratch buffer and a temporarily
 /// moved `NativeRuntimeChain`. Moves safely across threads without heap allocation.
 pub struct WaveTaskSlot {
@@ -51,55 +62,24 @@ impl WaveTaskSlot {
     }
 
     /// Populate this preallocated slot with a task without allocating.
-    #[allow(clippy::too_many_arguments)]
-    pub fn load(
-        &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
-        audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
-    ) {
+    pub fn load(&mut self, audio: &[Frame], spec: WaveSlotSpec<'_>) {
         self.buffer[..audio.len()].copy_from_slice(audio);
-        self.load_in_place(
-            owner_index,
-            chain,
-            audio.len(),
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        self.load_in_place(audio.len(), spec);
     }
 
     /// Populate this preallocated slot's metadata after the caller has already
     /// written `frames` stereo samples directly into `self.buffer[..frames]`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn load_in_place(
-        &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
-        frames: usize,
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
-    ) {
-        self.owner_index = owner_index;
-        self.chain = chain;
+    pub fn load_in_place(&mut self, frames: usize, spec: WaveSlotSpec<'_>) {
+        self.owner_index = spec.owner_index;
+        self.chain = spec.chain;
         self.frames = frames;
-        self.frame_offset = frame_offset;
-        self.stage_start = stage_start;
-        self.stage_end = stage_end;
-        self.compensated = compensated;
-        if compensated {
-            let count = stage_arrivals.len().min(MAX_WAVE_STAGES);
-            self.stage_arrivals[..count].copy_from_slice(&stage_arrivals[..count]);
+        self.frame_offset = spec.frame_offset;
+        self.stage_start = spec.stage_start;
+        self.stage_end = spec.stage_end;
+        self.compensated = spec.compensated;
+        if spec.compensated {
+            let count = spec.stage_arrivals.len().min(MAX_WAVE_STAGES);
+            self.stage_arrivals[..count].copy_from_slice(&spec.stage_arrivals[..count]);
         }
         self.error = None;
     }

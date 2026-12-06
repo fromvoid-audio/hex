@@ -72,12 +72,14 @@ fn prepare_playback(
     let revision = Arc::new(PreparedRevision::prepare_with_device_resources(
         project,
         &BTreeMap::new(),
-        table,
-        None,
-        &AudioTransformPreparation::default(),
-        &resources,
-        scan_frames.max(1),
-        &cancel,
+        crate::PreparedDeviceResourcesInputs {
+            sine_table: table,
+            previous_session: None,
+            transforms: &AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: scan_frames.max(1),
+            cancel: &cancel,
+        },
     )?);
     let playback = SessionPlayback::new_with_device_resources(revision, &resources)
         .map_err(|_| crate::Invalid("session playback construction failed"))?;

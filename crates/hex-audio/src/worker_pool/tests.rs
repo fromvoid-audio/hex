@@ -287,7 +287,18 @@ fn saturated_queue_runs_tasks_inline_without_skipping_or_wedging_clock() {
             expected_gain,
         );
         let slot = pool
-            .push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
+            .push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         slots.push((owner_index, slot));
@@ -330,9 +341,20 @@ fn worker_exited_reclaim_preserves_owner_index_without_overwriting_track_zero() 
 
     for owner_index in 0..6 {
         let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 200, 1.0);
-        pool.push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
-            .ok()
-            .unwrap();
+        pool.push_task(
+            &input,
+            hex_engine::wave_executor::WaveSlotSpec {
+                owner_index,
+                chain,
+                frame_offset: 0,
+                stage_start: 0,
+                stage_end: 1,
+                compensated: false,
+                stage_arrivals: &[],
+            },
+        )
+        .ok()
+        .unwrap();
     }
 
     // Simulate worker 0 exiting early while holding slot 4 (owner_index == 4).
@@ -550,14 +572,36 @@ fn heterogeneous_load_work_stealing_distributes_tasks_and_matches_serial() {
         let stages = chain_s.len();
         serial_slots.push(
             serial
-                .push_task(idx, chain_s, &input, 0, 0, stages, false, &[])
+                .push_task(
+                    &input,
+                    hex_engine::wave_executor::WaveSlotSpec {
+                        owner_index: idx,
+                        chain: chain_s,
+                        frame_offset: 0,
+                        stage_start: 0,
+                        stage_end: stages,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
+                )
                 .ok()
                 .unwrap(),
         );
         pool_slots.push(
-            pool.push_task(idx, chain_p, &input, 0, 0, stages, false, &[])
-                .ok()
-                .unwrap(),
+            pool.push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: idx,
+                    chain: chain_p,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: stages,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
+            .ok()
+            .unwrap(),
         );
     }
 
@@ -606,9 +650,20 @@ fn stalled_worker_recovers_within_bounded_budget_and_falls_back_inline() {
     for owner_index in 0..6 {
         let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 300, 0.5);
         slots.push(
-            pool.push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
-                .ok()
-                .unwrap(),
+            pool.push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
+            .ok()
+            .unwrap(),
         );
     }
 
@@ -717,14 +772,36 @@ fn transient_stall_budget_expiration_preserves_live_chain_and_unwedged_clock() {
             let stages = chain_s.len();
             serial_slots.push(
                 serial
-                    .push_task(owner_index, chain_s, &input, 0, 0, stages, false, &[])
+                    .push_task(
+                        &input,
+                        hex_engine::wave_executor::WaveSlotSpec {
+                            owner_index,
+                            chain: chain_s,
+                            frame_offset: 0,
+                            stage_start: 0,
+                            stage_end: stages,
+                            compensated: false,
+                            stage_arrivals: &[],
+                        },
+                    )
                     .ok()
                     .unwrap(),
             );
             pool_slots.push(
-                pool.push_task(owner_index, chain_p, &input, 0, 0, stages, false, &[])
-                    .ok()
-                    .unwrap(),
+                pool.push_task(
+                    &input,
+                    hex_engine::wave_executor::WaveSlotSpec {
+                        owner_index,
+                        chain: chain_p,
+                        frame_offset: 0,
+                        stage_start: 0,
+                        stage_end: stages,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
+                )
+                .ok()
+                .unwrap(),
             );
         }
 
@@ -905,7 +982,18 @@ fn hung_live_worker_mid_dsp_aborts_within_recovery_budget_and_degrades_inline() 
         };
         let chain = NativeRuntimeChain::new(vec![instance]).unwrap();
         let slot = pool
-            .push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
+            .push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         wave1_slots.push((owner_index, slot));
@@ -967,7 +1055,18 @@ fn hung_live_worker_mid_dsp_aborts_within_recovery_budget_and_degrades_inline() 
     for owner_index in 0..6usize {
         let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 500, 0.5);
         let slot = pool
-            .push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
+            .push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         wave2_slots.push((owner_index, slot));
@@ -1210,12 +1309,14 @@ fn setup_streamed_callback(
             editor.project(),
             &sources,
             GENERATION,
-            Arc::new(SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &cancel,
+            },
         )
         .unwrap();
     let playback =

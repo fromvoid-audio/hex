@@ -516,17 +516,7 @@ fn prepare_registered_candidate(
     definition: &crate::plugin_effects::NativeEffectDefinition<'_>,
 ) -> Result<hex_engine::PreparedRevision, String> {
     hex_engine::AudioCandidateEffects::with_host_definitions(&[definition], |effects| {
-        effects.prepare_registered_revision(
-            project,
-            &f.media,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &f.resources,
-            1_000_000,
-            &AtomicBool::new(false),
-            None,
-        )
+        effects.prepare_registered_revision(project, &f.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(), resources: &f.resources, max_scan_frames: 1_000_000, cancel: &AtomicBool::new(false) }, None)
     })
     .map_err(|error| error.to_string())
 }

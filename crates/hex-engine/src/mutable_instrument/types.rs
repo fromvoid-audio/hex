@@ -34,7 +34,7 @@ pub(crate) struct MutableNoteOnset {
 pub(crate) struct ContributorFadeIn(std::num::NonZeroU16);
 impl ContributorFadeIn {
     pub(crate) fn new(sample_rate: u32) -> Option<Self> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return None;
         }
         std::num::NonZeroU16::new(u16::try_from(sample_rate.div_ceil(200)).ok()?).map(Self)

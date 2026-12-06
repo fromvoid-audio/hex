@@ -534,12 +534,14 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
     let mut revision = crate::PreparedRevision::prepare_with_device_resources(
         model,
         &media,
-        Arc::new(crate::SineTable::new()),
-        None,
-        &crate::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        0,
-        &cancel,
+        crate::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(crate::SineTable::new()),
+            previous_session: None,
+            transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: 0,
+            cancel: &cancel,
+        },
     )
     .unwrap();
     let measure = |revision: &crate::PreparedRevision| {

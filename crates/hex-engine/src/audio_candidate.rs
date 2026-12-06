@@ -37,6 +37,7 @@ mod rattle_modulation_tests;
 mod reservation;
 #[cfg(test)]
 mod reverb_tests;
+pub use current_sampler::LiveTrackAudioInput;
 pub use draft::AudioCandidateDraft;
 pub use preparation::{AudioCandidateEffects, AudioCandidatePreparation};
 pub use reservation::AudioCandidateReservationQuote;

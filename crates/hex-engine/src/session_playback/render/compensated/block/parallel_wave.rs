@@ -368,14 +368,16 @@ impl SessionPlayback {
         let generator = &mut scratch.generator[..count];
         let fallback = &mut scratch.audio[..count];
         let stage_res = exec.stage_task_in_place(
-            index,
-            moved,
             fallback,
-            ctx.frame_offset,
-            0,
-            device_count,
-            true,
-            &arrivals[..device_count],
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: index,
+                chain: moved,
+                frame_offset: ctx.frame_offset,
+                stage_start: 0,
+                stage_end: device_count,
+                compensated: true,
+                stage_arrivals: &arrivals[..device_count],
+            },
             &mut |audio| {
                 let prep_res: Result<(), SessionPlaybackError> = (|| {
                     let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
@@ -624,14 +626,16 @@ impl SessionPlayback {
             hex_lattice::NativeRuntimeChain::empty(),
         );
         match exec.push_task(
-            index,
-            moved,
             &self.scratch.returns[index][..ctx.count],
-            ctx.frame_offset,
-            0,
-            device_count,
-            true,
-            &arrivals[..device_count],
+            crate::wave_executor::WaveSlotSpec {
+                owner_index: index,
+                chain: moved,
+                frame_offset: ctx.frame_offset,
+                stage_start: 0,
+                stage_end: device_count,
+                compensated: true,
+                stage_arrivals: &arrivals[..device_count],
+            },
         ) {
             Ok(slot) => Ok(slot),
             Err(returned) => {

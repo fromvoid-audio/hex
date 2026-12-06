@@ -261,40 +261,28 @@ impl WaveExecutor for AudioWorkerPool {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: hex_engine::wave_executor::WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain> {
         if self.staged >= self.slots.len()
             || audio.len() > hex_engine::wave_executor::WAVE_MAX_FRAMES
-            || stage_end.saturating_sub(stage_start) > hex_engine::wave_executor::MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start)
+                > hex_engine::wave_executor::MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let Some(slot_index) =
             (self.staged..self.slots.len()).find(|&idx| self.slots[idx].is_some())
         else {
-            return Err(chain);
+            return Err(spec.chain);
         };
         let Some(slot) = self.slots[slot_index].as_mut() else {
-            return Err(chain);
+            return Err(spec.chain);
         };
-        slot.load(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        let owner_index = spec.owner_index;
+        slot.load(audio, spec);
         self.slot_owners[slot_index] = owner_index;
         self.staged = slot_index + 1;
         Ok(slot_index)
@@ -302,45 +290,33 @@ impl WaveExecutor for AudioWorkerPool {
 
     fn stage_task_in_place(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         fallback: &mut [Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: hex_engine::wave_executor::WaveSlotSpec<'_>,
         fill: &mut dyn FnMut(&mut [Frame]) -> bool,
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
         if self.staged >= self.slots.len()
             || frames > hex_engine::wave_executor::WAVE_MAX_FRAMES
-            || stage_end.saturating_sub(stage_start) > hex_engine::wave_executor::MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start)
+                > hex_engine::wave_executor::MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let Some(slot_index) =
             (self.staged..self.slots.len()).find(|&idx| self.slots[idx].is_some())
         else {
-            return Err(chain);
+            return Err(spec.chain);
         };
         let Some(slot) = self.slots[slot_index].as_mut() else {
-            return Err(chain);
+            return Err(spec.chain);
         };
         if !fill(&mut slot.buffer[..frames]) {
-            return Err(chain);
+            return Err(spec.chain);
         }
-        slot.load_in_place(
-            owner_index,
-            chain,
-            frames,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        let owner_index = spec.owner_index;
+        slot.load_in_place(frames, spec);
         self.slot_owners[slot_index] = owner_index;
         self.staged = slot_index + 1;
         Ok(slot_index)

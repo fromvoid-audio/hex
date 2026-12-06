@@ -83,12 +83,14 @@ fn paused_native_sampler_keeps_its_resident_source_lease() {
         PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            4096,
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 4096,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );
@@ -348,12 +350,14 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &media,
-            Arc::clone(&table),
-            None,
-            &transforms,
-            scope,
-            work,
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(&table),
+                previous_session: None,
+                transforms: &transforms,
+                resources: scope,
+                max_scan_frames: work,
+                cancel: &cancel,
+            },
         )
     };
     assert!(
@@ -395,12 +399,14 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             PreparedRevision::prepare_with_device_resources(
                 bypassed.project(),
                 &media,
-                Arc::clone(&table),
-                None,
-                &transforms,
-                &bypassed_resources,
-                7,
-                &cancel,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&table),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &bypassed_resources,
+                    max_scan_frames: 7,
+                    cancel: &cancel
+                }
             )
             .is_err(),
             "bypassed deduplicated two-scan factory requires 8 source frames"
@@ -409,12 +415,14 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             PreparedRevision::prepare_with_device_resources(
                 bypassed.project(),
                 &media,
-                Arc::clone(&table),
-                None,
-                &transforms,
-                &bypassed_resources,
-                8,
-                &cancel,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&table),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &bypassed_resources,
+                    max_scan_frames: 8,
+                    cancel: &cancel
+                }
             )
             .is_ok()
         );
@@ -557,12 +565,14 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
                 editor.project(),
                 &mixed,
                 generation,
-                Arc::clone(&table),
-                None,
-                &transforms,
-                &resources,
-                scan,
-                &cancel,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&table),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &resources,
+                    max_scan_frames: scan,
+                    cancel: &cancel,
+                },
             )
         };
         assert!(
@@ -1238,12 +1248,14 @@ fn paused_monitor_retains_deduplicated_pcm_and_budget_through_owner_destruction(
         PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &media,
-            Arc::new(SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );
@@ -1439,12 +1451,17 @@ fn native_source_program_bytes_remain_charged_through_refusal_and_matching_retir
                     PreparedRevision::prepare_with_device_resources(
                         project,
                         &BTreeMap::new(),
-                        Arc::new(SineTable::new()),
-                        None,
-                        &crate::audio_transform::AudioTransformPreparation::default(),
-                        &resources,
-                        resources.compiler_scan_work_on_control(project).unwrap(),
-                        &cancel,
+                        crate::PreparedDeviceResourcesInputs {
+                            sine_table: Arc::new(SineTable::new()),
+                            previous_session: None,
+                            transforms: &crate::audio_transform::AudioTransformPreparation::default(
+                            ),
+                            resources: &resources,
+                            max_scan_frames: resources
+                                .compiler_scan_work_on_control(project)
+                                .unwrap(),
+                            cancel: &cancel,
+                        },
                     )
                     .unwrap(),
                 )
@@ -1673,12 +1690,14 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
         PreparedRevision::prepare_with_device_resources(
             project,
             &BTreeMap::new(),
-            Arc::clone(&table),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            8 * pcm.len() as u64,
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(&table),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 8 * pcm.len() as u64,
+                cancel: &cancel,
+            },
         )
         .map(Arc::new)
     };

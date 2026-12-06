@@ -122,12 +122,14 @@ fn streamed_loop_seam_fades_end_and_preserves_attack_without_callback_allocation
             editor.project(),
             &sources,
             11,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &cancel,
+            },
         )
         .unwrap();
     let playback =

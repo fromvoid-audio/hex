@@ -163,12 +163,14 @@ fn assert_held_instrument_removal(
             hex_engine::PreparedRevision::prepare_with_device_resources(
                 project,
                 &media,
-                Arc::clone(&sine),
-                None,
-                &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                1_000_000,
-                &cancel,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&sine),
+                    previous_session: None,
+                    transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                    resources: &resources,
+                    max_scan_frames: 1_000_000,
+                    cancel: &cancel,
+                },
             )
             .unwrap(),
         );

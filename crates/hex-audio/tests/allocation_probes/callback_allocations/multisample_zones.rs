@@ -454,12 +454,14 @@ fn registered_multisample_instrument_playback_zero_alloc_reclamation_and_storage
         PreparedRevision::prepare_with_device_resources(
             &reopened,
             &BTreeMap::new(),
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &AudioTransformPreparation::default(),
-            &resources,
-            scan_frames.max(1),
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: scan_frames.max(1),
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );

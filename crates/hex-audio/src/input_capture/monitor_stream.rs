@@ -376,8 +376,10 @@ mod tests {
         playback
             .render_with_live_track_audio(
                 &mut output,
-                track,
-                &input,
+                hex_engine::LiveTrackAudioInput {
+                    track,
+                    input: &input,
+                },
                 None,
                 None,
                 None,
