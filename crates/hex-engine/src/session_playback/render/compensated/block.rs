@@ -447,4 +447,72 @@ impl SessionPlayback {
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
         Ok(())
     }
+
+    pub(super) fn sum_compensated_tracks_and_returns_to_main(
+        &mut self,
+        output: &mut [Frame],
+        ctx: &RouteBlockContext<'_>,
+        scratch: &mut RouteBlockScratch,
+        capture: &mut Option<&mut dyn CaptureSink>,
+    ) -> Result<(), SessionPlaybackError> {
+        let count = ctx.count;
+        let main_has_key = self.compensation.as_ref().is_some_and(|compensation| {
+            compensation
+                .graph
+                .main_devices
+                .iter()
+                .any(|&node| compensation.graph.stage_has_key(node))
+        });
+        let track_count = self.scratch.routes.len();
+        for index in 0..track_count {
+            let edge = {
+                let compensation = self
+                    .compensation
+                    .as_ref()
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                let crate::signal_graph::TrackOutput::Main { edge } =
+                    compensation.graph.tracks[index].output
+                else {
+                    continue;
+                };
+                edge
+            };
+            let work_start = self.telemetry.render_work.track(index);
+            let compensation = self
+                .compensation
+                .as_mut()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            // `resident_sources[index]` already includes `ctx.detached[index]`
+            // folded at the end of `finish_compensated_track_block`.
+            if capture.is_none() {
+                compensation
+                    .edge_add_block(edge, &self.scratch.resident_sources[index][..count], output)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            } else {
+                let routed: &mut [Frame] = if main_has_key {
+                    let routed = &mut scratch.audio[..count];
+                    routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                    routed
+                } else {
+                    &mut self.scratch.resident_sources[index][..count]
+                };
+                compensation
+                    .edge_block(edge, routed)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if let Some(capture) = capture.as_mut() {
+                    capture.add(
+                        OutputCaptureId::Track(self.scratch.routes[index].id),
+                        ctx.frame_offset,
+                        routed,
+                    )?;
+                }
+                add_main_track(output, routed);
+            }
+            self.telemetry.render_work.finish(work_start);
+        }
+        for scratch in &self.scratch.returns {
+            add_main_track(output, &scratch[..count]);
+        }
+        Ok(())
+    }
 }

@@ -1358,6 +1358,151 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
 }
 
 #[test]
+fn grouped_detached_track_tail_drives_block_compensated_sidechain_key_matching_scalar() {
+    use crate::signal_graph::tests::fixture;
+    use hex_lattice_contract::DeviceTypeId;
+    use hex_project::{Command, Created};
+
+    let mut f = fixture(&[&[], &[]], 512);
+    // Keep track 0 silent so only its grouped detached tail provides key energy,
+    // while track 1 carries a steady tone that a sidechain compressor ducks.
+    let track0 = f.tracks[0];
+    let track1 = f.tracks[1];
+    let asset0 = f.editor.project().track(track0).unwrap().clips()[0].asset();
+    let asset1 = f.editor.project().track(track1).unwrap().clips()[0].asset();
+    f.media.insert(
+        asset0,
+        crate::Audio::new(48_000, vec![[0.0; 2]; 512]).unwrap(),
+    );
+    f.media.insert(
+        asset1,
+        crate::Audio::new(48_000, vec![[0.6; 2]; 512]).unwrap(),
+    );
+
+    let Created::ReturnTrack(bus) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "send".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("Return");
+    };
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track0,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.saturator"))
+                .unwrap(),
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track0]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap();
+    let mut comp_state =
+        crate::default_native_device_state(DeviceTypeId::from_static("hex.compressor")).unwrap();
+    for (param_id, value) in [(1, -30.0_f32), (2, 10.0_f32), (3, 0.1_f32), (15, 1.0_f32)] {
+        comp_state = crate::patch_native_device_parameter(
+            &comp_state,
+            hex_lattice_contract::ParameterId::new(param_id).unwrap(),
+            hex_lattice_contract::ParameterValue::Float(value),
+        )
+        .unwrap();
+    }
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track1,
+            before: None,
+            state: comp_state,
+        }))
+        .unwrap();
+    let comp_id = f.editor.project().track(track1).unwrap().devices()[0].id();
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: comp_id,
+            source: Some(track0),
+        }))
+        .unwrap();
+
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let render = |scalar: bool, with_tail: bool| {
+        let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        if scalar {
+            playback.scratch.resident_sources.clear();
+        }
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let latency = playback
+            .compensation
+            .as_ref()
+            .unwrap()
+            .graph
+            .plan
+            .max_latency_frames() as usize;
+        let mut warmup = vec![[0.0; 2]; latency + 32];
+        playback.render(&mut warmup).unwrap();
+        if with_tail {
+            let idx0 = playback
+                .scratch
+                .routes
+                .iter()
+                .position(|r| r.id == track0)
+                .unwrap();
+            playback.tails.groups[idx0] = Some(active_tail_chain(
+                bus,
+                1,
+                64,
+                std::mem::size_of::<HoldRuntime>(),
+            ));
+            playback.tails.track_ids[idx0] = Some(track0);
+            playback.tails.mixes[idx0] = crate::PreparedTrackMix::new(1.0, 0.0, false).unwrap();
+            playback.tails.output_active[idx0] = true;
+            playback.tails.route_sends[idx0] = false;
+            playback.tails.has_route_sends = false;
+            playback.refresh_detached_tail_group_limit();
+        }
+        let mut main = [[0.0; 2]; 128];
+        let mut track1_tap = [[0.0; 2]; 128];
+        let plan = playback
+            .output_capture_plan(&[OutputCaptureId::Track(track1)], main.len())
+            .unwrap();
+        let mut buffers = [&mut track1_tap[..]];
+        let mut capture = OutputCapture::new(&plan, &mut buffers);
+        playback
+            .render_with_capture(&mut main, &mut capture)
+            .unwrap();
+        (
+            main.map(|frame| frame.map(f32::to_bits)),
+            track1_tap.map(|frame| frame.map(f32::to_bits)),
+        )
+    };
+
+    let (block_main, block_track1) = render(false, true);
+    let (scalar_main, scalar_track1) = render(true, true);
+    let (_, unducked_track1) = render(false, false);
+
+    assert_ne!(
+        block_track1, unducked_track1,
+        "grouped detached tail must duck sidechain-keyed downstream track"
+    );
+    assert_eq!(
+        block_track1, scalar_track1,
+        "block-compensated sidechain key tap must match scalar mode with grouped detached tails"
+    );
+    assert_eq!(block_main, scalar_main);
+}
+
+#[test]
 fn seek_resets_return_tail_state() {
     let project = prepared_return_project(true, 1.0);
     let return_id = project.return_tracks()[0].id();
