@@ -170,16 +170,24 @@ impl WorkerEvents {
             let gesture_active = device_gesture_active || tuning_gesture_active;
             loop {
                 let wake_seq = self.worker_wake_signal.snapshot();
-                let cancel = self.shutdown.load(Ordering::Acquire)
-                    || pending.document_intent != document_intent.load(Ordering::Acquire);
-                if self.device_insert_deferred.is_some() {
+                let shutdown = self.shutdown.load(Ordering::Acquire)
+                    || self.events_closed.load(Ordering::Acquire);
+                let cancel =
+                    shutdown || pending.document_intent != document_intent.load(Ordering::Acquire);
+                if shutdown || self.device_insert_deferred.is_some() {
                     pending.cancel_confirmation();
                 }
                 if pending.poll(cancel).is_some() {
+                    if shutdown {
+                        return None;
+                    }
                     return Some(QueuedRequest::continuation(
                         Request::ContinueDeviceInsert,
                         document_intent,
                     ));
+                }
+                if shutdown {
+                    return None;
                 }
                 self.poll();
                 if cancel || self.device_insert_deferred.is_some() {
