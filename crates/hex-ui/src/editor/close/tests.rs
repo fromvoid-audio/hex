@@ -115,11 +115,29 @@ fn update_readiness_belongs_to_one_update_and_cancellation_releases_it() {
     };
     assert!(gate.update_safe(7, context));
     assert!(!gate.update_safe(8, context));
-    gate.cancel_update(8);
+    gate.cancel_update(8, true);
     assert!(gate.frozen());
-    gate.cancel_update(7);
+    gate.cancel_update(7, true);
     assert!(!gate.frozen());
     assert!(!gate.update_safe(7, context));
+
+    // L3: cancelling an InstallOnQuit update (update == None, state == Held) clears
+    // the hold immediately when no close confirmation prompt owns it, and keeps it
+    // while a close prompt is open.
+    let mut quit_hold = AutomationClosePreflight {
+        update: None,
+        vst3: Some(Arc::default()),
+        state: PreflightState::Held {
+            quit: true,
+            context,
+            admitted_edits: false,
+        },
+        ..Default::default()
+    };
+    quit_hold.cancel_update(9, false);
+    assert!(quit_hold.frozen());
+    quit_hold.cancel_update(9, true);
+    assert!(!quit_hold.frozen());
 }
 
 #[test]

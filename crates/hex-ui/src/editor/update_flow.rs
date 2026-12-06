@@ -68,7 +68,7 @@ impl EditorView {
     pub(super) fn cancel_update(&mut self, id: u64, cx: &Context<Self>) {
         self.persistence
             .automation_close_preflight
-            .cancel_update(id);
+            .cancel_update(id, !self.persistence.close_prompt_open);
         if let Some(client) = cx.try_global::<crate::UpdateClient>() {
             let _ = client.send(UpdateCommand::Cancel(id));
         }
@@ -1014,6 +1014,11 @@ mod tests {
             view.persistence.update_flow.phase,
             Phase::Idle
         )));
+        assert_eq!(
+            editor2.read_with(cx, |view, _| view.error.as_deref().map(str::to_owned)),
+            Some("project worker stopped · update cancelled".to_owned()),
+            "update preflight disconnect must surface the disconnect error banner"
+        );
         cx.update_window(handle2, |_, window, _| window.remove_window())
             .unwrap();
     }

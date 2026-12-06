@@ -261,7 +261,7 @@ impl EditorView {
                             let height = f32::from(bounds.size.height);
                             if !width.is_finite()
                                 || !height.is_finite()
-                                || width <= 0.0
+                                || width < 1.0
                                 || height <= LANE_VERTICAL_PADDING_PX * 2.0
                             {
                                 return;
@@ -321,7 +321,7 @@ impl EditorView {
                                             bot_y
                                         };
                                         quad(
-                                            x.clamp(0.0, width - 1.0),
+                                            x.clamp(0.0, (width - 1.0).max(0.0)),
                                             stem_top,
                                             1.0,
                                             (stem_bottom - stem_top).max(1.0),

@@ -113,8 +113,12 @@ impl AutomationClosePreflight {
             *admitted_edits = false;
         }
     }
-    pub(super) fn cancel_update(&mut self, id: u64) {
-        if self.update == Some(id) {
+    pub(super) fn cancel_update(&mut self, id: u64, release_unowned_hold: bool) {
+        if self.update == Some(id)
+            || (release_unowned_hold
+                && self.update.is_none()
+                && matches!(self.state, PreflightState::Held { .. }))
+        {
             self.update = None;
             self.state = PreflightState::Idle;
             self.vst3 = None;

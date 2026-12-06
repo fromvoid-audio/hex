@@ -153,6 +153,7 @@ impl EditorView {
         };
         match self.service.submit_resident_arrangement_seek(request) {
             Ok(()) => {
+                self.wake_poll();
                 self.audio_pub.seek_request_serial = request_id;
                 self.audio_pub.prepared_seek = Some(pending);
                 self.status = intent.kind.preparation_status().into();
