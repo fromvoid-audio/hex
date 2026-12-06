@@ -2,9 +2,8 @@
 //! `PersistentClapSession`.
 
 use super::wire::{
-    ParsedResponse, WireWriter, decode_gui_host_events, parse_response_payload,
-    validate_gui_create_target, validate_gui_dimensions, validate_gui_query_api,
-    validate_gui_scale,
+    WireWriter, decode_gui_host_events, validate_gui_create_target, validate_gui_dimensions,
+    validate_gui_query_api, validate_gui_scale,
 };
 use super::*;
 use std::num::NonZeroU64;
@@ -50,43 +49,23 @@ impl PersistentClapSession {
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_QUERY);
         w.push_blob(api.as_bytes())?;
         w.push_u8(u8::from(is_floating));
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_QUERY)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let has_extension = r.u8()? != 0;
-                let api_supported = r.u8()? != 0;
-                let has_preferred = r.u8()? != 0;
-                let preferred_raw = r.text(32)?;
-                let preferred_is_floating = r.u8()? != 0;
-                r.finish()?;
-                Ok(PersistentGuiCapabilities {
-                    has_extension,
-                    api_supported,
-                    preferred_api: if has_preferred {
-                        Some(preferred_raw)
-                    } else {
-                        None
-                    },
-                    preferred_is_floating,
-                })
-            }
-        }
+        self.rpc_call(op_gen, OP_GUI_QUERY, w.into_framed()?, |r| {
+            let has_extension = r.u8()? != 0;
+            let api_supported = r.u8()? != 0;
+            let has_preferred = r.u8()? != 0;
+            let preferred_raw = r.text(32)?;
+            let preferred_is_floating = r.u8()? != 0;
+            Ok(PersistentGuiCapabilities {
+                has_extension,
+                api_supported,
+                preferred_api: if has_preferred {
+                    Some(preferred_raw)
+                } else {
+                    None
+                },
+                preferred_is_floating,
+            })
+        })
     }
 
     /// Create an embedded Cocoa CLAP GUI instance with a fresh monotonic `gui_gen`.
@@ -115,68 +94,49 @@ impl PersistentClapSession {
         w.push_u64(gui_gen.get());
         w.push_blob(api.as_bytes())?;
         w.push_u8(u8::from(is_floating));
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_CREATE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        let state = self.rpc_call(op_gen, OP_GUI_CREATE, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                let ack_api = r.text(32)?;
-                let width = r.u32()?;
-                let height = r.u32()?;
-                let can_resize = r.u8()? != 0;
-                let scale = r.f64()?;
-                let can_resize_horizontally = r.u8()? != 0;
-                let can_resize_vertically = r.u8()? != 0;
-                let preserve_aspect_ratio = r.u8()? != 0;
-                let aspect_ratio_width = r.u32()?;
-                let aspect_ratio_height = r.u32()?;
-                r.finish()?;
-                validate_gui_dimensions(width, height).map_err(|_| {
-                    PersistentError::Protocol("helper returned out-of-bounds GUI size".into())
-                })?;
-                validate_gui_scale(scale).map_err(|_| {
-                    PersistentError::Protocol("helper returned invalid GUI scale".into())
-                })?;
-                self.next_gui_gen = next_gen;
-                self.gui_gen = Some(gui_gen);
-                self.gui_phase = PersistentGuiPhase::Created;
-                self.gui_parent_attached = false;
-                Ok(PersistentGuiState {
-                    gui_gen,
-                    api: ack_api,
-                    width,
-                    height,
-                    can_resize,
-                    scale,
-                    can_resize_horizontally,
-                    can_resize_vertically,
-                    preserve_aspect_ratio,
-                    aspect_ratio_width,
-                    aspect_ratio_height,
-                })
-            }
-        }
+            let ack_api = r.text(32)?;
+            let width = r.u32()?;
+            let height = r.u32()?;
+            let can_resize = r.u8()? != 0;
+            let scale = r.f64()?;
+            let can_resize_horizontally = r.u8()? != 0;
+            let can_resize_vertically = r.u8()? != 0;
+            let preserve_aspect_ratio = r.u8()? != 0;
+            let aspect_ratio_width = r.u32()?;
+            let aspect_ratio_height = r.u32()?;
+            validate_gui_dimensions(width, height).map_err(|_| {
+                PersistentError::Protocol("helper returned out-of-bounds GUI size".into())
+            })?;
+            validate_gui_scale(scale).map_err(|_| {
+                PersistentError::Protocol("helper returned invalid GUI scale".into())
+            })?;
+            Ok(PersistentGuiState {
+                gui_gen,
+                api: ack_api,
+                width,
+                height,
+                can_resize,
+                scale,
+                can_resize_horizontally,
+                can_resize_vertically,
+                preserve_aspect_ratio,
+                aspect_ratio_width,
+                aspect_ratio_height,
+            })
+        })?;
+        self.next_gui_gen = next_gen;
+        self.gui_gen = Some(gui_gen);
+        self.gui_phase = PersistentGuiPhase::Created;
+        self.gui_parent_attached = false;
+        Ok(state)
     }
 
     /// Set a validated finite GUI display scale factor within `0.5..=4.0`.
@@ -187,40 +147,20 @@ impl PersistentClapSession {
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SET_SCALE);
         w.push_u64(gui_gen.get());
         w.push_f64(scale);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_SCALE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_GUI_SET_SCALE, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            let ack_scale = r.f64()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                let ack_scale = r.f64()?;
-                r.finish()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                validate_gui_scale(ack_scale).map_err(|_| {
-                    PersistentError::Protocol("helper acknowledged invalid GUI scale".into())
-                })?;
-                Ok(())
-            }
-        }
+            validate_gui_scale(ack_scale).map_err(|_| {
+                PersistentError::Protocol("helper acknowledged invalid GUI scale".into())
+            })?;
+            Ok(())
+        })
     }
 
     /// Resize the live GUI within `64..=8192` and return the committed `(width, height)`.
@@ -232,41 +172,21 @@ impl PersistentClapSession {
         w.push_u64(gui_gen.get());
         w.push_u32(width);
         w.push_u32(height);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_SIZE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_GUI_SET_SIZE, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            let final_w = r.u32()?;
+            let final_h = r.u32()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                let final_w = r.u32()?;
-                let final_h = r.u32()?;
-                r.finish()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                validate_gui_dimensions(final_w, final_h).map_err(|_| {
-                    PersistentError::Protocol("helper acknowledged out-of-bounds GUI size".into())
-                })?;
-                Ok((final_w, final_h))
-            }
-        }
+            validate_gui_dimensions(final_w, final_h).map_err(|_| {
+                PersistentError::Protocol("helper acknowledged out-of-bounds GUI size".into())
+            })?;
+            Ok((final_w, final_h))
+        })
     }
 
     /// Bind an opaque non-zero host parent handle token to the embedded Cocoa GUI.
@@ -282,37 +202,18 @@ impl PersistentClapSession {
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SET_PARENT);
         w.push_u64(gui_gen.get());
         w.push_u64(parent_token.get());
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_PARENT)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_GUI_SET_PARENT, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                r.finish()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                self.gui_parent_attached = true;
-                Ok(())
-            }
-        }
+            Ok(())
+        })?;
+        self.gui_parent_attached = true;
+        Ok(())
     }
 
     /// Show the embedded CLAP GUI after binding an opaque parent handle token.
@@ -335,37 +236,18 @@ impl PersistentClapSession {
         let op_gen = self.next_op_gen()?;
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SHOW);
         w.push_u64(gui_gen.get());
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SHOW)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_GUI_SHOW, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                r.finish()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                self.gui_phase = PersistentGuiPhase::Visible;
-                Ok(())
-            }
-        }
+            Ok(())
+        })?;
+        self.gui_phase = PersistentGuiPhase::Visible;
+        Ok(())
     }
 
     /// Hide a currently visible CLAP GUI without destroying its resources.
@@ -380,37 +262,18 @@ impl PersistentClapSession {
         let op_gen = self.next_op_gen()?;
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_HIDE);
         w.push_u64(gui_gen.get());
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_HIDE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_GUI_HIDE, w.into_framed()?, |r| {
+            let ack_gen = r.u64()?;
+            if ack_gen != gui_gen.get() {
+                return Err(PersistentError::StaleGeneration {
+                    expected: gui_gen.get(),
+                    actual: ack_gen,
+                });
             }
-            ParsedResponse::Ok(mut r) => {
-                let ack_gen = r.u64()?;
-                r.finish()?;
-                if ack_gen != gui_gen.get() {
-                    return Err(PersistentError::StaleGeneration {
-                        expected: gui_gen.get(),
-                        actual: ack_gen,
-                    });
-                }
-                self.gui_phase = PersistentGuiPhase::Hidden;
-                Ok(())
-            }
-        }
+            Ok(())
+        })?;
+        self.gui_phase = PersistentGuiPhase::Hidden;
+        Ok(())
     }
 
     /// Destroy the live CLAP GUI, fence post-destroy callbacks, and report refused counts.
@@ -425,41 +288,23 @@ impl PersistentClapSession {
         let op_gen = self.next_op_gen()?;
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_DESTROY);
         w.push_u64(gui_gen.get());
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_DESTROY)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
+        let refused_callbacks_after_destroy =
+            self.rpc_call(op_gen, OP_GUI_DESTROY, w.into_framed()?, |r| {
                 let ack_gen = r.u64()?;
-                let refused_callbacks_after_destroy = r.u32()?;
-                r.finish()?;
+                let refused = r.u32()?;
                 if ack_gen != gui_gen.get() {
                     return Err(PersistentError::StaleGeneration {
                         expected: gui_gen.get(),
                         actual: ack_gen,
                     });
                 }
-                self.clear_gui_state();
-                Ok(PersistentGuiDestroyReport {
-                    destroyed_gui_gen: gui_gen,
-                    refused_callbacks_after_destroy,
-                })
-            }
-        }
+                Ok(refused)
+            })?;
+        self.clear_gui_state();
+        Ok(PersistentGuiDestroyReport {
+            destroyed_gui_gen: gui_gen,
+            refused_callbacks_after_destroy,
+        })
     }
 
     /// Drain generation-fenced `clap_host_gui_t` events queued by the live GUI.
@@ -469,29 +314,8 @@ impl PersistentClapSession {
         let op_gen = self.next_op_gen()?;
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_DRAIN_EVENTS);
         w.push_u64(expected.map(NonZeroU64::get).unwrap_or(0));
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_DRAIN_EVENTS)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let events = decode_gui_host_events(&mut r, expected)?;
-                r.finish()?;
-                Ok(events)
-            }
-        }
+        self.rpc_call(op_gen, OP_GUI_DRAIN_EVENTS, w.into_framed()?, |r| {
+            decode_gui_host_events(r, expected)
+        })
     }
 }

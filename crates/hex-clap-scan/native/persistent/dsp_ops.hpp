@@ -99,7 +99,8 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
               double velocity = r.f64();
               if (session.note_in_count == 0 ||
                   (session.note_in_supported_dialects & CLAP_NOTE_DIALECT_CLAP) == 0 ||
-                  port < 0 || channel < 0 || channel > 15 || key < 0 || key > 127 ||
+                  port < 0 || static_cast<uint32_t>(port) >= session.note_in_count ||
+                  channel < 0 || channel > 15 || key < 0 || key > 127 ||
                   !std::isfinite(velocity) || velocity < 0.0 || velocity > 1.0) {
                 val_ok = false;
                 val_err = "CLAP note event unsupported or out of range";
