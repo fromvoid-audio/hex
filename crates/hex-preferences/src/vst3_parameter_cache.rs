@@ -188,7 +188,7 @@ pub fn save(
     plain_path(path)?;
     fs::rename(&pending.0, path)
         .map_err(|error| format!("vst3 parameter cache publication failed: {error}"))?;
-    let _ = File::open(parent).and_then(|directory| directory.sync_all());
+    let _ = crate::storage::sync_directory(parent);
     Ok(())
 }
 

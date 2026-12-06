@@ -14,6 +14,12 @@ const MAX_DEVICE_UID_BYTES: usize = 1024;
 /// Standard hardware buffer sizes exposed in settings (in sample frames).
 pub const SUPPORTED_BUFFER_SIZES: [u32; 5] = [64, 128, 256, 512, 1024];
 
+/// Minimum audio output sample rate accepted in preferences (in hertz).
+pub const MIN_AUDIO_SAMPLE_RATE: u32 = 8_000;
+
+/// Maximum audio output sample rate accepted in preferences (in hertz).
+pub const MAX_AUDIO_SAMPLE_RATE: u32 = 192_000;
+
 /// Standard output sample rates exposed in settings (in hertz).
 pub const SUPPORTED_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
@@ -43,10 +49,10 @@ impl AudioDevicePreferences {
             ));
         }
         if let Some(rate) = self.sample_rate_hz
-            && !(8_000..=192_000).contains(&rate)
+            && !(MIN_AUDIO_SAMPLE_RATE..=MAX_AUDIO_SAMPLE_RATE).contains(&rate)
         {
             return Err(PreferencesError::InvalidDocument(format!(
-                "sample_rate_hz {rate} is outside supported range 8000..=192000"
+                "sample_rate_hz {rate} is outside supported range {MIN_AUDIO_SAMPLE_RATE}..={MAX_AUDIO_SAMPLE_RATE}"
             )));
         }
         if let Some(frames) = self.buffer_size_frames
