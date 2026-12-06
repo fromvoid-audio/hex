@@ -241,6 +241,7 @@ impl SessionPlayback {
                         runtime,
                         route.id,
                         pm.delivered.as_slice(),
+                        &pm.delivered_tokens[..pm.delivered.len()],
                         ctx.frame_offset,
                         count,
                     )?;

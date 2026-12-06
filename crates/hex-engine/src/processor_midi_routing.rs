@@ -7,7 +7,7 @@
 
 use hex_lattice::{
     foreign::ForeignNote, foreign::ForeignNoteKind, foreign::ForeignOutputEvents,
-    foreign::ForeignProcessorNode, foreign::ForeignProcessors,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::MAX_FOREIGN_OUTPUT_NOTES,
 };
 use hex_lattice_contract::DeviceContractError;
 use std::collections::BTreeSet;
@@ -226,6 +226,7 @@ struct HeldNote {
     channel: u8,
     pitch: u8,
     note_id: Option<NonZeroU32>,
+    occurrence_token: u64,
 }
 
 /// Fixed-capacity per-route ledger implementing the explicit orphan, overlap,
@@ -238,6 +239,7 @@ struct RouteSlot {
     rollback_held: [Option<HeldNote>; MAX_ACTIVE_ROUTED_NOTES],
     rollback_held_count: usize,
     pending: ForeignOutputEvents,
+    pending_tokens: [u64; MAX_FOREIGN_OUTPUT_NOTES],
 }
 
 impl RouteSlot {
@@ -249,7 +251,19 @@ impl RouteSlot {
             rollback_held: [None; MAX_ACTIVE_ROUTED_NOTES],
             rollback_held_count: 0,
             pending: ForeignOutputEvents::new(),
+            pending_tokens: [0; MAX_FOREIGN_OUTPUT_NOTES],
         }
+    }
+
+    fn push_pending(&mut self, note: ForeignNote, occurrence_token: u64) -> bool {
+        let index = self.pending.len();
+        if !self.pending.push(note) {
+            return false;
+        }
+        if let Some(slot) = self.pending_tokens.get_mut(index) {
+            *slot = occurrence_token;
+        }
+        true
     }
 
     fn find_held_index(
@@ -294,7 +308,11 @@ impl RouteSlot {
         Some(taken)
     }
 
-    fn ingest_event(&mut self, note: ForeignNote) -> Result<(), ProcessorMidiRoutingError> {
+    fn ingest_event(
+        &mut self,
+        note: ForeignNote,
+        next_occurrence_token: &mut u64,
+    ) -> Result<(), ProcessorMidiRoutingError> {
         match note.kind {
             ForeignNoteKind::On => {
                 // Overlap policy: if the same (channel, pitch) is already held
@@ -319,18 +337,21 @@ impl RouteSlot {
                         note_id: prev.note_id,
                         is_live: note.is_live,
                     };
-                    if !self.pending.push(release) {
+                    if !self.push_pending(release, prev.occurrence_token) {
                         return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                     }
                 }
+                let token = *next_occurrence_token;
+                *next_occurrence_token = next_occurrence_token.wrapping_add(1).max(1);
                 if !self.insert_held(HeldNote {
                     channel: note.channel,
                     pitch: note.pitch,
                     note_id: note.note_id,
+                    occurrence_token: token,
                 }) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
-                if !self.pending.push(note) {
+                if !self.push_pending(note, token) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
@@ -340,12 +361,14 @@ impl RouteSlot {
                     return Ok(());
                 };
                 let mut release = note;
-                if let Some(prev) = self.remove_held(idx)
-                    && release.note_id.is_none()
-                {
-                    release.note_id = prev.note_id;
+                let mut token = 0;
+                if let Some(prev) = self.remove_held(idx) {
+                    token = prev.occurrence_token;
+                    if release.note_id.is_none() {
+                        release.note_id = prev.note_id;
+                    }
                 }
-                if !self.pending.push(release) {
+                if !self.push_pending(release, token) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
@@ -355,19 +378,21 @@ impl RouteSlot {
                     return Ok(());
                 };
                 let mut pressure = note;
-                if pressure.note_id.is_none()
-                    && let Some(prev) = self.held.get(idx).copied().flatten()
-                {
-                    pressure.note_id = prev.note_id;
+                let mut token = 0;
+                if let Some(prev) = self.held.get(idx).copied().flatten() {
+                    token = prev.occurrence_token;
+                    if pressure.note_id.is_none() {
+                        pressure.note_id = prev.note_id;
+                    }
                 }
-                if !self.pending.push(pressure) {
+                if !self.push_pending(pressure, token) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
             ForeignNoteKind::ControlChange
             | ForeignNoteKind::PitchBend
             | ForeignNoteKind::ChannelPressure => {
-                if !self.pending.push(note) {
+                if !self.push_pending(note, 0) {
                     return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
                 }
             }
@@ -405,8 +430,8 @@ impl RouteSlot {
     /// events without overflowing. Returns `true` when additional held notes
     /// remain to be flushed in a subsequent block.
     fn flush_releases_to_pending_bounded(&mut self) -> bool {
-        for slot in &mut self.held {
-            let Some(held) = *slot else {
+        for index in 0..self.held.len() {
+            let Some(held) = self.held[index] else {
                 continue;
             };
             let release = ForeignNote {
@@ -418,10 +443,10 @@ impl RouteSlot {
                 note_id: held.note_id,
                 is_live: false,
             };
-            if !self.pending.push(release) {
+            if !self.push_pending(release, held.occurrence_token) {
                 return true;
             }
-            *slot = None;
+            self.held[index] = None;
             self.held_count = self.held_count.saturating_sub(1);
         }
         false
@@ -432,6 +457,7 @@ impl RouteSlot {
 pub struct ProcessorMidiRouter {
     slots: Vec<RouteSlot>,
     scratch: ForeignOutputEvents,
+    next_occurrence_token: u64,
 }
 
 impl ProcessorMidiRouter {
@@ -441,6 +467,7 @@ impl ProcessorMidiRouter {
         Self {
             slots,
             scratch: ForeignOutputEvents::new(),
+            next_occurrence_token: 1,
         }
     }
 
@@ -554,7 +581,7 @@ impl ProcessorMidiRouter {
                 continue;
             }
             for &event in events {
-                slot.ingest_event(event)?;
+                slot.ingest_event(event, &mut self.next_occurrence_token)?;
                 routed += 1;
             }
         }
@@ -567,6 +594,20 @@ impl ProcessorMidiRouter {
         &mut self,
         destination_track: u64,
         out: &mut ForeignOutputEvents,
+    ) -> Result<usize, ProcessorMidiRoutingError> {
+        let mut ignored_tokens = [0_u64; MAX_FOREIGN_OUTPUT_NOTES];
+        self.deliver_to_destination_with_tokens(destination_track, out, &mut ignored_tokens)
+    }
+
+    /// Deliver all pending routed events targeting `destination_track` alongside
+    /// each event's unique per-occurrence routing token (matching `NoteOn` to its
+    /// corresponding `NoteOff` and `PolyPressure`, even across retriggers or
+    /// multiple source processors targeting the same pitch).
+    pub fn deliver_to_destination_with_tokens(
+        &mut self,
+        destination_track: u64,
+        out: &mut ForeignOutputEvents,
+        out_tokens: &mut [u64; MAX_FOREIGN_OUTPUT_NOTES],
     ) -> Result<usize, ProcessorMidiRoutingError> {
         // Merge in sample-offset order without heap allocation using a bounded
         // inline cursor array (at most MAX_PROCESSOR_MIDI_ROUTES slots).
@@ -590,10 +631,20 @@ impl ProcessorMidiRouter {
             let Some(chosen) = best_slot else {
                 break;
             };
-            let event = self.slots[chosen].pending.as_slice()[cursors[chosen]];
+            let chosen_cursor = cursors[chosen];
+            let event = self.slots[chosen].pending.as_slice()[chosen_cursor];
+            let token = self.slots[chosen]
+                .pending_tokens
+                .get(chosen_cursor)
+                .copied()
+                .unwrap_or(0);
             cursors[chosen] += 1;
+            let out_index = out.len();
             if !out.push(event) {
                 return Err(ProcessorMidiRoutingError::OutputBufferOverflow);
+            }
+            if let Some(slot) = out_tokens.get_mut(out_index) {
+                *slot = token;
             }
             delivered += 1;
         }
@@ -840,5 +891,69 @@ mod tests {
         );
         assert_eq!(delivered.as_slice()[0].note_id, NonZeroU32::new(2));
         assert_eq!(router.held_note_count(2), 0);
+    }
+
+    #[test]
+    fn unique_occurrence_tokens_distinguish_retriggers_repeats_and_dual_sources() {
+        let src_a = ProcessorMidiSource {
+            track_id: 1,
+            device_id: 10,
+        };
+        let src_b = ProcessorMidiSource {
+            track_id: 3,
+            device_id: 20,
+        };
+        let table = ProcessorMidiRouteTable::default()
+            .with_route(src_a, 2, true)
+            .unwrap()
+            .with_route(src_b, 2, true)
+            .unwrap();
+        let mut router = ProcessorMidiRouter::prepare(&table);
+        router.begin_block();
+        // Source A triggers pitch 60, overlaps it (auto Off + new On), then releases.
+        router
+            .ingest_source_events(
+                src_a,
+                &[
+                    note(0, 60, ForeignNoteKind::On, 100, None),
+                    note(4, 60, ForeignNoteKind::On, 110, None),
+                    note(8, 60, ForeignNoteKind::Off, 0, None),
+                ],
+                256,
+            )
+            .unwrap();
+        // Source B simultaneously triggers and releases the exact same pitch 60.
+        router
+            .ingest_source_events(
+                src_b,
+                &[
+                    note(2, 60, ForeignNoteKind::On, 90, None),
+                    note(10, 60, ForeignNoteKind::Off, 0, None),
+                ],
+                256,
+            )
+            .unwrap();
+
+        let mut delivered = ForeignOutputEvents::new();
+        let mut tokens = [0_u64; MAX_FOREIGN_OUTPUT_NOTES];
+        let count = router
+            .deliver_to_destination_with_tokens(2, &mut delivered, &mut tokens)
+            .unwrap();
+        assert_eq!(count, 6);
+        // Order by frame: 0 (A on t1), 2 (B on t3), 4 (A auto-off t1), 4 (A on t2), 8 (A off t2), 10 (B off t3)
+        let evs = delivered.as_slice();
+        let toks = &tokens[..count];
+        assert_eq!(evs[0].kind, ForeignNoteKind::On);
+        assert_eq!(evs[1].kind, ForeignNoteKind::On);
+        assert_eq!(evs[2].kind, ForeignNoteKind::Off);
+        assert_eq!(evs[3].kind, ForeignNoteKind::On);
+        assert_eq!(evs[4].kind, ForeignNoteKind::Off);
+        assert_eq!(evs[5].kind, ForeignNoteKind::Off);
+        assert_ne!(toks[0], toks[1], "dual sources must get distinct tokens");
+        assert_ne!(toks[0], toks[3], "overlap retrigger must get a fresh token");
+        assert_ne!(toks[1], toks[3]);
+        assert_eq!(toks[2], toks[0], "auto-off must match original A token");
+        assert_eq!(toks[4], toks[3], "A off must match retriggered A token");
+        assert_eq!(toks[5], toks[1], "B off must match B token");
     }
 }

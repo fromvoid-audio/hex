@@ -164,10 +164,13 @@ impl LiveMixerState {
                 self.mode = MixerRampMode::Touch;
             }
             (mode, None) => {
-                let changed = !matches!(mode, MixerRampMode::Rejoin) || self.target != read;
-                if changed {
-                    self.retarget(read, !matches!(mode, MixerRampMode::Rejoin), rate);
+                if !matches!(mode, MixerRampMode::Rejoin) {
+                    self.retarget(read, true, rate);
                     self.mode = MixerRampMode::Rejoin;
+                } else {
+                    // Track the live automation target while keeping `elapsed`
+                    // monotonic so sloped curves finish rejoining in `duration`.
+                    self.target = read;
                 }
             }
         }
@@ -179,10 +182,7 @@ impl LiveMixerState {
                 + (f64::from(self.target) - f64::from(self.from)) * f64::from(self.elapsed)
                     / f64::from(self.duration)) as f32
         };
-        if matches!(self.mode, MixerRampMode::Rejoin)
-            && self.elapsed == self.duration
-            && self.current == read
-        {
+        if matches!(self.mode, MixerRampMode::Rejoin) && self.elapsed == self.duration {
             self.mode = MixerRampMode::Read;
             self.track = None;
         }
@@ -966,6 +966,51 @@ mod tests {
             (buf[255][0] - 0.25).abs() < 1e-5,
             "send rejoin {:?}",
             buf[255]
+        );
+    }
+
+    #[test]
+    fn rejoin_completes_on_sloped_automation_curve_without_resetting_ramp() {
+        let rate: u32 = 48_000;
+        let expected_duration = rate.div_ceil(200);
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(rate).unwrap(), 4).unwrap();
+        let hex_project::Created::Track(track) = editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "a".into() },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let mut state = LiveMixerState {
+            track: Some(track),
+            control: MixerRecordingControl::Gain,
+            desired: Some(1.0),
+            ..LiveMixerState::default()
+        };
+        // Settle Touch ramp to 1.0.
+        for _ in 0..expected_duration {
+            let _ = state.advance_value(0.0, 0.0, rate);
+        }
+        assert!((state.current - 1.0).abs() < 1e-6);
+        assert!(state.is_active());
+
+        // Release override onto a sloped automation ramp moving every sample.
+        state.desired = None;
+        let mut last = 1.0_f32;
+        for step in 1..=expected_duration {
+            let read = 0.2 + 0.001 * (step as f32);
+            last = state.advance_value(read, read - 0.001, rate).unwrap();
+        }
+        let final_read = 0.2 + 0.001 * (expected_duration as f32);
+        assert!(
+            (last - final_read).abs() < 1e-6,
+            "expected rejoin to land on live sloped curve {final_read}, got {last}"
+        );
+        assert!(
+            !state.is_active(),
+            "rejoin must complete and deactivate after duration frames on sloped curves"
         );
     }
 }
