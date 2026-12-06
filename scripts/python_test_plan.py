@@ -161,7 +161,8 @@ OWNER_TEST_MODULES = {"scripts/test_shards.py": "test_ci_plan",
                       "scripts/check-cpal-patch.py": "test_dependency_patches",
                       "scripts/check-xattr-compat.py": "test_dependency_patches",
                       "scripts/check-third-party.py": "test_third_party_ci",
-                      "scripts/build_device_package.py": "test_device_package_builder"}
+                      "scripts/build_device_package.py": "test_device_package_builder",
+                      "scripts/sync_manual_content.py": "test_sync_manual"}
 
 
 def tooling_owner_modules(paths: list[str], modules: list[str]) -> list[str]:

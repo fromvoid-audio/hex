@@ -60,8 +60,8 @@ class DeviceLayoutGuardTests(unittest.TestCase):
             original = panel.read_text()
             # A local header/surface fork must fail even when its legitimate
             # shared composition call remains elsewhere in the same function.
-            panel.write_text(original.replace("crate::device_composition::utility(input, output)",
-                                              "crate::device_composition::utility(input, output).bg(rgb(0x474747)).rounded(px(7.0))"))
+            panel.write_text(original.replace("crate::device_composition::utility(active_theme, input, output)",
+                                              "crate::device_composition::utility(active_theme, input, output).bg(rgb(0x474747)).rounded(px(7.0))"))
             errors = guard.analyze(root, gallery=False)
             self.assertTrue(any("device chrome" in error and "bg" in error for error in errors), errors)
             self.assertTrue(any("color literal" in error for error in errors), errors)
@@ -83,7 +83,7 @@ class DeviceLayoutGuardTests(unittest.TestCase):
 
             state = root / guard.PANEL / "state.rs"
             state_original = state.read_text()
-            helper = "pub(in crate::editor) fn control_style() -> ControlStyle {"
+            helper = "pub(in crate::editor) fn control_style(theme: impl theme::ThemeSource) -> ControlStyle {"
             for injection in [
                 "let fork = hex_widgets::ActionStyle { background: 0x123456, text: 0xffffff, hover_background: 0xabcdef, hover_text: Some(0) };",
                 "let fork = ControlStyle { surface: 0x123456, ..theme::device_style(theme::DeviceStyleRole::Control) };",

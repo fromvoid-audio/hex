@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # expressions in these files remain forbidden.
 VERBATIM_BINDING_EXCEPTIONS: dict[str, frozenset[str]] = {
     "crates/hex-ui/src/log_viewer.rs": frozenset({"display", "detail", "session", "status"}),
+    "crates/hex-ui/src/log_viewer/render.rs": frozenset({"display", "detail", "session", "status"}),
     "crates/hex-ui/src/editor/issue_report.rs": frozenset({"preview_text", "line"}),
+    "crates/hex-ui/src/editor/issue_report/overlay.rs": frozenset({"preview_text", "line"}),
 }
 VERBATIM_EXPRESSION_EXCEPTIONS: dict[str, frozenset[str]] = {
     "crates/hex-ui/src/editor/render/status_bar.rs": frozenset({"error.display_text()"}),

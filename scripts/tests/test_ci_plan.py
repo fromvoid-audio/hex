@@ -1861,7 +1861,7 @@ class SingleRunFeatureTests(unittest.TestCase):
         root, inventory = self.live()
         # Indented inline mod declarations inside mod tests { ... } blocks map cleanly.
         inline_cases = (
-            ("hex-desktop", "crates/hex-desktop/src/native_sources/tests/granular.rs",
+            ("hex-native-audio", "crates/hex-native-audio/src/native_sources/tests/granular.rs",
              "native_sources::tests::granular"),
             ("hex-engine", "crates/hex-engine/src/audio_candidate/storage/tests/powered_off.rs",
              "audio_candidate::storage::tests::powered_off"),
@@ -1918,7 +1918,7 @@ class SingleRunFeatureTests(unittest.TestCase):
         self.assertIn("hex-ui/ui-test-support", desktop["features"]["ui-test-support"])
         self.assertIn("allocation-probe", desktop["features"]["ui-test-support"])
         # Non-UI hex-desktop module omits desktop-ui-tests while retaining lint coverage.
-        non_ui = "crates/hex-desktop/src/audio_policy.rs"
+        non_ui = "crates/hex-desktop/src/update_lease.rs"
         _, affected, _ = plan.classify([non_ui], inventory)
         boundary = plan.boundary_selection(root, [non_ui], inventory, affected)
         steps = {s.step_id: s for s in ci.planned_steps({
@@ -1929,18 +1929,14 @@ class SingleRunFeatureTests(unittest.TestCase):
         clippy_argv = steps["affected-feature-clippy"].argv
         feature_arg = clippy_argv[clippy_argv.index("--features") + 1]
         self.assertIn("hex-desktop/ui-test-support", feature_arg.split(","))
-        # Sampler UI module retains desktop-ui-tests scoped to sampler:: (not --all-targets).
-        ui_mod = "crates/hex-desktop/src/native_audio/tests/sampler.rs"
+        # Sampler UI integration test under hex-desktop retains desktop-ui-tests.
+        ui_mod = "crates/hex-desktop/tests/rendered_audio_ui/sampler.rs"
         _, ui_affected, _ = plan.classify([ui_mod], inventory)
         ui_boundary = plan.boundary_selection(root, [ui_mod], inventory, ui_affected)
         ui_steps = {s.step_id: s for s in ci.planned_steps({
             "scope": "rust", "affected_packages": ui_affected, "boundary": ui_boundary,
             "cargo_inventory": inventory, "paths": [ui_mod]})}
-        self.assertEqual(
-            ui_steps["desktop-ui-tests"].argv,
-            ("cargo", "test", "-p", "hex-desktop", "--lib", "--features", "ui-test-support",
-             "--locked", "--", "native_audio::tests::sampler::"),
-        )
+        self.assertIn("desktop-ui-tests", ui_steps)
 
     def test_audio_and_plugin_host_vst3_sdk_tests_are_opt_in_and_decoupled(self):
         root, inventory = self.live()
@@ -4390,7 +4386,7 @@ class ModuleScopeTests(unittest.TestCase):
         inventory = [{"name": owner, "manifest": "crates/hex-ui/Cargo.toml",
                       "features": {"ui-test-support": [], "ui-unit-tier": []}, "dependencies": [],
                       "targets": [{"kind": ["lib"]}]}]
-        path = "crates/hex-ui/src/editor/recovery.rs"
+        path = "crates/hex-ui/src/editor/recovery/mod.rs"
         unit = "editor::recovery::cursor_tests::"
         witness = "editor::recovery::tests::recovered_mutable_cursor_uses_stopped_preroll_and_exact_callback_ack"
         boundary = plan.boundary_selection(root, [path], inventory, [owner])

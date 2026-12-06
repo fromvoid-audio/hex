@@ -277,13 +277,13 @@ def cut(args, store):
         if not checklist.strip():
             raise Refusal("finite acceptance checklist is required")
         included = read(args.included) if args.included else [
-            {"pr": "https://github.com/PORTALSURFER/hex/pull/" + match[1], "head": git("rev-parse", commit + "^2")}
+            {"pr": "https://github.com/fromvoid-audio/hex/pull/" + match[1], "head": git("rev-parse", commit + "^2")}
             for line in git("log", "--first-parent", "--format=%H %s", snapshot["base"] + ".." + through).splitlines()
             for commit in [line.split(" ", 1)[0]]
             for match in [re.search(r"Merge pull request #(\d+)", line)] if match]
         if not isinstance(included, list) or any(
                 not isinstance(item, dict)
-                or re.fullmatch(r"https://github.com/PORTALSURFER/hex/pull/[1-9][0-9]*", str(item.get("pr"))) is None
+                or re.fullmatch(r"https://github\.com/fromvoid-audio/hex/pull/[1-9][0-9]*", str(item.get("pr"))) is None
                 or re.fullmatch(r"[0-9a-f]{40}", str(item.get("head"))) is None for item in included):
             raise Refusal("included revisions must be a list of exact PR URLs and full heads")
         signing = delivery.signing_configuration(read(ROOT / "scripts/hex-test-build.json"))
