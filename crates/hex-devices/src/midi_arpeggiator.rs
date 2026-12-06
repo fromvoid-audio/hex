@@ -840,4 +840,77 @@ mod tests {
         assert_eq!(on_id, off_id);
         assert!(pair_short.committed_is_quiescent());
     }
+
+    #[test]
+    fn stationary_clock_preserves_causality_and_same_frame_note_off_cancellation() {
+        struct StationaryClock(u64);
+        impl NativeInstrumentClock for StationaryClock {
+            fn beat_at_offset(&self, _frame_offset: usize) -> Option<u64> {
+                Some(self.0)
+            }
+            fn performance_frame_at_offset(&self, frame_offset: usize) -> Option<u64> {
+                Some(frame_offset as u64)
+            }
+            fn transport_is_running(&self) -> Option<bool> {
+                Some(false)
+            }
+        }
+
+        let clock = StationaryClock(10_u64 << 32);
+        let prepared =
+            PreparedArpeggiatorMidiProcessor::new(ArpeggiatorSettings::default()).unwrap();
+        let mut out_buf = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 16];
+
+        // 1. Trigger NoteOn at frame_offset 10 on stationary clock: generated NoteOn MUST
+        // land at frame_offset 10 (never frame 0 before the triggering NoteOn).
+        let mut pair = NativeMidiProcessorRuntimePair::new(&prepared, test_limits()).unwrap();
+        let trigger = [NativeInstrumentEvent::NoteOn {
+            frame_offset: 10,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }];
+        pair.begin_block();
+        let n = pair
+            .process_block(&trigger, 64, &mut out_buf, Some(&clock))
+            .unwrap();
+        pair.commit_block();
+        assert_eq!(n, 1);
+        assert!(matches!(
+            out_buf[0],
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 10,
+                pitch: 60,
+                velocity: 100,
+                ..
+            }
+        ));
+
+        // 2. Same-frame NoteOn(10) + NoteOff(10) on stationary clock must cancel cleanly
+        // without emitting a phantom step at frame 0 or frame 10.
+        let mut pair_cancel =
+            NativeMidiProcessorRuntimePair::new(&prepared, test_limits()).unwrap();
+        let cancelled = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 10,
+                occurrence_id: 2,
+                pitch: 64,
+                velocity: 90,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 10,
+                occurrence_id: 2,
+            },
+        ];
+        pair_cancel.begin_block();
+        let n_cancel = pair_cancel
+            .process_block(&cancelled, 64, &mut out_buf, Some(&clock))
+            .unwrap();
+        pair_cancel.commit_block();
+        assert_eq!(n_cancel, 0);
+        assert!(pair_cancel.committed_is_quiescent());
+    }
 }

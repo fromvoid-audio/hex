@@ -222,6 +222,7 @@ pub(super) struct SpreadStage {
     right_buf: [f32; SPREAD_BUFFER_LEN],
     write_pos: usize,
     lfo_phase: f64,
+    active_tail_frames: u16,
 }
 
 impl Default for SpreadStage {
@@ -231,16 +232,24 @@ impl Default for SpreadStage {
             right_buf: [0.0; SPREAD_BUFFER_LEN],
             write_pos: 0,
             lfo_phase: 0.0,
+            active_tail_frames: 0,
         }
     }
 }
 
 impl SpreadStage {
+    pub(super) const MAX_TAIL_FRAMES: u64 = SPREAD_BUFFER_LEN as u64;
+
     pub(super) fn reset(&mut self) {
         self.left_buf.fill(0.0);
         self.right_buf.fill(0.0);
         self.write_pos = 0;
         self.lfo_phase = 0.0;
+        self.active_tail_frames = 0;
+    }
+
+    pub(super) fn is_quiescent(&self) -> bool {
+        self.active_tail_frames == 0
     }
 
     #[inline]
@@ -264,6 +273,7 @@ impl SpreadStage {
     ) -> [f32; 2] {
         let amount = (spread_pct.clamp(0.0, 100.0) / 100.0) as f32;
         if amount == 0.0 || sample_rate == 0 {
+            self.active_tail_frames = 0;
             return frame;
         }
         let pos = self.write_pos;
@@ -275,6 +285,12 @@ impl SpreadStage {
         let max_safe = (SPREAD_BUFFER_LEN - 4) as f64;
         let center_delay = (0.003 * rate_f).min(max_safe * 0.45);
         let mod_depth = (0.0022 * rate_f * f64::from(amount)).min(center_delay * 0.85);
+        if frame[0] != 0.0 || frame[1] != 0.0 {
+            let max_read = ((center_delay + mod_depth).ceil() as usize + 2).min(SPREAD_BUFFER_LEN);
+            self.active_tail_frames = max_read as u16;
+        } else {
+            self.active_tail_frames = self.active_tail_frames.saturating_sub(1);
+        }
         let angle = std::f64::consts::TAU * self.lfo_phase;
         let mod_l = angle.sin();
         let mod_r = angle.cos();
@@ -622,5 +638,94 @@ mod tests {
             run(parameter::TRANSPOSE, 7.0)
         );
         assert_ne!(run(parameter::SPREAD, 0.0), run(parameter::SPREAD, 80.0));
+    }
+
+    #[test]
+    fn spread_and_tone_tails_keep_operator_non_quiescent_and_accept_96_semitone_bend() {
+        let mut state = OPERATOR_METADATA.default_state().unwrap();
+        state = OPERATOR_METADATA
+            .patch_parameter(&state, parameter::SPREAD, ParameterValue::Float(100.0))
+            .unwrap();
+        state = OPERATOR_METADATA
+            .patch_parameter(&state, parameter::TONE, ParameterValue::Float(10.0))
+            .unwrap();
+        // Fast release so voices expire quickly while SpreadStage + ToneFilter still hold tail energy.
+        state = OPERATOR_METADATA
+            .patch_parameter(
+                &state,
+                ParameterId::new(17).unwrap(),
+                ParameterValue::Float(0.001),
+            )
+            .unwrap();
+        let tuning = hex_lattice::TuningTable::default();
+        let context = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        };
+        let factory = OPERATOR_METADATA
+            .prepare_instrument(&state, &context)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap();
+        let tail_budget = factory.max_release_tail_frames();
+        assert!(tail_budget >= SpreadStage::MAX_TAIL_FRAMES);
+
+        let mut rt = factory.create_runtime();
+        let occ = std::num::NonZeroU64::new(1).unwrap();
+        let events = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 127,
+            },
+            // H4: +/-9600 cents must be accepted.
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 8,
+                occurrence_id: occ,
+                cents: 9_600,
+            },
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 16,
+                occurrence_id: occ,
+                cents: -9_600,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 24,
+                occurrence_id: 1,
+            },
+        ];
+        rt.preflight_events(&events, 128, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        let mut buf = [[0.0_f32; 2]; 128];
+        rt.process_block(&events, &mut buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(
+            !rt.is_quiescent(),
+            "spread/tone tail must keep operator non-quiescent after short note release"
+        );
+
+        // Drain empty blocks: while non-quiescent, tail energy drains cleanly and
+        // eventually reaches quiescence within max_release_tail_frames().
+        let mut drained = 0_u64;
+        let mut saw_tail_after_release = false;
+        while !rt.is_quiescent() && drained < tail_budget + 1024 {
+            buf.fill([0.0; 2]);
+            rt.process_block(&[], &mut buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            if buf.iter().any(|f| f[0] != 0.0 || f[1] != 0.0) {
+                saw_tail_after_release = true;
+            }
+            drained += 128;
+        }
+        assert!(saw_tail_after_release);
+        assert!(
+            rt.is_quiescent(),
+            "operator must settle to quiescent within max_release_tail_frames ({tail_budget})"
+        );
+        // Once quiescent, subsequent empty block must be exact silence.
+        buf.fill([0.0; 2]);
+        rt.process_block(&[], &mut buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(buf.iter().all(|&f| f == [0.0, 0.0]));
     }
 }

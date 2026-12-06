@@ -229,6 +229,7 @@ impl ArpeggiatorMidiRuntime {
 
         let mut in_idx = 0_usize;
         let mut steps_emitted = 0_usize;
+        let mut min_step_offset = 0_usize;
 
         loop {
             let next_in_off = input.get(in_idx).map(|e| e.frame_offset());
@@ -240,6 +241,7 @@ impl ArpeggiatorMidiRuntime {
                     frame_count,
                     clock,
                 )?
+                .map(|off| off.max(min_step_offset))
             } else {
                 None
             };
@@ -254,6 +256,7 @@ impl ArpeggiatorMidiRuntime {
             if consume_input {
                 let event = input[in_idx];
                 in_idx += 1;
+                min_step_offset = min_step_offset.max(event.frame_offset());
                 let drain_end = event.frame_offset().saturating_add(1).min(frame_count);
                 drain_due_up_to(
                     self,
@@ -334,6 +337,7 @@ impl ArpeggiatorMidiRuntime {
                     }
                 }
             } else if let (Some(step_off), Some(step_beat)) = (next_step_off, self.next_step_beat) {
+                min_step_offset = min_step_offset.max(step_off);
                 let drain_end = step_off.saturating_add(1).min(frame_count);
                 drain_due_up_to(
                     self,

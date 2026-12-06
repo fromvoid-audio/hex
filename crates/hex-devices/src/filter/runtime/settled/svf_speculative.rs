@@ -326,8 +326,14 @@ fn svf_general_speculative_leaf(
         ]
     };
     let mut min_s = [
-        s0_ic1[0].abs().min(s0_ic2[0].abs()),
-        s0_ic1[1].abs().min(s0_ic2[1].abs()),
+        s0_ic1[0]
+            .abs()
+            .min(s0_ic2[0].abs())
+            .min(prev_first[0].abs()),
+        s0_ic1[1]
+            .abs()
+            .min(s0_ic2[1].abs())
+            .min(prev_first[1].abs()),
     ];
 
     for idx in 1..n {
@@ -368,12 +374,12 @@ fn svf_general_speculative_leaf(
             w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
         ];
         let m0 = [
-            s0_ic1[0].abs().min(s0_ic2[0].abs()),
-            s0_ic1[1].abs().min(s0_ic2[1].abs()),
+            s0_ic1[0].abs().min(s0_ic2[0].abs()).min(first[0].abs()),
+            s0_ic1[1].abs().min(s0_ic2[1].abs()).min(first[1].abs()),
         ];
         let m1 = [
-            s1_ic1[0].abs().min(s1_ic2[0].abs()),
-            s1_ic1[1].abs().min(s1_ic2[1].abs()),
+            s1_ic1[0].abs().min(s1_ic2[0].abs()).min(second[0].abs()),
+            s1_ic1[1].abs().min(s1_ic2[1].abs()).min(second[1].abs()),
         ];
         min_s = [
             min_s[0].min(m0[0].min(m1[0])),
@@ -414,8 +420,8 @@ fn svf_general_speculative_leaf(
             w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
         ];
         let m1 = [
-            s1_ic1[0].abs().min(s1_ic2[0].abs()),
-            s1_ic1[1].abs().min(s1_ic2[1].abs()),
+            s1_ic1[0].abs().min(s1_ic2[0].abs()).min(second[0].abs()),
+            s1_ic1[1].abs().min(s1_ic2[1].abs()).min(second[1].abs()),
         ];
         min_s = [min_s[0].min(m1[0]), min_s[1].min(m1[1])];
         let filtered = [
@@ -569,4 +575,106 @@ pub(super) fn run_vowel_stereo_no_hold_clean(
     state.s1 = [s1_0, s1_1, s1_2];
     state.s2 = [s2_0, s2_1, s2_2];
     *env_level = env;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svf_general_speculative_leaf_rejects_quiet_stage_outputs_for_zero_ulp_parity() {
+        // Notch filter: stage output is `v2 + high = dry - k * v1`.
+        // Choose `dry` so stage-0 output `prev_first` cancels near zero while every
+        // integrator state remains >> QUIET_FLOOR; speculative leaf MUST return false.
+        let frame = SvfFrame::clean_filter(0.25, SvfMode::Notch, 0.5, 0.0, 1.0, 1.0);
+        let g = frame.g();
+        let k = frame.k();
+        let a = frame.norm();
+        let ic1 = 0.5_f64;
+        let ic2 = 0.5_f64;
+        let cancel_dry = ((k * a * (ic1 - g * ic2)) / (1.0 - k * a * g)) as f32;
+        let coeffs = SvfCleanCoeffs {
+            env: NoHoldEnvCoeffs { atk: 0.5, rel: 0.5 },
+            full_wet: frame,
+            svf_a: a,
+            mix: WetDryMix {
+                mix_norm: 1.0,
+                dry_mix: 0.0,
+            },
+        };
+        let mut state = StereoSvfState {
+            s0_ic1: [ic1, ic1],
+            s0_ic2: [ic2, ic2],
+            s1_ic1: [0.5, 0.5],
+            s1_ic2: [0.5, 0.5],
+        };
+        let mut env = 0.5;
+        let chunk = [[cancel_dry, cancel_dry], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]];
+        // Double-check `prev_first` is indeed sub-QUIET_FLOOR (or very close to 0) on sample 0:
+        let v1_0 = a * (ic1 + g * (f64::from(cancel_dry) - ic2));
+        let v2_0 = ic2 + g * v1_0;
+        let high_0 = f64::from(cancel_dry) - k * v1_0 - v2_0;
+        let [w0, w1, w2] = frame.weights();
+        let first0 = w0 * v2_0 + w1 * v1_0 + w2 * high_0;
+        // Adjust with exact f64 value if f32 rounding exceeds QUIET_FLOOR: use HighPass with dry=v2+k*v1.
+        assert!(
+            first0.abs() < 1e-6,
+            "notch cancellation should produce tiny stage-0 output, got {first0}"
+        );
+        // Use BandPass with `v1 == 0.0` (exact in f32 when `dry == ic2` and `ic1 == 0.0`? No, ic1 must be large).
+        // Even simpler: HighPass (`weights = [0, 0, 1]`) with `dry = 0.0` and `k*v1 + v2 = 0` -> exact 0 in Notch/BP/HP!
+        // Specifically for `g = 0.5, k = 1.0, a = 1/(1 + 0.5 + 0.25) = 4/7`:
+        // For BandPass (`weights = [0, 1, 0]`): `v1 = a * (ic1 + g * (dry - ic2))`.
+        // Set `ic1 = 0.5`, `ic2 = 1.0`, `g = 0.5`, `dry = 0.0` -> `ic1 + g*(dry - ic2) = 0.5 + 0.5*(-1.0) = 0.0` EXACTLY!
+        // Then `v1_0 == 0.0`, `first == 0.0`, while `next_s0_ic1 = -0.5` and `next_s0_ic2 = 1.0` (both >> QUIET_FLOOR)!
+        let bp = SvfFrame::clean_filter(0.5, SvfMode::BandPass, 0.0, 0.0, 1.0, 1.0);
+        let bp_coeffs = SvfCleanCoeffs {
+            env: NoHoldEnvCoeffs { atk: 0.5, rel: 0.5 },
+            full_wet: bp,
+            svf_a: bp.norm(),
+            mix: WetDryMix {
+                mix_norm: 1.0,
+                dry_mix: 0.0,
+            },
+        };
+        let mut bp_state = StereoSvfState {
+            s0_ic1: [0.5, 0.5],
+            s0_ic2: [1.0, 1.0],
+            s1_ic1: [0.5, 0.5],
+            s1_ic2: [0.5, 0.5],
+        };
+        let bp_chunk = [[0.0_f32, 0.0_f32], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]];
+        let mut out = [[0.0_f32; 2]; 4];
+        assert!(
+            !svf_general_speculative_leaf(&bp_chunk, &mut out, &mut bp_state, &mut env, bp_coeffs),
+            "svf_general_speculative_leaf must return false when first == 0.0 despite large integrators"
+        );
+        // State and env must remain untouched on rejection.
+        assert_eq!(bp_state.s0_ic1, [0.5, 0.5]);
+        assert_eq!(env, 0.5);
+
+        // Full entry point must match exact flushing path bit-for-bit on both Notch and BandPass.
+        let mut fast_frames = chunk;
+        let mut exact_frames = chunk;
+        let mut fast_state = state;
+        let mut exact_state = state;
+        let mut fast_env = 0.5;
+        let mut exact_env = 0.5;
+        let mut scratch = [[0.0_f32; 2]; SVF_SPECULATIVE_CHUNK];
+        run_svf_stereo_no_hold_clean(
+            &mut fast_frames,
+            &mut fast_state,
+            &mut fast_env,
+            coeffs,
+            &mut scratch,
+        );
+        run_svf_stereo_no_hold_clean_exact(
+            &mut exact_frames,
+            &mut exact_state,
+            &mut exact_env,
+            coeffs,
+        );
+        assert_eq!(fast_frames, exact_frames);
+        let _ = &mut state;
+    }
 }

@@ -95,7 +95,7 @@ impl EventProof {
                 return Err(Error::UnsupportedNotePressure);
             }
             NativeInstrumentEvent::NotePitchBend { cents, .. } => {
-                if !(-4_800..=4_800).contains(&cents) {
+                if !(-9_600..=9_600).contains(&cents) {
                     return Err(Error::InvalidEventBatch);
                 }
             }
@@ -239,7 +239,7 @@ impl Runtime {
                 cents,
                 ..
             } => {
-                if !(-4_800..=4_800).contains(&cents) {
+                if !(-9_600..=9_600).contains(&cents) {
                     return Err(Error::InvalidEventBatch);
                 }
                 if let Some(voice) = self.voices.iter_mut().find(|v| v.id == occurrence_id.get()) {

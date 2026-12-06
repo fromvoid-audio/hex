@@ -422,6 +422,8 @@ impl MutableInstrumentRuntime for Runtime {
         self.voices.iter().all(|v| v.id == 0)
             && self.fading.iter().all(|f| f.remaining == 0)
             && (!self.factory.settings.global.active || self.ledger.held.iter().all(|h| h.id == 0))
+            && self.spread_stage.is_quiescent()
+            && self.tone_filter.is_quiescent()
     }
     fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool {
         previous.as_any().downcast_ref::<Self>().is_some_and(|p| {

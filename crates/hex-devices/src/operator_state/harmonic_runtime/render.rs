@@ -257,6 +257,8 @@ impl Runtime {
         let output_stage_active = base_tone_alpha.is_some()
             || base_volume_gain != 1.0
             || base_spread_pct > 0.0
+            || !self.spread_stage.is_quiescent()
+            || !self.tone_filter.is_quiescent()
             || (mask & (TONE_MASK | VOLUME_MASK | SPREAD_MASK)) != 0;
 
         let mut cursor = 0;

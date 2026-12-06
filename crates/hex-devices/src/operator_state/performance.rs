@@ -196,6 +196,7 @@ pub(super) fn tone_alpha_for(tone_pct: f64, sample_rate: u32) -> Option<f64> {
 #[derive(Clone, Copy, Default)]
 pub(super) struct ToneFilter {
     state: [f64; 2],
+    filtered: bool,
 }
 
 impl ToneFilter {
@@ -203,8 +204,10 @@ impl ToneFilter {
     pub(super) fn process_sample(&mut self, frame: [f32; 2], alpha: Option<f64>) -> [f32; 2] {
         let Some(alpha) = alpha else {
             self.state = [f64::from(frame[0]), f64::from(frame[1])];
+            self.filtered = false;
             return frame;
         };
+        self.filtered = true;
         let mut out = [0.0_f32; 2];
         for ch in 0..2 {
             let y = self.state[ch] + alpha * (f64::from(frame[ch]) - self.state[ch]);
@@ -214,8 +217,26 @@ impl ToneFilter {
         out
     }
 
+    pub(super) fn is_quiescent(&self) -> bool {
+        !self.filtered || (self.state[0] == 0.0 && self.state[1] == 0.0)
+    }
+
+    pub(super) fn max_tail_frames(sample_rate: u32) -> u64 {
+        let Some(alpha) = tone_alpha_for(0.0, sample_rate) else {
+            return 0;
+        };
+        if alpha <= 0.0 {
+            return 0;
+        }
+        // Conservative upper bound for decaying from full-scale to POWER_FLOOR
+        // at the lowest cutoff (tone = 0%, 200 Hz).
+        let decay = (-hex_dsp::POWER_FLOOR.ln() / (1.0 - alpha).ln().abs()).ceil();
+        (decay.max(0.0) as u64).saturating_add(16)
+    }
+
     pub(super) fn reset(&mut self) {
         self.state = [0.0; 2];
+        self.filtered = false;
     }
 }
 
