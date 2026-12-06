@@ -334,6 +334,15 @@ pub(super) fn commit_planned(
             }
         }
     }
+    let mut gain_units = 0_usize;
+    for track in project.tracks() {
+        gain_units = gain_units
+            .checked_add(track.gain_lane.units()?)
+            .ok_or(Invalid("gain lane count overflow"))?;
+        if gain_units > crate::MAX_GAIN_POINTS {
+            return Err(Invalid("project gain lane limit reached"));
+        }
+    }
     if project.mixer_automation_point_count()? > crate::MAX_MIXER_AUTOMATION_POINTS {
         return Err(Invalid("project mixer automation point limit reached"));
     }
