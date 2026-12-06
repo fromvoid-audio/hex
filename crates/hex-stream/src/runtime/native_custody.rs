@@ -430,6 +430,8 @@ impl ConstructorStreamDomain {
     }
     /// Synchronous registration refusal only; no accepted/retiring domain can
     /// return a new pair or silently discard its retained cleanup state.
+    // Consuming extraction returns `Self` intact on refusal without heap
+    // allocation, preserving exact inline custody accounting.
     #[allow(clippy::result_large_err)]
     pub fn into_unaccepted_parts_on_control(
         mut self,
