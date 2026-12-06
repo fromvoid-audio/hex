@@ -49,7 +49,10 @@ pub use smoother::{
     one_pole_coefficient, one_pole_pole, ramp_frames_for_ms,
 };
 pub use stereo::{InvalidMatrix, StereoFrame, StereoMatrix};
-pub use svf::{InvalidSvf, SvfFilter, SvfFrame, SvfMode, SvfOutputs, SvfSection, SvfSectionF32};
+pub use svf::{
+    InvalidSvf, StereoSvfState, SvfFilter, SvfFrame, SvfLowpassSpec, SvfMode, SvfOutputs,
+    SvfSection, SvfSectionF32,
+};
 pub use true_peak::{measure_true_peak_4x, measure_true_peak_4x_chunk, true_peak_4x_upper_bound};
 pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,

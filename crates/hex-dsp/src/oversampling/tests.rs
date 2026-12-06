@@ -15,6 +15,15 @@ impl AdaaShaper for TanhShaper {
 }
 
 #[test]
+fn kaiser_oversample_8x_kernel_warm_and_try_shared_contract() {
+    let warmed = KaiserOversample8xKernel::warm();
+    let borrowed =
+        KaiserOversample8xKernel::try_shared().expect("try_shared must return Some after warm()");
+    assert!(std::ptr::eq(warmed, borrowed));
+    assert!(std::ptr::eq(warmed, KaiserOversample8xKernel::shared()));
+}
+
+#[test]
 fn kernel_is_symmetric_with_unity_dc_and_phase_gains() {
     let kernel = KaiserOversample8xKernel::new();
     for n in 0..OVERSAMPLE_8X_TAPS {
