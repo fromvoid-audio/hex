@@ -8,7 +8,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             input,
             revision: expected_revision,
         } => {
-            if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming {
+            if !ctx.worker.doc.session.uses_ordinary_worker_publication()
+                && ctx.worker.media.resident_snapshot.is_none()
+            {
                 input.cancel();
                 ctx.outcome.error =
                     Some("controller input is unavailable for verified streaming audio".into());
@@ -225,7 +227,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         } => {
             ctx.outcome.payload =
                 OutcomePayload::LiveInput(LiveInputOutcome::TuningAudition(Arc::clone(&input)));
-            if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+            if (!ctx.worker.doc.session.uses_ordinary_worker_publication()
+                && ctx.worker.media.resident_snapshot.is_none())
                 || expected_revision != ctx.worker.doc.revision
                 || input.project_generation != ctx.worker.doc.project_generation
                 || input.is_cancelled()
@@ -428,7 +431,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             {
                 ctx.outcome.error = Some("computer keyboard preparation is stale".into());
             } else if ctx.worker.io.events.resident_publication_enabled()
-                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
             {
                 let result =
                     (|| {
@@ -608,7 +612,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 // restore and any held Play. Keep the existing owner.
                 ctx.outcome.status = Some("restoring vst3 playback".into());
             } else if ctx.worker.io.events.resident_publication_enabled()
-                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
             {
                 let result =
                     (|| {

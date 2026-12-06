@@ -191,7 +191,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     },
                 );
                 if ctx.worker.io.events.resident_publication_enabled()
-                    && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    && (ctx
+                        .worker
+                        .doc
+                        .session
+                        .uses_ordinary_worker_publication_for_command(&command)
                         || ctx.worker.media.resident_snapshot.is_some())
                 {
                     resident_audio::execute_command(

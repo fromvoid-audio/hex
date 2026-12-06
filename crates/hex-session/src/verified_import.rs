@@ -108,10 +108,7 @@ impl Session {
                     *slot == hex_project::TrackDeviceSlot::Instrument
                 }
                 TrackCommand::PasteTracks { .. } => {
-                    hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
-                        editor.execute(command.clone()).is_ok()
-                            && project_uses_ordinary_verified_playback(editor.project())
-                    })
+                    self.command_enables_ordinary_verified_playback(command)
                 }
                 _ => false,
             },
@@ -134,10 +131,7 @@ impl Session {
                 | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => true,
                 DeviceCommand::PasteDevices { .. } => {
-                    hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
-                        editor.execute(command.clone()).is_ok()
-                            && project_uses_ordinary_verified_playback(editor.project())
-                    })
+                    self.command_enables_ordinary_verified_playback(command)
                 }
                 _ => false,
             },
@@ -149,12 +143,29 @@ impl Session {
                     | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
                     | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
             ),
-            Command::Clip(clip) => matches!(
-                clip.as_ref(),
-                ClipCommand::CreateSessionMidiClip { .. } | ClipCommand::ConvertAudioClipToMidi(_)
-            ),
+            Command::Clip(clip) => match clip.as_ref() {
+                ClipCommand::CreateSessionMidiClip { .. }
+                | ClipCommand::ConvertAudioClipToMidi(_) => true,
+                ClipCommand::GroupTimeRangeOrCreate(_)
+                | ClipCommand::PasteClips { .. }
+                | ClipCommand::PasteClipsInto { .. }
+                | ClipCommand::PasteTimeRange { .. }
+                | ClipCommand::PasteTimeRangeOnSourceTracks { .. }
+                | ClipCommand::PasteTimeRangeInto { .. }
+                | ClipCommand::InsertTimeRange { .. }
+                | ClipCommand::InsertTimeRangeOnSourceTracks { .. } => {
+                    self.command_enables_ordinary_verified_playback(command)
+                }
+                _ => false,
+            },
             Command::Section(_) | Command::Routing(_) => false,
         }
+    }
+    fn command_enables_ordinary_verified_playback(&self, command: &Command) -> bool {
+        hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
+            editor.execute(command.clone()).is_ok()
+                && project_uses_ordinary_verified_playback(editor.project())
+        })
     }
     pub fn source_plan_reservation(&self) -> Option<SourcePlanReservation> {
         self.source_reservation

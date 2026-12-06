@@ -243,4 +243,103 @@ fn uses_ordinary_worker_publication_for_command_covers_instrument_tracks_and_pas
     assert!(project_uses_ordinary_verified_playback(
         midi_editor.project()
     ));
+
+    // H12: GroupTimeRangeOrCreate on a MIDI track and MIDI-bearing PasteClips/PasteTimeRange/
+    // InsertTimeRange must route through ordinary worker publication on VerifiedStreaming docs.
+    let mut midi_src_editor = hex_project::Editor::new(session.project().clone(), 4).unwrap();
+    let Created::Track(midi_track) = midi_src_editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "midi".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected midi track");
+    };
+    let Created::Clip(midi_clip_id) = midi_src_editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: midi_track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected midi clip");
+    };
+    let midi_clip_cb = Arc::new(
+        midi_src_editor
+            .project()
+            .capture_clips(&[midi_clip_id])
+            .unwrap(),
+    );
+    let midi_range = hex_project::TimeRange::new(vec![midi_track], 0, 48_000).unwrap();
+    let midi_range_cb = Arc::new(
+        midi_src_editor
+            .project()
+            .capture_time_range(&midi_range)
+            .unwrap(),
+    );
+
+    // Add an empty MIDI track to the VerifiedStreaming session (still pure verified — no clips/instruments).
+    let Created::Track(dst_midi_track) = session
+        .editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "dst-midi".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected dst midi track");
+    };
+    assert!(!session.uses_ordinary_worker_publication());
+
+    let dst_range = hex_project::TimeRange::new(vec![dst_midi_track], 0, 48_000).unwrap();
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::ClipCommand::GroupTimeRangeOrCreate(dst_range.clone())
+        )),
+        "GroupTimeRangeOrCreate on a MIDI track creates a MIDI clip and must trigger ordinary publication"
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::ClipCommand::PasteClips {
+                clipboard: Arc::clone(&midi_clip_cb),
+                track: dst_midi_track,
+                frame: 0,
+                insert: false,
+            }
+        )),
+        "MIDI-bearing PasteClips must trigger ordinary publication"
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::ClipCommand::PasteTimeRange {
+                clipboard: Arc::clone(&midi_range_cb),
+                track: dst_midi_track,
+                frame: 0,
+            }
+        )),
+        "MIDI-bearing PasteTimeRange must trigger ordinary publication"
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::ClipCommand::InsertTimeRange {
+                clipboard: midi_range_cb,
+                track: dst_midi_track,
+                frame: 0,
+            }
+        )),
+        "MIDI-bearing InsertTimeRange must trigger ordinary publication"
+    );
+    // An empty audio-only time range paste stays pure VerifiedStreaming.
+    let audio_range = hex_project::TimeRange::new(vec![audio_track], 0, 48_000).unwrap();
+    let empty_audio_cb = Arc::new(session.project().capture_time_range(&audio_range).unwrap());
+    assert!(
+        !session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::ClipCommand::PasteTimeRange {
+                clipboard: empty_audio_cb,
+                track: audio_track,
+                frame: 48_000,
+            }
+        )),
+        "audio-only PasteTimeRange without MIDI must stay pure VerifiedStreaming"
+    );
 }
