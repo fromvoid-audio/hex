@@ -715,9 +715,9 @@ fn vectorized_peak_scan_and_summary_validation_cover_remainders_and_non_finite_i
     }
     assert_eq!(scan_peaks_slice(&[]), None);
 
-    // Non-finite samples or f32 mean-square overflow in any bin must be rejected.
+    // Non-finite samples in any bin must be rejected; large finite samples stay finite.
     for bad_pos in [0_usize, 13, 36] {
-        for bad_val in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+        for bad_val in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let mut frames = vec![[0.25_f32, -0.25_f32]; 37];
             frames[bad_pos][bad_pos % 2] = bad_val;
             assert!(
@@ -909,4 +909,75 @@ fn single_frame_preview_bins_preserve_partial_progress_and_exact_channel_bits() 
             );
         }
     }
+}
+
+#[test]
+fn large_finite_samples_above_sqrt_f32_max_do_not_overflow_mean_squares() {
+    let large = 1.0e20_f32;
+    // 1. Small-bin summarize path (bin_len <= 16)
+    let small_audio = Audio::new(
+        48_000,
+        vec![
+            [large, -large],
+            [f32::MAX, 0.0],
+            [1.0, -1.0],
+            [large, large],
+        ],
+    )
+    .unwrap();
+    let small_wf = summarize(&small_audio, 4).unwrap();
+    assert!(
+        small_wf
+            .rms_bins()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    );
+
+    // 2. Large-bin summarize path (bin_len > 16)
+    let large_frames = vec![[large, -large]; 64];
+    let large_audio = Audio::new(48_000, large_frames.clone()).unwrap();
+    let large_wf = summarize(&large_audio, 2).unwrap();
+    assert!(
+        large_wf
+            .rms_bins()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    );
+
+    // 3. PeakBuilder single-frame bin path (bin_count == original)
+    let mut single_pb = PeakBuilder::new(2, 2, 16).unwrap();
+    single_pb
+        .observe(&[[large, -large], [f32::MAX, -f32::MAX]])
+        .unwrap();
+    let single_wf = single_pb.finish().unwrap();
+    assert!(
+        single_wf
+            .rms_bins()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    );
+
+    // 4. PeakBuilder multi-frame bin path (bin_count < original)
+    let mut multi_pb = PeakBuilder::new(large_frames.len(), large_frames.len(), 4).unwrap();
+    multi_pb.observe(&large_frames).unwrap();
+    let multi_wf = multi_pb.finish().unwrap();
+    assert!(
+        multi_wf
+            .rms_bins()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    );
+
+    // 5. Truly non-finite samples remain rejected.
+    let mut bad_pb = PeakBuilder::new(2, 2, 2).unwrap();
+    assert!(bad_pb.observe(&[[f32::INFINITY, 0.0]]).is_err());
+    assert!(bad_pb.observe(&[[f32::NAN, 0.0]]).is_err());
 }

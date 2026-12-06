@@ -1,5 +1,17 @@
 use super::*;
 
+/// Convert a non-negative `f64` mean-square accumulator to a finite `f32`
+/// without overflowing valid finite samples with `|sample| > sqrt(f32::MAX)`
+/// to `+inf`, while preserving non-finite values so corrupt PCM still fails.
+#[inline]
+fn finite_mean_square(mean_sq: f64) -> f32 {
+    if mean_sq.is_finite() {
+        mean_sq.min(f64::from(f32::MAX)) as f32
+    } else {
+        mean_sq as f32
+    }
+}
+
 /// Summary for editor deep zoom: shares resident PCM for exact sub-bin queries.
 pub fn summarize(audio: &Audio, requested_bins: usize) -> Result<Waveform, ImportError> {
     summarize_with_cancel(audio, requested_bins, || false)
@@ -66,7 +78,10 @@ pub fn summarize_sparse(
             sum_sq[0] += f64::from(frame[0]) * f64::from(frame[0]);
             sum_sq[1] += f64::from(frame[1]) * f64::from(frame[1]);
         }));
-        mean_squares.push([(sum_sq[0] / len) as f32, (sum_sq[1] / len) as f32]);
+        mean_squares.push([
+            finite_mean_square(sum_sq[0] / len),
+            finite_mean_square(sum_sq[1] / len),
+        ]);
         start = end;
     }
     let mut waveform = Waveform::from_peaks_and_mean_squares(frames, bins, mean_squares)?;
@@ -197,8 +212,8 @@ pub fn summarize_repeated(
         }
         bins.push(peaks);
         mean_squares.push([
-            (sum_sq[0] / length as f64) as f32,
-            (sum_sq[1] / length as f64) as f32,
+            finite_mean_square(sum_sq[0] / length as f64),
+            finite_mean_square(sum_sq[1] / length as f64),
         ]);
     }
     let mut waveform = Waveform::from_peaks_and_mean_squares(frames, bins, mean_squares)?;
@@ -404,7 +419,10 @@ impl PeakBuilder {
                     min: sample,
                     max: sample,
                 }));
-                self.mean_squares.push(frame.map(|sample| sample * sample));
+                self.mean_squares.push(frame.map(|sample| {
+                    let s = f64::from(sample);
+                    finite_mean_square(s * s)
+                }));
             }
             self.processed += frames.len();
             return;
@@ -427,8 +445,8 @@ impl PeakBuilder {
                 let len = (end - bin_start) as f64;
                 self.bins.push(completed);
                 self.mean_squares.push([
-                    (self.partial_sum_sq[0] / len) as f32,
-                    (self.partial_sum_sq[1] / len) as f32,
+                    finite_mean_square(self.partial_sum_sq[0] / len),
+                    finite_mean_square(self.partial_sum_sq[1] / len),
                 ]);
                 self.partial_sum_sq = [0.0; 2];
             }
@@ -615,9 +633,15 @@ fn summarize_uniform_bins(
                 },
             ];
             *out_m = if let Some(inv) = exact_inv {
-                [(sum_l * inv) as f32, (sum_r * inv) as f32]
+                [
+                    finite_mean_square(sum_l * inv),
+                    finite_mean_square(sum_r * inv),
+                ]
             } else {
-                [(sum_l / len_f64) as f32, (sum_r / len_f64) as f32]
+                [
+                    finite_mean_square(sum_l / len_f64),
+                    finite_mean_square(sum_r / len_f64),
+                ]
             };
             if let Some(ref mut sq) = out_sum_sq {
                 sq[idx] = [sum_l, sum_r];
@@ -649,9 +673,15 @@ fn summarize_uniform_bins(
             }
             *out_bin = peaks;
             *out_m = if let Some(inv) = exact_inv {
-                [(sum_sq[0] * inv) as f32, (sum_sq[1] * inv) as f32]
+                [
+                    finite_mean_square(sum_sq[0] * inv),
+                    finite_mean_square(sum_sq[1] * inv),
+                ]
             } else {
-                [(sum_sq[0] / len_f64) as f32, (sum_sq[1] / len_f64) as f32]
+                [
+                    finite_mean_square(sum_sq[0] / len_f64),
+                    finite_mean_square(sum_sq[1] / len_f64),
+                ]
             };
             if let Some(ref mut sq) = out_sum_sq {
                 sq[idx] = sum_sq;
