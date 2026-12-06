@@ -117,6 +117,7 @@ impl InstalledInstrumentRuntime {
         let mut ev_cursor = 0usize;
         let mut param_count = 0usize;
         let mut note_count = 0usize;
+        let mut tail_start_offset_in_seg = 0usize;
 
         for sample_offset in 0..frames.len() {
             let mut param_changes = 0usize;
@@ -167,12 +168,14 @@ impl InstalledInstrumentRuntime {
                     frames[seg_start + i][1] += self.audio_scratch[i][1];
                 }
                 if self.active_occurrences.iter().all(Option::is_none) {
+                    let tail_frames = chunk_len.saturating_sub(tail_start_offset_in_seg) as u64;
                     self.tail_frames_remaining =
-                        self.tail_frames_remaining.saturating_sub(chunk_len as u64);
+                        self.tail_frames_remaining.saturating_sub(tail_frames);
                 }
                 seg_start = sample_offset;
                 param_count = 0;
                 note_count = 0;
+                tail_start_offset_in_seg = 0;
             }
 
             let local_offset = (sample_offset - seg_start) as u32;
@@ -202,11 +205,14 @@ impl InstalledInstrumentRuntime {
             for _ in 0..midi_at_sample {
                 let ev = events[ev_cursor];
                 ev_cursor += 1;
-                if let Some(abi_ev) = self.translate_event(ev, local_offset)
-                    && note_count < self.note_scratch.len()
-                {
-                    self.note_scratch[note_count] = abi_ev;
-                    note_count += 1;
+                if let Some(abi_ev) = self.translate_event(ev, local_offset) {
+                    if matches!(ev, NativeInstrumentEvent::NoteOff { .. }) {
+                        tail_start_offset_in_seg = local_offset as usize;
+                    }
+                    if note_count < self.note_scratch.len() {
+                        self.note_scratch[note_count] = abi_ev;
+                        note_count += 1;
+                    }
                 }
             }
         }
@@ -235,8 +241,8 @@ impl InstalledInstrumentRuntime {
                 frames[seg_start + i][1] += self.audio_scratch[i][1];
             }
             if self.active_occurrences.iter().all(Option::is_none) {
-                self.tail_frames_remaining =
-                    self.tail_frames_remaining.saturating_sub(chunk_len as u64);
+                let tail_frames = chunk_len.saturating_sub(tail_start_offset_in_seg) as u64;
+                self.tail_frames_remaining = self.tail_frames_remaining.saturating_sub(tail_frames);
             }
         }
     }
@@ -344,7 +350,10 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
     }
 
     fn reset(&mut self) {
-        self.faulted = self.instance.is_none();
+        if self.faulted || self.instance.is_none() {
+            self.enter_faulted();
+            return;
+        }
         self.tail_frames_remaining = 0;
         self.current_values = self.base_values;
 

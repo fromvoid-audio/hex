@@ -558,10 +558,37 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
         frames[max_chunk..].iter().all(|&f| f == [0.0, 0.0]),
         "faulting chunk must silence all remaining trailing frames"
     );
+
+    // M10: Genuine C fault must remain latched across reset(), never resuming broken instance.
+    fault_rt.reset();
+    let mut after_reset = [[0.5f32, -0.5f32]; 8];
+    fault_rt.begin_block();
+    fault_rt.process_block(&mut after_reset, &EMPTY_DEVICE_RESOURCES);
+    fault_rt.commit_block();
+    assert_eq!(
+        after_reset, [[0.0f32; 2]; 8],
+        "genuinely faulted effect must stay silent across reset()"
+    );
+
+    // M10: A single transient NaN/Inf upstream sample must be sanitized without latching faulted.
+    let mut healthy_rt = factory.create_runtime().unwrap();
+    let mut bad_buf = [[f32::NAN, f32::INFINITY], [0.5, -0.5]];
+    healthy_rt.begin_block();
+    healthy_rt.process_block(&mut bad_buf, &EMPTY_DEVICE_RESOURCES);
+    healthy_rt.commit_block();
+    assert!(bad_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+    let mut next_buf = [[0.5f32, -0.5f32]; 4];
+    healthy_rt.begin_block();
+    healthy_rt.process_block(&mut next_buf, &EMPTY_DEVICE_RESOURCES);
+    healthy_rt.commit_block();
+    assert!(
+        (next_buf[0][0] - 0.5).abs() < 1e-6,
+        "transient upstream NaN/Inf must not permanently fault effect runtime"
+    );
 }
 
 #[test]
-fn param_wrapped_state_rejects_raw_state_exceeding_u16_max() {
+fn param_wrapped_state_enforces_exact_envelope_budget_and_rejects_oversized() {
     let identity = PackageIdentityEnvelope {
         publisher_id: "hex.factory".to_owned(),
         type_id: "hex.pkg.utility".to_owned(),
@@ -573,6 +600,41 @@ fn param_wrapped_state_rejects_raw_state_exceeding_u16_max() {
         ui_version: 1,
         package_sha256: [0x11; 32],
     };
+    // M8: Exact max wrapped budget (accounting for envelope + HXPM param table) must
+    // encode to exactly MAX_NATIVE_DEVICE_STATE_BYTES (4096 B) and round-trip into NativeDeviceState.
+    let params: Vec<(u32, f32)> = (1..=64_u32).map(|id| (id, id as f32 * 0.25)).collect();
+    let max_fit = shared::max_wrapped_raw_state_bytes(&identity, params.len());
+    let fit_raw = vec![0xA5u8; max_fit];
+    let encoded = shared::encode_param_wrapped_state(&identity, &params, &fit_raw).unwrap();
+    assert_eq!(
+        encoded.len(),
+        hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
+    );
+    let native_state = NativeDeviceState::new(
+        DeviceTypeId::new(&identity.type_id).unwrap(),
+        identity.state_version,
+        encoded.clone(),
+    )
+    .unwrap();
+    let (decoded_id, decoded_params, decoded_raw) =
+        shared::decode_param_wrapped_state(native_state.payload()).unwrap();
+    assert_eq!(decoded_id, identity);
+    assert_eq!(decoded_params, params);
+    assert_eq!(decoded_raw, fit_raw.as_slice());
+
+    // 1 byte past the wrapped envelope budget must refuse with StateTooLarge.
+    let over_envelope = vec![0u8; max_fit + 1];
+    assert_eq!(
+        shared::encode_param_wrapped_state(&identity, &params, &over_envelope),
+        Err(DeviceContractError::StateTooLarge)
+    );
+
+    // > PACKAGE_ABI_MAX_STATE_BYTES (and > u16::MAX) must refuse with MalformedState.
+    let too_big = vec![0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize + 1];
+    assert_eq!(
+        shared::encode_param_wrapped_state(&identity, &[], &too_big),
+        Err(DeviceContractError::MalformedState)
+    );
     let oversized = vec![0u8; usize::from(u16::MAX) + 1];
     assert_eq!(
         shared::encode_param_wrapped_state(&identity, &[], &oversized),
@@ -1153,4 +1215,107 @@ int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
         .unwrap();
     rt2.process_block(&on, &mut b5, &EMPTY_DEVICE_RESOURCES);
     assert_eq!(b5, [[0.0f32; 2]; 8]);
+
+    // Case 3 (M10): Once faulted, a subsequent reset() must NOT un-latch faulted.
+    rt.reset();
+    let mut b6 = [[0.0f32; 2]; 8];
+    rt.preflight_events(&on, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&on, &mut b6, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(b6, [[0.0f32; 2]; 8]);
+    assert!(rt.is_quiescent());
+}
+
+#[test]
+fn instrument_accepts_96_semitone_bend_and_tracks_mid_chunk_note_off_tail() {
+    use std::num::NonZeroU64;
+
+    let tmp = TempDir::new("pkg_bend_tail");
+    let exp_dylib = compile_fixture(&tmp, "expressive_sine", "expressive_sine_v1.c");
+    let exp_def =
+        InstalledPackageInstrument::load_on_control(&exp_dylib, "hex.factory", [0x44; 32]).unwrap();
+    let instruments_slice: [&dyn NativeInstrumentDefinition; 1] = [&exp_def];
+    let inst_reg = NativeInstrumentRegistry::new(&instruments_slice).unwrap();
+    let exp_id = DeviceTypeId::new("hex.pkg.expressive_sine").unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let state = inst_reg.default_state(exp_id).unwrap();
+    let prepared = inst_reg.prepare_instrument(&state, &ctx).unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let max_tail = factory.max_release_tail_frames();
+    let rt = factory.create_runtime();
+    let occ = NonZeroU64::new(1).unwrap();
+
+    // H4-pkg: +/-9600 cents accepted; +/-9601 rejected.
+    let valid_bend = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NotePitchBend {
+            frame_offset: 4,
+            occurrence_id: occ,
+            cents: 9_600,
+        },
+        NativeInstrumentEvent::NotePitchBend {
+            frame_offset: 8,
+            occurrence_id: occ,
+            cents: -9_600,
+        },
+    ];
+    rt.preflight_events(&valid_bend, 32, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let invalid_bend = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NotePitchBend {
+            frame_offset: 4,
+            occurrence_id: occ,
+            cents: 9_601,
+        },
+    ];
+    assert!(
+        rt.preflight_events(&invalid_bend, 32, &EMPTY_DEVICE_RESOURCES)
+            .is_err()
+    );
+
+    // M9: Mid-chunk NoteOff must subtract only post-NoteOff frames from tail_frames_remaining.
+    if max_tail > 0 {
+        let mut rt_tail = factory.create_runtime();
+        let chunk_len = (max_tail as usize).clamp(64, 256);
+        let note_off_offset = chunk_len - 4;
+        let on_off = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: note_off_offset,
+                occurrence_id: 1,
+            },
+        ];
+        rt_tail
+            .preflight_events(&on_off, chunk_len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        let mut buf = vec![[0.0f32; 2]; chunk_len];
+        rt_tail.process_block(&on_off, &mut buf, &EMPTY_DEVICE_RESOURCES);
+        if max_tail > 4 {
+            assert!(
+                !rt_tail.is_quiescent(),
+                "mid-chunk NoteOff with only 4 trailing frames must keep tail active (max_tail={max_tail})"
+            );
+        }
+    }
 }
