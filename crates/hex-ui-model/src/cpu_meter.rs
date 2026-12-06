@@ -123,6 +123,25 @@ impl CpuMeter {
         self.history.clear();
     }
 
+    /// Reset peak/history and anchor the deadline-miss baseline for `source`
+    /// (even before the first `observe` poll), preserving monotonic raw counters.
+    pub fn reset_for_source(&mut self, source: Option<u64>, misses: u64) {
+        if let Some(id) = source {
+            self.source = Some(id);
+        }
+        self.reset(misses);
+    }
+
+    /// Deadline misses observed for `source` since the latest reset. A new or
+    /// replaced output identity starts cleanly from its raw count without underflow.
+    pub fn misses_since_reset(&self, source: Option<u64>, raw_misses: u64) -> u64 {
+        if source.is_some() && self.source == source {
+            raw_misses.saturating_sub(self.baseline)
+        } else {
+            raw_misses
+        }
+    }
+
     pub fn average_percent(&self) -> Option<f64> {
         self.average
     }
@@ -333,5 +352,34 @@ mod tests {
         assert!(meter.history().is_empty());
         assert_eq!(meter.over_budget_count(), 0);
         assert_eq!(meter.peak_percent(), 0.0);
+    }
+
+    #[test]
+    fn misses_since_reset_tracks_delta_per_source_and_handles_replacement_without_underflow() {
+        let now = Instant::now();
+        let mut meter = CpuMeter::default();
+
+        // Before any observe call, raw count passes through directly.
+        assert_eq!(meter.misses_since_reset(Some(7), 42), 42);
+
+        // Reset before first observe anchors the source baseline cleanly.
+        meter.reset_for_source(Some(7), 42);
+        assert_eq!(meter.misses_since_reset(Some(7), 42), 0);
+        assert_eq!(meter.misses_since_reset(Some(7), 45), 3);
+
+        // Saturating subtraction guards against stale/lower raw values.
+        assert_eq!(meter.misses_since_reset(Some(7), 10), 0);
+
+        // A replaced output identity never reuses the old output's baseline.
+        assert_eq!(meter.misses_since_reset(Some(8), 0), 0);
+        assert_eq!(meter.misses_since_reset(Some(8), 2), 2);
+        assert_eq!(meter.misses_since_reset(None, 5), 5);
+
+        // Observing the new output replaces the active source and resets baseline.
+        meter.observe(Some((8, sample(10, 100, 1000), 2)), now);
+        assert_eq!(meter.misses_since_reset(Some(8), 2), 2);
+        meter.reset_for_source(Some(8), 2);
+        assert_eq!(meter.misses_since_reset(Some(8), 2), 0);
+        assert_eq!(meter.misses_since_reset(Some(8), 6), 4);
     }
 }

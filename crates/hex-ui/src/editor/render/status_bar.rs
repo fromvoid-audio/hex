@@ -384,20 +384,18 @@ impl EditorView {
         ));
         if let Some(status) = self.audio_status() {
             let applied_audio = status.applied_revision.load(Relaxed);
-            let misses = status.deadline_misses.load(Relaxed);
+            let source = self
+                .audio
+                .as_ref()
+                .map(|audio| audio.control.output_identity().unwrap_or_default());
+            let misses = self
+                .diagnostics
+                .cpu_meter
+                .misses_since_reset(source, status.deadline_misses.load(Relaxed));
             let callback_us = status.callback_max_ns.load(Relaxed) / 1_000;
             let render_fault = status.render_fault.load(Relaxed);
-            let diagnostic = format!(
-                "out {applied_audio} · cb {callback_us}µs · miss {misses}{}",
-                if render_fault { " · render fault" } else { "" }
-            );
-            let diagnostic_label = if render_fault {
-                format!("render fault · miss {misses}")
-            } else if misses > 0 {
-                format!("miss {misses} · out {applied_audio}")
-            } else {
-                format!("out {applied_audio} · {callback_us}µs")
-            };
+            let (diagnostic_label, diagnostic, alert) =
+                format_audio_diagnostics(applied_audio, misses, callback_us, render_fault);
             bar = bar.child(
                 div()
                     .id("editor-audio-diagnostics")
@@ -416,10 +414,10 @@ impl EditorView {
                             .into()
                         }
                     })
-                    .text_color(rgb(if misses == 0 && !render_fault {
-                        active_theme.color(theme::PaletteRole::Muted)
-                    } else {
+                    .text_color(rgb(if alert {
                         active_theme.color(theme::PaletteRole::Primary)
+                    } else {
+                        active_theme.color(theme::PaletteRole::Muted)
                     }))
                     .child(theme::text(diagnostic_label)),
             );
@@ -503,9 +501,33 @@ fn status_slot(
     slot
 }
 
+/// Pure formatting for the status-bar audio diagnostics slot. Distinguishes the
+/// monotonic applied audio revision (`rev`) from resettable deadline misses
+/// (`miss`) and render faults, returning `(label, tooltip, alert)`.
+fn format_audio_diagnostics(
+    applied_audio: u64,
+    misses: u64,
+    callback_us: u64,
+    render_fault: bool,
+) -> (String, String, bool) {
+    let tooltip = format!(
+        "rev {applied_audio} · cb {callback_us}µs · miss {misses}{}",
+        if render_fault { " · render fault" } else { "" }
+    );
+    let label = if render_fault {
+        format!("render fault · miss {misses}")
+    } else if misses > 0 {
+        format!("miss {misses} · rev {applied_audio}")
+    } else {
+        format!("rev {applied_audio} · {callback_us}µs")
+    };
+    (label, tooltip, render_fault || misses > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::gain_lane::format_gain_db;
+    use super::format_audio_diagnostics;
 
     #[test]
     fn gain_db_formatting_covers_silence_unity_boost_and_non_finite() {
@@ -517,5 +539,41 @@ mod tests {
         assert_eq!(format_gain_db(0.9999), "0.0 db");
         assert_eq!(format_gain_db(0.5), "-6.0 db");
         assert_eq!(format_gain_db(2.0), "+6.0 db");
+    }
+
+    #[test]
+    fn audio_diagnostics_label_distinguishes_rev_misses_and_render_fault() {
+        assert_eq!(
+            format_audio_diagnostics(560, 0, 142, false),
+            (
+                "rev 560 · 142µs".to_owned(),
+                "rev 560 · cb 142µs · miss 0".to_owned(),
+                false,
+            )
+        );
+        assert_eq!(
+            format_audio_diagnostics(560, 12, 6400, false),
+            (
+                "miss 12 · rev 560".to_owned(),
+                "rev 560 · cb 6400µs · miss 12".to_owned(),
+                true,
+            )
+        );
+        assert_eq!(
+            format_audio_diagnostics(560, 0, 0, true),
+            (
+                "render fault · miss 0".to_owned(),
+                "rev 560 · cb 0µs · miss 0 · render fault".to_owned(),
+                true,
+            )
+        );
+        assert_eq!(
+            format_audio_diagnostics(560, 3, 7200, true),
+            (
+                "render fault · miss 3".to_owned(),
+                "rev 560 · cb 7200µs · miss 3 · render fault".to_owned(),
+                true,
+            )
+        );
     }
 }
