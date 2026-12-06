@@ -245,6 +245,11 @@ fn apply_transform(
     transform: Transform,
     purpose: TransformPurpose,
 ) -> Result<(), Invalid> {
+    if project.has_frozen_tracks() {
+        return Err(Invalid(
+            "unfreeze tracks before editing arrangement sections",
+        ));
+    }
     if matches!(purpose, TransformPurpose::Resize(..)) && project.has_device_automation() {
         return Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED));
     }
@@ -309,6 +314,7 @@ fn apply_transform(
     let mut note_count = crate::midi::NoteBudget::with_session(project)?;
     let mut tracks = Vec::new();
     let mut gain_units = 0_usize;
+    let mut mixer_units = 0_usize;
     tracks
         .try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve section splice track plan"))?;
@@ -331,6 +337,25 @@ fn apply_transform(
             .checked_add(track.gain_lane.units()?)
             .filter(|units| *units <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
+        crate::arrangement_sections::mixer_and_mutes::transform_track_mixer_for_splice(
+            &mut track, transform,
+        )?;
+        mixer_units = mixer_units
+            .checked_add(
+                crate::arrangement_sections::mixer_and_mutes::track_mixer_point_count(&track)?,
+            )
+            .filter(|units| *units <= crate::MAX_MIXER_AUTOMATION_POINTS)
+            .ok_or(Invalid("project mixer automation point limit reached"))?;
+        if track.is_group() {
+            track.group_output_mutes =
+                crate::arrangement_sections::mixer_and_mutes::splice_group_mutes(
+                    source.group_output_mutes(),
+                    transform,
+                    frames.start,
+                    frames.end,
+                    frames.length,
+                )?;
+        }
         let mut audio = transform_audio(
             source.clips(),
             transform,

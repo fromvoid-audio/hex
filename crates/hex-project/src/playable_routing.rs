@@ -219,14 +219,18 @@ impl Project {
             _ => Err(Invalid("routing owner no longer exists")),
         }
     }
-    pub(crate) fn adopt_playable_snapshot(&mut self, snapshot: &Snapshot) -> Result<(), Invalid> {
+    pub(crate) fn adopt_playable_snapshot_with_ids(
+        &mut self,
+        snapshot: &Snapshot,
+        existing: &BTreeSet<u64>,
+    ) -> Result<(), Invalid> {
         if snapshot.audio_feeds.len() > MAX_AUDIO_FEEDS {
             return Err(Invalid("audio feed limit reached"));
         }
         if snapshot.midi_routes.len() > MAX_MIDI_ROUTES {
             return Err(Invalid("midi route limit reached"));
         }
-        let mut ids = crate::return_feeds::existing_ids(snapshot);
+        let mut ids = existing.clone();
         ids.extend(snapshot.return_feeds.iter().map(|feed| feed.id));
         let mut claim = |id| {
             if id == 0 || id >= snapshot.next_id || !ids.insert(id) {

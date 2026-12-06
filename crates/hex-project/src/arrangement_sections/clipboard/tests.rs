@@ -706,3 +706,235 @@ fn inserting_time_counts_retained_linked_sources_once() {
     assert_eq!(candidate, *project);
     assert!(editor.undo());
 }
+
+#[test]
+fn section_edits_transform_mixer_lanes_group_mutes_and_refuse_frozen_tracks() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::Track(child) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("child track");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group track");
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return track");
+    };
+    editor
+        .execute(Command::from(crate::TrackCommand::SetReturnSend {
+            track: child,
+            return_track: ret,
+            gain: 0.5,
+        }))
+        .unwrap();
+    let Created::ArrangementSection(s1) = editor
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "a".into(),
+                color: ElementColor::Cyan,
+                start: beat(0),
+                end: beat(4),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section a");
+    };
+    let Created::ArrangementSection(s2) = editor
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "b".into(),
+                color: ElementColor::Rose,
+                start: beat(4),
+                end: beat(8),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section b");
+    };
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::SetTrackMixerAutomation {
+                track: child,
+                target: crate::MixerLaneTarget::Balance,
+                points: vec![
+                    crate::MixerAutomationPoint {
+                        beat: beat(0),
+                        value: -0.5,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    crate::MixerAutomationPoint {
+                        beat: beat(4),
+                        value: 0.75,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::SetTrackMixerAutomation {
+                track: child,
+                target: crate::MixerLaneTarget::Mute,
+                points: vec![
+                    crate::MixerAutomationPoint {
+                        beat: beat(0),
+                        value: 0.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    crate::MixerAutomationPoint {
+                        beat: beat(4),
+                        value: 1.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::SetTrackMixerAutomation {
+                track: child,
+                target: crate::MixerLaneTarget::Send(ret),
+                points: vec![
+                    crate::MixerAutomationPoint {
+                        beat: beat(0),
+                        value: 0.25,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    crate::MixerAutomationPoint {
+                        beat: beat(4),
+                        value: 1.25,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    let f1 = editor.project().tempo_map().beat_to_frame(beat(1)).unwrap();
+    let f2 = editor.project().tempo_map().beat_to_frame(beat(3)).unwrap();
+    let f4 = editor.project().tempo_map().beat_to_frame(beat(4)).unwrap();
+    let mut base_project = editor.project().clone();
+    base_project
+        .add_group_output_mute(group, crate::GroupOutputMuteRange::new(f1, f2).unwrap())
+        .unwrap();
+    let mut editor = Editor::new(base_project, 32).unwrap();
+
+    // 1. Reorder s2 before s1: balance/mute/send values swap and group mute shifts by +f4.
+    editor
+        .execute(Command::from(crate::SectionCommand::ReorderSectionBefore {
+            section: s2,
+            before: s1,
+        }))
+        .unwrap();
+    let t = editor.project().track(child).unwrap();
+    assert_eq!(t.balance_lane().value_at(beat(1)), Some(0.75));
+    assert_eq!(t.balance_lane().value_at(beat(5)), Some(-0.5));
+    assert_eq!(t.mute_lane().value_at(beat(1)), Some(1.0));
+    assert_eq!(t.mute_lane().value_at(beat(5)), Some(0.0));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(1)), Some(1.25));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(5)), Some(0.25));
+    let mutes = editor.project().track(group).unwrap().group_output_mutes();
+    assert_eq!(mutes.len(), 1);
+    assert_eq!((mutes[0].start(), mutes[0].end()), (f1 + f4, f2 + f4));
+    assert!(editor.undo());
+
+    // 2. Duplicate s1: balance/mute/send repeat at [4, 8) and original s2 shifts to [8, 12).
+    editor
+        .execute(Command::from(
+            crate::SectionCommand::DuplicateArrangementSection(s1),
+        ))
+        .unwrap();
+    let t = editor.project().track(child).unwrap();
+    assert_eq!(t.balance_lane().value_at(beat(1)), Some(-0.5));
+    assert_eq!(t.balance_lane().value_at(beat(5)), Some(-0.5));
+    assert_eq!(t.balance_lane().value_at(beat(9)), Some(0.75));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(5)), Some(0.25));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(9)), Some(1.25));
+    let mutes = editor.project().track(group).unwrap().group_output_mutes();
+    assert_eq!(mutes.len(), 2);
+    assert_eq!((mutes[0].start(), mutes[0].end()), (f1, f2));
+    assert_eq!((mutes[1].start(), mutes[1].end()), (f1 + f4, f2 + f4));
+    assert!(editor.undo());
+
+    // 3. Delete s1: s2's values shift to [0, 4) and s1's group mute is removed.
+    editor
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(s1),
+        ))
+        .unwrap();
+    let t = editor.project().track(child).unwrap();
+    assert_eq!(t.balance_lane().value_at(beat(1)), Some(0.75));
+    assert_eq!(t.mute_lane().value_at(beat(1)), Some(1.0));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(1)), Some(1.25));
+    assert!(
+        editor
+            .project()
+            .track(group)
+            .unwrap()
+            .group_output_mutes()
+            .is_empty()
+    );
+    assert!(editor.undo());
+
+    // 4. Capture s1 & paste at beat 8: carries mixer lanes and group mutes.
+    let clipboard = Arc::new(editor.project().capture_arrangement_section(s1).unwrap());
+    editor.execute(paste_cmd(&clipboard, 8)).unwrap();
+    let t = editor.project().track(child).unwrap();
+    assert_eq!(t.balance_lane().value_at(beat(9)), Some(-0.5));
+    assert_eq!(t.mute_lane().value_at(beat(9)), Some(0.0));
+    assert_eq!(t.send_lane(ret).unwrap().value_at(beat(9)), Some(0.25));
+    let mutes = editor.project().track(group).unwrap().group_output_mutes();
+    assert_eq!(mutes.len(), 2);
+    assert_eq!(
+        (mutes[1].start(), mutes[1].end()),
+        (f1 + f4 * 2, f2 + f4 * 2)
+    );
+    assert!(editor.undo());
+
+    // 5. Frozen track refuses reorder, splice, and paste without mutating state.
+    editor
+        .execute(Command::from(crate::TrackCommand::FreezeTrack {
+            track: child,
+            path: "frozen.wav".into(),
+            start: 0,
+            duration: f4,
+            frames: f4,
+        }))
+        .unwrap();
+    let frozen_before = editor.project().snapshot();
+    for cmd in [
+        Command::from(crate::SectionCommand::ReorderSectionBefore {
+            section: s2,
+            before: s1,
+        }),
+        Command::from(crate::SectionCommand::DeleteArrangementSection(s1)),
+        Command::from(crate::SectionCommand::DuplicateArrangementSection(s1)),
+        paste_cmd(&clipboard, 8),
+    ] {
+        assert_eq!(
+            editor.execute(cmd),
+            Err(Invalid(
+                "unfreeze tracks before editing arrangement sections"
+            ))
+        );
+        assert_eq!(editor.project().snapshot(), frozen_before);
+    }
+}

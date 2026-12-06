@@ -42,6 +42,7 @@ struct CapturedTrack {
     gain_end_incoming: f32,
     gain_points: Vec<GainPoint>,
     gain_spans: Vec<GainTouchSpan>,
+    mixer_and_mutes: super::mixer_and_mutes::CapturedTrackMixerAndMutes,
 }
 
 /// Finite, project-local song section metadata captured for Cut/Copy/Paste.
@@ -293,6 +294,13 @@ pub(super) fn capture_interval(
         }
 
         let focal_ranges = crate::focal_points::capture_ranges(track.focal_ranges(), start, end);
+        let mixer_and_mutes = super::mixer_and_mutes::capture_track_mixer_and_mutes(
+            track,
+            start,
+            end,
+            start_frame,
+            end_frame,
+        );
 
         tracks.push(CapturedTrack {
             track: track.id(),
@@ -304,6 +312,7 @@ pub(super) fn capture_interval(
             gain_end_incoming,
             gain_points,
             gain_spans,
+            mixer_and_mutes,
         });
     }
 

@@ -1852,3 +1852,114 @@ fn host_bypass_automation_works_on_all_device_classes_overrides_atomically_and_r
     );
     assert!(bad_modulation.is_err());
 }
+
+#[test]
+fn section_delete_and_paste_preserve_curved_segment_limits_at_seams() {
+    let beat = |q: u64| BeatTime::from_quarters(q).unwrap();
+    let (mut editor, _track, device) = fixture();
+    let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
+    let curve = AutomationInterpolation::Curve(crate::CurveTension::from_millis(600).unwrap());
+    let Created::ArrangementSection(s1) = editor
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "a".into(),
+                color: crate::ElementColor::Cyan,
+                start: beat(0),
+                end: beat(4),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section a");
+    };
+    let Created::ArrangementSection(s2) = editor
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "b".into(),
+                color: crate::ElementColor::Rose,
+                start: beat(4),
+                end: beat(8),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section b");
+    };
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    point(0, 0.0, curve),
+                    point(4, 1.0, AutomationInterpolation::Step),
+                    point(8, 0.2, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
+
+    // Delete [2, 6): the curved prefix [0, 2) must end at its exact curved limit
+    // at beat 2 instead of ramping to beat 6's value across the seam.
+    let expected_left_limit = editor
+        .project()
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap()
+        .value_at(beat(2))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementTime {
+                start: beat(2),
+                end: beat(6),
+            },
+        ))
+        .unwrap();
+    let lane = editor
+        .project()
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap();
+    // At beat 2 there must be a two-point seam: incoming curved limit + outgoing suffix (1.0).
+    let at_seam: Vec<_> = lane.points.iter().filter(|p| p.beat == beat(2)).collect();
+    assert_eq!(
+        at_seam.len(),
+        2,
+        "curve seam must keep incoming and outgoing points"
+    );
+    assert_eq!(at_seam[0].value, expected_left_limit);
+    assert_eq!(at_seam[1].value, AutomationValue::new(1.0).unwrap());
+    assert!(editor.undo());
+
+    // Capture s2 (constant 1.0) and paste at beat 2 inside the curved segment [0, 4):
+    // prefix [0, 2) must end at expected_left_limit at beat 2, and [6, 8) holds the remainder.
+    let clip = std::sync::Arc::new(editor.project().capture_arrangement_section(s2).unwrap());
+    let _ = s1;
+    editor
+        .execute(Command::from(
+            crate::SectionCommand::PasteArrangementSection {
+                clipboard: clip,
+                at: beat(2),
+                gap_name: "gap".into(),
+                gap_color: crate::ElementColor::Rose,
+            },
+        ))
+        .unwrap();
+    let lane = editor
+        .project()
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap();
+    let at_paste_start: Vec<_> = lane.points.iter().filter(|p| p.beat == beat(2)).collect();
+    assert_eq!(
+        at_paste_start.len(),
+        2,
+        "paste into curved segment must preserve incoming curved limit at seam"
+    );
+    assert_eq!(at_paste_start[0].value, expected_left_limit);
+    assert_eq!(at_paste_start[1].value, AutomationValue::new(1.0).unwrap());
+}
