@@ -142,6 +142,7 @@ impl EditorView {
             );
         let audio_output = self.audio_device_settings_row(cx);
         let audio_rates = self.project_rate_settings_row(cx);
+        let project_target_gain = self.project_target_gain_row(cx);
         let live_mode = self.live_mode_settings_row(cx);
         let automation_record = self.automation_record_settings_row(cx);
         let start_playback_on_record = self.start_playback_on_record_settings_row(cx);
@@ -157,6 +158,7 @@ impl EditorView {
             .children([
                 audio_output,
                 audio_rates,
+                project_target_gain,
                 live_mode,
                 automation_record,
                 start_playback_on_record,

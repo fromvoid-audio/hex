@@ -36,6 +36,7 @@ impl EditorView {
             track_clipboard_completion,
         } = post;
         if event.project_replaced {
+            self.settings.project_target_gain.clear_preview();
             self.recording.capture_midi.reset();
             self.recording.capture_automation.reset();
             self.settings.playback.pending = None;

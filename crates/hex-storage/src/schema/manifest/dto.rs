@@ -54,6 +54,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) sample_rate_mode: SampleRateModeDto,
     pub(super) next_id: u64,
     pub(super) master_gain: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) target_gain_db: Option<f32>,
     pub(super) loop_region: Option<LoopRegionDto>,
     pub(super) tempo_points: SliceSeq<'a, TempoPoint, TempoPointDto>,
     pub(super) meter_points: SliceSeq<'a, MeterPoint, MeterPointDto>,
@@ -216,6 +218,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) sample_rate_mode: SampleRateModeDto,
     pub(super) next_id: u64,
     pub(super) master_gain: f32,
+    #[serde(default)]
+    pub(super) target_gain_db: Option<f32>,
     #[serde(deserialize_with = "required_option")]
     pub(super) loop_region: Option<LoopRegionDto>,
     #[serde(deserialize_with = "read_tempo_points")]

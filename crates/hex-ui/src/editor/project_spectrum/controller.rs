@@ -212,6 +212,12 @@ impl EditorView {
             }
             if let Some(stereo) = self.device_panel.project_spectrum.stereo_canvas.clone() {
                 let colors = theme::meter_colors(active_theme);
+                let mut stereo_data = stereo_data;
+                stereo_data.target = theme::meter_target_spec(
+                    active_theme,
+                    style.rail,
+                    self.active_target_gain_db(),
+                );
                 stereo.update(cx, |view, cx| {
                     if view.sync(stereo_data, colors, style) && notify {
                         cx.notify();
@@ -309,6 +315,7 @@ impl EditorView {
             peak_r: insight.peak_r,
             rms_l: insight.rms_l,
             rms_r: insight.rms_r,
+            target: None,
         };
         self.device_panel.project_spectrum.insight_cache = Some(InsightCache {
             source_ptr,

@@ -100,6 +100,8 @@ pub struct StereoMeterData {
     pub rms_l: f32,
     /// Linear RMS magnitude for right channel (`>= 0`).
     pub rms_r: f32,
+    /// Optional project target-gain headroom overlay for the L/R level bars.
+    pub target: Option<crate::MeterTargetSpec>,
 }
 
 /// Project a stereo `(l, r)` pair into normalized 45-degree rotated goniometer
@@ -488,8 +490,33 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                     MeterLevel::fraction_from_amplitude(rms).min(peak_frac);
                                 let level = MeterLevel::from_amplitude(peak, false);
                                 let bar_hsla: Hsla = rgb(colors.color(level)).into();
-                                if peak_frac > 0.0 {
-                                    let ph = (peak_frac * rail_h).max(1.0);
+                                let resolved_target = data
+                                    .target
+                                    .and_then(|spec| spec.resolve_60db_amplitude(peak));
+                                if let Some(target) = resolved_target {
+                                    let zone_h =
+                                        ((1.0 - target.threshold_fraction) * rail_h).max(0.0);
+                                    if zone_h > 0.0 {
+                                        let zone_hsla: Hsla = rgb(if target.intersecting {
+                                            target.colors.zone_active
+                                        } else {
+                                            target.colors.zone
+                                        })
+                                        .into();
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                point(px(x), px(rail_top)),
+                                                size(px(METER_BAR_WIDTH), px(zone_h)),
+                                            ),
+                                            zone_hsla,
+                                        ));
+                                    }
+                                }
+                                let lower_cap =
+                                    resolved_target.map_or(1.0, |target| target.threshold_fraction);
+                                let lower_peak = peak_frac.min(lower_cap);
+                                if lower_peak > 0.0 {
+                                    let ph = (lower_peak * rail_h).max(1.0);
                                     window.paint_quad(fill(
                                         Bounds::new(
                                             point(px(x), px(rail_top + rail_h - ph)),
@@ -498,14 +525,65 @@ pub fn stereo_meter(data: StereoMeterData, colors: MeterColors, style: ControlSt
                                         bar_hsla.opacity(0.55),
                                     ));
                                 }
-                                if rms_frac > 0.0 {
-                                    let rh = (rms_frac * rail_h).max(1.0);
+                                let lower_rms = rms_frac.min(lower_cap);
+                                if lower_rms > 0.0 {
+                                    let rh = (lower_rms * rail_h).max(1.0);
                                     window.paint_quad(fill(
                                         Bounds::new(
                                             point(px(x), px(rail_top + rail_h - rh)),
                                             size(px(METER_BAR_WIDTH), px(rh)),
                                         ),
                                         bar_hsla.opacity(0.95),
+                                    ));
+                                }
+                                if let Some(target) = resolved_target {
+                                    let thresh = target.threshold_fraction;
+                                    let hit_hsla: Hsla = rgb(if level == MeterLevel::Clipping {
+                                        colors.clipping
+                                    } else {
+                                        target.colors.hit
+                                    })
+                                    .into();
+                                    let hit_bottom = rail_top + rail_h * (1.0 - thresh);
+                                    for (frac, opacity) in [(peak_frac, 0.85), (rms_frac, 1.0)] {
+                                        if frac > thresh {
+                                            let hit_top = rail_top + rail_h * (1.0 - frac);
+                                            let hit_h = (hit_bottom - hit_top).max(1.0);
+                                            window.paint_quad(fill(
+                                                Bounds::new(
+                                                    point(px(x), px(hit_top)),
+                                                    size(px(METER_BAR_WIDTH), px(hit_h)),
+                                                ),
+                                                hit_hsla.opacity(opacity),
+                                            ));
+                                        }
+                                    }
+                                    let (marker_h, marker_y, marker_color) = if target.intersecting
+                                    {
+                                        (
+                                            2.0,
+                                            (hit_bottom - 1.0).clamp(
+                                                rail_top,
+                                                rail_top + (rail_h - 2.0).max(0.0),
+                                            ),
+                                            target.colors.intersection,
+                                        )
+                                    } else {
+                                        (
+                                            1.0,
+                                            hit_bottom.clamp(
+                                                rail_top,
+                                                rail_top + (rail_h - 1.0).max(0.0),
+                                            ),
+                                            target.colors.threshold_line,
+                                        )
+                                    };
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(x), px(marker_y)),
+                                            size(px(METER_BAR_WIDTH), px(marker_h)),
+                                        ),
+                                        rgb(marker_color),
                                     ));
                                 }
                                 if level == MeterLevel::Clipping {

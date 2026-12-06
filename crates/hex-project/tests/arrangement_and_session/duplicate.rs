@@ -203,6 +203,7 @@ fn duplicate_overflow_and_clip_limit_refuse_atomically() {
         native_sources: Vec::new(),
         arrangement_sections: Vec::new(),
         auto_first_section: Default::default(),
+        target_gain_db: None,
         arrangement_locators: Vec::new(),
         main_devices: Vec::new(),
         tuning: Default::default(),

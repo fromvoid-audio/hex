@@ -14,6 +14,7 @@ pub struct DeviceMeterReadout {
     pub level: f32,
     pub signal: u32,
     pub clipping: u32,
+    pub target: Option<crate::MeterTargetSpec>,
 }
 
 /// Width of each channel bar in the inter-device stereo meter.
@@ -29,6 +30,7 @@ pub struct StereoPeakMeter {
     pub held: [f32; 2],
     pub tooltip: SharedString,
     pub colors: crate::MeterColors,
+    pub target: Option<crate::MeterTargetSpec>,
 }
 
 /// Two thin vertical bars, left then right, each with a held-peak line. The
@@ -82,6 +84,7 @@ impl RenderOnce for StereoPeakMeterElement {
                 level,
                 held,
                 self.meter.colors,
+                self.meter.target,
                 self.style,
             ));
         }
@@ -103,11 +106,13 @@ fn channel_bar(
     level: f32,
     held: f32,
     colors: crate::MeterColors,
+    target: Option<crate::MeterTargetSpec>,
     style: ControlStyle,
 ) -> Div {
     let peak_selector = format!("{id}-peak");
     let held_above = held.is_finite() && held > 1.0;
-    crate::level_meter::signal_meter(
+    let resolved_target = target.and_then(|spec| spec.resolve_60db_amplitude(level));
+    crate::level_meter::signal_meter_with_target(
         id,
         crate::MeterLevel::fraction_from_amplitude(level),
         crate::LevelMeterStyle {
@@ -115,11 +120,22 @@ fn channel_bar(
             fill: colors.color(crate::MeterLevel::from_amplitude(level, false)),
             above: colors.clipping,
         },
+        resolved_target,
     )
     .w(px(STEREO_PEAK_BAR_WIDTH))
     .h_full()
     .when(held.is_finite() && held > 0.0, |bar| {
         let top = 1.0 - crate::MeterLevel::fraction_from_amplitude(held);
+        let held_color = match crate::MeterLevel::from_amplitude(held, held_above) {
+            crate::MeterLevel::Normal => {
+                if let Some(spec) = target.filter(|spec| spec.intersects_amplitude(held)) {
+                    spec.colors.hit
+                } else {
+                    style.text
+                }
+            }
+            level => colors.color(level),
+        };
         bar.child(
             div()
                 .debug_selector(move || peak_selector.clone())
@@ -128,12 +144,7 @@ fn channel_bar(
                 .mt(px(-top))
                 .w_full()
                 .h(px(1.0))
-                .bg(rgb(
-                    match crate::MeterLevel::from_amplitude(held, held_above) {
-                        crate::MeterLevel::Normal => style.text,
-                        level => colors.color(level),
-                    },
-                )),
+                .bg(rgb(held_color)),
         )
     })
 }

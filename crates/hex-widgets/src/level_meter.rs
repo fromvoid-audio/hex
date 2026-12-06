@@ -63,6 +63,106 @@ impl MeterColors {
     }
 }
 
+/// Theme/caller-owned colors for the project target-gain headroom overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeterTargetColors {
+    /// Subtle fill for the top target zone while the signal stays below target.
+    pub zone: u32,
+    /// Brighter fill for the top target zone while the signal intersects target.
+    pub zone_active: u32,
+    /// Crisp 1px boundary line at the target threshold while idle.
+    pub threshold_line: u32,
+    /// Vivid lit-up color for the signal portion inside the target zone and
+    /// non-clipping held peak markers at or above the target.
+    pub hit: u32,
+    /// High-contrast pop-out highlight at the exact intersection crossing point.
+    pub intersection: u32,
+}
+
+/// Project target-gain reference in dBFS paired with theme-resolved colors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeterTargetSpec {
+    pub target_db: f32,
+    pub colors: MeterTargetColors,
+}
+
+impl MeterTargetSpec {
+    /// Bitwise equality helper for `Option<MeterTargetSpec>` in UI view sync checks.
+    pub fn same_bits(a: Option<Self>, b: Option<Self>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.target_db.to_bits() == b.target_db.to_bits() && a.colors == b.colors
+            }
+            _ => false,
+        }
+    }
+
+    /// True when linear `amplitude` reaches or exceeds `target_db`.
+    pub fn intersects_amplitude(self, amplitude: f32) -> bool {
+        if !self.target_db.is_finite() || !amplitude.is_finite() || amplitude <= 0.0 {
+            return false;
+        }
+        amplitude >= 10_f32.powf(self.target_db / 20.0)
+    }
+
+    /// Resolve on the shared -60..0 dBFS meter scale from a linear amplitude.
+    pub fn resolve_60db_amplitude(self, amplitude: f32) -> Option<MeterTarget> {
+        if !self.target_db.is_finite() {
+            return None;
+        }
+        let clamped_db = self.target_db.clamp(-60.0, 0.0);
+        let threshold_fraction = ((clamped_db + 60.0) / 60.0).clamp(0.0, 1.0);
+        Some(MeterTarget {
+            threshold_fraction,
+            intersecting: self.intersects_amplitude(amplitude),
+            colors: self.colors,
+        })
+    }
+
+    /// Resolve on the shared -60..0 dBFS meter scale from a dBFS reading.
+    pub fn resolve_60db_dbfs(self, level_dbfs: f32) -> Option<MeterTarget> {
+        if !self.target_db.is_finite() {
+            return None;
+        }
+        let clamped_db = self.target_db.clamp(-60.0, 0.0);
+        let threshold_fraction = ((clamped_db + 60.0) / 60.0).clamp(0.0, 1.0);
+        let intersecting = level_dbfs.is_finite() && level_dbfs >= self.target_db;
+        Some(MeterTarget {
+            threshold_fraction,
+            intersecting,
+            colors: self.colors,
+        })
+    }
+
+    /// Resolve using a caller-supplied normalized scale fraction (e.g. -70..+6 dBFS
+    /// track meter scale or a custom fader dB range).
+    pub fn resolve_fraction_amplitude(
+        self,
+        threshold_fraction: f32,
+        amplitude: f32,
+    ) -> Option<MeterTarget> {
+        if !self.target_db.is_finite() || !threshold_fraction.is_finite() {
+            return None;
+        }
+        Some(MeterTarget {
+            threshold_fraction: threshold_fraction.clamp(0.0, 1.0),
+            intersecting: self.intersects_amplitude(amplitude),
+            colors: self.colors,
+        })
+    }
+}
+
+/// Resolved target headroom overlay for one vertical signal meter channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeterTarget {
+    /// Normalized target threshold height in `0.0..=1.0` (0 = bottom, 1 = top).
+    pub threshold_fraction: f32,
+    /// True when the metered signal reaches or exceeds the target.
+    pub intersecting: bool,
+    pub colors: MeterTargetColors,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LevelMeterStyle {
     pub background: u32,
@@ -80,26 +180,153 @@ fn bounded_fraction(value: f32) -> f32 {
 /// `above` is caller evidence, independent of normalized height. Its top cap
 /// latches until clicked, then rearms on a subsequently observed false→true edge.
 pub fn level_meter(id: SharedString, fraction: f32, above: bool, style: LevelMeterStyle) -> Div {
+    level_meter_with_target(id, fraction, above, style, None)
+}
+
+/// [`level_meter`] with an optional target-gain headroom zone and intersection pop-out.
+pub fn level_meter_with_target(
+    id: SharedString,
+    fraction: f32,
+    above: bool,
+    style: LevelMeterStyle,
+    target: Option<MeterTarget>,
+) -> Div {
     let cap = crate::meter_clip::ClipIndicator {
         id: format!("{id}-above").into(),
         clipping: above,
         held_clipping: false,
         color: style.above,
     };
-    signal_meter(id, fraction, style).child(cap)
+    signal_meter_with_target(id, fraction, style, target).child(cap)
 }
 
 /// Passive normalized signal well without a clipping cap or input behavior.
 /// Owners supply calibrated fractions and may overlay scale/peak marks. Device
 /// gain meters use this same well and install their cap after the gain handle.
 pub fn signal_meter(id: SharedString, fraction: f32, style: LevelMeterStyle) -> Div {
-    meter_body_direction(id, fraction, style, false)
+    signal_meter_with_target(id, fraction, style, None)
+}
+
+/// [`signal_meter`] with an optional target-gain headroom zone and intersection pop-out.
+pub fn signal_meter_with_target(
+    id: SharedString,
+    fraction: f32,
+    style: LevelMeterStyle,
+    target: Option<MeterTarget>,
+) -> Div {
+    meter_body_direction(id, fraction, style, false, target)
 }
 
 /// Read-only attenuation gauge, growing down from zero at the top. No clipping
 /// cap is inferred from gain reduction; caller supplies a normalized dB extent.
 pub fn reduction_meter(id: SharedString, fraction: f32, style: LevelMeterStyle) -> Div {
-    meter_body_direction(id, fraction, style, true)
+    meter_body_direction(id, fraction, style, true, None)
+}
+
+pub(crate) fn append_fill_and_target(
+    mut well: Div,
+    fill_id: String,
+    target_prefix: &str,
+    fraction: f32,
+    fill_color: u32,
+    clipping_color: u32,
+    target: Option<MeterTarget>,
+) -> Div {
+    let frac = bounded_fraction(fraction);
+    let target = target.and_then(|t| {
+        t.threshold_fraction.is_finite().then_some(MeterTarget {
+            threshold_fraction: t.threshold_fraction.clamp(0.0, 1.0),
+            ..t
+        })
+    });
+    if let Some(target) = target {
+        let thresh = target.threshold_fraction;
+        let zone_height = (1.0 - thresh).clamp(0.0, 1.0);
+        if zone_height > 0.0 {
+            let zone_id = format!("{target_prefix}-target-zone");
+            well = well.child(
+                div()
+                    .debug_selector(move || zone_id.clone())
+                    .absolute()
+                    .top_0()
+                    .w_full()
+                    .h(relative(zone_height))
+                    .bg(rgb(if target.intersecting {
+                        target.colors.zone_active
+                    } else {
+                        target.colors.zone
+                    })),
+            );
+        }
+        let lower_frac = if target.intersecting || frac > thresh {
+            frac.min(thresh)
+        } else {
+            frac
+        };
+        well = well.child(
+            div()
+                .debug_selector(move || fill_id.clone())
+                .absolute()
+                .bottom_0()
+                .w_full()
+                .h(relative(lower_frac))
+                .bg(rgb(fill_color)),
+        );
+        if frac > thresh {
+            let hit_id = format!("{target_prefix}-target-hit");
+            let hit_color = if fill_color == clipping_color {
+                clipping_color
+            } else {
+                target.colors.hit
+            };
+            well = well.child(
+                div()
+                    .debug_selector(move || hit_id.clone())
+                    .absolute()
+                    .bottom(relative(thresh))
+                    .w_full()
+                    .h(relative(frac - thresh))
+                    .bg(rgb(hit_color)),
+            );
+        }
+        let top = 1.0 - thresh;
+        if target.intersecting {
+            let pop_id = format!("{target_prefix}-target-intersection");
+            well = well.child(
+                div()
+                    .debug_selector(move || pop_id.clone())
+                    .absolute()
+                    .top(relative(top))
+                    .mt(gpui::px(-top * 2.0))
+                    .w_full()
+                    .h(gpui::px(2.0))
+                    .bg(rgb(target.colors.intersection)),
+            );
+        } else {
+            let line_id = format!("{target_prefix}-target-line");
+            well = well.child(
+                div()
+                    .debug_selector(move || line_id.clone())
+                    .absolute()
+                    .top(relative(top))
+                    .mt(gpui::px(-top))
+                    .w_full()
+                    .h(gpui::px(1.0))
+                    .bg(rgb(target.colors.threshold_line)),
+            );
+        }
+        well
+    } else {
+        well.child(
+            div()
+                .debug_selector(move || fill_id.clone())
+                .absolute()
+                .bottom_0()
+                .w_full()
+                .h(relative(frac))
+                .bg(rgb(fill_color)),
+        )
+    }
 }
 
 fn meter_body_direction(
@@ -107,25 +334,40 @@ fn meter_body_direction(
     fraction: f32,
     style: LevelMeterStyle,
     downward: bool,
+    target: Option<MeterTarget>,
 ) -> Div {
     let fill_id = format!("{id}-fill");
-    div()
-        .debug_selector(move || id.to_string())
+    let well = div()
+        .debug_selector({
+            let id = id.clone();
+            move || id.to_string()
+        })
         .relative()
         .size_full()
         .flex_shrink_0()
         .overflow_hidden()
-        .bg(rgb(style.background))
-        .child(
+        .bg(rgb(style.background));
+    if downward {
+        well.child(
             div()
                 .debug_selector(move || fill_id.clone())
                 .absolute()
-                .when(downward, |fill| fill.top_0())
-                .when(!downward, |fill| fill.bottom_0())
+                .top_0()
                 .w_full()
                 .h(relative(bounded_fraction(fraction)))
                 .bg(rgb(style.fill)),
         )
+    } else {
+        append_fill_and_target(
+            well,
+            fill_id,
+            &id,
+            fraction,
+            style.fill,
+            style.above,
+            target,
+        )
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -183,5 +425,43 @@ mod tests {
         }
         assert_eq!(super::bounded_fraction(0.35), 0.35);
         assert_eq!(super::bounded_fraction(2.0), 1.0);
+    }
+
+    #[test]
+    fn target_spec_resolves_scale_fraction_and_intersection() {
+        let colors = MeterTargetColors {
+            zone: 0x5c421e,
+            zone_active: 0x8b6023,
+            threshold_line: 0xbd8029,
+            hit: 0xf4ae35,
+            intersection: 0xfff4c2,
+        };
+        let spec = MeterTargetSpec {
+            target_db: -6.0,
+            colors,
+        };
+        let below = spec.resolve_60db_amplitude(0.25).unwrap();
+        assert!((below.threshold_fraction - 0.9).abs() < 1e-6);
+        assert!(!below.intersecting);
+
+        let exact_hit = spec
+            .resolve_60db_amplitude(10_f32.powf(-6.0 / 20.0))
+            .unwrap();
+        assert!(exact_hit.intersecting);
+
+        let above_hit = spec.resolve_60db_amplitude(0.8).unwrap();
+        assert!(above_hit.intersecting);
+
+        assert!(!spec.intersects_amplitude(0.0));
+        assert!(!spec.intersects_amplitude(f32::NAN));
+        assert!(!spec.intersects_amplitude(-1.0));
+        assert!(
+            MeterTargetSpec {
+                target_db: f32::NAN,
+                colors,
+            }
+            .resolve_60db_amplitude(0.8)
+            .is_none()
+        );
     }
 }

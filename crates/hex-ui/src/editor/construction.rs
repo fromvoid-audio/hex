@@ -633,6 +633,7 @@ impl EditorView {
                 theme: theme_settings,
                 audio_device: audio_device_settings,
                 project_rate: project_rate_settings::State::default(),
+                project_target_gain: project_target_gain_settings::State::default(),
                 audio_import: audio_import_settings,
                 playback: playback_settings,
                 track_defaults,

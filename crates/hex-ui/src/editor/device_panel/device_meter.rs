@@ -182,17 +182,20 @@ pub(in super::super) struct DeviceMeterView {
     held: [f32; 2],
     tooltip: gpui::SharedString,
     colors: hex_widgets::MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
     style: hex_widgets::ControlStyle,
     editor: gpui::WeakEntity<EditorView>,
 }
 
 impl DeviceMeterView {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         device: DeviceId,
         levels: [f32; 2],
         held: [f32; 2],
         tooltip: gpui::SharedString,
         colors: hex_widgets::MeterColors,
+        target: Option<hex_widgets::MeterTargetSpec>,
         style: hex_widgets::ControlStyle,
         editor: gpui::WeakEntity<EditorView>,
     ) -> Self {
@@ -202,6 +205,7 @@ impl DeviceMeterView {
             held,
             tooltip,
             colors,
+            target,
             style,
             editor,
         }
@@ -213,6 +217,7 @@ impl DeviceMeterView {
         held: [f32; 2],
         tooltip: gpui::SharedString,
         colors: hex_widgets::MeterColors,
+        target: Option<hex_widgets::MeterTargetSpec>,
         style: hex_widgets::ControlStyle,
     ) -> bool {
         let same = self.levels[0].to_bits() == levels[0].to_bits()
@@ -221,6 +226,7 @@ impl DeviceMeterView {
             && self.held[1].to_bits() == held[1].to_bits()
             && self.tooltip == tooltip
             && self.colors == colors
+            && hex_widgets::MeterTargetSpec::same_bits(self.target, target)
             && self.style == style;
         if same {
             return false;
@@ -229,7 +235,16 @@ impl DeviceMeterView {
         self.held = held;
         self.tooltip = tooltip;
         self.colors = colors;
+        self.target = target;
         self.style = style;
+        true
+    }
+
+    fn sync_target(&mut self, target: Option<hex_widgets::MeterTargetSpec>) -> bool {
+        if hex_widgets::MeterTargetSpec::same_bits(self.target, target) {
+            return false;
+        }
+        self.target = target;
         true
     }
 }
@@ -274,6 +289,7 @@ impl gpui::Render for DeviceMeterView {
                     held: self.held,
                     tooltip: self.tooltip.clone(),
                     colors: self.colors,
+                    target: self.target,
                 },
                 self.style,
             ))
@@ -334,6 +350,7 @@ pub(in crate::editor) fn tick_hovered_isolated(
     let active_theme = theme::ActiveTheme::get(cx);
     let colors = theme::meter_colors(active_theme);
     let style = theme::control_style(active_theme);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
     let mut any_changed = false;
     for (id, entity) in mounted {
         let Some(device) = view
@@ -351,7 +368,7 @@ pub(in crate::editor) fn tick_hovered_isolated(
             device.state().output_gain_db(),
         ));
         let changed = entity.update(cx, |meter, cx| {
-            let changed = meter.sync(levels, held, tooltip, colors, style);
+            let changed = meter.sync(levels, held, tooltip, colors, target, style);
             if changed {
                 cx.notify();
             }
@@ -397,6 +414,24 @@ fn sample_levels(
     (state.levels, state.held, state.tooltip_peaks)
 }
 
+/// Push the active project target gain into all mounted device meters immediately,
+/// including while playback is stopped.
+pub(super) fn sync_target_gain(view: &EditorView, cx: &mut Context<EditorView>) {
+    if view.device_panel.meter_views.is_empty() {
+        return;
+    }
+    let active_theme = theme::ActiveTheme::get(cx);
+    let style = theme::control_style(active_theme);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
+    for entity in view.device_panel.meter_views.values() {
+        entity.update(cx, |meter, cx| {
+            if meter.sync_target(target) {
+                cx.notify();
+            }
+        });
+    }
+}
+
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) fn meter_levels_for_test(
     view: &EditorView,
@@ -430,6 +465,7 @@ pub(super) fn render(
     let active_theme = theme::ActiveTheme::get(cx);
     let colors = theme::meter_colors(active_theme);
     let style = theme::control_style(active_theme);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
     let id = device.id();
     let weak_editor = cx.entity().downgrade();
     let meter_entity = view
@@ -444,6 +480,7 @@ pub(super) fn render(
                     held,
                     tooltip.clone(),
                     colors,
+                    target,
                     style,
                     weak_editor,
                 )
@@ -451,7 +488,7 @@ pub(super) fn render(
         })
         .clone();
     meter_entity.update(cx, |meter, cx| {
-        if meter.sync(levels, held, tooltip, colors, style) {
+        if meter.sync(levels, held, tooltip, colors, target, style) {
             cx.notify();
         }
     });
@@ -460,6 +497,14 @@ pub(super) fn render(
         .id(ElementId::Name(
             format!("device-{}-output-meter-strip", id.value()).into(),
         ))
+        .debug_selector(move || format!("device-{}-output-meter-strip", id.value()))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                view.open_target_gain_menu(event.position, window, cx);
+                cx.stop_propagation();
+            }),
+        )
         .on_click(cx.listener(move |view, _: &gpui::ClickEvent, _, cx| {
             if view
                 .device_panel

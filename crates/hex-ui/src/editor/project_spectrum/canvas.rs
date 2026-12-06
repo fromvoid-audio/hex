@@ -388,7 +388,8 @@ impl ProjectStereoCanvas {
             && self.data.peak_l.to_bits() == data.peak_l.to_bits()
             && self.data.peak_r.to_bits() == data.peak_r.to_bits()
             && self.data.rms_l.to_bits() == data.rms_l.to_bits()
-            && self.data.rms_r.to_bits() == data.rms_r.to_bits();
+            && self.data.rms_r.to_bits() == data.rms_r.to_bits()
+            && hex_widgets::MeterTargetSpec::same_bits(self.data.target, data.target);
         if same_data && self.colors == colors && self.style == style {
             return false;
         }

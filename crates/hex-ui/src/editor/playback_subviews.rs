@@ -336,6 +336,7 @@ impl PlaybackSubviews {
         });
         let output_meter = cx.new(|_| {
             OutputMeterView::new(
+                editor.clone(),
                 Rc::clone(&slots),
                 Rc::clone(&use_sibling_overlay),
                 active_theme,

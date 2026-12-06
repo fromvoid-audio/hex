@@ -230,6 +230,7 @@ mod project_directory;
 mod project_rate_settings;
 mod project_recovery;
 mod project_spectrum;
+mod project_target_gain_settings;
 mod recent_devices;
 mod recent_projects;
 mod record_mode;

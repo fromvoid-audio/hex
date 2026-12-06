@@ -4,8 +4,8 @@ use super::capabilities::{
     contains_auto_first_section, contains_automation_curves_and_freeze, contains_clap_device_state,
     contains_device_bypass_automation, contains_device_output_routes,
     contains_fade_endpoint_floors, contains_linked_scene_placements, contains_midi_expression,
-    contains_midi_processor, contains_session_follow_action, contains_track_focal_ranges,
-    contains_track_io_routing, contains_track_mark_types,
+    contains_midi_processor, contains_project_target_gain, contains_session_follow_action,
+    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -136,7 +136,7 @@ fn has_sidechains(project: &Project) -> bool {
 }
 
 /// Strictly sorted unified feature table covering all post-schema-63 capabilities
-/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`, currently `64..=139`).
+/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`, currently `64..=141`).
 pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
     SchemaFeature::legacy(
         "adsr_modulator",
@@ -464,6 +464,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::OUTER_CLIP_FADE_SCHEMA_VERSION,
         "older schema cannot save outer clip fades",
         crate::schema::outer_clip_fades::contains,
+    ),
+    SchemaFeature::manifest(
+        "project_target_gain",
+        crate::TARGET_GAIN_SCHEMA_VERSION,
+        "older schema cannot save project target gain",
+        contains_project_target_gain,
+        ManifestGate::Dto {
+            refusal: "schemas before 141 cannot carry target_gain_db",
+            present: |project| project.target_gain_db.is_some(),
+        },
     ),
     SchemaFeature::legacy(
         "ramp_modulator",

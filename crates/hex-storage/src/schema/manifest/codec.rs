@@ -43,6 +43,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         sample_rate_mode: project.sample_rate_mode().into(),
         next_id: project.next_identity(),
         master_gain: project.master_gain(),
+        target_gain_db: project.target_gain_db(),
         loop_region: project.loop_region().map(LoopRegionDto::from),
         tempo_points: SliceSeq(project.tempo_map().points(), TempoPointDto::from),
         meter_points: SliceSeq(project.meter_map().points(), MeterPointDto::from),
@@ -398,6 +399,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .map(hex_project::LoopRegion::try_from)
             .transpose()?,
         master_gain: body.master_gain,
+        target_gain_db: body.target_gain_db,
         main_devices: body
             .main_devices
             .into_iter()

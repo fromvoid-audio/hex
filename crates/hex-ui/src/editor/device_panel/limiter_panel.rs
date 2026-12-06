@@ -122,12 +122,19 @@ pub(super) fn render_body(
         })
     {
         let colors = theme::meter_colors(active_theme);
+        let control_style = theme::control_style(active_theme);
+        let target = theme::meter_target_spec(
+            active_theme,
+            control_style.rail,
+            view.active_target_gain_db(),
+        );
         entity.update(cx, |control, cx| {
             control.set_meter_readout(
                 hex_widgets::DeviceMeterReadout {
                     level: input_level,
                     signal: colors.signal,
                     clipping: colors.clipping,
+                    target,
                 },
                 cx,
             )

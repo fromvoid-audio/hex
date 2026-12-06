@@ -2025,6 +2025,7 @@ fn stereo_peak_meter_draws_independent_channels_and_passes_clicks_to_its_host(
         held,
         tooltip: "output".into(),
         colors,
+        target: None,
     };
     let handle = cx.add_window(|_, _| StereoMeterFixture {
         meter: reading([0.001, 1.0], [0.5, 1.2]),
@@ -2082,6 +2083,103 @@ fn stereo_peak_meter_draws_independent_channels_and_passes_clicks_to_its_host(
 }
 
 #[gpui::test]
+fn stereo_peak_meter_renders_target_headroom_zone_and_intersection_popout(cx: &mut TestAppContext) {
+    let colors = crate::MeterColors {
+        signal: 0x33bb77,
+        near_peak: 0xffcc33,
+        clipping: 0xee3344,
+    };
+    let target_colors = crate::MeterTargetColors {
+        zone: 0x5c421e,
+        zone_active: 0x8b6023,
+        threshold_line: 0xbd8029,
+        hit: 0xf4ae35,
+        intersection: 0xfff4c2,
+    };
+    let target = Some(crate::MeterTargetSpec {
+        target_db: -6.0,
+        colors: target_colors,
+    });
+    // Left channel is below -6 dBFS (-12 dB); right channel crosses -6 dBFS (-2 dB).
+    let below_target = 10_f32.powf(-12.0 / 20.0);
+    let above_target = 10_f32.powf(-2.0 / 20.0);
+    let handle = cx.add_window(|_, _| StereoMeterFixture {
+        meter: crate::StereoPeakMeter {
+            levels: [below_target, above_target],
+            held: [below_target, above_target],
+            tooltip: "output".into(),
+            colors,
+            target,
+        },
+        clicks: 0,
+    });
+    let view = handle.root(cx).unwrap();
+    let mut visual = VisualTestContext::from_window(*handle, cx);
+    visual.simulate_resize(size(px(80.0), px(160.0)));
+    visual.run_until_parked();
+
+    // Both channels draw the top 10% (-6..0 dBFS) target zone.
+    let left_bar = visual.debug_bounds("meter-left").unwrap();
+    let left_zone = visual.debug_bounds("meter-left-target-zone").unwrap();
+    let right_zone = visual.debug_bounds("meter-right-target-zone").unwrap();
+    assert!((left_zone.size.height / left_bar.size.height - 0.10).abs() < 0.02);
+    assert!((right_zone.size.height / left_bar.size.height - 0.10).abs() < 0.02);
+
+    // Below-target left channel shows idle zone + 1px threshold line and no hit/pop-out.
+    assert_eq!(
+        visual.rendered_background("meter-left-target-zone"),
+        Some(gpui::rgb(target_colors.zone).into())
+    );
+    assert!(visual.debug_bounds("meter-left-target-line").is_some());
+    assert!(visual.debug_bounds("meter-left-target-hit").is_none());
+    assert!(
+        visual
+            .debug_bounds("meter-left-target-intersection")
+            .is_none()
+    );
+    assert_eq!(
+        visual.rendered_background("meter-left-peak"),
+        Some(gpui::rgb(STYLE.text).into())
+    );
+
+    // Intersecting right channel brightens zone, lights up hit segment, pops out intersection,
+    // and tints its non-clipping held peak line.
+    assert_eq!(
+        visual.rendered_background("meter-right-target-zone"),
+        Some(gpui::rgb(target_colors.zone_active).into())
+    );
+    assert!(visual.debug_bounds("meter-right-target-line").is_none());
+    assert_eq!(
+        visual.rendered_background("meter-right-target-hit"),
+        Some(gpui::rgb(target_colors.hit).into())
+    );
+    assert_eq!(
+        visual.rendered_background("meter-right-target-intersection"),
+        Some(gpui::rgb(target_colors.intersection).into())
+    );
+    assert_eq!(
+        visual.rendered_background("meter-right-peak"),
+        Some(gpui::rgb(target_colors.hit).into())
+    );
+
+    // Actual clipping (> 0 dBFS) preserves clipping red on the hit fill and peak marker.
+    view.update(cx, |fixture, cx| {
+        fixture.meter.levels = [below_target, 1.4];
+        fixture.meter.held = [below_target, 1.4];
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_background("meter-right-target-hit"),
+        Some(gpui::rgb(colors.clipping).into())
+    );
+    assert_eq!(
+        visual.rendered_background("meter-right-peak"),
+        Some(gpui::rgb(colors.clipping).into())
+    );
+}
+
+#[gpui::test]
 fn stereo_peak_meter_tooltip_updates_live_without_rehovering(cx: &mut TestAppContext) {
     let colors = crate::MeterColors {
         signal: 0x33bb77,
@@ -2094,6 +2192,7 @@ fn stereo_peak_meter_tooltip_updates_live_without_rehovering(cx: &mut TestAppCon
             held: [0.0; 2],
             tooltip: "l −∞".into(),
             colors,
+            target: None,
         },
         clicks: 0,
     });
@@ -2945,6 +3044,7 @@ fn meter_fader_input_fill_and_ceiling_triangle_share_calibrated_bounds(cx: &mut 
                 level: 10.0_f32.powf(-6.0 / 20.0),
                 signal: 0x00ff00,
                 clipping: 0xff0000,
+                target: None,
             },
             cx,
         )

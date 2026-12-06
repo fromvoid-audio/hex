@@ -130,6 +130,7 @@ pub(in crate::editor::device_panel) struct CompressorDisplayView {
     threshold_db: Option<f32>,
     curve: Option<Result<CompressorTransferCurve, String>>,
     meter_colors: MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
     display_style: ControlStyle,
     text_color: u32,
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -143,6 +144,7 @@ struct DisplaySnapshot {
     threshold_db: Option<f32>,
     curve: Option<Result<CompressorTransferCurve, String>>,
     meter_colors: MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
     display_style: ControlStyle,
     text_color: u32,
 }
@@ -156,6 +158,7 @@ impl CompressorDisplayView {
             threshold_db,
             curve,
             meter_colors,
+            target,
             display_style,
             text_color,
         } = snapshot;
@@ -170,6 +173,7 @@ impl CompressorDisplayView {
             threshold_db,
             curve,
             meter_colors,
+            target,
             display_style,
             text_color,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -185,6 +189,7 @@ impl CompressorDisplayView {
             threshold_db,
             curve,
             meter_colors,
+            target,
             display_style,
             text_color,
         } = snapshot;
@@ -197,6 +202,7 @@ impl CompressorDisplayView {
             || !option_f32_bits_eq(self.threshold_db, threshold_db)
             || self.curve != curve
             || self.meter_colors != meter_colors
+            || !hex_widgets::MeterTargetSpec::same_bits(self.target, target)
             || self.display_style != display_style
             || self.text_color != text_color
             || activity_scrolling;
@@ -206,6 +212,7 @@ impl CompressorDisplayView {
         self.threshold_db = threshold_db;
         self.curve = curve;
         self.meter_colors = meter_colors;
+        self.target = target;
         self.display_style = display_style;
         self.text_color = text_color;
         changed
@@ -216,6 +223,7 @@ impl CompressorDisplayView {
         now: Instant,
         reading: Option<Reading>,
         meter_colors: MeterColors,
+        target: Option<hex_widgets::MeterTargetSpec>,
         display_style: ControlStyle,
         text_color: u32,
     ) -> bool {
@@ -225,15 +233,25 @@ impl CompressorDisplayView {
             && (reading.is_some() || had_history || !self.history.points.is_empty());
         let changed = !reading_bits_eq(self.reading, reading)
             || self.meter_colors != meter_colors
+            || !hex_widgets::MeterTargetSpec::same_bits(self.target, target)
             || self.display_style != display_style
             || self.text_color != text_color
             || activity_scrolling;
         self.reading = reading;
         self.now = now;
         self.meter_colors = meter_colors;
+        self.target = target;
         self.display_style = display_style;
         self.text_color = text_color;
         changed
+    }
+
+    fn sync_target(&mut self, target: Option<hex_widgets::MeterTargetSpec>) -> bool {
+        if hex_widgets::MeterTargetSpec::same_bits(self.target, target) {
+            return false;
+        }
+        self.target = target;
+        true
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -273,6 +291,7 @@ impl gpui::Render for CompressorDisplayView {
                         reading,
                         self.threshold_db,
                         self.meter_colors,
+                        self.target,
                         self.display_style,
                     ))
             }
@@ -282,6 +301,7 @@ impl gpui::Render for CompressorDisplayView {
                     reading,
                     self.threshold_db,
                     self.meter_colors,
+                    self.target,
                     self.display_style,
                 );
                 div().flex().size_full().gap(px(4.0)).children([
@@ -355,6 +375,7 @@ pub(in crate::editor::device_panel) fn tick_isolated(
     let now = Instant::now();
     let colors = theme::meter_colors(active_theme);
     let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
     let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
     let mut any_changed = false;
     for (id, entity) in mounted {
@@ -368,7 +389,7 @@ pub(in crate::editor::device_panel) fn tick_isolated(
         };
         let reading = super::super::device_meter::compressor_reading(view, &device);
         let changed = entity.update(cx, |display, cx| {
-            let changed = display.sync_live(now, reading, colors, style, text_color);
+            let changed = display.sync_live(now, reading, colors, target, style, text_color);
             if changed {
                 cx.notify();
             }
@@ -378,6 +399,25 @@ pub(in crate::editor::device_panel) fn tick_isolated(
     }
     if any_changed {
         view.audio_pub.playback_subviews.mark_tick_activity();
+    }
+}
+
+pub(in crate::editor::device_panel) fn sync_target_gain(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+) {
+    if view.device_panel.compressor_displays.is_empty() {
+        return;
+    }
+    let active_theme = theme::ActiveTheme::get(cx);
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
+    for state in view.device_panel.compressor_displays.values() {
+        state.view.update(cx, |display, cx| {
+            if display.sync_target(target) {
+                cx.notify();
+            }
+        });
     }
 }
 
@@ -455,6 +495,7 @@ pub(super) fn render(
     let now = Instant::now();
     let colors = theme::meter_colors(active_theme);
     let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+    let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
     let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
     let snapshot = DisplaySnapshot {
         mode,
@@ -463,6 +504,7 @@ pub(super) fn render(
         threshold_db,
         curve,
         meter_colors: colors,
+        target,
         display_style: style,
         text_color,
     };
@@ -501,6 +543,7 @@ fn meters(
     reading: Reading,
     threshold_db: Option<f32>,
     colors: MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
     style: ControlStyle,
 ) -> [Div; 3] {
     let level_style = LevelMeterStyle {
@@ -510,13 +553,14 @@ fn meters(
     };
     let level = |label, peak, threshold: Option<f32>| {
         let selector = format!("compressor-{label}-meter-{}", device.value());
-        let meter = hex_widgets::signal_meter(
+        let meter = hex_widgets::signal_meter_with_target(
             selector.into(),
             MeterLevel::fraction_from_amplitude(peak),
             LevelMeterStyle {
                 fill: colors.color(MeterLevel::from_amplitude(peak, false)),
                 ..level_style
             },
+            target.and_then(|spec| spec.resolve_60db_amplitude(peak)),
         );
         let amplitude_db = 20.0 * peak.log10();
         let caption = if amplitude_db.is_finite() {
@@ -825,12 +869,20 @@ mod tests {
                 threshold_db: Some(-18.0),
                 curve: None,
                 meter_colors: colors,
+                target: None,
                 display_style: style,
                 text_color,
             },
         );
         // Idle when stopped with no reading.
-        assert!(!view.sync_live(start + SAMPLE_INTERVAL, None, colors, style, text_color));
+        assert!(!view.sync_live(
+            start + SAMPLE_INTERVAL,
+            None,
+            colors,
+            None,
+            style,
+            text_color,
+        ));
 
         // New reading notifies; identical reading in Curve mode stays quiet.
         let reading = Reading {
@@ -844,6 +896,7 @@ mod tests {
             start + SAMPLE_INTERVAL * 2,
             Some(reading),
             colors,
+            None,
             style,
             text_color,
         ));
@@ -851,6 +904,7 @@ mod tests {
             start + SAMPLE_INTERVAL * 3,
             Some(reading),
             colors,
+            None,
             style,
             text_color,
         ));
@@ -863,6 +917,7 @@ mod tests {
             threshold_db: Some(-18.0),
             curve: None,
             meter_colors: colors,
+            target: None,
             display_style: style,
             text_color,
         }));
@@ -870,14 +925,29 @@ mod tests {
             start + SAMPLE_INTERVAL * 5,
             Some(reading),
             colors,
+            None,
             style,
             text_color,
         ));
         assert!(view.history_len() >= 2);
 
         // Stop clears history and notifies once, then idles cleanly.
-        assert!(view.sync_live(start + SAMPLE_INTERVAL * 6, None, colors, style, text_color));
+        assert!(view.sync_live(
+            start + SAMPLE_INTERVAL * 6,
+            None,
+            colors,
+            None,
+            style,
+            text_color,
+        ));
         assert_eq!(view.history_len(), 0);
-        assert!(!view.sync_live(start + SAMPLE_INTERVAL * 7, None, colors, style, text_color));
+        assert!(!view.sync_live(
+            start + SAMPLE_INTERVAL * 7,
+            None,
+            colors,
+            None,
+            style,
+            text_color,
+        ));
     }
 }

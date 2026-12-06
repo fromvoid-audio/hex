@@ -157,4 +157,9 @@ pub(super) enum EditorContextAction {
         clip: ClipId,
         flavor: ClipFlavor,
     },
+    ProjectTargetGain {
+        generation: u64,
+        target_db: Option<f32>,
+        open_settings: bool,
+    },
 }

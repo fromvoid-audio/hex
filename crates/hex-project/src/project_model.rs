@@ -4,6 +4,23 @@ use std::{
     sync::Arc,
 };
 
+/// Default headroom target gain (dBFS) when a user enables a project target.
+pub const DEFAULT_TARGET_GAIN_DB: f32 = -6.0;
+/// Minimum valid project target gain in dBFS.
+pub const MIN_TARGET_GAIN_DB: f32 = -60.0;
+/// Maximum valid project target gain in dBFS.
+pub const MAX_TARGET_GAIN_DB: f32 = 0.0;
+
+/// Validate a project target gain in dBFS (`-60.0..=0.0`, finite), normalizing `-0.0` to `0.0`.
+pub fn validate_target_gain_db(target_db: f32) -> Result<f32, Invalid> {
+    if !target_db.is_finite() || !(MIN_TARGET_GAIN_DB..=MAX_TARGET_GAIN_DB).contains(&target_db) {
+        return Err(Invalid(
+            "project target gain must be finite and within -60..0 db",
+        ));
+    }
+    Ok(if target_db == 0.0 { 0.0 } else { target_db })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub(crate) aliases: Arc<clip_alias::ClipAliases>,
@@ -28,6 +45,7 @@ pub struct Project {
     pub(crate) session: CowContent<SessionGrid>,
     pub(crate) loop_region: Option<LoopRegion>,
     pub(crate) master_gain: f32,
+    pub(crate) target_gain_db: Option<f32>,
     pub(crate) main_devices: CowContent<Vec<Device>>,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: MeterMap,
@@ -65,6 +83,7 @@ impl Project {
             session: CowContent::default(),
             loop_region: None,
             master_gain: 1.0,
+            target_gain_db: None,
             main_devices: CowContent::default(),
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: MeterMap::common_time(),
@@ -102,6 +121,7 @@ impl Project {
             session,
             loop_region,
             master_gain,
+            target_gain_db,
             main_devices,
             tempo_map,
             meter_map,
@@ -129,6 +149,7 @@ impl Project {
             && loop_region == &other.loop_region
             && main_devices == &other.main_devices
             && master_gain == &other.master_gain
+            && target_gain_db == &other.target_gain_db
             && tempo_map == &other.tempo_map
             && meter_map == &other.meter_map
             && offline_assets == &other.offline_assets
@@ -246,6 +267,12 @@ impl Project {
     /// Linear master output gain in the inclusive range 0..=2.
     pub fn master_gain(&self) -> f32 {
         self.master_gain
+    }
+
+    /// Optional project-wide meter headroom target in dBFS (`-60.0..=0.0`).
+    /// Visual metering reference only; does not alter audio rendering.
+    pub fn target_gain_db(&self) -> Option<f32> {
+        self.target_gain_db
     }
     /// Canonical piecewise-constant tempo map. Global tempo edits preserve
     /// musical onsets; each audio clip retains its own source-processing clock.
@@ -475,5 +502,89 @@ impl Project {
                 _ => None,
             })
             .ok_or(Invalid("midi source no longer exists"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_gain_validates_bounds_and_normalizes_negative_zero() {
+        assert_eq!(validate_target_gain_db(DEFAULT_TARGET_GAIN_DB), Ok(-6.0));
+        assert_eq!(validate_target_gain_db(MIN_TARGET_GAIN_DB), Ok(-60.0));
+        assert_eq!(
+            validate_target_gain_db(-0.0).map(f32::to_bits),
+            Ok(0.0_f32.to_bits())
+        );
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -60.1, 0.1, 6.0] {
+            assert!(validate_target_gain_db(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn target_gain_command_round_trips_history_and_snapshot() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        assert_eq!(editor.project().target_gain_db(), None);
+
+        // No-op when already unset leaves history untouched.
+        editor
+            .execute(Command::from(TrackCommand::SetTargetGain {
+                target_db: None,
+            }))
+            .unwrap();
+        assert!(!editor.can_undo());
+
+        // Setting -6.0 dB creates a single undoable step.
+        editor
+            .execute(Command::from(TrackCommand::SetTargetGain {
+                target_db: Some(-6.0),
+            }))
+            .unwrap();
+        assert_eq!(editor.project().target_gain_db(), Some(-6.0));
+        assert!(editor.can_undo());
+
+        // Setting the exact same value is a no-op.
+        let before = editor.project().clone();
+        editor
+            .execute(Command::from(TrackCommand::SetTargetGain {
+                target_db: Some(-6.0),
+            }))
+            .unwrap();
+        assert_eq!(editor.project(), &before);
+
+        // Snapshot round-trip preserves target gain and rejects invalid values.
+        let mut snap = editor.project().snapshot();
+        assert_eq!(snap.target_gain_db, Some(-6.0));
+        let restored = Project::from_snapshot(snap.clone()).unwrap();
+        assert_eq!(restored.target_gain_db(), Some(-6.0));
+        snap.target_gain_db = Some(3.0);
+        assert!(Project::from_snapshot(snap).is_err());
+
+        // Invalid command refuses without mutating canonical state.
+        assert!(
+            editor
+                .execute(Command::from(TrackCommand::SetTargetGain {
+                    target_db: Some(f32::NAN),
+                }))
+                .is_err()
+        );
+        assert_eq!(editor.project().target_gain_db(), Some(-6.0));
+
+        // Undo and redo restore prior target gain values.
+        editor.undo();
+        assert_eq!(editor.project().target_gain_db(), None);
+        editor.redo();
+        assert_eq!(editor.project().target_gain_db(), Some(-6.0));
+
+        // Clearing back to None is undoable.
+        editor
+            .execute(Command::from(TrackCommand::SetTargetGain {
+                target_db: None,
+            }))
+            .unwrap();
+        assert_eq!(editor.project().target_gain_db(), None);
+        editor.undo();
+        assert_eq!(editor.project().target_gain_db(), Some(-6.0));
     }
 }
