@@ -200,6 +200,31 @@ impl Playback {
             .session_mut()?
             .take_native_parameter_application()
     }
+    pub fn supports_live_parameter_preview(
+        &self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> bool {
+        self.runtime
+            .session()
+            .is_some_and(|runtime| runtime.supports_live_parameter_preview(batch))
+    }
+    pub fn set_live_parameter_preview(
+        &mut self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("live parameter preview requires session playback"))?
+            .set_live_parameter_preview(batch)
+    }
+    pub fn clear_live_parameter_preview(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.clear_live_parameter_preview();
+        }
+    }
+    pub fn live_parameter_preview(&self) -> Option<hex_lattice::NativeTransientBatch> {
+        self.runtime.session()?.live_parameter_preview()
+    }
 
     /// True only for an explicitly armed, admitted Session-capable runtime.
     pub fn gain_recording_ready(&self, track: u64) -> bool {

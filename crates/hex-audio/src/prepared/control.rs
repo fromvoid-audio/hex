@@ -340,6 +340,7 @@ pub struct Control {
     pub processor_audition: processor_audition::ProcessorAuditionTargetControl,
     pub gain_recording: crate::gain_recording::Control,
     pub native_parameter_input: crate::native_parameter_input::Control,
+    pub live_parameter_preview: crate::live_parameter_preview::Control,
     pub midi_recording: crate::midi_recording::Control,
     pub(super) route_transitions: route_transitions::RouteTransitionControl,
     pub(super) command_ticket: u64,

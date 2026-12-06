@@ -99,6 +99,8 @@ pub(crate) fn channel_with_interface_and_buffer(
     let (mut gain_recording, callback_gain_recording) = crate::gain_recording::channel();
     let (mut native_parameter_input, callback_native_parameter_input) =
         crate::native_parameter_input::channel();
+    let (mut live_parameter_preview, callback_live_parameter_preview) =
+        crate::live_parameter_preview::channel();
     let (foreign_parameter_delivery, callback_foreign_parameter_delivery) =
         crate::foreign_parameter_delivery::channel();
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -109,6 +111,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     sample_preview.bind_status(status.clone());
     gain_recording.bind_status(status.clone());
     native_parameter_input.bind_status(status.clone());
+    live_parameter_preview.bind_status(status.clone());
     midi_recording.bind_status(status.clone());
     let candidate_root = crate::candidate_custody::CandidateRoot::new(RETIRED).map_err(Invalid)?;
     let command_storage_bytes = commands
@@ -131,6 +134,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             processor_audition,
             gain_recording,
             native_parameter_input,
+            live_parameter_preview,
             midi_recording,
             route_transitions,
             command_ticket: 0,
@@ -175,6 +179,7 @@ pub(crate) fn channel_with_interface_and_buffer(
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 callback_paused_notes,
                 callback_native_parameter_input,
+                callback_live_parameter_preview,
                 callback_foreign_parameter_delivery,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 callback_foreign_editor_delivery,

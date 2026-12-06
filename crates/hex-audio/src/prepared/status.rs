@@ -14,7 +14,7 @@ pub struct Status {
     // Only the callback writes this: even when idle, odd while handling Stop.
     pub(super) consumed_stop_generation: AtomicU64,
     pub(super) admitted_ticket: AtomicU64,
-    pub(super) closing: AtomicBool,
+    pub(crate) closing: AtomicBool,
     pub(super) publication_pending: admission::PublicationAdmission,
     pub(super) preview_used: AtomicBool,
     pub(super) constructor_mode: AtomicBool,

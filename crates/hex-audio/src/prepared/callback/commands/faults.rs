@@ -52,6 +52,9 @@ impl Callback {
             .sampler_keyboard
             .revoke_on_callback();
         self.invalidate_gain_recording(crate::gain_recording::AbortReason::OutputFailed);
+        self.invalidate_live_parameter_preview(
+            crate::live_parameter_preview::RejectReason::OutputFault,
+        );
         let mut fault_stop_failed = None;
         if let Some(mut active) = self
             .custody
@@ -109,6 +112,9 @@ impl Callback {
                 .abort(crate::gain_recording::AbortReason::OutputFailed);
             self.invalidate_native_parameter_input(
                 crate::native_parameter_input::AbortReason::OutputFailed,
+            );
+            self.invalidate_live_parameter_preview(
+                crate::live_parameter_preview::RejectReason::OutputFault,
             );
         }
         let through = entry.max(user_stop.saturating_sub(1));

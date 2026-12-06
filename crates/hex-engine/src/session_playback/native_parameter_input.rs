@@ -12,14 +12,17 @@ pub(super) struct State {
     pub(super) scalar: Option<Box<crate::scalar_automation::StateSet>>,
 }
 
-/// Inline Copy backing for unarmed live native parameter input on any prepared
-/// revision without allocating a Box or altering candidate storage accounting.
+/// Inline Copy backing for unarmed live native parameter input and live
+/// multi-parameter preview on any prepared revision without allocating a Box
+/// or altering candidate storage accounting.
 #[derive(Default)]
 pub(super) struct InlineTransient {
     pub(super) target: Option<crate::NativeParameterInputTarget>,
     pub(super) input: Option<NativeTransientInput>,
     pub(super) processing: Option<crate::native_parameter_input::Processing>,
     pub(super) application: Option<NativeParameterApplication>,
+    pub(super) live_preview: Option<hex_lattice::NativeTransientBatch>,
+    pub(super) live_preview_processing: Option<crate::native_parameter_input::Processing>,
 }
 
 pub(super) fn active_processing_mut<'a>(
@@ -28,13 +31,17 @@ pub(super) fn active_processing_mut<'a>(
 ) -> Option<&'a mut crate::native_parameter_input::Processing> {
     if let Some(processing) = state.as_deref_mut().and_then(|s| s.processing.as_mut()) {
         Some(processing)
+    } else if let Some(processing) = inline.processing.as_mut() {
+        Some(processing)
     } else {
-        inline.processing.as_mut()
+        inline.live_preview_processing.as_mut()
     }
 }
 
 pub(super) fn has_active_processing(state: &Option<Box<State>>, inline: &InlineTransient) -> bool {
-    state.as_deref().is_some_and(|s| s.processing.is_some()) || inline.processing.is_some()
+    state.as_deref().is_some_and(|s| s.processing.is_some())
+        || inline.processing.is_some()
+        || inline.live_preview_processing.is_some()
 }
 
 pub(super) fn active_processing_owner(
@@ -43,9 +50,11 @@ pub(super) fn active_processing_owner(
 ) -> Option<hex_lattice::ProcessorChainOwner> {
     if let Some(processing) = state.as_deref().and_then(|s| s.processing.as_ref()) {
         Some(processing.target_owner())
+    } else if let Some(processing) = inline.processing.as_ref() {
+        Some(processing.target_owner())
     } else {
         inline
-            .processing
+            .live_preview_processing
             .as_ref()
             .map(crate::native_parameter_input::Processing::target_owner)
     }
@@ -331,6 +340,124 @@ impl crate::SessionPlayback {
         self.native_input.live_native_input.input = None;
         self.native_input.live_native_input.processing = None;
         self.native_input.live_native_input.application = None;
+    }
+
+    fn effect_chain_for_owner(
+        &self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) -> Option<&hex_lattice::NativeRuntimeChain> {
+        match owner {
+            hex_lattice::ProcessorChainOwner::Main => Some(&self.main_chain),
+            hex_lattice::ProcessorChainOwner::Track(id) => self
+                .revision
+                .arrangement()
+                .tracks()
+                .iter()
+                .position(|track| {
+                    track
+                        .canonical_track_id()
+                        .is_some_and(|track| track.value() == id)
+                })
+                .and_then(|index| self.device_chains.get(index)),
+            hex_lattice::ProcessorChainOwner::Return(id) => self
+                .revision
+                .arrangement()
+                .return_buses()
+                .iter()
+                .position(|bus| bus.id.value() == id)
+                .and_then(|index| self.return_chains.get(index)),
+            hex_lattice::ProcessorChainOwner::Source(_) => None,
+        }
+    }
+
+    fn effect_chain_for_owner_mut(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) -> Option<&mut hex_lattice::NativeRuntimeChain> {
+        match owner {
+            hex_lattice::ProcessorChainOwner::Main => Some(&mut self.main_chain),
+            hex_lattice::ProcessorChainOwner::Track(id) => self
+                .revision
+                .arrangement()
+                .tracks()
+                .iter()
+                .position(|track| {
+                    track
+                        .canonical_track_id()
+                        .is_some_and(|track| track.value() == id)
+                })
+                .and_then(|index| self.device_chains.get_mut(index)),
+            hex_lattice::ProcessorChainOwner::Return(id) => self
+                .revision
+                .arrangement()
+                .return_buses()
+                .iter()
+                .position(|bus| bus.id.value() == id)
+                .and_then(|index| self.return_chains.get_mut(index)),
+            hex_lattice::ProcessorChainOwner::Source(_) => None,
+        }
+    }
+
+    /// True when this active runtime can apply `batch` as a zero-swap live
+    /// preview override (during either playing or paused/monitoring states).
+    pub fn supports_live_parameter_preview(
+        &self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> bool {
+        if self.handoff_policy.linear_arrangement_export || batch.validate_structure().is_err() {
+            return false;
+        }
+        let Some(chain) = self.effect_chain_for_owner(batch.identity.owner()) else {
+            return false;
+        };
+        chain
+            .validate_transient_batch(batch)
+            .is_ok_and(|matched| matched)
+    }
+
+    /// Validate and stage a bounded live-preview batch on the active runtime
+    /// without recompiling or swapping the playback graph.
+    pub fn set_live_parameter_preview(
+        &mut self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> Result<(), Invalid> {
+        if self.handoff_policy.linear_arrangement_export {
+            return Err(Invalid(
+                "live parameter preview is unavailable during export",
+            ));
+        }
+        batch
+            .validate_structure()
+            .map_err(|_| Invalid("live parameter preview batch is malformed"))?;
+        let chain = self
+            .effect_chain_for_owner(batch.identity.owner())
+            .ok_or(Invalid("live parameter preview owner no longer exists"))?;
+        if !chain
+            .validate_transient_batch(batch)
+            .map_err(|_| Invalid("live parameter preview batch is invalid or unsupported"))?
+        {
+            return Err(Invalid("live parameter preview target is not current"));
+        }
+        self.native_input.live_native_input.live_preview = Some(batch);
+        Ok(())
+    }
+
+    /// Clear any active live-preview batch so subsequent blocks smoothly
+    /// restore canonical authored/automated parameter values.
+    pub fn clear_live_parameter_preview(&mut self) {
+        if let Some(batch) = self.native_input.live_native_input.live_preview.take()
+            && batch
+                .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostOutputGain)
+                .is_some()
+            && let Some(chain) = self.effect_chain_for_owner_mut(batch.identity.owner())
+        {
+            chain.invalidate_transient_output_gain(batch.identity);
+        }
+        self.native_input.live_native_input.live_preview_processing = None;
+    }
+
+    pub fn live_parameter_preview(&self) -> Option<hex_lattice::NativeTransientBatch> {
+        self.native_input.live_native_input.live_preview
     }
 
     pub fn take_native_parameter_application(&mut self) -> Option<NativeParameterApplication> {
@@ -996,5 +1123,186 @@ pub(super) mod tests {
             expected_trim
         );
         assert!(runtime.take_native_parameter_application().is_some());
+    }
+
+    #[test]
+    fn live_parameter_preview_applies_paired_eq_batch_while_playing_and_paused_and_restores_on_clear()
+     {
+        use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
+        use hex_lattice::{NativeTransientBatch, ProcessorChainOwner, ProcessorInstanceIdentity};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let node_id = NodeId::new(1).unwrap();
+        let mut eq_state = EqState::default();
+        eq_state
+            .add(Node::new(node_id, 1_000.0, 0.0, 0).unwrap())
+            .unwrap();
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "eq-live-preview".into(),
+                    path: "memory/eq-live-preview.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 8192,
+                    playback_frames: 8192,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: eq_state.encode().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("eq");
+        };
+        let signal: Vec<[f32; 2]> = (0..8192)
+            .map(|i| {
+                let p = i as f32 * 0.31;
+                [p.sin() * 0.2, p.cos() * -0.2]
+            })
+            .collect();
+        let media = BTreeMap::from([(asset, Audio::new(48_000, signal.clone()).unwrap())]);
+        let playing_revision = Arc::new(
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap(),
+        );
+
+        // Enable input monitoring on a second revision so paused live-audio rendering runs the
+        // track device chain without muting clip playback in the playing test above.
+        editor
+            .execute(Command::from(
+                hex_project::RoutingCommand::SetTrackInputMonitoring {
+                    track,
+                    mode: hex_project::InputMonitoring::In,
+                },
+            ))
+            .unwrap();
+        let paused_revision = Arc::new(
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap(),
+        );
+        let identity = ProcessorInstanceIdentity::new(
+            ProcessorChainOwner::Track(track.value()),
+            device.value(),
+        )
+        .unwrap();
+        let batch = NativeTransientBatch::try_from_slice(
+            identity,
+            &[
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                    value: ParameterValue::Float(2_400.0),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: node_id.parameter(NodeParameter::Gain).unwrap(),
+                    value: ParameterValue::Float(10.0),
+                }),
+            ],
+        )
+        .unwrap();
+
+        // 1. Playing mode: zero-swap paired EQ live preview + smooth Clear restoration.
+        let mut playing = SessionPlayback::new(Arc::clone(&playing_revision)).unwrap();
+        let mut baseline = SessionPlayback::new(playing_revision).unwrap();
+        playing.apply(SessionPlaybackCommand::Play).unwrap();
+        baseline.apply(SessionPlaybackCommand::Play).unwrap();
+        assert!(playing.supports_live_parameter_preview(batch));
+        playing.set_live_parameter_preview(batch).unwrap();
+
+        let mut live_out = [[0.0_f32; 2]; 256];
+        let mut base_out = [[0.0_f32; 2]; 256];
+        for _ in 0..4 {
+            playing.render(&mut live_out).unwrap();
+            baseline.render(&mut base_out).unwrap();
+        }
+        let live_diff = live_out
+            .iter()
+            .zip(&base_out)
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            live_diff > 0.05,
+            "playing live EQ preview must audibly boost signal (diff={live_diff})"
+        );
+
+        playing.clear_live_parameter_preview();
+        for _ in 0..6 {
+            playing.render(&mut live_out).unwrap();
+            baseline.render(&mut base_out).unwrap();
+        }
+        let restored_diff = live_out
+            .iter()
+            .zip(&base_out)
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            restored_diff < 1e-3,
+            "cleared live EQ preview must restore canonical response (diff={restored_diff})"
+        );
+
+        // 2. Paused monitoring mode: live EQ preview applies while transport is stopped.
+        let mut paused = SessionPlayback::new(Arc::clone(&paused_revision)).unwrap();
+        let mut paused_base = SessionPlayback::new(paused_revision).unwrap();
+        paused.handoff_policy.stopped_input = Some(crate::session_playback::StoppedInputHistory {
+            track,
+            rendered: false,
+        });
+        paused_base.handoff_policy.stopped_input =
+            Some(crate::session_playback::StoppedInputHistory {
+                track,
+                rendered: false,
+            });
+        paused.set_live_parameter_preview(batch).unwrap();
+        let monitor_in = &signal[..256];
+        let mut paused_out = [[0.0_f32; 2]; 256];
+        let mut paused_base_out = [[0.0_f32; 2]; 256];
+        for _ in 0..4 {
+            paused
+                .render_paused_pcm(
+                    track,
+                    monitor_in,
+                    &mut paused_out,
+                    &mut hex_lattice::foreign::RefuseForeign,
+                )
+                .unwrap();
+            paused_base
+                .render_paused_pcm(
+                    track,
+                    monitor_in,
+                    &mut paused_base_out,
+                    &mut hex_lattice::foreign::RefuseForeign,
+                )
+                .unwrap();
+        }
+        let paused_diff = paused_out
+            .iter()
+            .zip(&paused_base_out)
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            paused_diff > 0.05,
+            "paused monitoring live EQ preview must audibly boost monitored audio (diff={paused_diff})"
+        );
+
+        // Reject unknown node without clearing active preview.
+        let bad_batch = NativeTransientBatch::single(
+            identity,
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: NodeId::new(9)
+                    .unwrap()
+                    .parameter(NodeParameter::Frequency)
+                    .unwrap(),
+                value: ParameterValue::Float(500.0),
+            }),
+        );
+        assert!(paused.set_live_parameter_preview(bad_batch).is_err());
+        assert_eq!(paused.live_parameter_preview(), Some(batch));
     }
 }

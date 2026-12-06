@@ -445,6 +445,45 @@ impl Client {
             .owner_mut()
             .map(|e| e.processor_audition.retry_pending())
     }
+    pub fn live_parameter_preview_active(&self) -> Option<crate::live_parameter_preview::Target> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.live_parameter_preview.active_target())
+    }
+    pub fn live_parameter_preview_set(
+        &mut self,
+        target: crate::live_parameter_preview::Target,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> Result<u64, crate::live_parameter_preview::RejectReason> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(crate::live_parameter_preview::RejectReason::OutputClosed)?
+            .live_parameter_preview
+            .set(target, batch)
+    }
+    pub fn live_parameter_preview_clear(
+        &mut self,
+        target: crate::live_parameter_preview::Target,
+    ) -> Result<(), crate::live_parameter_preview::RejectReason> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(crate::live_parameter_preview::RejectReason::OutputClosed)?
+            .live_parameter_preview
+            .clear(target)
+    }
+    pub fn live_parameter_preview_retry_pending(&mut self) -> bool {
+        self.endpoints
+            .owner_mut()
+            .is_some_and(|e| e.live_parameter_preview.retry_pending())
+    }
+    pub fn live_parameter_preview_drain_receipts(
+        &mut self,
+        visit: impl FnMut(crate::live_parameter_preview::Receipt),
+    ) {
+        if let Some(endpoints) = self.endpoints.owner_mut() {
+            endpoints.live_parameter_preview.drain_receipts(visit);
+        }
+    }
 }
 impl Drop for Client {
     fn drop(&mut self) {

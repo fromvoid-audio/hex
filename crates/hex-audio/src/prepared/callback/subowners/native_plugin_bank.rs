@@ -21,6 +21,7 @@ pub(in crate::prepared) struct NativePluginBank {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     paused_notes: input_monitor::Callback,
     native_parameter_input: Box<crate::native_parameter_input::Callback>,
+    live_parameter_preview: Box<crate::live_parameter_preview::Callback>,
     foreign_parameter_delivery: crate::foreign_parameter_delivery::Callback,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     foreign_editor_delivery: crate::foreign_parameter_delivery::editor::Callback,
@@ -37,6 +38,7 @@ impl NativePluginBank {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         paused_notes: input_monitor::Callback,
         native_parameter_input: Box<crate::native_parameter_input::Callback>,
+        live_parameter_preview: Box<crate::live_parameter_preview::Callback>,
         foreign_parameter_delivery: crate::foreign_parameter_delivery::Callback,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         foreign_editor_delivery: crate::foreign_parameter_delivery::editor::Callback,
@@ -62,6 +64,7 @@ impl NativePluginBank {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             paused_notes,
             native_parameter_input,
+            live_parameter_preview,
             foreign_parameter_delivery,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             foreign_editor_delivery,
@@ -256,6 +259,11 @@ impl NativePluginBank {
     #[inline]
     pub fn native_parameter_input_mut(&mut self) -> &mut crate::native_parameter_input::Callback {
         &mut self.native_parameter_input
+    }
+
+    #[inline]
+    pub fn live_parameter_preview_mut(&mut self) -> &mut crate::live_parameter_preview::Callback {
+        &mut self.live_parameter_preview
     }
 
     #[inline]

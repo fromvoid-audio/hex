@@ -227,7 +227,10 @@ impl SessionPlayback {
                         chunk,
                         offset,
                         crate::native_parameter_input::StageIo {
-                            input: None,
+                            input: native_parameter_input::active_processing_mut(
+                                &mut self.native_input.native_parameter_state,
+                                &mut self.native_input.live_native_input,
+                            ),
                             external: None,
                             foreign,
                             key: None,
@@ -446,26 +449,24 @@ impl SessionPlayback {
                 let chain = &mut self.device_chains[index];
                 if chain.is_empty() {
                     track.apply_ordered_suffix(frames);
-                } else if let Some(observer) = observer.as_mut() {
-                    chain
-                        .process_range_tapped(
-                            track.instrument_position()..chain.len(),
-                            frames,
-                            offset,
-                            &mut |owner, device, kind, phase, offset, frames| {
-                                observer.observe_signal(
-                                    crate::PostNodeIdentity::new(owner, device, kind),
-                                    phase,
-                                    offset,
-                                    frames,
-                                )
-                            },
-                        )
-                        .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 } else {
-                    chain
-                        .process_range(track.instrument_position()..chain.len(), frames)
-                        .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+                    crate::native_parameter_input::process_range_with_external(
+                        chain,
+                        track.instrument_position()..chain.len(),
+                        frames,
+                        crate::native_parameter_input::StageTiming::zero_latency(offset, None),
+                        crate::native_parameter_input::StageIo {
+                            input: native_parameter_input::active_processing_mut(
+                                &mut self.native_input.native_parameter_state,
+                                &mut self.native_input.live_native_input,
+                            ),
+                            external: None,
+                            foreign: &mut hex_lattice::foreign::RefuseForeign,
+                            key: None,
+                            observer,
+                        },
+                    )
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
                 }
                 for (frame_index, frame) in frames.iter_mut().enumerate() {
                     let mix = track.mix_at(self.clocks.arrangement_frame);
@@ -533,11 +534,16 @@ impl SessionPlayback {
                 self.clocks.arrangement_loop_pass,
                 false,
             );
-            crate::main_chain::process(
+            crate::main_chain::process_with_native_input_and_external(
                 &mut self.main_chain,
                 output,
                 0,
                 Some(&main_clock),
+                native_parameter_input::active_processing_mut(
+                    &mut self.native_input.native_parameter_state,
+                    &mut self.native_input.live_native_input,
+                ),
+                None,
                 observer,
             )
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
