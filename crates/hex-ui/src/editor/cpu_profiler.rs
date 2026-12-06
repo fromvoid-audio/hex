@@ -207,12 +207,16 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn reset_cpu_profiler(&mut self, cx: &mut Context<Self>) {
+        let source = self
+            .audio
+            .as_ref()
+            .map(|audio| audio.control.output_identity().unwrap_or_default());
         let misses = self.audio_status().map_or(0, |status| {
             status.cpu_meter.reset_peak();
             status.reset_callback_max_ns();
             status.deadline_misses.load(Relaxed)
         });
-        self.diagnostics.cpu_meter.reset(misses);
+        self.diagnostics.cpu_meter.reset_for_source(source, misses);
         self.diagnostics.cpu_profiler.tracks.reset_peaks();
         self.diagnostics.cpu_profiler.devices.reset_peaks();
         self.sync_cpu_meter_subview(cx, true);
