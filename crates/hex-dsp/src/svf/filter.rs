@@ -191,15 +191,34 @@ impl SvfFilter {
             w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
         ];
 
-        let min0 = [
-            next_s0_ic1[0].abs().min(next_s0_ic2[0].abs()),
-            next_s0_ic1[1].abs().min(next_s0_ic2[1].abs()),
+        let min_chan = |vals: [f64; 6]| -> f64 {
+            let mut m = f64::INFINITY;
+            for v in vals {
+                if !v.is_finite() {
+                    return 0.0;
+                }
+                m = m.min(v.abs());
+            }
+            m
+        };
+        let min_mag = [
+            min_chan([
+                next_s0_ic1[0],
+                next_s0_ic2[0],
+                first[0],
+                next_s1_ic1[0],
+                next_s1_ic2[0],
+                second[0],
+            ]),
+            min_chan([
+                next_s0_ic1[1],
+                next_s0_ic2[1],
+                first[1],
+                next_s1_ic1[1],
+                next_s1_ic2[1],
+                second[1],
+            ]),
         ];
-        let min1 = [
-            next_s1_ic1[0].abs().min(next_s1_ic2[0].abs()),
-            next_s1_ic1[1].abs().min(next_s1_ic2[1].abs()),
-        ];
-        let min_mag = [min0[0].min(min1[0]), min0[1].min(min1[1])];
 
         let filtered = [
             first[0] + (second[0] - first[0]) * frame.cascade,
@@ -354,5 +373,51 @@ mod tests {
         let after_stereo =
             SvfFilter::step_stereo_precomputed([0.5, -0.5], &mut stereo, frame, norm);
         assert!(after_stereo[0].is_finite() && after_stereo[1].is_finite());
+    }
+
+    #[test]
+    fn unflushed_min_mag_tracks_first_second_and_non_finite_values() {
+        let frame = SvfFrame {
+            g: 0.25,
+            k: 0.707,
+            weights: [0.0, 0.0, 0.0], // forces first == 0.0 and second == 0.0 even when integrators are large
+            cascade: 1.0,
+            wet: 1.0,
+        };
+        let norm = frame.norm();
+        let mut state = StereoSvfState {
+            s0_ic1: [1.0, 1.0],
+            s0_ic2: [1.0, 1.0],
+            s1_ic1: [1.0, 1.0],
+            s1_ic2: [1.0, 1.0],
+        };
+        let (_, min_mag) =
+            SvfFilter::step_stereo_precomputed_unflushed([0.5, 0.5], &mut state, frame, norm);
+        assert_eq!(min_mag, [0.0, 0.0]);
+
+        let lp = SvfFrame {
+            g: 0.25,
+            k: 0.707,
+            weights: [1.0, 0.0, 0.0],
+            cascade: 1.0,
+            wet: 1.0,
+        };
+        let mut nan_state = StereoSvfState {
+            s0_ic1: [0.5, 0.5],
+            s0_ic2: [0.5, 0.5],
+            s1_ic1: [0.5, 0.5],
+            s1_ic2: [0.5, 0.5],
+        };
+        let (_, nan_min_mag) = SvfFilter::step_stereo_precomputed_unflushed(
+            [f64::NAN, 0.5],
+            &mut nan_state,
+            lp,
+            lp.norm(),
+        );
+        assert_eq!(
+            nan_min_mag[0], 0.0,
+            "NaN must force fallback min_mag == 0.0"
+        );
+        assert!(nan_min_mag[1] > 0.0);
     }
 }

@@ -609,3 +609,64 @@ fn adaa_tile_block4_small_delta_mask_and_patching_match_scalar_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn nan_and_inf_never_take_all_linear_fast_path_in_sample_or_block() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct LinearCountingShaper {
+        calls: AtomicUsize,
+    }
+    impl AdaaShaper for LinearCountingShaper {
+        fn tag(&self) -> u8 {
+            42
+        }
+        fn linear_limit(&self) -> f64 {
+            1.0
+        }
+        fn value(&self, x: f64) -> f64 {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if x.is_finite() {
+                x.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        }
+        fn antiderivative(&self, x: f64) -> f64 {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if x.is_finite() {
+                0.5 * x.clamp(-1.0, 1.0).powi(2)
+            } else {
+                0.0
+            }
+        }
+    }
+
+    let kernel = KaiserOversample8xKernel::shared();
+    let sample_shaper = LinearCountingShaper {
+        calls: AtomicUsize::new(0),
+    };
+    let mut os_sample = Oversampler8x::new();
+    let _ = os_sample.process_sample(f64::NAN, 0.5, kernel, &sample_shaper);
+    assert!(
+        sample_shaper.calls.load(Ordering::Relaxed) > 0,
+        "process_sample must not take frame_linear fast path on NaN"
+    );
+
+    let block_shaper = LinearCountingShaper {
+        calls: AtomicUsize::new(0),
+    };
+    let mut os_block = Oversampler8x::new();
+    let mut block = [0.1_f32; 8];
+    block[3] = f32::NAN;
+    os_block.process_block(&mut block, 0.5, kernel, &block_shaper);
+    assert!(
+        block_shaper.calls.load(Ordering::Relaxed) > 0,
+        "process_block must not take all_linear fast path on NaN"
+    );
+
+    // Also verify max_abs_frame_8 does not drop NaN.
+    let mut driven = [0.25_f64; OVERSAMPLE_8X_FACTOR];
+    driven[5] = f64::NAN;
+    assert!(kernels::max_abs_frame_8(0.1, &driven).is_nan());
+}

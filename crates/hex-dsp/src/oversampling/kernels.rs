@@ -61,12 +61,16 @@ pub(super) fn shape_adaa_fallback_8_cold<S: AdaaShaper>(
 
 #[inline(always)]
 pub(super) fn max_abs_frame_8(prev: f64, driven: &[f64; OVERSAMPLE_8X_FACTOR]) -> f64 {
-    let mut m = [driven[0].abs(), driven[1].abs()];
+    const ABS_MASK_F64: u64 = 0x7fff_ffff_ffff_ffff;
+    let mut m = [
+        driven[0].to_bits() & ABS_MASK_F64,
+        driven[1].to_bits() & ABS_MASK_F64,
+    ];
     for pair in driven[2..].chunks_exact(2) {
-        m[0] = m[0].max(pair[0].abs());
-        m[1] = m[1].max(pair[1].abs());
+        m[0] = m[0].max(pair[0].to_bits() & ABS_MASK_F64);
+        m[1] = m[1].max(pair[1].to_bits() & ABS_MASK_F64);
     }
-    prev.abs().max(m[0].max(m[1]))
+    f64::from_bits((prev.to_bits() & ABS_MASK_F64).max(m[0].max(m[1])))
 }
 
 #[inline(always)]
@@ -336,8 +340,9 @@ pub(super) fn interpolate_8x_chunk<const TRACK_MAX: bool>(
     interp_table: &[[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_8X_PHASE_TAPS],
     up_buf: &mut [[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
 ) -> f32 {
+    const ABS_MASK_F32: u32 = 0x7fff_ffff;
     let n = n.min(OVERSAMPLE_BLOCK_CHUNK);
-    let mut max_v = [0.0_f32; 4];
+    let mut max_bits = [0_u32; 4];
     let mut i = 0;
     while i + 2 <= n {
         let s0 = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS + 1];
@@ -378,9 +383,9 @@ pub(super) fn interpolate_8x_chunk<const TRACK_MAX: bool>(
         up_buf[i + 1] = up1;
         if TRACK_MAX {
             for p in 0..4 {
-                let m0 = up0[p].abs().max(up0[p + 4].abs());
-                let m1 = up1[p].abs().max(up1[p + 4].abs());
-                max_v[p] = max_v[p].max(m0.max(m1));
+                let m0 = (up0[p].to_bits() & ABS_MASK_F32).max(up0[p + 4].to_bits() & ABS_MASK_F32);
+                let m1 = (up1[p].to_bits() & ABS_MASK_F32).max(up1[p + 4].to_bits() & ABS_MASK_F32);
+                max_bits[p] = max_bits[p].max(m0.max(m1));
             }
         }
         i += 2;
@@ -409,12 +414,17 @@ pub(super) fn interpolate_8x_chunk<const TRACK_MAX: bool>(
         up_buf[i] = up;
         if TRACK_MAX {
             for p in 0..4 {
-                max_v[p] = max_v[p].max(up[p].abs().max(up[p + 4].abs()));
+                let m = (up[p].to_bits() & ABS_MASK_F32).max(up[p + 4].to_bits() & ABS_MASK_F32);
+                max_bits[p] = max_bits[p].max(m);
             }
         }
     }
     if TRACK_MAX {
-        max_v[0].max(max_v[1]).max(max_v[2].max(max_v[3]))
+        f32::from_bits(
+            max_bits[0]
+                .max(max_bits[1])
+                .max(max_bits[2].max(max_bits[3])),
+        )
     } else {
         0.0
     }
