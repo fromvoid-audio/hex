@@ -47,6 +47,16 @@ pub(crate) fn publish<R: BlockRenderer>(
     )
 }
 
+/// Encoded export parameters for [`publish_encoded_with_gain`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StagedRenderSpec {
+    pub(crate) sample_rate: u32,
+    pub(crate) start: u64,
+    pub(crate) frames: u64,
+    pub(crate) encoding: ExportFormat,
+    pub(crate) applied_gain: AppliedGain,
+}
+
 pub(crate) fn publish_encoded<R: BlockRenderer>(
     path: &Path,
     sample_rate: u32,
@@ -58,12 +68,14 @@ pub(crate) fn publish_encoded<R: BlockRenderer>(
 ) -> Result<ExportReport, ExportError> {
     publish_encoded_with_gain(
         path,
-        sample_rate,
-        start,
-        frames,
+        StagedRenderSpec {
+            sample_rate,
+            start,
+            frames,
+            encoding,
+            applied_gain: AppliedGain::UNITY,
+        },
         publication,
-        encoding,
-        AppliedGain::UNITY,
         prepare_renderer,
     )
 }
@@ -103,17 +115,19 @@ pub(crate) fn preflight_destination(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
     path: &Path,
-    sample_rate: u32,
-    start: u64,
-    frames: u64,
+    spec: StagedRenderSpec,
     publication: &Publication,
-    encoding: ExportFormat,
-    applied_gain: AppliedGain,
     prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
 ) -> Result<ExportReport, ExportError> {
+    let StagedRenderSpec {
+        sample_rate,
+        start,
+        frames,
+        encoding,
+        applied_gain,
+    } = spec;
     if sample_rate == 0 {
         return Err(ExportError::Invalid("sample rate is zero"));
     }
@@ -126,7 +140,7 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
                 "flac export requires at least one frame",
             ));
         }
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !crate::is_supported_export_sample_rate(sample_rate) {
             return Err(ExportError::Invalid(
                 "flac sample rate must be within 8000..=192000 hz",
             ));

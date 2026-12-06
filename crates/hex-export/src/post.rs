@@ -15,8 +15,8 @@ use hex_media::{ResampleKernel, ResamplePlan, ResampleVersion};
 use std::f64::consts::PI;
 
 /// Supported target sample-rate bounds matching `hex-media`.
-const MIN_TARGET_SAMPLE_RATE: u32 = 8_000;
-const MAX_TARGET_SAMPLE_RATE: u32 = 192_000;
+const MIN_TARGET_SAMPLE_RATE: u32 = crate::MIN_EXPORT_SAMPLE_RATE;
+const MAX_TARGET_SAMPLE_RATE: u32 = crate::MAX_EXPORT_SAMPLE_RATE;
 /// Bounded maximum frame count for post-processed (SRC / normalized) exports.
 /// Covers > 2 hours at 48 kHz while preventing runaway allocations.
 pub(crate) const MAX_POST_PROCESSED_FRAMES: usize = 360_000_000;
