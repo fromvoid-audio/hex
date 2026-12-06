@@ -1245,4 +1245,68 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn mpe_multi_port_overflow_releases_held_master_channel_note() {
+        let held = Arc::new(HeldNoteInput::default());
+        let observed: Arc<std::sync::Mutex<Vec<TimestampedNoteEvent>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed_notes = Arc::clone(&observed);
+        let agg = MultiPortAggregator::new_mpe(
+            2,
+            MpeConfig::new(MpeZone::Lower { member_channels: 4 }, 48).unwrap(),
+            MachTimebase::NANOSECONDS,
+            Arc::clone(&held),
+            Box::new(|_| {}),
+            Box::new(move |ev| observed_notes.lock().unwrap().push(ev)),
+        )
+        .unwrap();
+
+        // Port 0 plays a note on master channel 0; port 1 plays a note on member channel 2.
+        agg.deliver_timed_packets(
+            0,
+            [TimedPacket {
+                timestamp_ticks: 10,
+                data: &[0x90, 60, 100],
+            }],
+        );
+        agg.deliver_timed_packets(
+            1,
+            [TimedPacket {
+                timestamp_ticks: 20,
+                data: &[0x92, 67, 90],
+            }],
+        );
+        observed.lock().unwrap().clear();
+
+        // Trigger bounded-packet overflow on port 0 (> CALLBACK_PACKETS).
+        let overflow_packets: Vec<_> = (0..=CALLBACK_PACKETS)
+            .map(|i| TimedPacket {
+                timestamp_ticks: 30 + i as u64,
+                data: &[0xf8_u8][..],
+            })
+            .collect();
+        agg.deliver_timed_packets(0, overflow_packets);
+
+        let events: Vec<_> = observed.lock().unwrap().iter().map(|e| e.event).collect();
+        assert!(
+            events.contains(&NoteEvent::Off {
+                channel: 0,
+                pitch: 60,
+                velocity: 0,
+            }),
+            "overflowing MPE port must release held master-channel note, got {events:?}"
+        );
+        assert!(
+            !events.iter().any(|ev| matches!(
+                ev,
+                NoteEvent::Off {
+                    channel: 2,
+                    pitch: 67,
+                    ..
+                }
+            )),
+            "overflowing port 0 must not disturb port 1's active member note"
+        );
+    }
 }
