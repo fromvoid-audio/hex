@@ -264,7 +264,13 @@ pub(super) fn validate_process_request(
                     ));
                 }
             }
-            PersistentEvent::Midi { .. } => {}
+            PersistentEvent::Midi { port_index, .. } => {
+                if port_index != 0 {
+                    return Err(PersistentError::Validation(
+                        "MIDI event port index out of range".into(),
+                    ));
+                }
+            }
             PersistentEvent::NoteOn {
                 port_index,
                 channel,
@@ -279,7 +285,7 @@ pub(super) fn validate_process_request(
                 velocity,
                 ..
             } => {
-                if port_index < 0
+                if port_index != 0
                     || !(0..=15).contains(&channel)
                     || !(0..=127).contains(&key)
                     || !velocity.is_finite()

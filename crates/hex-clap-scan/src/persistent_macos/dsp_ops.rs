@@ -1,7 +1,7 @@
 //! Audio/DSP, parameter-flush, and opaque state operations for
 //! `PersistentClapSession`.
 
-use super::wire::{ParsedResponse, WireWriter, parse_response_payload, validate_process_request};
+use super::wire::{WireWriter, validate_process_request};
 use super::*;
 
 impl PersistentClapSession {
@@ -19,72 +19,52 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_QUERY_PORTS);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_QUERY_PORTS)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_QUERY_PORTS, w.into_framed()?, |r| {
+            let plugin_id = r.text(512)?;
+            let audio_in_count = r.u32()?;
+            let audio_out_count = r.u32()?;
+            let audio_in_channels = r.u32()?;
+            let audio_out_channels = r.u32()?;
+            let note_in_count = r.u32()?;
+            let note_out_count = r.u32()?;
+            let note_in_supported_dialects = r.u32()?;
+            let note_in_preferred_dialect = r.u32()?;
+            let pcount = r.u32()? as usize;
+            if pcount > 64 {
+                return Err(PersistentError::Protocol(
+                    "parameter descriptor count exceeds ceiling".into(),
+                ));
             }
-            ParsedResponse::Ok(mut r) => {
-                let plugin_id = r.text(512)?;
-                let audio_in_count = r.u32()?;
-                let audio_out_count = r.u32()?;
-                let audio_in_channels = r.u32()?;
-                let audio_out_channels = r.u32()?;
-                let note_in_count = r.u32()?;
-                let note_out_count = r.u32()?;
-                let note_in_supported_dialects = r.u32()?;
-                let note_in_preferred_dialect = r.u32()?;
-                let pcount = r.u32()? as usize;
-                if pcount > 64 {
-                    return Err(PersistentError::Protocol(
-                        "parameter descriptor count exceeds ceiling".into(),
-                    ));
-                }
-                let mut params = Vec::with_capacity(pcount);
-                for _ in 0..pcount {
-                    params.push(ParamDescriptor {
-                        id: r.u32()?,
-                        flags: r.u32()?,
-                        min_value: r.f64()?,
-                        max_value: r.f64()?,
-                        default_value: r.f64()?,
-                        name: r.text(256)?,
-                    });
-                }
-                let latency_known = r.u8()? != 0;
-                let latency_frames = r.u32()?;
-                let tail_frames = r.u32()?;
-                r.finish()?;
-                Ok(PortLayout {
-                    plugin_id,
-                    audio_in_count,
-                    audio_out_count,
-                    audio_in_channels,
-                    audio_out_channels,
-                    note_in_count,
-                    note_out_count,
-                    note_in_supported_dialects,
-                    note_in_preferred_dialect,
-                    params,
-                    latency_known,
-                    latency_frames,
-                    tail_frames,
-                })
+            let mut params = Vec::with_capacity(pcount);
+            for _ in 0..pcount {
+                params.push(ParamDescriptor {
+                    id: r.u32()?,
+                    flags: r.u32()?,
+                    min_value: r.f64()?,
+                    max_value: r.f64()?,
+                    default_value: r.f64()?,
+                    name: r.text(256)?,
+                });
             }
-        }
+            let latency_known = r.u8()? != 0;
+            let latency_frames = r.u32()?;
+            let tail_frames = r.u32()?;
+            Ok(PortLayout {
+                plugin_id,
+                audio_in_count,
+                audio_out_count,
+                audio_in_channels,
+                audio_out_channels,
+                note_in_count,
+                note_out_count,
+                note_in_supported_dialects,
+                note_in_preferred_dialect,
+                params,
+                latency_known,
+                latency_frames,
+                tail_frames,
+            })
+        })
     }
 
     pub fn activate(
@@ -107,37 +87,18 @@ impl PersistentClapSession {
         w.push_u32(sample_rate);
         w.push_u32(min_frames);
         w.push_u32(max_frames);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_ACTIVATE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let latency_frames = r.u32()?;
-                let tail_frames = r.u32()?;
-                let admitted_gain = r.f64()?;
-                r.finish()?;
-                self.phase = SessionPhase::Active;
-                Ok(ActivateResult {
-                    latency_frames,
-                    tail_frames,
-                    admitted_gain,
-                })
-            }
-        }
+        let result = self.rpc_call(op_gen, OP_ACTIVATE, w.into_framed()?, |r| {
+            let latency_frames = r.u32()?;
+            let tail_frames = r.u32()?;
+            let admitted_gain = r.f64()?;
+            Ok(ActivateResult {
+                latency_frames,
+                tail_frames,
+                admitted_gain,
+            })
+        })?;
+        self.phase = SessionPhase::Active;
+        Ok(result)
     }
 
     pub fn start_processing(&mut self, token: SessionToken) -> Result<(), PersistentError> {
@@ -151,30 +112,9 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_START_PROCESSING);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_START_PROCESSING)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(r) => {
-                r.finish()?;
-                self.phase = SessionPhase::Processing;
-                Ok(())
-            }
-        }
+        self.rpc_call(op_gen, OP_START_PROCESSING, w.into_framed()?, |_| Ok(()))?;
+        self.phase = SessionPhase::Processing;
+        Ok(())
     }
 
     pub fn process_block(
@@ -261,92 +201,70 @@ impl PersistentClapSession {
             w.push_f32(s);
         }
 
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_PROCESS_BLOCK)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
+        self.rpc_call(op_gen, OP_PROCESS_BLOCK, w.into_framed()?, |r| {
+            let start_frame = r.u64()?;
+            let end_frame = r.u64()?;
+            let status = r.u32()?;
+            let latency_frames = r.u32()?;
+            let tail_frames = r.u32()?;
+            let max_tail_frames = r.u32()?;
+            let drained_frames = r.u32()?;
+            let out_frames = r.u32()?;
+            if out_frames != frames || end_frame != start_frame.saturating_add(u64::from(frames)) {
+                return Err(PersistentError::Protocol(
+                    "process_block output frame count or clock mismatch".into(),
+                ));
             }
-            ParsedResponse::Ok(mut r) => {
-                let start_frame = r.u64()?;
-                let end_frame = r.u64()?;
-                let status = r.u32()?;
-                let latency_frames = r.u32()?;
-                let tail_frames = r.u32()?;
-                let max_tail_frames = r.u32()?;
-                let drained_frames = r.u32()?;
-                let out_frames = r.u32()?;
-                if out_frames != frames
-                    || end_frame != start_frame.saturating_add(u64::from(frames))
-                {
+            let n = out_frames as usize;
+            let mut left = Vec::with_capacity(n);
+            for _ in 0..n {
+                let v = r.f32()?;
+                if !v.is_finite() {
                     return Err(PersistentError::Protocol(
-                        "process_block output frame count or clock mismatch".into(),
+                        "non-finite left output PCM".into(),
                     ));
                 }
-                let n = out_frames as usize;
-                let mut left = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let v = r.f32()?;
-                    if !v.is_finite() {
-                        return Err(PersistentError::Protocol(
-                            "non-finite left output PCM".into(),
-                        ));
-                    }
-                    left.push(v);
-                }
-                let mut right = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let v = r.f32()?;
-                    if !v.is_finite() {
-                        return Err(PersistentError::Protocol(
-                            "non-finite right output PCM".into(),
-                        ));
-                    }
-                    right.push(v);
-                }
-                let out_ev_count = r.u32()? as usize;
-                if out_ev_count > MAX_BLOCK_EVENTS {
+                left.push(v);
+            }
+            let mut right = Vec::with_capacity(n);
+            for _ in 0..n {
+                let v = r.f32()?;
+                if !v.is_finite() {
                     return Err(PersistentError::Protocol(
-                        "output event count exceeds ceiling".into(),
+                        "non-finite right output PCM".into(),
                     ));
                 }
-                let mut out_events = Vec::with_capacity(out_ev_count);
-                for _ in 0..out_ev_count {
-                    out_events.push(OutputParamEvent {
-                        offset: r.u32()?,
-                        flags: r.u32()?,
-                        param_id: r.u32()?,
-                        frame: r.u64()?,
-                        value: r.f64()?,
-                    });
-                }
-                r.finish()?;
-                Ok(ProcessBlockOutput {
-                    start_frame,
-                    end_frame,
-                    status,
-                    latency_frames,
-                    tail_frames,
-                    max_tail_frames,
-                    drained_frames,
-                    left,
-                    right,
-                    out_events,
-                })
+                right.push(v);
             }
-        }
+            let out_ev_count = r.u32()? as usize;
+            if out_ev_count > MAX_BLOCK_EVENTS {
+                return Err(PersistentError::Protocol(
+                    "output event count exceeds ceiling".into(),
+                ));
+            }
+            let mut out_events = Vec::with_capacity(out_ev_count);
+            for _ in 0..out_ev_count {
+                out_events.push(OutputParamEvent {
+                    offset: r.u32()?,
+                    flags: r.u32()?,
+                    param_id: r.u32()?,
+                    frame: r.u64()?,
+                    value: r.f64()?,
+                });
+            }
+            Ok(ProcessBlockOutput {
+                start_frame,
+                end_frame,
+                status,
+                latency_frames,
+                tail_frames,
+                max_tail_frames,
+                drained_frames,
+                left,
+                right,
+                out_events,
+            })
+        })
     }
 
     pub fn stop_processing(&mut self, token: SessionToken) -> Result<(), PersistentError> {
@@ -360,30 +278,9 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_STOP_PROCESSING);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_STOP_PROCESSING)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(r) => {
-                r.finish()?;
-                self.phase = SessionPhase::Active;
-                Ok(())
-            }
-        }
+        self.rpc_call(op_gen, OP_STOP_PROCESSING, w.into_framed()?, |_| Ok(()))?;
+        self.phase = SessionPhase::Active;
+        Ok(())
     }
 
     pub fn deactivate(&mut self, token: SessionToken) -> Result<(), PersistentError> {
@@ -397,30 +294,9 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_DEACTIVATE);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_DEACTIVATE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(r) => {
-                r.finish()?;
-                self.phase = SessionPhase::Initialized;
-                Ok(())
-            }
-        }
+        self.rpc_call(op_gen, OP_DEACTIVATE, w.into_framed()?, |_| Ok(()))?;
+        self.phase = SessionPhase::Initialized;
+        Ok(())
     }
 
     pub fn flush_params(
@@ -455,30 +331,7 @@ impl PersistentClapSession {
             w.push_u32(pid);
             w.push_f64(val);
         }
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_FLUSH_PARAMS)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let admitted = r.f64()?;
-                r.finish()?;
-                Ok(admitted)
-            }
-        }
+        self.rpc_call(op_gen, OP_FLUSH_PARAMS, w.into_framed()?, |r| r.f64())
     }
 
     pub fn save_state(&mut self, token: SessionToken) -> Result<SavedState, PersistentError> {
@@ -492,31 +345,11 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_SAVE_STATE);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_SAVE_STATE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let frame_clock = r.u64()?;
-                let bytes = r.blob(MAX_STATE_BYTES)?;
-                r.finish()?;
-                Ok(SavedState { frame_clock, bytes })
-            }
-        }
+        self.rpc_call(op_gen, OP_SAVE_STATE, w.into_framed()?, |r| {
+            let frame_clock = r.u64()?;
+            let bytes = r.blob(MAX_STATE_BYTES)?;
+            Ok(SavedState { frame_clock, bytes })
+        })
     }
 
     pub fn load_state(
@@ -542,34 +375,14 @@ impl PersistentClapSession {
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_LOAD_STATE);
         w.push_u64(frame_clock);
         w.push_blob(bytes)?;
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_LOAD_STATE)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(mut r) => {
-                let frame_clock = r.u64()?;
-                let admitted_gain = r.f64()?;
-                r.finish()?;
-                Ok(LoadedState {
-                    frame_clock,
-                    admitted_gain,
-                })
-            }
-        }
+        self.rpc_call(op_gen, OP_LOAD_STATE, w.into_framed()?, |r| {
+            let frame_clock = r.u64()?;
+            let admitted_gain = r.f64()?;
+            Ok(LoadedState {
+                frame_clock,
+                admitted_gain,
+            })
+        })
     }
 
     pub fn reset(&mut self, token: SessionToken) -> Result<(), PersistentError> {
@@ -583,28 +396,6 @@ impl PersistentClapSession {
         }
         let op_gen = self.next_op_gen()?;
         let w = WireWriter::new(self.instance_gen, op_gen, OP_RESET);
-        let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_RESET)? {
-            ParsedResponse::Err {
-                code,
-                faulted,
-                message,
-                lifecycle,
-            } => {
-                if faulted {
-                    self.phase = SessionPhase::Faulted;
-                }
-                Err(PersistentError::HelperRefused {
-                    code,
-                    faulted,
-                    message,
-                    lifecycle,
-                })
-            }
-            ParsedResponse::Ok(r) => {
-                r.finish()?;
-                Ok(())
-            }
-        }
+        self.rpc_call(op_gen, OP_RESET, w.into_framed()?, |_| Ok(()))
     }
 }

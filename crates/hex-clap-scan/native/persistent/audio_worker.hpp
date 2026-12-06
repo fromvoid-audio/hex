@@ -49,8 +49,8 @@ struct AudioWorker {
 
   void start() {
     if (running) return;
-    running = true;
     thread = std::thread([this] { run(); });
+    running = true;
   }
 
   void submit(AudioJob& job) {

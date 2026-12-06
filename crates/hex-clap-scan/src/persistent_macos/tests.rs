@@ -510,3 +510,165 @@ fn create_init_wire_accepts_512_byte_plugin_id_and_name_matching_cpp_cap() {
         ParsedResponse::Err { .. } => panic!("expected ok response"),
     }
 }
+
+#[test]
+fn process_request_validation_rejects_out_of_range_note_and_midi_ports() {
+    for ev in [
+        PersistentEvent::Midi {
+            offset: 0,
+            port_index: 1,
+            data: [0x90, 60, 100],
+        },
+        PersistentEvent::NoteOn {
+            offset: 0,
+            port_index: -1,
+            channel: 0,
+            key: 60,
+            note_id: 1,
+            velocity: 0.8,
+        },
+        PersistentEvent::NoteOn {
+            offset: 0,
+            port_index: 1,
+            channel: 0,
+            key: 60,
+            note_id: 1,
+            velocity: 0.8,
+        },
+        PersistentEvent::NoteOff {
+            offset: 0,
+            port_index: 2,
+            channel: 0,
+            key: 60,
+            note_id: 1,
+            velocity: 0.0,
+        },
+    ] {
+        assert!(matches!(
+            validate_process_request(&ProcessBlockRequest {
+                left: &[0.0, 0.0],
+                right: &[0.0, 0.0],
+                events: &[ev],
+                is_drain: false,
+            }),
+            Err(PersistentError::Validation(_))
+        ));
+    }
+
+    // Valid port_index == 0 NoteOn/NoteOff are still accepted.
+    assert_eq!(
+        validate_process_request(&ProcessBlockRequest {
+            left: &[0.0, 0.0],
+            right: &[0.0, 0.0],
+            events: &[
+                PersistentEvent::NoteOn {
+                    offset: 0,
+                    port_index: 0,
+                    channel: 0,
+                    key: 60,
+                    note_id: 1,
+                    velocity: 0.8,
+                },
+                PersistentEvent::NoteOff {
+                    offset: 1,
+                    port_index: 0,
+                    channel: 0,
+                    key: 60,
+                    note_id: 1,
+                    velocity: 0.0,
+                },
+            ],
+            is_drain: false,
+        })
+        .unwrap(),
+        2
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn rpc_response_malformed_or_stale_faults_and_reaps_helper_for_any_opcode() {
+    let spawn_dummy = || {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 10"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy helper");
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        PersistentClapSession {
+            instance_gen: 7,
+            op_gen: 1,
+            next_gui_gen: 2,
+            gui_gen: NonZeroU64::new(1),
+            gui_phase: PersistentGuiPhase::Visible,
+            gui_parent_attached: true,
+            phase: SessionPhase::Processing,
+            command_timeout: Duration::from_millis(100),
+            profile_sha256: String::new(),
+            child: Some(child),
+            stdin,
+            stdout,
+            stderr_reader: None,
+            direct_reaped: false,
+            last_exit_code: None,
+            captured_stderr: String::new(),
+        }
+    };
+
+    // Case 1: header parse failure (stale generation) faults, terminates, reaps, and clears GUI.
+    let mut s1 = spawn_dummy();
+    let mut stale_payload = Vec::new();
+    stale_payload.extend_from_slice(&99u64.to_le_bytes());
+    stale_payload.extend_from_slice(&1u64.to_le_bytes());
+    stale_payload.push(OP_PROCESS_BLOCK);
+    stale_payload.push(1);
+    assert!(matches!(
+        s1.finish_rpc_payload(&stale_payload, 1, OP_PROCESS_BLOCK, |_| Ok(())),
+        Err(PersistentError::StaleGeneration {
+            expected: 7,
+            actual: 99,
+        })
+    ));
+    assert_eq!(s1.phase(), SessionPhase::Faulted);
+    assert!(s1.is_direct_reaped());
+    assert!(s1.active_gui_gen().is_none());
+    assert_eq!(s1.gui_phase(), PersistentGuiPhase::Closed);
+
+    // Case 2: body decode failure (truncated body) faults, terminates, and reaps.
+    let mut s2 = spawn_dummy();
+    let mut trunc_payload = Vec::new();
+    trunc_payload.extend_from_slice(&7u64.to_le_bytes());
+    trunc_payload.extend_from_slice(&1u64.to_le_bytes());
+    trunc_payload.push(OP_ACTIVATE);
+    trunc_payload.push(1);
+    trunc_payload.extend_from_slice(&16u32.to_le_bytes()); // missing tail + gain
+    assert!(matches!(
+        s2.finish_rpc_payload(&trunc_payload, 1, OP_ACTIVATE, |r| {
+            let _ = r.u32()?;
+            let _ = r.u32()?;
+            let _ = r.f64()?;
+            Ok(())
+        }),
+        Err(PersistentError::Protocol(_))
+    ));
+    assert_eq!(s2.phase(), SessionPhase::Faulted);
+    assert!(s2.is_direct_reaped());
+
+    // Case 3: trailing bytes after decode_ok also fault, terminate, and reap.
+    let mut s3 = spawn_dummy();
+    let mut trailing_payload = Vec::new();
+    trailing_payload.extend_from_slice(&7u64.to_le_bytes());
+    trailing_payload.extend_from_slice(&1u64.to_le_bytes());
+    trailing_payload.push(OP_START_PROCESSING);
+    trailing_payload.push(1);
+    trailing_payload.push(0xAA); // unexpected trailing byte
+    assert!(matches!(
+        s3.finish_rpc_payload(&trailing_payload, 1, OP_START_PROCESSING, |_| Ok(())),
+        Err(PersistentError::Protocol(_))
+    ));
+    assert_eq!(s3.phase(), SessionPhase::Faulted);
+    assert!(s3.is_direct_reaped());
+}

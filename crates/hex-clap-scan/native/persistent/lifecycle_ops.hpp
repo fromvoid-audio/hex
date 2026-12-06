@@ -13,7 +13,7 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
   switch (opcode) {
         case OP_CREATE_INIT: {
           auto path_bytes = r.blob(2048);
-          auto id_bytes = r.blob(256);
+          auto id_bytes = r.blob(512);
           check(r.at == payload.size(), "trailing request bytes");
           if (session.module != nullptr || session.initialized) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,

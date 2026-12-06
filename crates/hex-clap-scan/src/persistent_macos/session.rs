@@ -2,7 +2,7 @@
 //! fencing, `create_and_init`, `destroy_and_unload`, and `Drop` custody.
 
 use super::transport::read_bounded_stderr;
-use super::wire::{ParsedResponse, WireWriter, parse_response_payload};
+use super::wire::{ParsedResponse, WireReader, WireWriter, parse_response_payload};
 use super::*;
 use crate::{containment_macos::MacosContainmentPolicy, hash};
 use std::{
@@ -190,15 +190,51 @@ impl PersistentClapSession {
         let mut w = WireWriter::new(self.instance_gen, op_gen, OP_CREATE_INIT);
         w.push_blob(path_str.as_bytes())?;
         w.push_blob(id_str.as_bytes())?;
-        let payload = self.round_trip(w.into_framed()?)?;
-        let parsed =
-            match parse_response_payload(&payload, self.instance_gen, op_gen, OP_CREATE_INIT) {
-                Ok(parsed) => parsed,
-                Err(err) => {
-                    self.fault_and_terminate();
-                    return Err(err);
-                }
-            };
+        let identity = self.rpc_call(op_gen, OP_CREATE_INIT, w.into_framed()?, |r| {
+            let plugin_id = r.text(512)?;
+            let plugin_name = r.text(512)?;
+            let api_version = [r.u32()?, r.u32()?, r.u32()?];
+            Ok(PluginIdentity {
+                plugin_id,
+                plugin_name,
+                api_version,
+            })
+        })?;
+        self.phase = SessionPhase::Initialized;
+        Ok(identity)
+    }
+
+    pub(super) fn rpc_call<T, F>(
+        &mut self,
+        op_gen: u64,
+        opcode: u8,
+        framed: Vec<u8>,
+        decode_ok: F,
+    ) -> Result<T, PersistentError>
+    where
+        F: FnOnce(&mut WireReader<'_>) -> Result<T, PersistentError>,
+    {
+        let payload = self.round_trip(framed)?;
+        self.finish_rpc_payload(&payload, op_gen, opcode, decode_ok)
+    }
+
+    pub(super) fn finish_rpc_payload<T, F>(
+        &mut self,
+        payload: &[u8],
+        op_gen: u64,
+        opcode: u8,
+        decode_ok: F,
+    ) -> Result<T, PersistentError>
+    where
+        F: FnOnce(&mut WireReader<'_>) -> Result<T, PersistentError>,
+    {
+        let parsed = match parse_response_payload(payload, self.instance_gen, op_gen, opcode) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                self.fault_and_terminate();
+                return Err(err);
+            }
+        };
         match parsed {
             ParsedResponse::Err {
                 code,
@@ -217,22 +253,12 @@ impl PersistentClapSession {
                 })
             }
             ParsedResponse::Ok(mut r) => {
-                let decoded = (|| -> Result<PluginIdentity, PersistentError> {
-                    let plugin_id = r.text(512)?;
-                    let plugin_name = r.text(512)?;
-                    let api_version = [r.u32()?, r.u32()?, r.u32()?];
+                let decoded = decode_ok(&mut r).and_then(|value| {
                     r.finish()?;
-                    Ok(PluginIdentity {
-                        plugin_id,
-                        plugin_name,
-                        api_version,
-                    })
-                })();
+                    Ok(value)
+                });
                 match decoded {
-                    Ok(identity) => {
-                        self.phase = SessionPhase::Initialized;
-                        Ok(identity)
-                    }
+                    Ok(value) => Ok(value),
                     Err(err) => {
                         self.fault_and_terminate();
                         Err(err)
@@ -260,7 +286,13 @@ impl PersistentClapSession {
         let w = WireWriter::new(self.instance_gen, op_gen, OP_DESTROY_UNLOAD);
         let payload = self.round_trip(w.into_framed()?)?;
         let parsed =
-            parse_response_payload(&payload, self.instance_gen, op_gen, OP_DESTROY_UNLOAD)?;
+            match parse_response_payload(&payload, self.instance_gen, op_gen, OP_DESTROY_UNLOAD) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    self.fault_and_terminate();
+                    return Err(err);
+                }
+            };
 
         // Close stdin so the helper sees EOF, keep stdout open as the exit-EOF
         // sentinel for event-driven waiting, and directly reap within command_timeout.
