@@ -112,10 +112,12 @@ pub(super) fn restore_session(
                 )?;
                 let alias_content = project.aliases.midi_content(ClipId(clip.id))?;
                 if let Some(content) = &alias_content
-                    && (!clip.source.notes.is_empty() || content.source_length != source_length)
+                    && (!clip.source.notes.is_empty()
+                        || !clip.source.expression_lanes.is_empty()
+                        || content.source_length != source_length)
                 {
                     return Err(Invalid(
-                        "alias midi member contains inline notes or wrong extent",
+                        "alias midi member contains inline notes, expression lanes, or wrong extent",
                     ));
                 }
                 *total_notes = (*total_notes)

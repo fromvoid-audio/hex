@@ -380,7 +380,12 @@ impl Project {
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
         for track in project.tracks() {
-            for device in track.devices().iter().chain(track.instrument()) {
+            for device in track
+                .devices()
+                .iter()
+                .chain(track.instrument())
+                .chain(track.midi_processor())
+            {
                 if let Some(comparison) = device.comparison() {
                     comparison.validate(device.state())?;
                 }
@@ -424,6 +429,8 @@ impl Project {
             candidate.midi_routes = midi_routes;
             project.routing = Self::validate_return_feed_snapshot(&candidate)?.into();
             project.adopt_playable_snapshot(&candidate)?;
+        } else if project.has_custom_track_io() {
+            project.validate_playable_routes()?;
         }
         if !sidechains.is_empty() {
             project.adopt_sidechains(sidechains)?;
