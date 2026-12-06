@@ -90,7 +90,7 @@ pub(super) fn bounded_clip_overrange(
     timeline_origin: u64,
     visible: Range<u64>,
     gain_override: Option<f32>,
-    fade: Option<ClipFade>,
+    fade: Option<(u64, ClipFade)>,
     max_frames: usize,
 ) -> Option<Overrange> {
     let runs = timeline_source_runs_at(
@@ -111,7 +111,7 @@ pub(super) fn bounded_clip_overrange(
             let elapsed = u64::try_from(frame.checked_sub(start)?).ok()?;
             let position = timeline.start.checked_add(elapsed)?;
             let gain = match fade {
-                Some(fade) => fade.gain_at(position.checked_sub(clip.start())?),
+                Some((fade_start, fade)) => fade.gain_at(position.checked_sub(fade_start)?),
                 None => 1.0,
             };
             Some((gain, clip_gain))
@@ -615,35 +615,43 @@ mod tests {
             "exact positive and negative full scale are not over-range"
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, &clip, 100, 99..101, None, Some(fade), 1),
+            bounded_clip_overrange(&waveform, &clip, 100, 99..101, None, Some((100, fade)), 1),
             Some(Overrange::default()),
             "the first occurrence is silenced at its own timeline position"
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, &clip, 100, 100..104, None, Some(fade), 4),
+            bounded_clip_overrange(&waveform, &clip, 100, 100..104, None, Some((100, fade)), 4),
             Some(Overrange::default())
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, &clip, 100, 104..108, None, Some(fade), 4),
+            bounded_clip_overrange(&waveform, &clip, 100, 104..108, None, Some((100, fade)), 4),
             Some(Overrange {
                 positive: [true, false],
                 negative: [false, true]
             })
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, &clip, 100, 99..112, None, Some(fade), 12),
+            bounded_clip_overrange(&waveform, &clip, 100, 99..112, None, Some((100, fade)), 12),
             Some(Overrange {
                 positive: [true, false],
                 negative: [false, true]
             })
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, &clip, 100, 100..112, None, Some(fade), 11),
+            bounded_clip_overrange(&waveform, &clip, 100, 100..112, None, Some((100, fade)), 11),
             None
         );
         let peaks_only = CachedWaveform::from_peaks(32, waveform.bins().to_vec()).unwrap();
         assert_eq!(
-            bounded_clip_overrange(&peaks_only, &clip, 100, 100..104, None, Some(fade), 4),
+            bounded_clip_overrange(
+                &peaks_only,
+                &clip,
+                100,
+                100..104,
+                None,
+                Some((100, fade)),
+                4
+            ),
             None
         );
     }
@@ -673,11 +681,11 @@ mod tests {
         let waveform = hex_media::waveform::summarize(&audio, 1).unwrap();
         let fade = ClipFade::new(2, 0, 2, 0).unwrap();
         assert_eq!(
-            bounded_clip_overrange(&waveform, clip, 0, 0..1, None, Some(fade), 1),
+            bounded_clip_overrange(&waveform, clip, 0, 0..1, None, Some((0, fade)), 1),
             Some(Overrange::default())
         );
         assert_eq!(
-            bounded_clip_overrange(&waveform, clip, 0, 1..2, None, Some(fade), 1),
+            bounded_clip_overrange(&waveform, clip, 0, 1..2, None, Some((0, fade)), 1),
             Some(Overrange {
                 positive: [true, false],
                 negative: [false, true]
@@ -685,7 +693,7 @@ mod tests {
         );
         // Held gain preview below full scale overrides committed clip gain without mutating model.
         assert_eq!(
-            bounded_clip_overrange(&waveform, clip, 0, 1..2, Some(1.0), Some(fade), 1),
+            bounded_clip_overrange(&waveform, clip, 0, 1..2, Some(1.0), Some((0, fade)), 1),
             Some(Overrange::default())
         );
     }

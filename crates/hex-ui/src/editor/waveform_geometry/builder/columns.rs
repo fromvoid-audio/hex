@@ -168,9 +168,14 @@ pub(in crate::editor) fn build_waveform_geometry(
         WaveformMapping::Clip {
             clip,
             fade: Some(fade),
+            fade_bounds,
             ..
+        } if !fade.is_neutral() => {
+            let (start, end) = fade_bounds
+                .unwrap_or_else(|| (clip.start(), clip.start().saturating_add(clip.duration())));
+            Some((start, end, *fade))
         }
-        | WaveformMapping::ClipDetail {
+        WaveformMapping::ClipDetail {
             clip,
             fade: Some(fade),
             ..

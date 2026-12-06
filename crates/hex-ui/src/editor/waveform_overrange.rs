@@ -46,6 +46,7 @@ pub(super) enum Mapping {
         timeline_origin: u64,
         gain: Option<f32>,
         fade: Option<ClipFade>,
+        fade_start: u64,
     },
     ClipDetail {
         clip: Box<Clip>,
@@ -243,13 +244,14 @@ fn calculate(job: Job) -> Option<Reply> {
                     timeline_origin,
                     gain,
                     fade,
+                    fade_start,
                 } => bounded_clip_overrange(
                     &request.waveform,
                     clip,
                     *timeline_origin,
                     start..end,
                     *gain,
-                    *fade,
+                    fade.map(|fade| (*fade_start, fade)),
                     CHUNK_FRAMES as usize,
                 ),
                 Mapping::ClipDetail {
@@ -337,6 +339,7 @@ mod tests {
                 timeline_origin: 0,
                 gain: None,
                 fade: Some(ClipFade::new(8, 0, 8, 0).unwrap()),
+                fade_start: 0,
             },
             columns: vec![0..1, 7..8],
         }

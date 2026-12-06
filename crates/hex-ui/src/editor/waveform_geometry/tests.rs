@@ -157,6 +157,7 @@ fn full_queue_retry_wakes_once_without_spinning_offscreen() {
         gain: None,
         fade: Some(clip.retained_fade()),
         clip: clip.clone(),
+        fade_bounds: None,
     };
     let request = WaveformGeometryRequest {
         mapping: &mapping,
@@ -180,6 +181,7 @@ fn full_queue_retry_wakes_once_without_spinning_offscreen() {
             timeline_origin: 0,
             gain: None,
             fade: None,
+            fade_start: 0,
         },
         columns: std::iter::once(0..1).collect(),
     };
@@ -231,6 +233,7 @@ fn overrange_scheduling_profile() {
         gain: None,
         fade: Some(clip.retained_fade()),
         clip,
+        fade_bounds: None,
     };
     let inputs: Vec<_> = (0..350)
         .map(|index| {
@@ -324,6 +327,7 @@ fn overrange_ready_rebuild_profile() {
         gain: None,
         fade: Some(clip.retained_fade()),
         clip,
+        fade_bounds: None,
     };
     let bounds: Vec<_> = (0..350)
         .map(|index| {
@@ -411,12 +415,14 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
         timeline_origin: 0,
         gain: None,
         fade: Some(clip.retained_fade()),
+        fade_bounds: None,
     };
     let preview = WaveformMapping::Clip {
         clip,
         timeline_origin: 0,
         gain: None,
         fade: Some(fade),
+        fade_bounds: None,
     };
     let source = |sample| {
         Arc::new(
@@ -604,12 +610,14 @@ fn delayed_old_decision_rebuilds_only_its_own_geometry() {
         gain: None,
         fade: Some(clip.retained_fade()),
         clip: clip.clone(),
+        fade_bounds: None,
     };
     let current = WaveformMapping::Clip {
         timeline_origin: 0,
         gain: None,
         fade: Some(hex_project::ClipFade::new(8, 0, 8, 0).unwrap()),
         clip,
+        fade_bounds: None,
     };
     let source = Arc::new(
         hex_media::waveform::summarize(
@@ -736,12 +744,14 @@ fn plain_clip_fade_shapes_peaks_and_changes_cache_identity() {
         timeline_origin: 0,
         gain: None,
         fade: Some(clip.retained_fade()),
+        fade_bounds: None,
     };
     let held = WaveformMapping::Clip {
         clip: neutral.clone(),
         timeline_origin: 0,
         gain: None,
         fade: Some(faded.retained_fade()),
+        fade_bounds: None,
     };
     let cache = RefCell::new(WaveformGeometryCache::default());
     let get = |mapping: &WaveformMapping| {
@@ -814,6 +824,7 @@ fn coarse_key(clip_id: u64, first_frame: u64) -> WaveformGeometryKey {
             timeline_origin: 0,
             gain: 0,
             fade: None,
+            fade_bounds: None,
         },
         amplitude_scale: WaveformAmplitudeScale::default(),
         vertical_zoom: WaveformVerticalZoom::UNITY,
@@ -1009,6 +1020,7 @@ fn arrangement_clip_keeps_a_transient_in_its_visible_column() {
             timeline_origin: 0,
             gain: None,
             fade: None,
+            fade_bounds: None,
         },
         0,
         6_500,
@@ -1479,6 +1491,7 @@ fn coarse_aligned_clips_share_only_equivalent_geometry() {
             timeline_origin,
             gain: None,
             fade: None,
+            fade_bounds: None,
         };
         cached_waveform_geometry(
             &cache,
@@ -1540,6 +1553,7 @@ fn coarse_clip_cache_reuses_paths_across_aligned_grid_shifts() {
         timeline_origin: 40_000,
         gain: None,
         fade: None,
+        fade_bounds: None,
     };
     let source = waveform();
     let cache = RefCell::new(WaveformGeometryCache::default());
@@ -1832,6 +1846,7 @@ fn canonical_trim_and_lower_fade_resize_keep_loop_and_one_shot_outline_still() {
                     timeline_origin: start,
                     gain: None,
                     fade: Some(clip.retained_fade()),
+                    fade_bounds: None,
                 },
                 start,
                 end,
@@ -2540,6 +2555,7 @@ fn arrangement_clip_and_prepared_exact_paint_overrange_markers_only_on_affected_
         timeline_origin: 0,
         gain: None,
         fade: Some(fade),
+        fade_bounds: None,
     };
     let request = WaveformGeometryRequest {
         mapping: &mapping,
@@ -2581,6 +2597,7 @@ fn arrangement_clip_and_prepared_exact_paint_overrange_markers_only_on_affected_
         timeline_origin: 0,
         gain: Some(0.5),
         fade: Some(fade),
+        fade_bounds: None,
     };
     let req_att = WaveformGeometryRequest {
         mapping: &attenuated,
@@ -2758,6 +2775,7 @@ fn transient_fade_preview_uses_single_slot_without_evicting_other_clips_and_grad
             timeline_origin: clip.start(),
             gain: None,
             fade: Some(fade),
+            fade_bounds: None,
         };
         cached_waveform_geometry_transient(
             &cache,
@@ -3878,5 +3896,123 @@ fn detail_window_frame_mapping_renders_deep_zoom_sample_trace_at_nonzero_offset(
     assert_eq!(
         unique_y_count, 2,
         "alternating +-0.8 samples at -6 dB must produce two symmetric trace ordinates"
+    );
+}
+
+#[test]
+fn leading_silence_fade_bounds_anchors_fade_at_preview_start() {
+    use hex_project::{Command, Created, Editor, Project, TrimEdge};
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip: clip_id, .. } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "fade-lead".into(),
+            path: "fade-lead.wav".into(),
+            sample_rate: 48_000,
+            frames: 4_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let track = model.project().tracks()[0].id();
+    model
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
+            clip: clip_id,
+            track,
+            start: 2_000,
+        }))
+        .unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
+            clip: clip_id,
+            fade_in: 2_000,
+            fade_out: 0,
+        }))
+        .unwrap();
+
+    let original = model.project().clip(clip_id).unwrap().clone();
+    let tempo = model.project().tempo_map();
+    let origin = original.start() - original.source_offset();
+    assert_eq!(origin, 2_000);
+
+    // Trim left edge 1,000 frames into leading silence: preview starts at 1,000 with 5,000 frames.
+    let preview = original
+        .preview_fade_edge_trim(TrimEdge::Left, 1_000, 4_000, tempo)
+        .unwrap();
+    assert_eq!(preview.start(), 1_000);
+    assert_eq!(preview.duration(), 5_000);
+    let rewound = original
+        .preview_edge_trim_with_tempo(TrimEdge::Left, origin, 4_000, tempo)
+        .unwrap();
+    assert_eq!(rewound.start(), 2_000);
+
+    let audio = hex_engine::Audio::new(48_000, vec![[1.0_f32, -1.0_f32]; 4_000]).unwrap();
+    let wf = Arc::new(hex_media::waveform::summarize(&audio, 16).unwrap());
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+
+    let anchored = WaveformMapping::Clip {
+        clip: rewound.clone(),
+        timeline_origin: origin,
+        gain: None,
+        fade: Some(preview.retained_fade()),
+        fade_bounds: Some((
+            preview.start(),
+            preview.start().saturating_add(preview.duration()),
+        )),
+    };
+    let unanchored = WaveformMapping::Clip {
+        clip: rewound,
+        timeline_origin: origin,
+        gain: None,
+        fade: Some(preview.retained_fade()),
+        fade_bounds: None,
+    };
+
+    fn req<'a>(
+        mapping: &'a WaveformMapping,
+        bounds: Bounds<Pixels>,
+    ) -> WaveformGeometryRequest<'a> {
+        WaveformGeometryRequest {
+            mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 2_000,
+            visible_end: 2_200,
+            bounds,
+            scale: 1.0,
+            columns: 20,
+            grid: None,
+        }
+    }
+
+    let geom_anchored = prepare_waveform_geometry_with_scale(&wf, &req(&anchored, bounds)).unwrap();
+    let geom_unanchored =
+        prepare_waveform_geometry_with_scale(&wf, &req(&unanchored, bounds)).unwrap();
+    let center = 20.0_f32;
+    let first_anchored_disp = (f32::from(geom_anchored.channels[0].outline[0].y) - center).abs();
+    let first_unanchored_disp =
+        (f32::from(geom_unanchored.channels[0].outline[0].y) - center).abs();
+
+    // At frame 2,000 (1,000 frames into a fade anchored at 1,000), gain is ~0.5 (> 5 px displacement),
+    // whereas anchoring at origin (2,000) starts the fade at ~0.0 (< 1 px displacement).
+    assert!(
+        first_anchored_disp > 5.0,
+        "anchored leading-silence fade should already be mid-ramp at origin, got {first_anchored_disp}"
+    );
+    assert!(
+        first_anchored_disp > first_unanchored_disp * 4.0,
+        "anchored ({first_anchored_disp}) must clearly differ from origin-anchored ({first_unanchored_disp})"
+    );
+
+    // Cache entries with different fade_bounds must not collide.
+    let cache = std::cell::RefCell::new(WaveformGeometryCache::default());
+    let (cached_unanchored, _) =
+        cached_waveform_geometry(&cache, &wf, &req(&unanchored, bounds)).unwrap();
+    let (cached_anchored, _) =
+        cached_waveform_geometry(&cache, &wf, &req(&anchored, bounds)).unwrap();
+    assert!(
+        !Arc::ptr_eq(&cached_unanchored, &cached_anchored),
+        "cache keys must distinguish fade_bounds anchors"
     );
 }

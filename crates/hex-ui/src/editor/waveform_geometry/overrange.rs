@@ -75,11 +75,13 @@ impl OverrangeCache {
                 timeline_origin,
                 gain,
                 fade,
+                fade_bounds,
             } => waveform_overrange::Mapping::Clip {
                 clip: Box::new(clip.clone()),
                 timeline_origin: *timeline_origin,
                 gain: *gain,
                 fade: *fade,
+                fade_start: fade_bounds.map_or_else(|| clip.start(), |(start, _)| start),
             },
             WaveformMapping::ClipDetail {
                 clip,

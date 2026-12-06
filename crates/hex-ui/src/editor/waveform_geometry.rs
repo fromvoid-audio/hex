@@ -195,6 +195,7 @@ enum WaveformMappingKey {
         timeline_origin: u64,
         gain: u32,
         fade: Option<hex_project::ClipFade>,
+        fade_bounds: Option<(u64, u64)>,
     },
     ClipDetail {
         id: Option<u64>,
@@ -293,6 +294,9 @@ pub(super) enum WaveformMapping {
         /// Arrangement fade to display, including a held or pending preview.
         /// Source-editing waveforms may omit this independent clip envelope.
         fade: Option<hex_project::ClipFade>,
+        /// Optional `(start, end)` timeline anchor for `fade` when the displayed
+        /// clip spans leading silence before `clip.start()`.
+        fade_bounds: Option<(u64, u64)>,
     },
     /// Plain clip backed by an on-demand bounded PCM detail window covering
     /// `[window_start .. window_start + waveform.source_frames())` of the full

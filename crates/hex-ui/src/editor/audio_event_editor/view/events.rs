@@ -312,6 +312,7 @@ pub(super) fn add_event_elements(
                                 timeline_origin: frame.clip.start(),
                                 gain,
                                 fade: None,
+                                fade_bounds: None,
                             },
                             visible: source_frame..end_frame,
                         }
