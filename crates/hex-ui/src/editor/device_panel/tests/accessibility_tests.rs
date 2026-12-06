@@ -267,3 +267,137 @@ fn accessibility_numeric_uses_canonical_codec_worker_commit_and_one_undo(cx: &mu
         "Undo must not retire the owner entity"
     );
 }
+
+#[gpui::test]
+fn window_transact_rollback_restores_accessibility_frame_on_retry(cx: &mut gpui::TestAppContext) {
+    use gpui::{
+        AccessibilityDescriptor, AccessibilityId, AccessibilityLifetime, AccessibilityValue,
+        AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, IntoElement,
+        LayoutId, Pixels, Render, Window, div, prelude::*, px,
+    };
+
+    struct TransactRetryElement {
+        id: AccessibilityId,
+        lifetime: AccessibilityLifetime,
+    }
+
+    impl IntoElement for TransactRetryElement {
+        type Element = Self;
+        fn into_element(self) -> Self::Element {
+            self
+        }
+    }
+
+    impl Element for TransactRetryElement {
+        type RequestLayoutState = ();
+        type PrepaintState = AnyElement;
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _id: Option<&GlobalElementId>,
+            _inspector_id: Option<&gpui::InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, Self::RequestLayoutState) {
+            let mut style = gpui::Style::default();
+            style.size.width = px(64.0).into();
+            style.size.height = px(24.0).into();
+            (window.request_layout(style, [], cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _id: Option<&GlobalElementId>,
+            _inspector_id: Option<&gpui::InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _layout: &mut Self::RequestLayoutState,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Self::PrepaintState {
+            let make_child = || {
+                let id = self.id;
+                let lifetime = self.lifetime.weak();
+                div()
+                    .w(px(64.0))
+                    .h(px(24.0))
+                    .accessibility(
+                        AccessibilityDescriptor {
+                            id,
+                            revision: 1,
+                            lifetime,
+                            name: "retry button".into(),
+                            value: AccessibilityValue::Button,
+                            enabled: true,
+                            focused: false,
+                            status: None,
+                        },
+                        |_, _, _| false,
+                    )
+                    .into_any_element()
+            };
+            let _ = window.transact(|window| {
+                let mut first = make_child();
+                first.layout_as_root(bounds.size.map(gpui::AvailableSpace::Definite), window, cx);
+                first.prepaint_at(bounds.origin, window, cx);
+                Err::<(), ()>(())
+            });
+            let mut retry = make_child();
+            retry.layout_as_root(bounds.size.map(gpui::AvailableSpace::Definite), window, cx);
+            retry.prepaint_at(bounds.origin, window, cx);
+            retry
+        }
+
+        fn paint(
+            &mut self,
+            _id: Option<&GlobalElementId>,
+            _inspector_id: Option<&gpui::InspectorElementId>,
+            _bounds: Bounds<Pixels>,
+            _layout: &mut Self::RequestLayoutState,
+            retry: &mut Self::PrepaintState,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            retry.paint(window, cx);
+        }
+    }
+
+    struct Host {
+        id: AccessibilityId,
+        lifetime: AccessibilityLifetime,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            TransactRetryElement {
+                id: self.id,
+                lifetime: self.lifetime.clone(),
+            }
+        }
+    }
+
+    let id = AccessibilityId(4242);
+    let (_, visual) = cx.add_window_view(|_, _| Host {
+        id,
+        lifetime: AccessibilityLifetime::default(),
+    });
+    visual.run_until_parked();
+
+    let count = visual.update(|window, _| {
+        window
+            .accessibility_nodes()
+            .filter(|node| node.descriptor.id == id)
+            .count()
+    });
+    assert_eq!(
+        count, 1,
+        "Window::transact Err must roll back accessibility so retry does not duplicate IDs"
+    );
+}

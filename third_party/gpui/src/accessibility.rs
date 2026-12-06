@@ -177,6 +177,13 @@ impl AccessibilityDescriptor {
 pub(crate) type AccessibilityCallback =
     Rc<dyn Fn(&AccessibilityRequest, &mut Window, &mut App) -> bool>;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AccessibilityCheckpoint {
+    pub(crate) nodes: usize,
+    text_bytes: usize,
+    invalid: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct AccessibilityFrame {
     pub nodes: Vec<(AccessibilityNode, AccessibilityCallback)>,
@@ -185,6 +192,20 @@ pub(crate) struct AccessibilityFrame {
 }
 
 impl AccessibilityFrame {
+    pub(crate) fn checkpoint(&self) -> AccessibilityCheckpoint {
+        AccessibilityCheckpoint {
+            nodes: self.nodes.len(),
+            text_bytes: self.text_bytes,
+            invalid: self.invalid,
+        }
+    }
+
+    pub(crate) fn rollback(&mut self, checkpoint: AccessibilityCheckpoint) {
+        self.nodes.truncate(checkpoint.nodes);
+        self.text_bytes = checkpoint.text_bytes;
+        self.invalid = checkpoint.invalid;
+    }
+
     pub fn insert(&mut self, node: AccessibilityNode, callback: AccessibilityCallback) {
         let bounds = node.bounds;
         let valid_bounds = [
