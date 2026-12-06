@@ -505,6 +505,10 @@ impl ConstructorPageLoan {
     fn commit_promotion(&mut self, from: ProtectionRole) {
         let from_idx = from.index();
         let active_idx = ProtectionRole::Active.index();
+        if from != ProtectionRole::Transition {
+            self.readiness
+                .protect_pending_transition_before_active_change(&mut self.pages);
+        }
         if self.readiness.roles[from_idx].pending_protected {
             self.pages
                 .endpoint

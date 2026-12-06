@@ -1341,3 +1341,95 @@ fn active_audio_and_transition_target_keep_distinct_protection_until_commit() {
     assert!(report.accounting_complete && report.worker_joined);
     owner.dispose_on_control().unwrap();
 }
+
+#[test]
+fn pending_transition_retains_pin_when_active_replaces_or_cancels_protection() {
+    let Some(mut owner) = artifact() else { return };
+    let (_wav, control, pages, key) = pair_with_frames(None, 24000);
+    let mut domain = ConstructorStreamDomain::try_new_with_readiness_limits_on_control(
+        control,
+        pages,
+        usize::MAX,
+        usize::MAX,
+        usize::MAX,
+        Some(StreamReadinessReservation {
+            extents_per_role: 3,
+        }),
+    )
+    .ok()
+    .unwrap();
+    let mut loan = domain.loan_pages_on_control().unwrap();
+    let extent = |page_index| StreamPageExtent {
+        source: key,
+        page_index,
+        start: 0,
+        end: 8,
+    };
+    let page0 = [extent(0)];
+    let page1 = [extent(1)];
+    let s0 = stamp(&owner, 1);
+    let c0 = stamp(&owner, 2);
+    let t0 = stamp(&owner, 3);
+    let s1 = stamp(&owner, 4);
+    let t1 = stamp(&owner, 5);
+
+    loan.submit(ProtectionRole::Active, s0, &page0).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if loan.service(ProtectionRole::Active, s0, 4, 4).unwrap()
+            == ReadinessProgress::InstalledProtected
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(loan.acknowledge(ProtectionRole::Active, s0, &page0));
+
+    // Prewarm page1 into the cache while page0 is pinned by Active.
+    loan.submit(ProtectionRole::Candidate, c0, &page1).unwrap();
+    loop {
+        if loan.service(ProtectionRole::Candidate, c0, 4, 4).unwrap()
+            == ReadinessProgress::InstalledProtected
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(loan.cancel(ProtectionRole::Candidate, c0.request_epoch));
+
+    // Submit Transition for page0 (same page as Active, so pending_protected starts false),
+    // then immediately advance Active to page1 (already resident) in service(Active).
+    loan.submit(ProtectionRole::Transition, t0, &page0).unwrap();
+    loan.submit(ProtectionRole::Active, s1, &page1).unwrap();
+    assert_eq!(
+        loan.service(ProtectionRole::Active, s1, 4, 4).unwrap(),
+        ReadinessProgress::InstalledProtected
+    );
+    loan.pages.endpoint.reclaim_for_missing(4, 4);
+    assert!(
+        loan.pages.endpoint.has_extent(page0[0]),
+        "pending Transition page0 must remain pinned after Active advances to page1"
+    );
+
+    // Also verify cancel(Active) pins a pending Transition sharing Active's page.
+    assert_eq!(
+        loan.service(ProtectionRole::Transition, t0, 4, 4).unwrap(),
+        ReadinessProgress::InstalledProtected
+    );
+    assert!(loan.cancel(ProtectionRole::Transition, t0.request_epoch));
+    loan.submit(ProtectionRole::Transition, t1, &page1).unwrap();
+    assert!(loan.cancel(ProtectionRole::Active, s1.request_epoch));
+    loan.pages.endpoint.reclaim_for_missing(4, 4);
+    assert!(
+        loan.pages.endpoint.has_extent(page1[0]),
+        "pending Transition page1 must remain pinned after Active cancels"
+    );
+
+    let mut loan = Some(loan);
+    domain.return_pages_on_control(&mut loan).unwrap();
+    let report = finish(&mut domain);
+    assert!(report.accounting_complete && report.worker_joined);
+    owner.dispose_on_control().unwrap();
+}
