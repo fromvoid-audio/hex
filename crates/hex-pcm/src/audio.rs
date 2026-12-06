@@ -217,9 +217,12 @@ impl Audio {
         self.receipt
     }
 
-    /// Attach or clear the constructor-paired allocation receipt.
-    pub fn set_receipt(&mut self, receipt: Option<AudioReceipt>) {
+    /// Attach or clear the constructor-paired allocation receipt, validating
+    /// non-`None` receipts against the buffer's custody and layout invariants.
+    pub fn set_receipt(&mut self, receipt: Option<AudioReceipt>) -> Result<(), PcmError> {
+        validate_audio_parts(self.sample_rate, &self.frames, receipt)?;
         self.receipt = receipt;
+        Ok(())
     }
 
     /// Borrow the underlying shared payload `Arc` for storage accounting.
@@ -511,5 +514,39 @@ mod tests {
         assert_eq!(repacked.pcm_capacity_frames(), 17);
         assert_eq!(repacked.sample_rate(), 44_100);
         assert_eq!(repacked.receipt(), Some(receipt));
+    }
+
+    #[test]
+    fn set_receipt_validates_invariants_and_preserves_prior_state_on_refusal() {
+        let mut frames = Vec::with_capacity(12);
+        frames.extend([[0.25, -0.25]; 6]);
+        let mut audio = Audio::new(48_000, frames).unwrap();
+        let receipt = valid_receipt(6, 12);
+
+        audio.set_receipt(Some(receipt)).unwrap();
+        assert_eq!(audio.receipt(), Some(receipt));
+
+        // Invalid receipt must fail without clearing the previously valid receipt.
+        let bad_len = AudioReceipt { len: 5, ..receipt };
+        assert!(audio.set_receipt(Some(bad_len)).is_err());
+        assert_eq!(audio.receipt(), Some(receipt));
+
+        let bad_cap = AudioReceipt {
+            capacity: 11,
+            ..receipt
+        };
+        assert!(audio.set_receipt(Some(bad_cap)).is_err());
+        assert_eq!(audio.receipt(), Some(receipt));
+
+        // Clearing with None always succeeds on valid audio.
+        audio.set_receipt(None).unwrap();
+        assert_eq!(audio.receipt(), None);
+
+        // Custodial audio refuses any non-None receipt while allowing None.
+        let mut custodial = Audio::from_custody(48_000, vec![[0.5; 2]; 4], Box::new(3_u8)).unwrap();
+        let custodial_receipt = valid_receipt(4, custodial.pcm_capacity_frames());
+        assert!(custodial.set_receipt(Some(custodial_receipt)).is_err());
+        assert_eq!(custodial.receipt(), None);
+        custodial.set_receipt(None).unwrap();
     }
 }

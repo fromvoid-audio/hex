@@ -1080,10 +1080,15 @@ fn derived_and_raw_audio_never_gain_private_constructor_provenance() {
     let reservation = budget.reserve(64).unwrap();
     let mut audio = crate::audio_from_derived(48_000, vec![[0.0; 2]; 8], reservation).unwrap();
     // Even a deliberately forged test receipt cannot relabel a derived owner.
-    audio.set_receipt(crate::pcm_arc::current_receipt(
-        audio.frames().len(),
-        audio.pcm_capacity_frames(),
-    ));
+    assert!(
+        audio
+            .set_receipt(crate::pcm_arc::current_receipt(
+                audio.frames().len(),
+                audio.pcm_capacity_frames(),
+            ))
+            .is_err()
+    );
+    assert!(audio.receipt().is_none());
     let source = crate::OwnedAudioSource {
         kind: crate::audio_only_inputs::SourceKind::Resident(audio),
         handle: crate::audio_only_inputs::handle().unwrap(),

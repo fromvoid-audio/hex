@@ -1457,7 +1457,7 @@ mod tests {
                 panic!("resident")
             };
             if raw {
-                audio.set_receipt(None);
+                audio.set_receipt(None).unwrap();
             }
             let observer = audio.downgrade_data();
             let pointer = bank.sources.as_ptr();
