@@ -140,7 +140,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             project_generation: ctx.worker.doc.project_generation,
                             editor_revision: ctx.worker.doc.revision,
                         };
-                        if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                        if (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                            || ctx.worker.media.resident_snapshot.is_some())
                             && let Some(sink) = ctx.worker.io.events.resident_audio()
                             && !sink.plugin_state_restore_pending(context)
                         {
@@ -235,7 +236,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         canonical_changed: false,
                     }
                 } else if ctx.worker.io.events.resident_publication_enabled()
-                    && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                    && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                        || ctx.worker.media.resident_snapshot.is_some())
                 {
                     let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -309,7 +311,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     )
                 };
             let native_terminal_accepted = ctx.worker.io.events.resident_publication_enabled()
-                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
                 && outcome.ack.accepted
                 && matches!(
                     gesture.phase(),
@@ -340,7 +343,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if context.project_generation != ctx.worker.doc.project_generation
                     || ctx.worker.doc.state.audio_authoring_revision(context)
                         != Some(ctx.worker.doc.revision)
-                    || ctx.worker.doc.session.audio_mode() != DocumentAudioMode::Resident
+                    || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
+                        || ctx.worker.media.resident_snapshot.is_some())
                 {
                     return Err("paused input monitor source changed".into());
                 }
@@ -387,7 +391,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.outcome.error =
                     Some("finish the tuning gesture before restoring stopped playback".into());
             } else if ctx.worker.io.events.resident_publication_enabled()
-                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
             {
                 let result = (|| {
                     let context = hex_engine::AudioSourceContext {

@@ -148,7 +148,8 @@ impl WorkerLoop {
                 } else {
                     let mut edit = SamplerEdit::History(edit.clone());
                     if events.resident_publication_enabled()
-                        && session.audio_mode() == DocumentAudioMode::Resident
+                        && (session.uses_ordinary_worker_publication()
+                            || resident_snapshot.is_some())
                     {
                         edit.validate_resident(session, project_generation, revision)
                             .err()
@@ -236,9 +237,9 @@ impl WorkerLoop {
             barrier_failure = Some("finish the pending device edit before saving".into());
         }
         if barrier && barrier_failure.is_none() {
-            let device_finished = if events.resident_publication_enabled()
-                && session.audio_mode() == DocumentAudioMode::Resident
-            {
+            let ordinary_resident = events.resident_publication_enabled()
+                && (session.uses_ordinary_worker_publication() || resident_snapshot.is_some());
+            let device_finished = if ordinary_resident {
                 let admission = export_lane.admission_with_resident_owners(
                     compiled.as_ref().map(|(_, prepared)| {
                         hex_engine::native_device_resources::ControlSamplerSelection {
@@ -309,10 +310,7 @@ impl WorkerLoop {
                 gesture_protocol_ack = true;
                 if outcome.ack.accepted {
                     if let Some(prepared) = outcome.playback {
-                        if events.resident_publication_enabled()
-                            && session.audio_mode() == DocumentAudioMode::Resident
-                            && !outcome.canonical_changed
-                        {
+                        if ordinary_resident && !outcome.canonical_changed {
                             *compiled = Some((revision, Arc::clone(&prepared)));
                         }
                         if outcome.canonical_changed {
@@ -335,9 +333,7 @@ impl WorkerLoop {
                     barrier_failure = outcome.ack.reason;
                     restore_prepared = outcome.playback;
                 }
-            } else if let Some(outcome) = if events.resident_publication_enabled()
-                && session.audio_mode() == DocumentAudioMode::Resident
-            {
+            } else if let Some(outcome) = if ordinary_resident {
                 let admission = export_lane.admission_with_resident_owners(
                     compiled.as_ref().map(|(_, prepared)| {
                         hex_engine::native_device_resources::ControlSamplerSelection {
@@ -401,10 +397,7 @@ impl WorkerLoop {
                 gesture_protocol_ack = true;
                 if outcome.ack.accepted {
                     if let Some(prepared) = outcome.playback {
-                        if events.resident_publication_enabled()
-                            && session.audio_mode() == DocumentAudioMode::Resident
-                            && !outcome.canonical_changed
-                        {
+                        if ordinary_resident && !outcome.canonical_changed {
                             *compiled = Some((revision, Arc::clone(&prepared)));
                         }
                         if outcome.canonical_changed {

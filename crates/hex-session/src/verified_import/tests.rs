@@ -1,16 +1,7 @@
 use super::*;
 
-#[test]
-fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
-    let dir = crate::test_temp::TempDir::new("verified-import-name");
-    let a = dir.path().join("alpha.wav");
-    let b = dir.path().join("beta.wav");
-    let c = dir.path().join("gamma.wav");
-    crate::write_mono_pcm16_wav(&a, 48_000, 16);
-    crate::write_mono_pcm16_wav(&b, 48_000, 16);
-    crate::write_mono_pcm16_wav(&c, 48_000, 16);
-
-    let reservation = SourcePlanReservation {
+fn test_reservation() -> SourcePlanReservation {
+    SourcePlanReservation {
         reader: hex_media::VerifiedWavReaderLimits {
             reader: hex_media::WavReaderLimits {
                 max_file_bytes: 1 << 20,
@@ -23,13 +14,25 @@ fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
         max_retained_sources: 8,
         max_path_bytes: 1024 * 1024,
         max_manifest_bytes: 4 * 1024 * 1024,
-    };
+    }
+}
+
+#[test]
+fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
+    let dir = crate::test_temp::TempDir::new("verified-import-name");
+    let a = dir.path().join("alpha.wav");
+    let b = dir.path().join("beta.wav");
+    let c = dir.path().join("gamma.wav");
+    crate::write_mono_pcm16_wav(&a, 48_000, 16);
+    crate::write_mono_pcm16_wav(&b, 48_000, 16);
+    crate::write_mono_pcm16_wav(&c, 48_000, 16);
+
     let mut session = Session::new_with_audio_mode(
         48_000,
         8,
         8_000_000,
         DocumentAudioMode::VerifiedStreaming,
-        Some(reservation),
+        Some(test_reservation()),
     )
     .unwrap();
 
@@ -78,4 +81,166 @@ fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
     };
     assert_eq!(session.project().track(t2).unwrap().name(), "track 2");
     assert_eq!(session.project().track(t3).unwrap().name(), "track 3");
+}
+
+#[test]
+fn uses_ordinary_worker_publication_for_command_covers_instrument_tracks_and_paste() {
+    let mut session = Session::new_with_audio_mode(
+        48_000,
+        8,
+        8_000_000,
+        DocumentAudioMode::VerifiedStreaming,
+        Some(test_reservation()),
+    )
+    .unwrap();
+    let Created::Track(audio_track) = session
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "audio".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+    assert!(!session.uses_ordinary_worker_publication());
+
+    let instr_state = hex_project::default_instrument_state().unwrap();
+
+    // Instrument track creation commands require ordinary worker publication;
+    // audio-effect-only track creation stays on the verified path.
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "synth".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instr_state.clone(),
+            }
+        ))
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithDevice {
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instr_state.clone(),
+                device_name: "synth".into(),
+            }
+        ))
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
+                before_track: None,
+                gain: 0.75,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instr_state.clone(),
+                device_name: "synth".into(),
+            }
+        ))
+    );
+    assert!(
+        !session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fx".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Effect,
+                state: instr_state.clone(),
+            }
+        ))
+    );
+
+    // Build clipboards from a separate editor to test PasteTracks and PasteDevices.
+    let mut src_editor = hex_project::Editor::new(session.project().clone(), 4).unwrap();
+    let Created::Track(instr_track) = src_editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instr_state,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected instrument track");
+    };
+    let instr_device = src_editor
+        .project()
+        .track(instr_track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+
+    let audio_sel = hex_project::TrackSelectionIds::new(&[audio_track]).unwrap();
+    let instr_sel = hex_project::TrackSelectionIds::new(&[instr_track]).unwrap();
+    let audio_clip = Arc::new(session.project().capture_tracks(&audio_sel, false).unwrap());
+    let instr_clip = Arc::new(
+        src_editor
+            .project()
+            .capture_tracks(&instr_sel, false)
+            .unwrap(),
+    );
+    let dest = hex_project::TrackDestination {
+        parent_group: None,
+        before: None,
+    };
+    assert!(
+        !session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::PasteTracks {
+                clipboard: audio_clip,
+                destination: dest,
+            }
+        ))
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::TrackCommand::PasteTracks {
+                clipboard: instr_clip,
+                destination: dest,
+            }
+        ))
+    );
+
+    let dev_ids = hex_project::DeviceSelectionIds::new(&[instr_device]).unwrap();
+    let dev_clip = Arc::new(
+        src_editor
+            .project()
+            .capture_devices(hex_project::DeviceChainOwner::Track(instr_track), &dev_ids)
+            .unwrap(),
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::DeviceCommand::PasteDevices {
+                clipboard: dev_clip,
+                owner: hex_project::DeviceChainOwner::Track(audio_track),
+                before: None,
+            }
+        ))
+    );
+
+    // Session MIDI clips also engage ordinary verified playback.
+    let mut midi_editor = hex_project::Editor::new(session.project().clone(), 4).unwrap();
+    let Created::Scene(scene) = midi_editor
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "scene 1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected scene");
+    };
+    midi_editor
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: audio_track,
+                scene,
+                name: "loop".into(),
+                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
+        .unwrap();
+    assert!(project_uses_ordinary_verified_playback(
+        midi_editor.project()
+    ));
 }

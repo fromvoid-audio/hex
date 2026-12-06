@@ -584,26 +584,23 @@ impl Pending {
     ) -> Result<PluginEffectPreparationState, String> {
         self.validate(context, session.project())?;
         let replaces_effect = self.insertion.destination.replaced_effect().is_some();
-        let supported = match session.audio_mode() {
-            DocumentAudioMode::Resident => {
-                sink.resident_publication_enabled()
-                    && (!replaces_effect || sink.confirms_device_inserts())
-            }
-            DocumentAudioMode::VerifiedStreaming => {
-                (!replaces_effect
-                    || matches!(
-                        self.insertion.destination,
-                        PluginEffectDestination::ReplaceMainEffect { .. }
-                            | PluginEffectDestination::ReplaceReturnEffect { .. }
-                            | PluginEffectDestination::ReplaceTrackEffect { .. }
-                    ))
-                    && self
-                        .insertion
-                        .destination
-                        .devices(session.project())
-                        .is_ok()
-                    && sink.confirms_verified_device_inserts()
-            }
+        let supported = if session.uses_ordinary_worker_publication() {
+            sink.resident_publication_enabled()
+                && (!replaces_effect || sink.confirms_device_inserts())
+        } else {
+            (!replaces_effect
+                || matches!(
+                    self.insertion.destination,
+                    PluginEffectDestination::ReplaceMainEffect { .. }
+                        | PluginEffectDestination::ReplaceReturnEffect { .. }
+                        | PluginEffectDestination::ReplaceTrackEffect { .. }
+                ))
+                && self
+                    .insertion
+                    .destination
+                    .devices(session.project())
+                    .is_ok()
+                && sink.confirms_verified_device_inserts()
         };
         if !supported || session.project().next_identity() != self.next_identity {
             return Err("vst3 insertion requires its original supported audio context".into());

@@ -24,7 +24,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             {
                 ctx.outcome.error = Some("vst3 reload target changed or is powered off".into());
             } else if !ctx.worker.io.events.resident_publication_enabled()
-                || ctx.worker.doc.session.audio_mode() != DocumentAudioMode::Resident
+                || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
             {
                 ctx.outcome.error = Some("vst3 reload requires resident audio".into());
             } else {
@@ -144,7 +145,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::ContinueRetiringEditorReplay => {
-            if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+            if (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                || ctx.worker.media.resident_snapshot.is_some())
                 && ctx.worker.media.resident_preview.is_none()
                 && ctx.worker.devices.device_gesture.snapshot().is_none()
                 && !ctx.worker.io.plugin_recording.editor_active()
@@ -347,6 +349,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     .ok_or("native worker unavailable")?;
                                 if ctx.worker.doc.session.audio_mode()
                                     == DocumentAudioMode::VerifiedStreaming
+                                    && !ctx.worker.doc.session.uses_ordinary_worker_publication()
+                                    && ctx.worker.media.resident_snapshot.is_none()
                                 {
                                     staged_insert = ctx
                                         .worker

@@ -133,7 +133,7 @@ impl WorkerLoop {
             events.canonical_source_changed(source);
         }
         let initial_compile = if events.resident_publication_enabled()
-            && session.audio_mode() == DocumentAudioMode::Resident
+            && session.uses_ordinary_worker_publication()
         {
             events
                 .resident_audio()
