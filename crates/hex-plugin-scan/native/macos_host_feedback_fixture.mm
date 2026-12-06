@@ -525,6 +525,106 @@ int main(int argc,char** argv) { @autoreleasepool {
             assert((out_bus.silenceFlags & 0x2)!=0); // R genuinely silent bit kept
             assert(out_l[0]==0.25f && out_l[1]==0.0f && out_l[2]==-0.5f && out_l[3]==0.0f);
         }
+        // 6. Off-thread IComponentHandler / IComponentHandler2 callbacks marshal
+        //    safely onto the main lane without latching a fatal WrongThread refusal.
+        {
+            Controller ctrl;
+            Host host(false,true);
+            assert(host.refresh_on_control(&ctrl).disposition==HostDisposition::Refreshed);
+
+            // Off-thread gesture: beginEdit, clamped performEdit, NaN refusal, endEdit.
+            std::thread bg([&] {
+                assert(host.beginEdit(7)==kResultOk);
+                assert(host.performEdit(7,1.5)==kResultOk);
+                assert(host.performEdit(7,std::numeric_limits<ParamValue>::quiet_NaN())==kInvalidArgument);
+                assert(host.endEdit(7)==kResultOk);
+                // Off-thread restartComponent with valid and invalid masks.
+                ctrl.value=0.8125;
+                assert(host.restartComponent(kParamValuesChanged)==kResultOk);
+                assert(host.restartComponent(1<<24)==kInvalidArgument);
+                // Off-thread grouped edit cohort.
+                assert(host.startGroupEdit()==kResultOk);
+                assert(host.beginEdit(7)==kResultOk);
+                assert(host.performEdit(7,0.375)==kResultOk);
+                assert(host.endEdit(7)==kResultOk);
+                assert(host.finishGroupEdit()==kResultOk);
+            });
+            bg.join();
+            assert(host.refusal_flags()==0);
+            assert((host.tolerated_flags() & WrongThread)!=0);
+            assert((host.tolerated_flags() & UnknownRestart)!=0);
+            assert((host.tolerated_flags() & InvalidEditValue)!=0);
+            // Pending count stays visible before main drains the off-thread queue.
+            assert(host.pending_parameter_edits()==8);
+
+            size_t dispatched_edits=0;
+            bool saw_clamped_perform=false, saw_grouped_perform=false, saw_refresh=false;
+            for(int step=0;step<32;++step) {
+                const auto disp=host.dispatch(&ctrl);
+                if(disp.disposition==HostDisposition::Idle) break;
+                if(disp.disposition==HostDisposition::Refreshed) {
+                    saw_refresh=true;
+                    assert(host.snapshot()->parameters[0].value==0.8125);
+                } else if(disp.disposition==HostDisposition::EditQueued) {
+                    EditEvent ev{};
+                    while(host.peek_edit(ev)) {
+                        ++dispatched_edits;
+                        if(ev.kind==Perform && !ev.grouped_gesture && ev.normalized==1.0)
+                            saw_clamped_perform=true;
+                        if(ev.kind==Perform && ev.grouped_gesture && ev.normalized==0.375)
+                            saw_grouped_perform=true;
+                        host.consume_edit();
+                        host.complete_parameter_edit();
+                    }
+                }
+            }
+            assert(saw_clamped_perform && saw_grouped_perform && saw_refresh);
+            assert(dispatched_edits==8);
+            assert(host.pending_parameter_edits()==0);
+            assert(host.refusal_flags()==0);
+
+            // Mixed-thread gesture: beginEdit on main, endEdit off-thread before seal.
+            assert(host.beginEdit(7)==kResultOk);
+            std::thread bg_end([&] {
+                assert(host.performEdit(7,0.625)==kResultOk);
+                assert(host.endEdit(7)==kResultOk);
+            });
+            bg_end.join();
+            assert(host.seal_editor_edits_on_control());
+            assert(host.refusal_flags()==0);
+
+            // Off-thread restart burst beyond queue capacity preserves restart via overflow mask.
+            Controller burst_ctrl;
+            Host burst_host;
+            assert(burst_host.refresh_on_control(&burst_ctrl).disposition==HostDisposition::Refreshed);
+            std::thread burst_bg([&] {
+                burst_ctrl.value=0.9375;
+                for(size_t i=0;i<HOST_OFF_THREAD_CALLBACK_COUNT+32;++i)
+                    assert(burst_host.restartComponent(kParamValuesChanged)==kResultOk);
+            });
+            burst_bg.join();
+            assert(burst_host.refusal_flags()==0);
+            bool burst_refreshed=false;
+            while(true) {
+                const auto disp=burst_host.dispatch(&burst_ctrl);
+                if(disp.disposition==HostDisposition::Idle) break;
+                if(disp.disposition==HostDisposition::Refreshed) burst_refreshed=true;
+            }
+            assert(burst_refreshed);
+            assert(burst_host.snapshot()->parameters[0].value==0.9375);
+            assert(burst_host.refusal_flags()==0);
+
+            // Internal main-lane control calls from a non-main thread still refuse.
+            Host internal_host;
+            assert(internal_host.refresh_on_control(&burst_ctrl).disposition==HostDisposition::Refreshed);
+            HostDisposition wrong_disp=HostDisposition::Idle;
+            std::thread bad_internal([&] {
+                wrong_disp=internal_host.dispatch(&burst_ctrl).disposition;
+            });
+            bad_internal.join();
+            assert(wrong_disp==HostDisposition::WrongThread);
+            assert((internal_host.refusal_flags() & WrongThread)!=0);
+        }
     }
     if(argc==1 || !std::strcmp(argv[1],"stale-step-count-history")) {
         Controller controller;
