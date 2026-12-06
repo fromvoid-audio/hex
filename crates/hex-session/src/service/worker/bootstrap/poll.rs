@@ -252,7 +252,8 @@ impl WorkerLoop {
                         sink,
                     );
                 }
-                let editor_replay_ready = session.audio_mode() == DocumentAudioMode::Resident
+                let editor_replay_ready = (session.uses_ordinary_worker_publication()
+                    || resident_snapshot.is_some())
                     && resident_preview.is_none()
                     && !resident_seek
                         .as_ref()

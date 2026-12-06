@@ -152,7 +152,7 @@ impl WorkerLoop {
         // it here; a live callback that has not answered parks the request and
         // returns this worker to its loop (see `stopped_arrangement`, #4544).
         let fence_recovery = if events.resident_publication_enabled()
-            && session.audio_mode() == DocumentAudioMode::Resident
+            && (session.uses_ordinary_worker_publication() || resident_snapshot.is_some())
         {
             match &queued.request {
                 Request::EditArrangementSection {

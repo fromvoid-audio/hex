@@ -74,7 +74,8 @@ impl Session {
                     ))
             })
             .transpose()?;
-        let hosted_instrument_move = if self.audio_mode() == DocumentAudioMode::Resident {
+        let ordinary_resident = self.uses_ordinary_worker_publication() || current.is_some();
+        let hosted_instrument_move = if ordinary_resident {
             hosted_instrument_move::Intent::from_command(&command)
         } else {
             None
@@ -83,7 +84,7 @@ impl Session {
             Some(hex_project::DeviceCommand::ReorderDevices {
                 owner: hex_project::DeviceChainOwner::Track(track),
                 ..
-            }) if self.audio_mode() == DocumentAudioMode::Resident => Some(*track),
+            }) if ordinary_resident => Some(*track),
             _ => None,
         };
         self.stage_resident_graph_change(
@@ -297,8 +298,8 @@ impl Session {
                 );
             }
         }
-        let running_resident =
-            self.audio_mode() == DocumentAudioMode::Resident && sink.resident_playing();
+        let running_resident = (self.uses_ordinary_worker_publication() || current.is_some())
+            && sink.resident_playing();
         self.stage_resident_graph_change(
             ResidentStageContext {
                 context,

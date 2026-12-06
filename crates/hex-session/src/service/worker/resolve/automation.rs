@@ -78,7 +78,8 @@ impl WorkerLoop {
                         || pending_sampler_parameter.is_some()
                         || device_gesture.snapshot().is_some()
                         || tuning_gesture.snapshot().is_some()
-                        || session.audio_mode() != DocumentAudioMode::Resident
+                        || (!session.uses_ordinary_worker_publication()
+                            && resident_snapshot.is_none())
                         || !events.resident_publication_enabled()
                     {
                         return Err(
@@ -319,7 +320,7 @@ impl WorkerLoop {
                         plugin_recording,
                         native_automation_take,
                     )
-                    || session.audio_mode() != DocumentAudioMode::Resident
+                    || (!session.uses_ordinary_worker_publication() && resident_snapshot.is_none())
                     || !events.resident_publication_enabled()
                 {
                     Err("sealed recovery requires the idle current resident source".into())
@@ -363,7 +364,8 @@ impl WorkerLoop {
                     (|| {
                         if scope.context() != current
                             || gesture_active
-                            || session.audio_mode() != DocumentAudioMode::Resident
+                            || (!session.uses_ordinary_worker_publication()
+                                && resident_snapshot.is_none())
                             || !events.resident_publication_enabled()
                         {
                             return Err(
@@ -443,7 +445,8 @@ impl WorkerLoop {
                     (|| {
                         if scope.context() != current
                             || gesture_active
-                            || session.audio_mode() != DocumentAudioMode::Resident
+                            || (!session.uses_ordinary_worker_publication()
+                                && resident_snapshot.is_none())
                             || !events.resident_publication_enabled()
                         {
                             return Err(
