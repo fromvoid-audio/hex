@@ -472,7 +472,7 @@ impl NativeAudioSink {
                         }
                     }
                     _ if control.needs_ordinary_handoff_from_verified() => {
-                        if let Some(preparation) = self.verified.preparation.take() {
+                        if let Some(preparation) = self.verified.reclaim_cancelled_preparation() {
                             let _ = control.cancel_audio_candidate_preparation(preparation.token);
                         }
                         let predecessor = control.status.applied_audio_source();
