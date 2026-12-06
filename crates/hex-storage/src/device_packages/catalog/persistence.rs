@@ -1,16 +1,20 @@
 //! Package installation staging, locking, quarantine xattrs, and durable atomic catalog persistence.
 
+use super::super::archive::{validate_generation_rel_dir, validate_relative_path};
 use super::*;
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+
 #[cfg(target_os = "macos")]
-fn read_quarantine_xattr(path: &Path) -> Option<Vec<u8>> {
+fn read_quarantine_xattr_fd(file: &File) -> Option<Vec<u8>> {
     const QUARANTINE: &str = "com.apple.quarantine";
     let mut buf = vec![0u8; 4096];
-    match rustix::fs::getxattr(path, QUARANTINE, &mut buf) {
+    match rustix::fs::fgetxattr(file, QUARANTINE, &mut buf) {
         Ok(len) if len > 0 => {
             buf.truncate(len);
             Some(buf)
@@ -20,20 +24,97 @@ fn read_quarantine_xattr(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_quarantine_xattr(_path: &Path) -> Option<Vec<u8>> {
+fn read_quarantine_xattr_fd(_file: &File) -> Option<Vec<u8>> {
     None
 }
 
 #[cfg(target_os = "macos")]
-fn write_quarantine_xattr(path: &Path, value: &[u8]) -> io::Result<()> {
+fn write_quarantine_xattr_fd(file: &File, value: &[u8]) -> io::Result<()> {
     const QUARANTINE: &str = "com.apple.quarantine";
-    rustix::fs::setxattr(path, QUARANTINE, value, rustix::fs::XattrFlags::empty())
+    rustix::fs::fsetxattr(file, QUARANTINE, value, rustix::fs::XattrFlags::empty())
         .map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn write_quarantine_xattr(_path: &Path, _value: &[u8]) -> io::Result<()> {
+fn write_quarantine_xattr_fd(_file: &File, _value: &[u8]) -> io::Result<()> {
     Ok(())
+}
+
+/// Open a regular file without following symlinks or blocking on FIFOs.
+pub(crate) fn open_regular_file_nofollow(
+    path: &Path,
+    label: &str,
+) -> Result<File, PackageInstallError> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|errno| {
+            if errno == rustix::io::Errno::LOOP {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{label} must not be a symlink"),
+                )
+            } else {
+                io::Error::from_raw_os_error(errno.raw_os_error())
+            }
+        })?;
+        File::from(fd)
+    };
+    #[cfg(not(unix))]
+    let file = {
+        reject_symlink_or_non_file(path, label)?;
+        File::open(path)?
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{label} is not a regular file"),
+        )
+        .into());
+    }
+    Ok(file)
+}
+
+/// Read up to `max_bytes` from an already-opened regular file handle, refusing
+/// files that exceed `max_bytes` even if they grow concurrently.
+pub(crate) fn read_open_file_bounded(
+    file: &File,
+    max_bytes: usize,
+    limit_message: &'static str,
+) -> Result<Vec<u8>, PackageInstallError> {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(
+            io::Error::new(io::ErrorKind::InvalidInput, "path is not a regular file").into(),
+        );
+    }
+    if meta.len() > max_bytes as u64 {
+        return Err(PackageInstallError::LimitExceeded(limit_message));
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+    let mut reader = file.take((max_bytes as u64).saturating_add(1));
+    reader.read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(PackageInstallError::LimitExceeded(limit_message));
+    }
+    Ok(bytes)
+}
+
+/// Open and read a regular file bounded to `max_bytes` without following symlinks
+/// or blocking on FIFOs.
+pub(crate) fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+    label: &str,
+    limit_message: &'static str,
+) -> Result<Vec<u8>, PackageInstallError> {
+    let file = open_regular_file_nofollow(path, label)?;
+    read_open_file_bounded(&file, max_bytes, limit_message)
 }
 
 impl DevicePackageCatalog {
@@ -48,14 +129,15 @@ impl DevicePackageCatalog {
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
             return Err(PackageInstallError::Cancelled);
         }
-        let quarantine = read_quarantine_xattr(archive_path);
-        let meta = fs::metadata(archive_path)?;
-        if meta.len() as usize > MAX_ARCHIVE_BYTES {
-            return Err(PackageInstallError::LimitExceeded(
-                "archive file exceeds MAX_ARCHIVE_BYTES",
-            ));
-        }
-        let archive_bytes = fs::read(archive_path)?;
+        // Pin one regular file descriptor so quarantine xattr inspection and
+        // bounded payload reads observe the exact same inode without TOCTOU.
+        let file = open_regular_file_nofollow(archive_path, "package archive path")?;
+        let quarantine = read_quarantine_xattr_fd(&file);
+        let archive_bytes = read_open_file_bounded(
+            &file,
+            MAX_ARCHIVE_BYTES,
+            "archive file exceeds MAX_ARCHIVE_BYTES",
+        )?;
         self.install_bytes_with_quarantine(
             &archive_bytes,
             PackageOrigin::User,
@@ -165,6 +247,8 @@ impl DevicePackageCatalog {
 
         // Keep ownership of the staged payload until its generation is published.
         let staged = (|| -> Result<(), PackageInstallError> {
+            let mut dirs_to_sync = BTreeSet::new();
+            dirs_to_sync.insert(stage_dir.clone());
             for (rel_path, bytes) in &parsed.files {
                 if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
                     return Err(PackageInstallError::Cancelled);
@@ -172,16 +256,20 @@ impl DevicePackageCatalog {
                 let dest = stage_dir.join(rel_path);
                 if let Some(parent) = dest.parent() {
                     fs::create_dir_all(parent)?;
+                    dirs_to_sync.insert(parent.to_path_buf());
                 }
                 let mut file = OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .open(&dest)?;
                 file.write_all(bytes)?;
-                file.sync_all()?;
                 if let Some(q) = quarantine_xattr {
-                    write_quarantine_xattr(&dest, q)?;
+                    write_quarantine_xattr_fd(&file, q)?;
                 }
+                file.sync_all()?;
+            }
+            for dir in dirs_to_sync.iter().rev() {
+                sync_directory(dir)?;
             }
             if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
                 return Err(PackageInstallError::Cancelled);
@@ -189,13 +277,21 @@ impl DevicePackageCatalog {
             if let Some(parent) = final_gen_dir.parent() {
                 fs::create_dir_all(parent)?;
             }
-            if final_gen_dir.try_exists()? {
-                return Err(PackageInstallError::VersionHashConflict {
-                    type_id: parsed.manifest.type_id.clone(),
-                    version: parsed.manifest.version_tuple(),
-                });
+            match fs::symlink_metadata(&final_gen_dir) {
+                Ok(_) => {
+                    return Err(PackageInstallError::VersionHashConflict {
+                        type_id: parsed.manifest.type_id.clone(),
+                        version: parsed.manifest.version_tuple(),
+                    });
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
             }
             fs::rename(&stage_dir, &final_gen_dir)?;
+            if let Some(parent) = final_gen_dir.parent() {
+                sync_directory(parent)?;
+            }
+            sync_directory(&self.root.join("generations"))?;
             Ok(())
         })();
         if let Err(error) = staged {
@@ -308,41 +404,21 @@ impl DevicePackageCatalog {
 
     pub(super) fn read_catalog_unlocked(&self) -> Result<CatalogFile, PackageInstallError> {
         let catalog_path = self.catalog_path();
-        match fs::symlink_metadata(&catalog_path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "package catalog path must not be a symlink",
-                )
-                .into());
-            }
-            Ok(metadata) if !metadata.is_file() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "package catalog path is not a regular file",
-                )
-                .into());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(CatalogFile {
-                    catalog_version: 1,
-                    packages: Vec::new(),
-                    selected_defaults: BTreeMap::new(),
-                });
-            }
-            Err(error) => return Err(error.into()),
-        }
-        let bytes = match fs::read(&catalog_path) {
+        let bytes = match read_regular_file_bounded(
+            &catalog_path,
+            MAX_CATALOG_BYTES,
+            "package catalog path",
+            "package catalog exceeds MAX_CATALOG_BYTES",
+        ) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(PackageInstallError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(CatalogFile {
                     catalog_version: 1,
                     packages: Vec::new(),
                     selected_defaults: BTreeMap::new(),
                 });
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         };
         let mut parsed: CatalogFile = serde_json::from_slice(&bytes)
             .map_err(|_| PackageInstallError::MalformedArchive("corrupt catalog.json"))?;
@@ -351,11 +427,25 @@ impl DevicePackageCatalog {
                 "unsupported catalog version",
             ));
         }
+        // Validate every persisted path before touching the filesystem so a
+        // tampered catalog.json can never escape generations/ or traverse upward.
+        for record in &parsed.packages {
+            validate_generation_rel_dir(&record.generation_rel_dir)?;
+            validate_relative_path(&record.native_module_rel_path)?;
+            for rel in record.manifest.content_digests.keys() {
+                validate_relative_path(rel)?;
+            }
+        }
         // A missing generation can be left by interrupted reclamation. Preserve
         // the catalog on other failures so a later write cannot lose its record.
         for index in (0..parsed.packages.len()).rev() {
             let path = self.root.join(&parsed.packages[index].generation_rel_dir);
-            match fs::metadata(path) {
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(PackageInstallError::InvalidManifest(
+                        "installed generation must not be a symlink",
+                    ));
+                }
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     return Err(PackageInstallError::InvalidManifest(
@@ -463,7 +553,14 @@ fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageInstallError> 
 fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        File::open(path)?.sync_all()
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(|errno| io::Error::from_raw_os_error(errno.raw_os_error()))?;
+        File::from(fd).sync_all()
     }
     #[cfg(not(unix))]
     {

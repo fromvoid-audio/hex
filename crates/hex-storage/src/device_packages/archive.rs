@@ -108,7 +108,7 @@ fn apfs_collision_key(path: &str) -> String {
     key
 }
 
-fn validate_relative_path(path: &str) -> Result<(), PackageInstallError> {
+pub(super) fn validate_relative_path(path: &str) -> Result<(), PackageInstallError> {
     if path.is_empty() || path.len() > 240 {
         return Err(PackageInstallError::InvalidPath(path.to_owned()));
     }
@@ -125,6 +125,21 @@ fn validate_relative_path(path: &str) -> Result<(), PackageInstallError> {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(PackageInstallError::InvalidPath(path.to_owned()));
         }
+    }
+    Ok(())
+}
+
+/// Validate a persisted `InstalledPackageRecord::generation_rel_dir` is strictly
+/// confined beneath `generations/<type_id>/<version-hash>` with 3 normal segments.
+pub(super) fn validate_generation_rel_dir(path: &str) -> Result<(), PackageInstallError> {
+    validate_relative_path(path)?;
+    let mut parts = path.split('/');
+    if parts.next() != Some("generations")
+        || parts.next().is_none()
+        || parts.next().is_none()
+        || parts.next().is_some()
+    {
+        return Err(PackageInstallError::InvalidPath(path.to_owned()));
     }
     Ok(())
 }
@@ -227,7 +242,12 @@ fn validate_provenance(
                     "publisher signing key not admitted",
                 ));
             }
-            Ok(())
+            // Cryptographic asymmetric signature verification for SignedDistribution
+            // is not implemented yet; fail closed rather than admitting unverified
+            // hex strings as trusted signed packages.
+            Err(PackageInstallError::UntrustedProvenance(
+                "signed distribution cryptographic verification is not implemented",
+            ))
         }
     }
 }
