@@ -285,14 +285,57 @@ pub fn read_session_page(active: &Path, requested_page: usize) -> io::Result<Log
 }
 
 pub(crate) fn open_segment(path: &Path, index: usize) -> io::Result<Option<File>> {
-    match File::open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if index != 0 && error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(io::Error::new(
-            error.kind(),
-            format!("{}: {error}", path.display()),
-        )),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let open_res: io::Result<File> = {
+        use rustix::{
+            fs::{Mode, OFlags, open},
+            io::Errno,
+        };
+        match open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(fd) => Ok(File::from(fd)),
+            Err(Errno::NOENT) => Err(io::Error::from(io::ErrorKind::NotFound)),
+            Err(Errno::LOOP) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "symlink log segment refused",
+            )),
+            Err(error) => Err(io::Error::from(error)),
+        }
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let open_res: io::Result<File> = {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "non-regular log segment refused",
+            )),
+            Ok(_) => File::open(path),
+            Err(error) => Err(error),
+        }
+    };
+    let file = match open_res {
+        Ok(file) => file,
+        Err(error) if index != 0 && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{}: {error}", path.display()),
+            ));
+        }
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: non-regular log segment refused", path.display()),
+        ));
     }
+    Ok(Some(file))
 }
 
 pub(crate) fn segment_paths(active: &Path) -> Vec<(usize, PathBuf)> {
@@ -850,6 +893,54 @@ mod tests {
 
         let listed = super::list_session_logs(&active).unwrap();
         assert_eq!(listed, vec![older, newer, active]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_segment_and_report_bundle_reject_symlink_and_fifo_without_blocking() {
+        use std::os::unix::fs::symlink;
+
+        let dir =
+            std::env::temp_dir().join(format!("hex-diag-nofollow-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let active = dir.join("session-100-1.log");
+        let secret = dir.join("secret.txt");
+        std::fs::write(&active, "hex-diag 3\n").unwrap();
+        std::fs::write(&secret, "top-secret-data\n").unwrap();
+
+        // 1. Symlink at archived segment `.1.log` is rejected by open_segment and build_report_bundle.
+        let archived = active.with_extension("1.log");
+        symlink(&secret, &archived).unwrap();
+        let err = super::open_segment(&archived, 1).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let bundle_err = crate::report::build_report_bundle(
+            &active,
+            1_000,
+            &crate::report::ReportSliceConfig::default(),
+        )
+        .unwrap_err();
+        assert_eq!(bundle_err.kind(), std::io::ErrorKind::InvalidInput);
+        std::fs::remove_file(&archived).unwrap();
+
+        // 2. FIFO at archived segment `.1.log` is rejected immediately without hanging.
+        let status = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&archived)
+            .status()
+            .expect("create fifo");
+        assert!(status.success());
+        let err = super::open_segment(&archived, 1).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let bundle_err = crate::report::build_report_bundle(
+            &active,
+            1_000,
+            &crate::report::ReportSliceConfig::default(),
+        )
+        .unwrap_err();
+        assert_eq!(bundle_err.kind(), std::io::ErrorKind::InvalidInput);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

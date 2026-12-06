@@ -2,8 +2,9 @@
 //! Own bounded asynchronous per-session diagnostic logging and recent retention.
 //!
 //! # Dependencies
-//! Standard library plus pinned `flate2` for bounded report-bundle gzip
-//! compression. No GPUI or realtime audio dependencies. Desktop owns startup
+//! Standard library, pinned `flate2` for bounded report-bundle gzip
+//! compression, and pinned `rustix` (`fs`) on Linux/macOS for
+//! `O_NOFOLLOW | O_NONBLOCK` segment reads. No GPUI or realtime audio dependencies. Desktop owns startup
 //! and shutdown; control producers enqueue bounded records. Producers may wait
 //! for another producer's bounded, allocation-free enqueue critical section, so
 //! they must never be called from a realtime/audio thread.

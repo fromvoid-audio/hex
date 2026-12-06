@@ -148,6 +148,10 @@ for name, package in packages.items():
                 and not (name == 'hex-report' and target == 'rustix'
                          and dep['kind'] is None and set(dep.get('features', [])) == {'fs', 'system'}
                          and dep.get('target') == 'cfg(any(target_os = "linux", target_os = "macos"))')
+                # Diagnostic log segment reads use O_NOFOLLOW | O_NONBLOCK to reject symlinks and FIFOs.
+                and not (name == 'hex-diagnostics' and target == 'rustix'
+                         and dep['kind'] is None and set(dep.get('features', [])) == {'fs'}
+                         and dep.get('target') == 'cfg(any(target_os = "linux", target_os = "macos"))')
                 # Dense live disk workers may request QoS once after preparation.
                 and not (name == 'hex-stream' and target == 'qos-threads'
                          and dep['kind'] is None and dep.get('target')
