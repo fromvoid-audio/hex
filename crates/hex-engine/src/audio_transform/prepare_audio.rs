@@ -363,6 +363,7 @@ impl AudioTransformPreparation {
             event_source_peaks,
             event_source_occurrences: None,
             event_sources: fork_peaks.map(PreparedEventSources::finish),
+            musical_outer_peaks: None,
             bytes,
         })?;
         Ok(audio)

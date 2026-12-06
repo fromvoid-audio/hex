@@ -129,12 +129,13 @@ impl PluginPolicy {
 }
 pub(super) const RUNTIME_CELLS: usize = 3;
 const MAX_SOURCE_FRAMES: u64 = 8_000_000;
-// Originals and converted PCM remain live while the active, queued and constructing
-// graphs retain their own conservative PCM allowances. One 8M-frame envelope for
-// their entire union refused ordinary tempo edits even below 64MB of distinct PCM.
-// Reserve one source role plus the existing three graph roles: 32M stereo frames
-// (256MB PCM), still checked at every admission. This is not an RSS reservation.
-pub(super) const MAX_RESIDENT_FRAMES: u64 = MAX_SOURCE_FRAMES * (RUNTIME_CELLS as u64 + 1);
+// Originals, derived/warped clips, and converted PCM remain live while the active,
+// queued, preview, and constructing graphs coexist across RUNTIME_CELLS roles.
+// Keep single-file resident decode/scan at MAX_SOURCE_FRAMES (8M), while setting
+// the combined union admission envelope to 256M stereo frames (2 GiB PCM) so it
+// comfortably exceeds hex-engine's 1 GiB derived PCM budget plus resident media
+// and concurrent graph transitions. Checked at every admission; not an RSS reservation.
+pub(super) const MAX_RESIDENT_FRAMES: u64 = 256_000_000;
 impl AudioPolicy {
     pub(super) fn source_reservation() -> SourcePlanReservation {
         let stream = hex_stream::StreamConfig::initial();
@@ -494,6 +495,26 @@ mod tests {
         );
         assert_eq!(MAX_SOURCE_FRAMES, 8_000_000);
         assert!(reservation.reader.reader.max_header_count >= 4_096);
+    }
+
+    #[test]
+    fn resident_frame_ceiling_covers_engine_derived_budget_and_concurrent_graphs() {
+        let policy = AudioPolicy::new().unwrap();
+        let envelope_bytes = usize::try_from(MAX_RESIDENT_FRAMES)
+            .unwrap()
+            .checked_mul(std::mem::size_of::<hex_engine::Frame>())
+            .unwrap();
+        assert!(
+            envelope_bytes > hex_engine::audio_transform::MAX_RETAINED_DERIVED_BYTES,
+            "resident admission envelope ({envelope_bytes} B) must exceed engine derived PCM budget ({} B)",
+            hex_engine::audio_transform::MAX_RETAINED_DERIVED_BYTES
+        );
+        assert_eq!(policy.resident_native.max_scan_frames, MAX_SOURCE_FRAMES);
+        assert!(policy.resident_native.storage.max_retained_bytes >= envelope_bytes);
+        assert!(
+            policy.resident_native.storage.max_construction_peak_bytes
+                >= policy.resident_native.storage.max_retained_bytes
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
-pub(super) const RETAINED_LIMIT: usize = 768 * 1024 * 1024;
+pub(super) const RETAINED_LIMIT: usize = 1024 * 1024 * 1024;
 #[derive(Debug)]
 pub(super) struct Budget {
     used: AtomicUsize,
@@ -26,7 +26,7 @@ impl Budget {
                     .checked_add(bytes)
                     .filter(|total| *total <= self.limit)
             })
-            .map_err(|_| Invalid("derived audio exceeds the 768 mib retained-buffer budget"))?;
+            .map_err(|_| Invalid("derived audio exceeds the 1024 mib retained-buffer budget"))?;
         Ok(Reservation {
             budget: Arc::clone(self),
             bytes,

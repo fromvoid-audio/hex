@@ -355,3 +355,48 @@ fn transient_tempo_copies_stay_exact_and_unshared() {
 fn texture_tempo_copies_stay_exact_and_unshared() {
     tempo_musical_copies_stay_exact_and_unshared(MODES[4]);
 }
+
+#[test]
+fn default_transform_cache_retains_over_256_distinct_entries_without_thrashing() {
+    const DISTINCT_ENTRIES: usize = 260;
+    let (editor, clip_id, media) = fixture_at(8_000, 16, 0, 0, false);
+    let clip = editor.project().clip(clip_id).unwrap();
+    let asset = editor.project().asset(clip.asset()).unwrap();
+    let source = &media[&asset.id()];
+    let edits: Vec<AudioClipEdit> = (1..=DISTINCT_ENTRIES)
+        .map(|pitch| AudioClipEdit::reconstruct_plain_pitch(clip, pitch as i16).unwrap())
+        .collect();
+    let context = AudioTransformPreparation::default();
+    let pass0: Vec<Audio> = context
+        .transaction(|| {
+            edits
+                .iter()
+                .map(|edit| context.prepare_audio(editor.project(), edit, asset, source))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap();
+    let hits_before = context.cache_hits();
+    let pass1: Vec<Audio> = context
+        .transaction(|| {
+            edits
+                .iter()
+                .map(|edit| context.prepare_audio(editor.project(), edit, asset, source))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap();
+    assert_eq!(
+        context.cache_hits() - hits_before,
+        DISTINCT_ENTRIES as u64,
+        "recompiling > 256 distinct transforms must reuse every cached entry"
+    );
+    for (index, (first, second)) in pass0.iter().zip(pass1.iter()).enumerate() {
+        assert!(
+            first.shares_pcm_with(second),
+            "transform {index} was evicted and reallocated as an unshared PCM buffer"
+        );
+    }
+    const {
+        assert!(MAX_CACHED_DERIVED_BYTES <= MAX_RETAINED_DERIVED_BYTES);
+        assert!(MAX_CACHED_TRANSFORMS >= 2_048);
+    }
+}

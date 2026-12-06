@@ -14,7 +14,15 @@ impl AudioTransformPreparation {
         window_offset: u64,
     ) -> Result<Clip, Invalid> {
         let projection = target.clip.projected_outer_fade(target.tempo_map)?;
-        let fade = OuterPlaybackFade::projected(projection.as_ref(), target.edit.domain.clock)?;
+        let fade = OuterPlaybackFade::projected_cached(
+            projection.as_ref(),
+            super::view::ViewCompileTarget {
+                tempo_map: target.tempo_map,
+                clip: target.clip,
+                edit: target.edit,
+                asset: target.asset,
+            },
+        )?;
         self.compile_content_with_outer_fade_and_window(target, source, fade, window_offset)
     }
 
@@ -218,6 +226,7 @@ impl AudioTransformPreparation {
             event_source_peaks: None,
             event_source_occurrences,
             event_sources: None,
+            musical_outer_peaks: None,
             bytes,
         })?;
         finish(audio)

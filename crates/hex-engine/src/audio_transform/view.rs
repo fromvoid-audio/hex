@@ -364,7 +364,15 @@ impl AudioTransformPreparation {
                 "audio placement fade differs from its processing clock",
             ));
         }
-        let fade = OuterPlaybackFade::projected(outer, edit.domain.clock)?;
+        let fade = OuterPlaybackFade::projected_cached(
+            outer,
+            ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+        )?;
         if let Some(fade) = fade {
             fade.admit(
                 clip.duration(),
@@ -596,6 +604,7 @@ impl AudioTransformPreparation {
                 event_source_peaks: None,
                 event_source_occurrences: event_sources.map(Arc::new),
                 event_sources: None,
+                musical_outer_peaks: None,
                 bytes,
             })?;
         }

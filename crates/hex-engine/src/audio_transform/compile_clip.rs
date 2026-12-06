@@ -37,7 +37,15 @@ impl AudioTransformPreparation {
         };
         edit.validate(clip, tempo_map, asset.playback_frames())?;
         let projection = clip.projected_outer_fade(tempo_map)?;
-        let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
+        let fade = OuterPlaybackFade::projected_cached(
+            projection.as_ref(),
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+        )?;
         self.compile_captured_clip_at_tempo_with_window(
             super::view::ViewCompileTarget {
                 tempo_map,
@@ -112,7 +120,15 @@ impl AudioTransformPreparation {
         };
         edit.validate(clip, tempo_map, asset.playback_frames())?;
         let projection = clip.projected_outer_fade(tempo_map)?;
-        let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
+        let fade = OuterPlaybackFade::projected_cached(
+            projection.as_ref(),
+            super::view::ViewCompileTarget {
+                tempo_map,
+                clip,
+                edit,
+                asset,
+            },
+        )?;
         if let Some((rev_offset, rev_len)) = edit.plain_reversed_source(clip) {
             if rev_len == 0 {
                 return Ok(None);

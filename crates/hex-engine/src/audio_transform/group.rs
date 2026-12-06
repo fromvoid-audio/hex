@@ -456,6 +456,7 @@ impl AudioTransformPreparation {
             event_source_peaks: None,
             event_source_occurrences: None,
             event_sources: event_sources.map(PreparedEventSources::finish),
+            musical_outer_peaks: None,
             bytes: std::mem::size_of_val(audio.frames()),
         })?;
         Ok(audio)
