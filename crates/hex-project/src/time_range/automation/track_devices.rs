@@ -322,6 +322,16 @@ fn clear_device_points(
     } else {
         let (right_val, right_out) = base_sample(source, end, false)
             .ok_or(Invalid("missing device clear right boundary"))?;
+        if start > BeatTime::ZERO && source[0].value != right_val {
+            push_device_point(
+                &mut points,
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: source[0].value,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            );
+        }
         push_device_point(
             &mut points,
             AutomationPoint {
@@ -412,7 +422,16 @@ fn overwrite_device_points(
     if !existing.is_empty() {
         let prefix_end = existing.partition_point(|point| point.beat < dst_start);
         points.extend_from_slice(&existing[..prefix_end]);
-        if prefix_end > 0
+        if prefix_end == 0 && dst_start > BeatTime::ZERO && existing[0].value != cp.start_value {
+            push_device_point(
+                &mut points,
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: existing[0].value,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            );
+        } else if prefix_end > 0
             && points
                 .last()
                 .is_some_and(|last| last.outgoing != AutomationInterpolation::Step)

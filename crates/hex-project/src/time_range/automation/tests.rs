@@ -647,3 +647,178 @@ fn paste_clips_into_succeeds_on_automated_track_without_disturbing_automation() 
         3
     );
 }
+
+#[test]
+fn overwrite_and_clear_preserve_backward_held_prefix_when_first_point_is_late() {
+    use super::gain::{CapturedGainBase, CapturedGainLane, clear_gain_lane, overwrite_gain_lane};
+    use super::mixer::{CapturedMixerLane, clear_mixer_lane, overwrite_mixer_lane};
+    use super::track_devices::{
+        CapturedDevicePoints, clear_device_automation, overwrite_device_automation,
+    };
+
+    // 1. Mixer lane with first point at beat 4 (holding 0.25 backward across [0, 4))
+    //    and suffix point at beat 8 (holding 0.8).
+    let mixer = crate::MixerAutomationLane::new(
+        crate::MixerLaneTarget::Balance,
+        vec![
+            MixerAutomationPoint {
+                beat: beat(4),
+                value: 0.25,
+                outgoing: AutomationInterpolation::Step,
+            },
+            MixerAutomationPoint {
+                beat: beat(8),
+                value: 0.8,
+                outgoing: AutomationInterpolation::Step,
+            },
+        ],
+    )
+    .unwrap();
+    let captured_mixer = CapturedMixerLane {
+        start_value: -0.5,
+        start_outgoing: AutomationInterpolation::Step,
+        end_incoming: -0.5,
+        interior: Vec::new(),
+    };
+    // H9: overwrite [2, 6) -> 0 < dst_start <= existing[0].beat must keep [0, 2) at 0.25.
+    let overwritten_mixer = overwrite_mixer_lane(
+        &mixer,
+        crate::MixerLaneTarget::Balance,
+        0.0,
+        Some(&captured_mixer),
+        beat(4).raw(),
+        beat(2),
+        beat(6),
+    )
+    .unwrap();
+    assert!((overwritten_mixer.value_at(beat(0)).unwrap() - 0.25).abs() < 1e-6);
+    assert!((overwritten_mixer.value_at(beat(1)).unwrap() - 0.25).abs() < 1e-6);
+    assert!((overwritten_mixer.value_at(beat(2)).unwrap() - (-0.5)).abs() < 1e-6);
+    assert!((overwritten_mixer.value_at(beat(8)).unwrap() - 0.8).abs() < 1e-6);
+
+    // M8: clear [2, 8) -> suffix remains at 8 (0.8), untouched [0, 2) must stay 0.25.
+    let cleared_mixer =
+        clear_mixer_lane(&mixer, crate::MixerLaneTarget::Balance, beat(2), beat(8)).unwrap();
+    assert!((cleared_mixer.value_at(beat(0)).unwrap() - 0.25).abs() < 1e-6);
+    assert!((cleared_mixer.value_at(beat(1)).unwrap() - 0.25).abs() < 1e-6);
+    assert!((cleared_mixer.value_at(beat(8)).unwrap() - 0.8).abs() < 1e-6);
+
+    // 2. Gain lane with first point at beat 4 (0.4) and suffix at beat 8 (0.9).
+    let gain = crate::GainLane::new(
+        vec![
+            GainPoint {
+                incoming_gain: None,
+                beat: beat(4),
+                gain: 0.4,
+                outgoing: GainInterpolation::Step,
+            },
+            GainPoint {
+                incoming_gain: None,
+                beat: beat(8),
+                gain: 0.9,
+                outgoing: GainInterpolation::Step,
+            },
+        ],
+        Vec::new(),
+        0,
+    )
+    .unwrap();
+    let captured_gain = CapturedGainLane {
+        base: Some(CapturedGainBase {
+            start_gain: 1.5,
+            start_outgoing: GainInterpolation::Step,
+            end_incoming: 1.5,
+            interior: Vec::new(),
+        }),
+        spans: Vec::new(),
+    };
+    let overwritten_gain =
+        overwrite_gain_lane(&gain, 1.0, &captured_gain, beat(4).raw(), beat(2), beat(6)).unwrap();
+    assert!((gain_base_value(overwritten_gain.base(), 1.0, beat(1), false).0 - 0.4).abs() < 1e-6);
+    assert!((gain_base_value(overwritten_gain.base(), 1.0, beat(2), false).0 - 1.5).abs() < 1e-6);
+    let cleared_gain = clear_gain_lane(&gain, 1.0, beat(2), beat(8)).unwrap();
+    assert!((gain_base_value(cleared_gain.base(), 1.0, beat(1), false).0 - 0.4).abs() < 1e-6);
+    assert!((gain_base_value(cleared_gain.base(), 1.0, beat(8), false).0 - 0.9).abs() < 1e-6);
+
+    // 3. Device lane with first point at beat 4 (0.3) and suffix at beat 8 (0.9).
+    let (editor, _, _, _, fx, _) = automated_fixture();
+    let mut device = editor.project().device(fx).unwrap().clone();
+    let mut lane = device.automation()[0].clone();
+    let target = lane.target;
+    let vst3_class = lane.vst3_class;
+    let read_selection = lane.read_selection;
+    lane.points = vec![
+        AutomationPoint {
+            beat: beat(4),
+            value: AutomationValue::new(0.3).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        },
+        AutomationPoint {
+            beat: beat(8),
+            value: AutomationValue::new(0.9).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        },
+    ];
+    device.automation = vec![lane];
+    let mut overwritten_device = device.clone();
+    let captured_dev = vec![super::track_devices::CapturedDeviceLane {
+        target,
+        vst3_class,
+        read_selection,
+        points: Some(CapturedDevicePoints {
+            start_value: AutomationValue::new(0.7).unwrap(),
+            start_outgoing: AutomationInterpolation::Step,
+            end_incoming: AutomationValue::new(0.7).unwrap(),
+            interior: Vec::new(),
+        }),
+        touch: Vec::new(),
+    }];
+    overwrite_device_automation(
+        &mut overwritten_device,
+        Some(&captured_dev),
+        true,
+        beat(4).raw(),
+        beat(2),
+        beat(6),
+    )
+    .unwrap();
+    assert!(
+        (overwritten_device.automation()[0]
+            .value_at(beat(1))
+            .unwrap()
+            .get()
+            - 0.3)
+            .abs()
+            < 1e-6
+    );
+    assert!(
+        (overwritten_device.automation()[0]
+            .value_at(beat(2))
+            .unwrap()
+            .get()
+            - 0.7)
+            .abs()
+            < 1e-6
+    );
+
+    let mut cleared_device = device;
+    clear_device_automation(&mut cleared_device, beat(2), beat(8)).unwrap();
+    assert!(
+        (cleared_device.automation()[0]
+            .value_at(beat(1))
+            .unwrap()
+            .get()
+            - 0.3)
+            .abs()
+            < 1e-6
+    );
+    assert!(
+        (cleared_device.automation()[0]
+            .value_at(beat(8))
+            .unwrap()
+            .get()
+            - 0.9)
+            .abs()
+            < 1e-6
+    );
+}

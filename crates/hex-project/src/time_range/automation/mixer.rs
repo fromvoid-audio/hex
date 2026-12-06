@@ -243,6 +243,13 @@ pub(super) fn clear_mixer_lane(
     } else {
         let (right_val, right_out) = mixer_sample(source, end, false)
             .ok_or(Invalid("missing mixer clear right boundary"))?;
+        if start > BeatTime::ZERO && source[0].value.to_bits() != right_val.to_bits() {
+            points.push(MixerAutomationPoint {
+                beat: BeatTime::ZERO,
+                value: source[0].value,
+                outgoing: AutomationInterpolation::Step,
+            });
+        }
         points.push(MixerAutomationPoint {
             beat: end,
             value: right_val,
@@ -289,12 +296,22 @@ pub(super) fn overwrite_mixer_lane(
     } else {
         let prefix_end = existing.partition_point(|point| point.beat < dst_start);
         points.extend_from_slice(&existing[..prefix_end]);
+        if prefix_end == 0
+            && dst_start > BeatTime::ZERO
+            && existing[0].value.to_bits() != cp.start_value.to_bits()
+        {
+            points.push(MixerAutomationPoint {
+                beat: BeatTime::ZERO,
+                value: existing[0].value,
+                outgoing: AutomationInterpolation::Step,
+            });
+        }
         let left_val = if prefix_end > 0 {
             mixer_sample(existing, dst_start, true)
                 .ok_or(Invalid("missing mixer overwrite left boundary"))?
                 .0
         } else {
-            cp.start_value
+            existing[0].value
         };
         push_mixer_seam(
             &mut points,

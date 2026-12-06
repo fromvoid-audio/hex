@@ -472,7 +472,20 @@ fn splice_captured_mixer_lane(
     );
     if !source.is_empty() && at > BeatTime::ZERO {
         let first_cut = source.partition_point(|p| p.beat < at);
-        points.extend_from_slice(&source[..first_cut]);
+        if first_cut > 0 {
+            points.extend_from_slice(&source[..first_cut]);
+        } else if let Some(cp) = captured
+            && source[0].value.to_bits() != cp.start_value.to_bits()
+        {
+            push_mixer_point(
+                &mut points,
+                MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: source[0].value,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            );
+        }
     }
     if let Some(cp) = captured {
         if !source.is_empty() {
@@ -485,6 +498,16 @@ fn splice_captured_mixer_lane(
                 cp.start_outgoing,
             );
         } else {
+            if at > BeatTime::ZERO && fallback.to_bits() != cp.start_value.to_bits() {
+                push_mixer_point(
+                    &mut points,
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: fallback,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                );
+            }
             push_mixer_point(
                 &mut points,
                 MixerAutomationPoint {
@@ -502,19 +525,20 @@ fn splice_captured_mixer_lane(
             );
             push_mixer_point(&mut points, MixerAutomationPoint { beat, ..*point });
         }
-        if source.is_empty()
-            && points
-                .last()
-                .is_some_and(|p| p.outgoing != AutomationInterpolation::Step)
-        {
-            push_mixer_point(
-                &mut points,
-                MixerAutomationPoint {
-                    beat: end,
-                    value: cp.end_incoming,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            );
+        if source.is_empty() {
+            let needs_close = cp.end_incoming.to_bits() != fallback.to_bits()
+                || points
+                    .last()
+                    .is_some_and(|p| p.outgoing != AutomationInterpolation::Step);
+            if needs_close {
+                push_mixer_seam(
+                    &mut points,
+                    end,
+                    cp.end_incoming,
+                    fallback,
+                    AutomationInterpolation::Step,
+                );
+            }
         }
     } else if !source.is_empty() {
         let (held, _) = sample_mixer(source, fallback, at, true);
@@ -927,5 +951,79 @@ mod tests {
         assert_close(pasted.value_at(b(8)), 0.4, "paste suffix start");
         assert_close(pasted.value_at(b(10)), 0.6, "paste suffix mid");
         assert_close(pasted.value_at(b(12)), 0.8, "paste suffix end");
+    }
+
+    #[test]
+    fn splice_captured_mixer_lane_preserves_prefix_anchor_and_empty_lane_closing_seam() {
+        let src = MixerAutomationLane::new(
+            MixerLaneTarget::Send(ReturnId(1)),
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: 0.9,
+                    outgoing: AutomationInterpolation::Step,
+                },
+                MixerAutomationPoint {
+                    beat: b(4),
+                    value: 0.7,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+        let captured = capture_mixer_lane(&src, 0.0, b(0), b(4)).unwrap();
+
+        // 1. Pasting onto an empty lane at at=4 > 0 must preserve fallback=0.25 across [0, 4)
+        //    and close back to fallback=0.25 at end=8.
+        let empty = MixerAutomationLane::default();
+        let pasted_empty = splice_captured_mixer_lane(
+            &empty,
+            MixerLaneTarget::Send(ReturnId(1)),
+            0.25,
+            b(4),
+            b(8),
+            b(4),
+            Some(&captured),
+        )
+        .unwrap();
+        assert_close(pasted_empty.value_at(b(0)), 0.25, "empty prefix beat 0");
+        assert_close(pasted_empty.value_at(b(3)), 0.25, "empty prefix beat 3");
+        assert_close(pasted_empty.value_at(b(4)), 0.9, "empty pasted start");
+        assert_close(pasted_empty.value_at(b(8)), 0.25, "empty closing seam");
+        assert_close(pasted_empty.value_at(b(12)), 0.25, "empty suffix hold");
+
+        // 2. Pasting at 0 < at <= source[0].beat (at=4, source[0].beat=6) must preserve
+        //    source[0].value=0.3 across [0, 4).
+        let late_first = MixerAutomationLane::new(
+            MixerLaneTarget::Send(ReturnId(1)),
+            vec![
+                MixerAutomationPoint {
+                    beat: b(6),
+                    value: 0.3,
+                    outgoing: AutomationInterpolation::Step,
+                },
+                MixerAutomationPoint {
+                    beat: b(10),
+                    value: 0.6,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+        let pasted_late = splice_captured_mixer_lane(
+            &late_first,
+            MixerLaneTarget::Send(ReturnId(1)),
+            0.0,
+            b(4),
+            b(8),
+            b(4),
+            Some(&captured),
+        )
+        .unwrap();
+        assert_close(pasted_late.value_at(b(0)), 0.3, "late prefix beat 0");
+        assert_close(pasted_late.value_at(b(3)), 0.3, "late prefix beat 3");
+        assert_close(pasted_late.value_at(b(4)), 0.9, "late pasted start");
+        assert_close(pasted_late.value_at(b(8)), 0.3, "late suffix start");
+        assert_close(pasted_late.value_at(b(14)), 0.6, "late shifted point");
     }
 }
