@@ -11,6 +11,7 @@ pub(super) struct Entry {
     pub(super) event_source_peaks: Option<Arc<PreparedEventSourcePeaks>>,
     pub(super) event_source_occurrences: Option<Arc<PreparedEventOccurrences>>,
     pub(super) event_sources: Option<Arc<PreparedEventSources>>,
+    pub(super) musical_outer_peaks: Option<(usize, Arc<preview_peaks::PeakSummary>)>,
     pub(super) bytes: usize,
 }
 
@@ -87,6 +88,18 @@ pub(super) enum EntryKey {
         start: u64,
         duration: u64,
     },
+    MusicalOuterFade {
+        edit: AudioClipEdit,
+        tempo: Arc<hex_project::TempoMap>,
+        start: u64,
+        end: u64,
+        source_offset: usize,
+        source_length: usize,
+        looping: bool,
+        phase: u64,
+        active: bool,
+        musical_repeat: Option<crate::MusicalRepeat>,
+    },
 }
 impl EntryKey {
     /// Frame-clock output is defined by its source program and finite view,
@@ -122,6 +135,8 @@ impl Cache {
         Ok(())
     }
 }
+
+pub(super) type CachedMusicalOuterFade = (Audio, Option<Arc<preview_peaks::PeakSummary>>);
 
 impl AudioTransformPreparation {
     pub(super) fn cancelled(&self) -> bool {
@@ -448,6 +463,63 @@ impl AudioTransformPreparation {
         cache.entries.push_back(entry);
         self.hits.set(self.hits.get().saturating_add(1));
         Ok(Some(audio))
+    }
+    pub(super) fn lookup_musical_outer_fade(
+        &self,
+        source: &Audio,
+        asset: &Asset,
+        required_peak_limit: Option<usize>,
+        key_matches: impl Fn(&EntryKey) -> bool,
+    ) -> Result<Option<CachedMusicalOuterFade>, Invalid> {
+        let matching = |entry: &Entry| {
+            entry.algorithm_version == hex_warp::ALGORITHM_VERSION
+                && entry.source.shares_pcm_with(source)
+                && entry.source.sample_rate() == source.sample_rate()
+                && entry.conversion == asset.conversion_version()
+                && entry.source_rate == asset.source_sample_rate()
+                && required_peak_limit.is_none_or(|limit| {
+                    entry
+                        .musical_outer_peaks
+                        .as_ref()
+                        .is_some_and(|(cached_limit, _)| *cached_limit == limit)
+                })
+                && key_matches(&entry.key)
+        };
+        if let Some(entries) = self
+            .pending
+            .try_borrow()
+            .map_err(|_| Invalid("audio pending cache is already borrowed"))?
+            .as_ref()
+            && let Some(entry) = entries.iter().find(|entry| matching(entry))
+        {
+            self.hits.set(self.hits.get().saturating_add(1));
+            return Ok(Some((
+                entry.prepared.clone(),
+                entry
+                    .musical_outer_peaks
+                    .as_ref()
+                    .map(|(_, summary)| Arc::clone(summary)),
+            )));
+        }
+        let mut cache = self
+            .cache
+            .try_borrow_mut()
+            .map_err(|_| Invalid("audio transform cache is already borrowed"))?;
+        let Some(index) = cache.entries.iter().position(matching) else {
+            return Ok(None);
+        };
+        let entry = cache
+            .entries
+            .remove(index)
+            .ok_or(Invalid("audio cache entry disappeared"))?;
+        let audio = entry.prepared.clone();
+        let peaks = entry
+            .musical_outer_peaks
+            .as_ref()
+            .map(|(_, summary)| Arc::clone(summary));
+        cache.entries.push_back(entry);
+        self.hits.set(self.hits.get().saturating_add(1));
+        Ok(Some((audio, peaks)))
     }
     pub(super) fn reserve_with_eviction(&self, bytes: usize) -> Result<Reservation, Invalid> {
         loop {

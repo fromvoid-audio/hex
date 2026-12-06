@@ -1419,7 +1419,7 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
             ClipFade::new(duration, 0, duration / 2, duration / 3).unwrap(),
         )
         .unwrap();
-    let fade = OuterPlaybackFade::Musical(&faded);
+    let fade = OuterPlaybackFade::musical_uncached(&faded);
     assert_eq!(
         fade.admit(duration, false),
         Err(Invalid("musical outer fade requires resident audio")),
@@ -1504,7 +1504,10 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
         .projected_outer_fade_preview(tempo, ClipFade::neutral(duration).unwrap())
         .unwrap();
     let unchanged = denied
-        .finish_outer_fade(resident, Some(OuterPlaybackFade::Musical(&neutral)))
+        .finish_outer_fade(
+            resident,
+            Some(OuterPlaybackFade::musical_uncached(&neutral)),
+        )
         .unwrap();
     assert!(unchanged.audio.as_ref().unwrap().shares_pcm_with(source));
     assert!(unchanged.looping);
@@ -1532,7 +1535,7 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
     )
     .unwrap();
     let unchanged = denied
-        .finish_outer_fade(region, Some(OuterPlaybackFade::Musical(&neutral)))
+        .finish_outer_fade(region, Some(OuterPlaybackFade::musical_uncached(&neutral)))
         .unwrap();
     assert!(Arc::ptr_eq(
         unchanged
@@ -1545,4 +1548,78 @@ fn musical_outer_fade_failure_keeps_source_and_releases_reservation() {
         &streamed,
     ));
     assert_eq!(denied.retained_pcm_bytes(), 0);
+}
+
+#[test]
+fn musical_outer_fade_reuses_cached_pcm_and_peaks_across_recompiles() {
+    let (mut editor, clip, media) = fixture_at(8_000, 4_000, 0, 0, false);
+    let settings = default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    let author_fade = |fade_in: u64, fade_out: u64| {
+        let base = editor.project().clip(clip).unwrap();
+        let tempo = editor.project().tempo_map();
+        let fade = ClipFade::new(base.duration(), 0, fade_in, fade_out).unwrap();
+        let authored = base.with_authored_outer_fade(tempo, fade).unwrap();
+        let mut snapshot = editor.project().snapshot();
+        snapshot.tracks[0].audio_clips_mut().unwrap()[0] = authored.retained_snapshot();
+        Editor::new(Project::from_snapshot(snapshot).unwrap(), 1).unwrap()
+    };
+
+    let faded_editor = author_fade(500, 750);
+    assert!(materializes_musical_outer_fade(
+        faded_editor
+            .project()
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+    ));
+
+    let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
+    let pass0 = prepare(&faded_editor, &media, &context);
+    let retained_after_pass0 = context.retained_pcm_bytes();
+    let hits_after_pass0 = context.cache_hits();
+    let view0 = &pass0.arrangement().audio_clip_views()[0];
+
+    let pass1 = prepare(&faded_editor, &media, &context);
+    let view1 = &pass1.arrangement().audio_clip_views()[0];
+    assert!(
+        view0.audio.shares_pcm_with(&view1.audio),
+        "recompiling an unchanged musical outer fade must share the cached PCM buffer"
+    );
+    assert_eq!(
+        context.retained_pcm_bytes(),
+        retained_after_pass0,
+        "recompiling an unchanged musical outer fade must not allocate extra derived PCM"
+    );
+    assert!(context.cache_hits() > hits_after_pass0);
+    assert_eq!(view0.neutral_musical_peaks, view1.neutral_musical_peaks);
+    assert_eq!(
+        view0.neutral_musical_mean_squares,
+        view1.neutral_musical_mean_squares
+    );
+    assert_eq!(
+        view0.neutral_musical_identical_channels,
+        view1.neutral_musical_identical_channels
+    );
+
+    // Changing the authored outer fade must miss the cache and render the new fade.
+    let changed_editor = author_fade(1_500, 250);
+    let pass2 = prepare(&changed_editor, &media, &context);
+    let view2 = &pass2.arrangement().audio_clip_views()[0];
+    assert!(
+        !view0.audio.shares_pcm_with(&view2.audio),
+        "edited outer fade must not reuse the previous fade's cached PCM"
+    );
+    assert_ne!(view0.audio.frames(), view2.audio.frames());
 }

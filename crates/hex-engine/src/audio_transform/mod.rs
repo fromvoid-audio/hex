@@ -80,10 +80,10 @@ pub use streamed_roots::{
 };
 use streamed_roots::{render_mode, render_resampler, warp_law};
 
-pub const MAX_CACHED_DERIVED_BYTES: usize = 256 * 1024 * 1024;
-pub const MAX_CACHED_TRANSFORMS: usize = 256;
+pub const MAX_CACHED_DERIVED_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_CACHED_TRANSFORMS: usize = 2_048;
 /// Maximum unique source PCM capacity retained by committed and pending cache entries.
-pub const MAX_CACHED_SOURCE_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_CACHED_SOURCE_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_RETAINED_DERIVED_BYTES: usize = budget::RETAINED_LIMIT;
 
 /// One control owner's bounded cache. Never construct, query, reserve or destroy

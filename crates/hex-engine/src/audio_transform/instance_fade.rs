@@ -1,38 +1,66 @@
 //! Destination-only fade finalization after the source program's last read.
 //! Musical fades use bounded PCM on control. The callback sees an ordinary
 //! resident clip and never evaluates a project tempo map.
+use super::cache_store::{Entry, EntryKey};
 use super::preview_peaks::{
     PeakBins, PeakSummary, PreparedEventOccurrences, PreparedEventSourcePeaks,
 };
 use super::{AudioClipEdit, AudioTransformPreparation, Clip, Invalid};
 use crate::{PreparedAudioPeak, PreparedAudioRepeat};
 use hex_project::{
-    AudioClipFadeClock, AudioDomainClock, ClipFade, MAX_AUDIO_DOMAIN_FRAMES,
-    ProjectedOuterAudioFade,
+    Asset, AudioClipFadeClock, AudioDomainClock, ClipFade, MAX_AUDIO_DOMAIN_FRAMES,
+    ProjectedOuterAudioFade, TempoMap,
 };
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
+pub(super) struct MusicalOuterFadeCache<'a> {
+    pub(super) tempo_map: &'a TempoMap,
+    pub(super) edit: &'a AudioClipEdit,
+    pub(super) asset: &'a Asset,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum OuterPlaybackFade<'a> {
     Frame(ClipFade),
-    Musical(&'a ProjectedOuterAudioFade<'a>),
+    Musical {
+        projected: &'a ProjectedOuterAudioFade<'a>,
+        cache: Option<MusicalOuterFadeCache<'a>>,
+    },
 }
 
 impl<'a> OuterPlaybackFade<'a> {
-    pub(super) fn projected(
+    #[cfg(test)]
+    pub(super) fn musical_uncached(projected: &'a ProjectedOuterAudioFade<'a>) -> Self {
+        Self::Musical {
+            projected,
+            cache: None,
+        }
+    }
+
+    pub(super) fn projected_cached(
         outer: Option<&'a ProjectedOuterAudioFade<'a>>,
-        clock: AudioDomainClock,
+        target: super::view::ViewCompileTarget<'a>,
     ) -> Result<Option<Self>, Invalid> {
         outer
-            .map(|fade| match clock {
+            .map(|fade| match target.edit.domain.clock {
                 AudioDomainClock::Frames(_) => Ok(Self::Frame(fade.frame_playback_envelope()?)),
-                AudioDomainClock::Beats(_) => Ok(Self::Musical(fade)),
+                AudioDomainClock::Beats(_) => Ok(Self::Musical {
+                    projected: fade,
+                    cache: Some(MusicalOuterFadeCache {
+                        tempo_map: target.tempo_map,
+                        edit: target.edit,
+                        asset: target.asset,
+                    }),
+                }),
             })
             .transpose()
     }
 
     pub(super) fn admit(self, duration: u64, resident: bool) -> Result<(), Invalid> {
-        if let Self::Musical(fade) = self
+        if let Self::Musical {
+            projected: fade, ..
+        } = self
             && !fade.is_neutral()
         {
             if !resident {
@@ -124,8 +152,8 @@ impl AudioTransformPreparation {
     ) -> Result<Clip, Invalid> {
         match fade {
             Some(OuterPlaybackFade::Frame(fade)) => clip.with_fade(fade),
-            Some(OuterPlaybackFade::Musical(fade)) if !fade.is_neutral() => {
-                self.materialize_musical_outer_fade(clip, fade)
+            Some(OuterPlaybackFade::Musical { projected, cache }) if !projected.is_neutral() => {
+                self.materialize_musical_outer_fade(clip, projected, cache)
             }
             _ => Ok(clip),
         }
@@ -135,6 +163,7 @@ impl AudioTransformPreparation {
         &self,
         mut clip: Clip,
         fade: &ProjectedOuterAudioFade<'_>,
+        cache: Option<MusicalOuterFadeCache<'_>>,
     ) -> Result<Clip, Invalid> {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
@@ -142,16 +171,21 @@ impl AudioTransformPreparation {
         let source = clip
             .audio
             .as_ref()
-            .ok_or(Invalid("musical outer fade requires resident audio"))?;
-        let (event_source, event_source_occurrences) =
-            if self.musical_peak_capture.borrow().is_some() {
-                (
-                    self.event_source_peaks(source),
-                    self.event_source_occurrences(source),
-                )
-            } else {
-                (None, None)
-            };
+            .ok_or(Invalid("musical outer fade requires resident audio"))?
+            .clone();
+        let peak_limit = self
+            .musical_peak_capture
+            .borrow()
+            .as_ref()
+            .map(|capture| capture.limit);
+        let (event_source, event_source_occurrences) = if peak_limit.is_some() {
+            (
+                self.event_source_peaks(&source),
+                self.event_source_occurrences(&source),
+            )
+        } else {
+            (None, None)
+        };
         let event_source_repeat = event_source
             .as_ref()
             .filter(|source| source.musical_clock().is_some())
@@ -160,7 +194,11 @@ impl AudioTransformPreparation {
             .end
             .checked_sub(clip.start)
             .ok_or(Invalid("musical outer fade placement is reversed"))?;
-        OuterPlaybackFade::Musical(fade).admit(duration, true)?;
+        OuterPlaybackFade::Musical {
+            projected: fade,
+            cache: None,
+        }
+        .admit(duration, true)?;
         let phase = neutral_phase(&clip).ok_or(Invalid(
             "musical outer fade requires unfaded resident placement",
         ))?;
@@ -169,16 +207,66 @@ impl AudioTransformPreparation {
         let bytes = length
             .checked_mul(std::mem::size_of::<crate::Frame>())
             .ok_or(Invalid("musical outer fade byte count overflow"))?;
+        let musical_repeat = clip.metadata.as_deref().and_then(|m| m.musical_repeat);
+        let start = clip.start;
+        let end = clip.end;
+        let source_offset = clip.source_offset;
+        let source_length = clip.source_length;
+        let looping = clip.looping;
+        let active = clip.active;
+        if let Some(cache) = cache
+            && let Some((cached_audio, cached_peaks)) =
+                self.lookup_musical_outer_fade(&source, cache.asset, peak_limit, |key| {
+                    matches!(
+                        key,
+                        EntryKey::MusicalOuterFade {
+                            edit,
+                            tempo,
+                            start: cached_start,
+                            end: cached_end,
+                            source_offset: cached_offset,
+                            source_length: cached_length,
+                            looping: cached_looping,
+                            phase: cached_phase,
+                            active: cached_active,
+                            musical_repeat: cached_repeat,
+                        } if edit == cache.edit
+                            && tempo.as_ref() == cache.tempo_map
+                            && *cached_start == start
+                            && *cached_end == end
+                            && *cached_offset == source_offset
+                            && *cached_length == source_length
+                            && *cached_looping == looping
+                            && *cached_phase == phase
+                            && *cached_active == active
+                            && *cached_repeat == musical_repeat
+                    )
+                })?
+        {
+            clip.audio = Some(cached_audio);
+            clip.source_offset = 0;
+            clip.source_length = length;
+            clip.looping = false;
+            if let Some(metadata) = clip.metadata.as_mut() {
+                metadata.source_phase = 0;
+            }
+            if let Some(capture) = self.musical_peak_capture.borrow_mut().as_mut() {
+                let summary = cached_peaks.as_deref().cloned().unwrap_or_default();
+                capture.destination = summary.peaks;
+                capture.destination_mean_squares = summary.mean_squares;
+                capture.destination_identical_channels = summary.identical_channels;
+                capture.event_source = event_source;
+                capture.event_source_repeat = event_source_repeat;
+                capture.event_source_occurrences = event_source_occurrences;
+            }
+            return Ok(clip);
+        }
         let reservation = self.reserve_with_eviction(bytes)?;
         let mut frames = Vec::new();
         frames
             .try_reserve_exact(length)
             .map_err(|_| Invalid("musical outer fade allocation failed"))?;
-        let mut peaks = self
-            .musical_peak_capture
-            .borrow()
-            .as_ref()
-            .and_then(|capture| PeakBins::new(length, capture.limit));
+        let mut peaks = peak_limit.and_then(|limit| PeakBins::new(length, limit));
         for (index, frame) in (clip.start..clip.end).enumerate() {
             if index % 1024 == 0 && self.cancelled() {
                 return Err(Invalid("audio preparation cancelled"));
@@ -193,11 +281,41 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
-        clip.audio = Some(crate::audio_from_derived(
-            source.sample_rate(),
-            frames,
-            reservation,
-        )?);
+        let audio = crate::audio_from_derived(source.sample_rate(), frames, reservation)?;
+        let summary = peak_limit.map(|limit| {
+            let summary = peaks.map_or_else(PeakSummary::default, PeakBins::into_summary);
+            (limit, Arc::new(summary))
+        });
+        if let Some(cache) = cache {
+            let tempo = self.shared_tempo(cache.tempo_map)?;
+            self.retain(Entry {
+                source,
+                key: EntryKey::MusicalOuterFade {
+                    edit: cache.edit.clone(),
+                    tempo,
+                    start,
+                    end,
+                    source_offset,
+                    source_length,
+                    looping,
+                    phase,
+                    active,
+                    musical_repeat,
+                },
+                algorithm_version: hex_warp::ALGORITHM_VERSION,
+                conversion: cache.asset.conversion_version(),
+                source_rate: cache.asset.source_sample_rate(),
+                prepared: audio.clone(),
+                event_source_peaks: None,
+                event_source_occurrences: None,
+                event_sources: None,
+                musical_outer_peaks: summary
+                    .as_ref()
+                    .map(|(limit, summary)| (*limit, Arc::clone(summary))),
+                bytes,
+            })?;
+        }
+        clip.audio = Some(audio);
         clip.source_offset = 0;
         clip.source_length = length;
         clip.looping = false;
@@ -205,7 +323,9 @@ impl AudioTransformPreparation {
             metadata.source_phase = 0;
         }
         if let Some(capture) = self.musical_peak_capture.borrow_mut().as_mut() {
-            let summary = peaks.map_or_else(PeakSummary::default, PeakBins::into_summary);
+            let summary = summary
+                .map(|(_, summary)| Arc::unwrap_or_clone(summary))
+                .unwrap_or_default();
             capture.destination = summary.peaks;
             capture.destination_mean_squares = summary.mean_squares;
             capture.destination_identical_channels = summary.identical_channels;
