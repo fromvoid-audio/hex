@@ -97,17 +97,19 @@ impl gpui::Render for ResponseGraph {
                         });
                         if let Some(static_paths) = static_paths {
                             paint_graph(
-                                bounds,
-                                has_axes,
-                                &static_paths,
-                                analyzer.as_deref(),
-                                input_analyzer.as_deref(),
-                                analyzer_peak.as_deref(),
-                                analyzer_style,
-                                &nodes,
-                                circular_nodes,
-                                hovered_node,
-                                style,
+                                PaintGraphSpec {
+                                    bounds,
+                                    has_axes,
+                                    static_paths: &static_paths,
+                                    analyzer: analyzer.as_deref(),
+                                    input_analyzer: input_analyzer.as_deref(),
+                                    analyzer_peak: analyzer_peak.as_deref(),
+                                    analyzer_style,
+                                    nodes: &nodes,
+                                    circular_nodes,
+                                    hovered_node,
+                                    style,
+                                },
                                 window,
                             );
                         }
@@ -132,21 +134,34 @@ impl gpui::Render for ResponseGraph {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_graph(
+struct PaintGraphSpec<'a> {
     bounds: Bounds<Pixels>,
     has_axes: bool,
-    static_paths: &CachedStaticPaths,
-    analyzer: Option<&[[f32; 2]]>,
-    input_analyzer: Option<&[[f32; 2]]>,
-    analyzer_peak: Option<&[[f32; 2]]>,
+    static_paths: &'a CachedStaticPaths,
+    analyzer: Option<&'a [[f32; 2]]>,
+    input_analyzer: Option<&'a [[f32; 2]]>,
+    analyzer_peak: Option<&'a [[f32; 2]]>,
     analyzer_style: ResponseGraphAnalyzerStyle,
-    nodes: &[ResponseGraphNode],
+    nodes: &'a [ResponseGraphNode],
     circular_nodes: bool,
     hovered_node: Option<u32>,
     style: ControlStyle,
-    window: &mut Window,
-) {
+}
+
+fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
+    let PaintGraphSpec {
+        bounds,
+        has_axes,
+        static_paths,
+        analyzer,
+        input_analyzer,
+        analyzer_peak,
+        analyzer_style,
+        nodes,
+        circular_nodes,
+        hovered_node,
+        style,
+    } = spec;
     let bounds = axes::plot_bounds(bounds, has_axes);
     let width = bounds.size.width;
     let height = bounds.size.height;

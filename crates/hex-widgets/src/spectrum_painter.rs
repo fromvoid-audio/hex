@@ -3,11 +3,11 @@
 //!
 //! Owners paint three passes in order: a vertical-gradient [`Pass::Fill`] under
 //! each curve, then (after their grid) a thin translucent [`Pass::Peak`] line for
-//! any held-peak curve, then the crisp [`Pass::Trace`] line. Optional
-//! [`paint_peak_ribbon`] renders a translucent fill between held-peak and live
-//! curves. Geometry is built directly into [`gpui::Path`] triangle meshes from
-//! Fritsch-Carlson monotone Hermite splines with rounded stroke joins so live
-//! 60+ fps updates render smooth curves without per-frame Lyon tessellation.
+//! any held-peak curve (with a translucent peak ribbon between held-peak and live
+//! curves), then the crisp [`Pass::Trace`] line. Geometry is built directly into
+//! [`gpui::Path`] triangle meshes from Fritsch-Carlson monotone Hermite splines
+//! with rounded stroke joins so live 60+ fps updates render smooth curves without
+//! per-frame Lyon tessellation.
 use gpui::{
     Bounds, ContentMask, Hsla, Path, Pixels, Point, Window, linear_color_stop, linear_gradient,
     point, px, rgb,
@@ -43,7 +43,6 @@ impl StrokeScratch {
 thread_local! {
     static STROKE_SCRATCH: RefCell<StrokeScratch> = RefCell::new(StrokeScratch::new());
     static PASS_SAMPLES: RefCell<Vec<Point<Pixels>>> = RefCell::new(Vec::with_capacity(MAX_POINTS * 4));
-    static RIBBON_PEAK_SAMPLES: RefCell<Vec<Point<Pixels>>> = RefCell::new(Vec::with_capacity(MAX_POINTS * 4));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -597,45 +596,6 @@ impl<'a> PreparedSpectrum<'a> {
                 );
             });
         }
-    }
-}
-
-/// Paint a translucent ribbon strictly between a layer's held-peak curve and
-/// its live curve (`peak_y < live_y`), highlighting transient headroom with
-/// smooth cubic boundaries on both edges.
-#[allow(dead_code)]
-pub(super) fn paint_peak_ribbon(plot: Bounds<Pixels>, layer: &Layer<'_>, window: &mut Window) {
-    let Some(peak) = layer.peak else {
-        return;
-    };
-    if !valid_points(layer.points)
-        || !valid_points(peak)
-        || layer.color > 0xffffff
-        || !valid_plot(plot)
-    {
-        return;
-    }
-    let path = RIBBON_PEAK_SAMPLES.with(|peak_cell| {
-        PASS_SAMPLES.with(|live_cell| {
-            let mut peak_samples = peak_cell.borrow_mut();
-            let mut live_samples = live_cell.borrow_mut();
-            sample_curve(peak, plot, &mut peak_samples);
-            sample_curve(layer.points, plot, &mut live_samples);
-            build_ribbon_path(&peak_samples, &live_samples)
-        })
-    });
-    if let Some(path) = path {
-        let color: Hsla = rgb(layer.color).into();
-        window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
-            window.paint_path(
-                path,
-                linear_gradient(
-                    180.0,
-                    linear_color_stop(color.opacity(RIBBON_TOP_OPACITY), 0.0),
-                    linear_color_stop(color.opacity(RIBBON_BOTTOM_OPACITY), 1.0),
-                ),
-            );
-        });
     }
 }
 

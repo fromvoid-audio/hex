@@ -230,6 +230,15 @@ pub fn device_frame_with_modulators(
     )
 }
 
+/// Optional macro, modulator, and right-end nested-device host panels attached
+/// to a [`device_frame_with_host_panels`] housing.
+#[derive(Default)]
+pub struct DeviceFrameHostPanels {
+    pub macro_panel: Option<AnyElement>,
+    pub modulator_panel: Option<AnyElement>,
+    pub nested_slot: Option<AnyElement>,
+}
+
 /// Shared housing with independent horizontal macro and modulator slot panels
 /// (`sidebar → macros → modulators → device controls`). The caller owns every
 /// canonical edit and binding; the housing manages disclosure and focus.
@@ -248,25 +257,24 @@ pub fn device_frame_with_panels(
         leading_control,
         header_actions,
         Some(body.into_any_element()),
-        macro_panel,
-        modulator_panel,
-        None,
+        DeviceFrameHostPanels {
+            macro_panel,
+            modulator_panel,
+            nested_slot: None,
+        },
     )
 }
 
 /// Shared housing with independent horizontal macro/modulator slot panels and
 /// an optional right-end nested-device widget (`sidebar → macros → modulators →
 /// device controls → nested-device widget`).
-#[allow(clippy::too_many_arguments)]
 pub fn device_frame_with_host_panels(
     title: impl IntoElement,
     style: impl Into<DeviceFrameStyle>,
     leading_control: impl IntoElement,
     header_actions: impl IntoElement,
     body: impl IntoElement,
-    macro_panel: Option<AnyElement>,
-    modulator_panel: Option<AnyElement>,
-    nested_slot: Option<AnyElement>,
+    panels: DeviceFrameHostPanels,
 ) -> Div {
     device_frame_inner(
         title,
@@ -274,9 +282,7 @@ pub fn device_frame_with_host_panels(
         leading_control,
         header_actions,
         Some(body.into_any_element()),
-        macro_panel,
-        modulator_panel,
-        nested_slot,
+        panels,
     )
 }
 
@@ -293,22 +299,17 @@ pub fn device_frame_header_only(
         leading_control,
         header_actions,
         None,
-        None,
-        None,
-        None,
+        DeviceFrameHostPanels::default(),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn device_frame_inner(
     title: impl IntoElement,
     style: DeviceFrameStyle,
     leading_control: impl IntoElement,
     header_actions: impl IntoElement,
     body: Option<AnyElement>,
-    macro_panel: Option<AnyElement>,
-    modulator_panel: Option<AnyElement>,
-    nested_slot: Option<AnyElement>,
+    panels: DeviceFrameHostPanels,
 ) -> Div {
     let radius = DEVICE_CORNER_RADIUS;
     div()
@@ -324,9 +325,9 @@ fn device_frame_inner(
         .overflow_hidden()
         .child(crate::device_housing::Housing {
             body,
-            macro_panel,
-            modulator_panel,
-            nested_slot,
+            macro_panel: panels.macro_panel,
+            modulator_panel: panels.modulator_panel,
+            nested_slot: panels.nested_slot,
             title: title.into_any_element(),
             leading: leading_control.into_any_element(),
             actions: header_actions.into_any_element(),
