@@ -202,8 +202,10 @@ pub(super) struct HostOwner {
     scratch: Vec<MutableOccurrence>,
     next_id: u64,
     next_id_scratch: u64,
-    // The current host also reserves an inline latency-cut frame marker.
+    // The current host also reserves an inline latency-cut frame marker and
+    // automatable instrument bypass ramp state (#6699).
     retained_at_latency_cut: Option<u64>,
+    bypass: crate::mutable_instrument::InstrumentBypassState,
 }
 pub(super) struct TailOwner {
     track_id: hex_project::TrackId,

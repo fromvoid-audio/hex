@@ -538,6 +538,8 @@ fn first_paint_capacity_refusal_preserves_old_committed_audio_and_all_occurrence
         &[
             (harmonic_parameter(1, 2), ParameterValue::Float(0.5)),
             (parameter::feedback(1), ParameterValue::Float(0.2)),
+            (ParameterId::from_static(82), ParameterValue::Bool(true)),
+            (ParameterId::from_static(87), ParameterValue::Float(25.0)),
         ],
     );
     assert!(
@@ -548,7 +550,7 @@ fn first_paint_capacity_refusal_preserves_old_committed_audio_and_all_occurrence
             Some(old.revision.session())
         )
         .is_err(),
-        "64 live voices cannot fit the feedback class's 16-voice admission"
+        "64 live voices cannot fit the LFO class's 16-voice admission"
     );
     let mut actual = [[0.0; 2]; 512];
     let mut expected = actual;

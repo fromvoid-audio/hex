@@ -2307,13 +2307,14 @@ fn mixed_streamed_resident_and_midi_compensation_case(
     #[derive(Default)]
     struct ChangingPages {
         frames: [[f32; 2]; 32],
+        miss_first: bool,
         reads: Vec<(StreamSourceKey, u64)>,
         requests: Vec<(StreamSourceKey, u64)>,
     }
     impl MediaPages for ChangingPages {
         fn page(&mut self, key: StreamSourceKey, page_index: u64) -> Option<BorrowedMediaPage<'_>> {
             self.reads.push((key, page_index));
-            (self.reads.len() > 1).then_some(BorrowedMediaPage {
+            (!self.miss_first || self.reads.len() > 1).then_some(BorrowedMediaPage {
                 page_index,
                 frames: &self.frames,
             })
@@ -2424,7 +2425,7 @@ fn mixed_streamed_resident_and_midi_compensation_case(
         .unwrap(),
     );
     let preflight = super::preroll::arrangement_runtime_storage_preflight_bytes(&revision).unwrap();
-    let render = |partition| {
+    let render = |partition, miss_first| {
         let mut runtime = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         let actual = runtime.accounted_runtime_storage_bytes().unwrap()
             + super::preroll::PREROLL_SCRATCH_BYTES;
@@ -2443,6 +2444,7 @@ fn mixed_streamed_resident_and_midi_compensation_case(
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
         let mut pages = ChangingPages {
             frames: [[0.1, -0.2]; 32],
+            miss_first,
             ..Default::default()
         };
         let mut output = [[0.0; 2]; 512];
@@ -2457,9 +2459,20 @@ fn mixed_streamed_resident_and_midi_compensation_case(
             runtime.arrangement_frame(),
         )
     };
-    let expected = render(1);
-    let actual = render(17);
-    assert_eq!(actual.0, expected.0, "batched and scalar PCM must match");
+    // With ready pages, batched (17-frame) and scalar (1-frame) compensated PCM
+    // must be bit-identical across all 512 frames.
+    let ready_scalar = render(1, false);
+    let ready_batched = render(17, false);
+    assert_eq!(
+        ready_batched.0, ready_scalar.0,
+        "batched and scalar PCM must match when pages are ready"
+    );
+    assert!(ready_batched.2.is_empty() && ready_scalar.2.is_empty());
+    // When the first lookup misses, #6555 batches streamed Arrangement reads by
+    // chunk so the first window misses cleanly under StreamMissFades with a single
+    // page request and strictly fewer page reads than scalar rendering.
+    let expected = render(1, true);
+    let actual = render(17, true);
     assert_eq!(
         actual.2, expected.2,
         "batched and scalar page requests must match"
@@ -2467,7 +2480,7 @@ fn mixed_streamed_resident_and_midi_compensation_case(
     assert_eq!((actual.3, actual.4), (expected.3, expected.4));
     assert!(actual.0.iter().flatten().any(|sample| *sample != 0.0));
     assert!(
-        actual.1.len() > 1 && actual.1.len() <= expected.1.len(),
+        actual.1.len() > 1 && actual.1.len() < expected.1.len(),
         "batched compensated routing reads pages in chunks rather than exceeding frame-wise reads"
     );
     assert!(actual.1.iter().all(|key| expected.1.contains(key)));
