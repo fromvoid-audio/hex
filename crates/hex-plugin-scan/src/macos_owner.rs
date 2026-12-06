@@ -181,6 +181,29 @@ impl Pending {
     }
 }
 
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.cleanup.pending || self.cleanup.custody_lost {
+            return;
+        }
+        let _ = retire_child(&mut self.process, &mut self.cleanup);
+        let deadline = Instant::now() + Duration::from_millis(100);
+        while !self.cleanup.custody_lost {
+            match self.poll() {
+                Ok(true) | Err(_) => break,
+                Ok(false) => {}
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if remaining.is_zero() {
+                break;
+            }
+            self.wait_event(remaining.min(Duration::from_millis(20)));
+        }
+    }
+}
+
 trait ChildOperations {
     fn observe(&mut self) -> Result<bool, String>;
     fn group_signal(&mut self, signal: Signal) -> GroupOutcome;
@@ -906,6 +929,40 @@ mod tests {
         assert!(
             quiet_elapsed < Duration::from_millis(250),
             "quiet child wait should wake immediately on pipe EOF (took {quiet_elapsed:?})"
+        );
+    }
+
+    #[test]
+    fn dropping_pending_owner_kills_and_reaps_process_group_helper() {
+        let (signal, _) = SignalGuard::register_sigchld_and_cancel().expect("signal guard");
+        let (exit_watch, out_peer) = UnixStream::pair().expect("exit watch");
+        let child = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(OwnedFd::from(out_peer)))
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn helper");
+        let pid = Pid::from_child(&child);
+        let pending = Pending {
+            process: NativeChild {
+                child,
+                pid,
+                exit_watch: Some(exit_watch),
+            },
+            cleanup: Cleanup {
+                descendants: "unknown".into(),
+                pending: true,
+                ..Cleanup::default()
+            },
+            _signal: signal,
+        };
+        drop(pending);
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH),
+            "dropping Pending must terminate and reap its process-group helper"
         );
     }
 }
