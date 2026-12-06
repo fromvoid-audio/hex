@@ -331,10 +331,16 @@ impl KeyboardInput {
                 .map(|_| key)
                 .ok_or(Invalid("note audition word differs from its prepared bank"));
         }
+        if pitch > 127 {
+            return Err(Invalid("note pitch is out of range"));
+        }
         if self
             .lease()
             .is_some_and(|input| input.has_full_note_table())
         {
+            if !(1..=127).contains(&velocity) {
+                return Err(Invalid("note velocity is out of range"));
+            }
             return Ok((usize::from(velocity) - 1) * 128 + usize::from(pitch));
         }
         let velocity_index = COMPUTER_KEY_VELOCITIES
@@ -342,5 +348,30 @@ impl KeyboardInput {
             .position(|value| *value == velocity)
             .ok_or(Invalid("computer keyboard velocity is invalid"))?;
         Ok(velocity_index * 128 + usize::from(pitch))
+    }
+}
+
+#[cfg(test)]
+mod sampler_index_tests {
+    use crate::{ComputerKeyboardInput, KeyboardInput};
+    use std::sync::Arc;
+
+    #[test]
+    fn sampler_index_rejects_zero_velocity_and_out_of_range_pitch_or_velocity() {
+        let full = Arc::new(
+            ComputerKeyboardInput::default()
+                .with_live_audition()
+                .unwrap(),
+        );
+        let input = KeyboardInput::Lease(full);
+        assert!(input.sampler_index(0, 60, 0).is_err());
+        assert!(input.sampler_index(0, 60, 128).is_err());
+        assert!(input.sampler_index(0, 128, 100).is_err());
+        assert_eq!(input.sampler_index(0, 60, 100).unwrap(), 99 * 128 + 60);
+
+        let computer = Arc::new(ComputerKeyboardInput::default());
+        let comp_input = KeyboardInput::Lease(computer);
+        assert!(comp_input.sampler_index(0, 128, 100).is_err());
+        assert!(comp_input.sampler_index(0, 60, 0).is_err());
     }
 }
