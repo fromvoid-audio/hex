@@ -529,7 +529,7 @@ impl Project {
         self.remove_track_rows(expanded.ids())?;
         Ok(Created::None)
     }
-    fn remove_track_rows(&mut self, ids: &[TrackId]) -> Result<(), Invalid> {
+    pub(crate) fn remove_track_rows(&mut self, ids: &[TrackId]) -> Result<(), Invalid> {
         for receiver in self
             .tracks()
             .iter()

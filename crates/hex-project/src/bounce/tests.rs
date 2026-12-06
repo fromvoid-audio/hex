@@ -1078,14 +1078,21 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
         editor.project().track(empty_track).unwrap().devices().len(),
         1
     );
-    // Group child is muted and a playback child was inserted under the group.
-    assert!(editor.project().track(grouped_child).unwrap().muted());
+    // Group collapsed in place to a single ordinary track with the bounced clip;
+    // its child was removed.
+    assert!(editor.project().track(grouped_child).is_none());
+    let collapsed = editor.project().track(group).unwrap();
+    assert!(!collapsed.is_group());
+    assert_eq!(collapsed.clips().len(), 1);
+    assert_eq!(collapsed.clips()[0].duration(), 44_100);
     // One atomic Undo restores everything; Redo re-applies.
     assert!(editor.next_history_requires_stopped_bounce(false));
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
     assert_eq!(editor.project().snapshot().assets, before.assets);
     assert!(editor.redo());
+    assert!(editor.project().track(grouped_child).is_none());
+    assert!(!editor.project().track(group).unwrap().is_group());
     assert!(
         editor
             .project()
@@ -1707,4 +1714,363 @@ fn non_contiguous_merged_and_per_track_range_bounces_exclude_unlisted_tracks() {
     }
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
+}
+
+#[test]
+fn whole_group_in_place_collapses_nested_group_preserves_mixer_and_cleans_up_references() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    let Created::Imported {
+        track: child_a,
+        clip: clip_a,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "kick".into(),
+            path: "kick.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("import a")
+    };
+    let Created::Imported {
+        track: child_b,
+        clip: clip_b,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "snare".into(),
+            path: "snare.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("import b")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::MoveClip {
+            clip: clip_b,
+            track: child_b,
+            start: 50,
+        }))
+        .unwrap();
+    let Created::Imported { track: sibling, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "bass".into(),
+            path: "bass.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("import sibling")
+    };
+    // Create an alias of clip_a on sibling outside the collapsing group.
+    let Created::Clips {
+        first: external_alias,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
+            clips: vec![clip_a],
+            anchor: clip_a,
+            track: sibling,
+            position: crate::ClipGroupPosition::Audio(200),
+        }))
+        .unwrap()
+    else {
+        panic!("alias")
+    };
+    assert!(editor.project().clip_alias(clip_a).is_some());
+    assert!(editor.project().clip_alias(external_alias).is_some());
+
+    let Created::Track(inner) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child_a, child_b]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("inner")
+    };
+    let Created::Track(outer) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[inner, sibling]).unwrap(),
+            name: "rhythm".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outer")
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "room".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    let Created::Device(inner_fx) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: inner,
+            before: None,
+            state: fx.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("inner fx")
+    };
+    let Created::Device(sibling_fx) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: sibling,
+            before: None,
+            state: fx,
+        }))
+        .unwrap()
+    else {
+        panic!("sibling fx")
+    };
+    // Add a group_output_mute on inner via range bounce-and-mute before binding
+    // sibling's external sidechain, then collapse inner.
+    let range = TimeRange::new(vec![inner], 20, 40).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Range(range),
+            in_place: false,
+            adoption: BounceAdoption::NewTracksMutingSources,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: inner,
+                start: 20,
+                frames: 20,
+                path: "range.wav".into(),
+            }],
+        }))
+        .unwrap();
+    let range_bounce_track = editor.project().tracks()[4].id();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(
+            range_bounce_track,
+        )))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .track(inner)
+            .unwrap()
+            .group_output_mutes()
+            .len(),
+        1
+    );
+    // Internal sidechain inside inner (pruned on collapse) + external sidechain keyed to inner (preserved!).
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetSidechain {
+            device: inner_fx,
+            source: Some(child_a),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetSidechain {
+            device: sibling_fx,
+            source: Some(inner),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::Gain {
+            track: inner,
+            gain: 0.75,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::Balance {
+            track: inner,
+            balance: -0.25,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::SetReturnSend {
+            track: inner,
+            return_track: ret,
+            gain: 0.4,
+        }))
+        .unwrap();
+    let tag = crate::TrackTag::new("perc").unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::SetTrackTags {
+            track: inner,
+            tags: vec![tag.clone()],
+        }))
+        .unwrap();
+    // Add a Console cell on child_b to ensure collapse cleans up descendant cells.
+    let Created::Scene(scene) = editor
+        .execute(Command::from(crate::ClipCommand::AddScene {
+            name: "scene".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    editor
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip_b,
+                scene,
+            },
+        ))
+        .unwrap();
+
+    // An external device output route crossing the group boundary is refused.
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
+            device: inner_fx,
+            bus_index: 1,
+            destination: Some(crate::DeviceOutputDestination::Track(sibling)),
+        }))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(inner), true)
+            .unwrap_err()
+            .0,
+        "cannot collapse a group with an external device output route"
+    );
+    assert!(editor.undo());
+
+    let before = editor.project().snapshot();
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(inner), true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].track, plan[0].start, plan[0].end), (inner, 0, 150));
+
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(inner),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: inner,
+                start: 0,
+                frames: 180,
+                path: "drums-collapsed.wav".into(),
+            }],
+        }))
+        .unwrap();
+
+    let p = editor.project();
+    assert_eq!(
+        p.tracks().iter().map(crate::Track::id).collect::<Vec<_>>(),
+        vec![outer, inner, sibling]
+    );
+    assert!(p.track(child_a).is_none() && p.track(child_b).is_none());
+    let collapsed = p.track(inner).unwrap();
+    assert!(!collapsed.is_group());
+    assert_eq!(collapsed.parent_group(), Some(outer));
+    assert_eq!(collapsed.name(), "drums");
+    assert_eq!((collapsed.gain(), collapsed.balance()), (0.75, -0.25));
+    assert_eq!(
+        collapsed
+            .sends()
+            .iter()
+            .find(|send| send.return_track() == ret)
+            .map(crate::SendLevel::gain),
+        Some(0.4)
+    );
+    assert!(collapsed.has_tag(&tag));
+    assert!(collapsed.devices().is_empty());
+    assert!(collapsed.group_output_mutes().is_empty());
+    assert_eq!(collapsed.clips().len(), 1);
+    assert_eq!(
+        (
+            collapsed.clips()[0].start(),
+            collapsed.clips()[0].duration()
+        ),
+        (0, 180)
+    );
+    // Descendant console cell was removed; deleted child's alias pruned while external alias survived cleanly.
+    assert!(p.session_cells().is_empty());
+    assert!(p.clip(external_alias).is_some());
+    assert!(p.clip_alias(clip_a).is_none());
+    // External sidechain keyed on inner survived; internal sidechain was pruned.
+    assert_eq!(
+        p.sidechains(),
+        &[crate::SidechainRoute {
+            device: sibling_fx,
+            source: inner,
+        }]
+    );
+
+    let after = p.snapshot();
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+    assert_eq!(editor.project().snapshot().session, before.session);
+    assert_eq!(editor.project().snapshot().sidechains, before.sidechains);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot().tracks, after.tracks);
+    assert_eq!(editor.project().snapshot().sidechains, after.sidechains);
+}
+
+#[test]
+fn whole_group_in_place_collapse_succeeds_at_max_tracks_limit() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track: child, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "child".into(),
+            path: "child.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    while editor.project().tracks().len() < crate::MAX_TRACKS {
+        editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "filler".into(),
+            }))
+            .unwrap();
+    }
+    assert_eq!(editor.project().tracks().len(), crate::MAX_TRACKS);
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(group), true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(group),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: group,
+                start: 0,
+                frames: 100,
+                path: "collapsed.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert_eq!(editor.project().tracks().len(), crate::MAX_TRACKS - 1);
+    assert!(!editor.project().track(group).unwrap().is_group());
+    assert!(editor.project().track(child).is_none());
 }

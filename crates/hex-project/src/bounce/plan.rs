@@ -65,25 +65,13 @@ impl Project {
         Ok(members)
     }
 
-    fn plan_whole_group_bounce(
-        &self,
-        group: TrackId,
-        additional_tracks: usize,
-    ) -> Result<BounceTrack, Invalid> {
-        if self
-            .tracks()
-            .len()
-            .checked_add(additional_tracks)
-            .is_none_or(|n| n >= crate::MAX_TRACKS)
-        {
-            return Err(Invalid("group bounce needs space for a playback track"));
-        }
+    fn plan_whole_group_bounce(&self, group: TrackId) -> Result<BounceTrack, Invalid> {
         let members = self.group_bounce_tracks(group)?;
         let (_, children) = members
             .split_first()
             .ok_or(Invalid("bounce group is missing"))?;
-        // Solo takes precedence over authored mute in playback. Preserve it
-        // by refusing before render instead of leaving duplicate child audio.
+        // Solo changes project-wide audibility. Refuse before render instead
+        // of silently dropping non-soloed children or changing global solo.
         if children.iter().any(crate::Track::soloed) {
             return Err(Invalid(
                 "unsolo the group children before bouncing in place",
@@ -99,7 +87,26 @@ impl Project {
                 })
             {
                 return Err(Invalid(
-                    "cannot mute group children used as external sidechain keys",
+                    "cannot collapse group children used as external sidechain keys",
+                ));
+            }
+        }
+        for route in self.device_output_routes() {
+            let source_in_group = members.iter().any(|track| {
+                track
+                    .devices()
+                    .iter()
+                    .chain(track.instrument().iter().copied())
+                    .any(|device| device.id() == route.device)
+            });
+            let dest_in_group = matches!(
+                route.destination,
+                crate::DeviceOutputDestination::Track(id)
+                    if members.iter().any(|track| track.id() == id)
+            );
+            if source_in_group != dest_in_group {
+                return Err(Invalid(
+                    "cannot collapse a group with an external device output route",
                 ));
             }
         }
@@ -274,7 +281,6 @@ impl Project {
         let multi = ids.len() > 1;
         let mut result = Vec::new();
         let mut cleared_only = false;
-        let mut group_additions = 0usize;
         for track in self.tracks() {
             let id = track.id();
             if !selected.contains(&id)
@@ -283,11 +289,8 @@ impl Project {
                 continue;
             }
             if track.is_group() {
-                match self.plan_whole_group_bounce(id, group_additions) {
-                    Ok(item) => {
-                        group_additions += 1;
-                        result.push(item);
-                    }
+                match self.plan_whole_group_bounce(id) {
+                    Ok(item) => result.push(item),
                     Err(Invalid("group has no active arrangement material to bounce")) if multi => {
                         continue;
                     }

@@ -667,7 +667,7 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
             .plan_arrangement_bounce(&BounceTarget::Track(selected), true)
             .unwrap_err()
             .0,
-        "cannot mute group children used as external sidechain keys"
+        "cannot collapse group children used as external sidechain keys"
     );
     session
         .command(Command::from(hex_project::RoutingCommand::SetSidechain {
@@ -886,7 +886,7 @@ fn whole_group_uses_frozen_child_extent_without_live_clips() {
 }
 
 #[test]
-fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console() {
+fn whole_group_collapses_to_single_ordinary_track_with_exact_audio_and_atomic_undo() {
     let folder = Folder::new();
     let (mut session, midi, midi_clip) = fixture_at_rate(8_000);
     let audio = audio_track(&mut session, &folder, "audio", [0.3, -0.2]);
@@ -982,6 +982,24 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
             balance: 0.1,
         }))
         .unwrap();
+    let Created::ReturnTrack(ret) = session
+        .command(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "reverb".into(),
+                gain: 0.5,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("return");
+    };
+    session
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: selected,
+            return_track: ret,
+            gain: 0.35,
+        }))
+        .unwrap();
     let live_before = aligned_tap(&session, 8_032);
     let mut original = session.project().snapshot();
     let control = hex_export::ExportControl::default();
@@ -1006,13 +1024,26 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
     };
     assert_eq!(first, last);
     let project = session.project();
-    let result = &project.tracks()[1];
-    assert_eq!(result.parent_group(), Some(selected));
-    assert_eq!(result.clips()[0].id(), first);
-    assert!(!result.muted() && result.devices().is_empty());
-    let group = project.track(selected).unwrap();
-    assert!(group.clips().is_empty() && group.devices().is_empty());
-    assert_eq!((group.gain(), group.balance()), (0.6, 0.1));
+    assert_eq!(
+        project.tracks().len(),
+        1,
+        "group collapses to a single ordinary track"
+    );
+    let collapsed = project.track(selected).unwrap();
+    assert!(!collapsed.is_group());
+    assert_eq!(collapsed.name(), "selected");
+    assert_eq!(collapsed.clips().len(), 1);
+    assert_eq!(collapsed.clips()[0].id(), first);
+    assert!(collapsed.devices().is_empty());
+    assert!(!collapsed.muted());
+    assert_eq!((collapsed.gain(), collapsed.balance()), (0.6, 0.1));
+    assert_eq!(collapsed.sends().len(), 1);
+    assert_eq!(collapsed.sends()[0].gain(), 0.35);
+    assert!(project.track(inner).is_none());
+    assert!(project.track(midi).is_none());
+    assert!(project.track(audio).is_none());
+    assert!(project.track(muted).is_none());
+    assert!(project.session_cells().is_empty());
     let clip = project.clip(first).unwrap();
     assert_eq!(clip.start(), 4_000);
     let samples = session.audio(clip.asset()).unwrap().frames();
@@ -1038,18 +1069,12 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
         let frame = 4_000 + offset;
         assert!(
             (a[0] - b[0]).abs() <= 1e-7 && (a[1] - b[1]).abs() <= 1e-7,
-            "original children are silent and printed devices run once, frame {frame}: {a:?} != {b:?}"
+            "collapsed track audio matches original group mix, frame {frame}: {a:?} != {b:?}"
         );
     }
 
     let adopted = project.snapshot();
-    assert_eq!(adopted.session, original.session);
     assert_eq!(adopted.assets.len(), original.assets.len() + 1);
-    let mut originals_with_mutes = original.tracks[1..].to_vec();
-    for track in &mut originals_with_mutes {
-        track.muted = true;
-    }
-    assert_eq!(&adopted.tracks[2..], &originals_with_mutes);
     assert!(session.undo());
     let undone = session.project().snapshot();
     assert!(undone.next_id > original.next_id);
@@ -1063,6 +1088,137 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
             .snapshot(),
         adopted
     );
+}
+
+#[test]
+fn nested_inner_group_collapse_preserves_outer_group_mix_and_baked_output_mutes() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 400_000).unwrap();
+    let kick = audio_track(&mut session, &folder, "kick", [0.35, -0.25]);
+    let snare = audio_track(&mut session, &folder, "snare", [0.25, 0.4]);
+    let bass = audio_track(&mut session, &folder, "bass", [0.15, -0.3]);
+    let inner = group(&mut session, &[kick, snare], "drums");
+    session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: inner,
+            before: None,
+            state: overdrive(),
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track: inner,
+            gain: 0.7,
+        }))
+        .unwrap();
+    let outer = group(&mut session, &[inner, bass], "rhythm");
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track: outer,
+            gain: 0.8,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Balance {
+            track: outer,
+            balance: -0.2,
+        }))
+        .unwrap();
+    // Add a group_output_mute on inner via range bounce-and-mute, then delete the extra sibling.
+    let mute_range = TimeRange::new(vec![inner], 4_048, 4_112).unwrap();
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Range(mute_range),
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let extra = session.project().tracks()[4].id();
+    session
+        .command(Command::from(hex_project::TrackCommand::RemoveTrack(extra)))
+        .unwrap();
+    assert_eq!(
+        session
+            .project()
+            .track(inner)
+            .unwrap()
+            .group_output_mutes()
+            .len(),
+        1
+    );
+
+    let live_before = aligned_tap(&session, 4_256);
+    let mut original = session.project().snapshot();
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(inner),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let project = session.project();
+    assert_eq!(
+        project
+            .tracks()
+            .iter()
+            .map(hex_project::Track::id)
+            .collect::<Vec<_>>(),
+        vec![outer, inner, bass]
+    );
+    let collapsed = project.track(inner).unwrap();
+    assert!(!collapsed.is_group());
+    assert_eq!(collapsed.parent_group(), Some(outer));
+    assert!(collapsed.group_output_mutes().is_empty());
+    assert!(collapsed.devices().is_empty());
+    assert!(project.track(outer).unwrap().is_group());
+    assert_eq!(
+        (
+            project.track(outer).unwrap().gain(),
+            project.track(outer).unwrap().balance()
+        ),
+        (0.8, -0.2)
+    );
+    let clip = &collapsed.clips()[0];
+    assert_eq!(clip.start(), 4_000);
+    let samples = session.audio(clip.asset()).unwrap().frames();
+    assert!(samples[..48].iter().flatten().any(|s| s.abs() > 0.01));
+    assert!(
+        samples[48..112].iter().all(|frame| *frame == [0.0; 2]),
+        "baked group_output_mutes interval must be silent"
+    );
+    assert!(samples[112..192].iter().flatten().any(|s| s.abs() > 0.01));
+
+    let live_after = aligned_tap(&session, 4_256);
+    for (frame, (a, b)) in live_after[4_000..]
+        .iter()
+        .zip(&live_before[4_000..])
+        .enumerate()
+    {
+        assert!(
+            (a[0] - b[0]).abs() <= 1e-7 && (a[1] - b[1]).abs() <= 1e-7,
+            "nested collapse frame {} mismatch: {a:?} != {b:?}",
+            4_000 + frame
+        );
+    }
+
+    let adopted = project.snapshot();
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(project).unwrap())
+            .unwrap()
+            .snapshot(),
+        adopted
+    );
+    assert!(session.undo());
+    let undone = session.project().snapshot();
+    original.next_id = undone.next_id;
+    assert_eq!(undone, original);
+    assert!(session.redo());
+    assert_eq!(session.project().snapshot(), adopted);
 }
 
 fn aligned_group_capture(

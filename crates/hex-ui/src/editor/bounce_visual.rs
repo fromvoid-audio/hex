@@ -29,6 +29,8 @@ pub(in crate::editor) struct BounceTrackVisual {
 pub(in crate::editor) struct InPlaceBounceDisplay {
     pub(in crate::editor) project_generation: u64,
     pub(in crate::editor) tracks: BTreeMap<TrackId, BounceTrackVisual>,
+    /// Descendants of bouncing groups that dim while their group collapses.
+    pub(in crate::editor) dimmed_descendants: BTreeSet<TrackId>,
 }
 
 impl InPlaceBounceDisplay {
@@ -91,9 +93,19 @@ impl InPlaceBounceDisplay {
                 );
             }
         }
+        let mut dimmed_descendants = BTreeSet::new();
+        for &id in tracks.keys() {
+            if project.track(id).is_some_and(Track::is_group)
+                && let Ok(members) = project.group_bounce_tracks(id)
+                && let Some((_, children)) = members.split_first()
+            {
+                dimmed_descendants.extend(children.iter().map(Track::id));
+            }
+        }
         (!tracks.is_empty()).then_some(Self {
             project_generation,
             tracks,
+            dimmed_descendants,
         })
     }
 }
@@ -138,7 +150,8 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|display| {
                     display.project_generation == self.project_generation
-                        && display.tracks.contains_key(&track_id)
+                        && (display.tracks.contains_key(&track_id)
+                            || display.dimmed_descendants.contains(&track_id))
                 })
     }
 

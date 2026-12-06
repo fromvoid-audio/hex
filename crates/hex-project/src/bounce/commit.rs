@@ -129,7 +129,7 @@ pub(super) fn commit_planned(
             ))?;
             (track, start)
         } else if in_place && original.is_group() {
-            (adopt_group_playback_child(project, item.track)?, file.start)
+            (collapse_group_in_place(project, item.track)?, file.start)
         } else if in_place {
             match &target {
                 BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
@@ -390,31 +390,22 @@ fn bounce_track_name(source: &str) -> String {
     format!("{}{SUFFIX}", &source[..end])
 }
 
-fn adopt_group_playback_child(project: &mut Project, group: TrackId) -> Result<TrackId, Invalid> {
+fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<TrackId, Invalid> {
     let members = project.group_bounce_tracks(group)?;
-    let (root, children) = members
+    let (_, children) = members
         .split_first()
         .ok_or(Invalid("bounce group is missing"))?;
-    let name = bounce_track_name(root.name());
-    let color = root.color();
     let children: Vec<_> = children.iter().map(crate::Track::id).collect();
-    let destination = crate::TrackDestination {
-        parent_group: Some(group),
-        before: children.first().copied(),
-    };
-    let index = project.track_hierarchy()?.insertion(destination)?;
-    let mut playback =
-        crate::edit::new_track(project, name, crate::TrackKind::Ordinary, Some(group))?;
-    playback.color = color;
-    let id = playback.id();
-    project.tracks.insert(index, playback);
-    // The child is pre-mixer PCM. Leave the group gain, pan, automation and
-    // sends live while retiring exactly the devices printed into its output.
-    project.track_mut(group)?.devices.clear();
-    for child in children {
-        project.track_mut(child)?.muted = true;
-    }
-    Ok(id)
+    project.remove_track_rows(&children)?;
+    // The bounced clip carries post-device/pre-mixer PCM. Convert the group
+    // row in place into an ordinary track so its identity, position, parent
+    // group, mixer, automation and sends stay live while retiring its printed
+    // devices and baked group output mutes.
+    let owner = project.track_mut(group)?;
+    owner.kind = crate::TrackKind::Ordinary;
+    owner.devices.clear();
+    owner.group_output_mutes = Default::default();
+    Ok(group)
 }
 
 /// Resolve each output's destination track and start from the anchor's drop.
