@@ -71,6 +71,26 @@ pub(super) struct Recorder {
     editor_take: Option<EditorCapture>,
 }
 
+impl Recorder {
+    pub(in crate::editor) fn service_disconnected(&mut self) -> bool {
+        let had = self.has_deferred_or_busy()
+            || self.arm.is_some()
+            || self.plugin_take.is_some()
+            || self.editor_arm.is_some()
+            || self.editor_group.is_some()
+            || self.editor_take.is_some();
+        self.arm = None;
+        self.touch = None;
+        self.deferred_scopes.clear();
+        self.deferred_in_flight = None;
+        self.plugin_take = None;
+        self.editor_arm = None;
+        self.editor_group = None;
+        self.editor_take = None;
+        had
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Starting,

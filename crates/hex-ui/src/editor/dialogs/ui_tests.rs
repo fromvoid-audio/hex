@@ -42,6 +42,7 @@ fn native_new_action_survives_editor_focus_loss(cx: &mut TestAppContext) {
     });
     visual.dispatch_action(NewProject);
     visual.run_until_parked();
+    pump_open_preflight(&editor, cx);
     editor.read_with(cx, |view, _| {
         assert!(
             view.persistence.opening_project || view.persistence.project_open.busy(),
@@ -91,12 +92,18 @@ fn pump(
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
+fn pump_open_preflight(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
+    if editor.read_with(cx, |view, _| view.persistence.project_open.waiting()) {
+        pump(editor, cx, |view| !view.persistence.project_open.waiting());
+    }
+}
 fn settled(view: &EditorView) -> bool {
     view.state.is_some()
         && !view.settings.audio_import.is_loading()
         && view.worker_requests_pending == 0
         && view.pending_requests.is_empty()
         && !view.persistence.opening_project
+        && !view.persistence.project_open.waiting()
 }
 fn add_track(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
     pump(editor, cx, settled);
@@ -134,6 +141,7 @@ fn project_actions_preserve_confirmation_and_dispatch_once_after_rerender(cx: &m
     });
     visual.dispatch_action(NewProject);
     visual.run_until_parked();
+    pump_open_preflight(&editor, cx);
     editor.read_with(cx, |view, _| {
         assert!(view.persistence.project_open.busy());
         assert!(
@@ -378,6 +386,7 @@ fn one_open_action_offers_save_discard_cancel_after_selecting_a_file(cx: &mut Te
     );
     cx.simulate_paths_selection(Some(vec![directory.0.join("chosen.hex")]));
     visual.run_until_parked();
+    pump_open_preflight(&editor, cx);
     assert!(
         cx.has_pending_prompt(),
         "one Open must continue to Save / Don't Save / Cancel, not wait for another Open action"
@@ -436,7 +445,12 @@ fn saved_destination(
     (path, project)
 }
 
-fn select_open(visual: &mut VisualTestContext, cx: &TestAppContext, path: std::path::PathBuf) {
+fn select_open(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    cx: &mut TestAppContext,
+    path: std::path::PathBuf,
+) {
     visual.update(|window, _| {
         window.activate_window();
         window.blur();
@@ -445,6 +459,7 @@ fn select_open(visual: &mut VisualTestContext, cx: &TestAppContext, path: std::p
     assert!(cx.did_prompt_for_paths());
     cx.simulate_paths_selection(Some(vec![path]));
     visual.run_until_parked();
+    pump_open_preflight(editor, cx);
 }
 
 fn assert_document_unchanged(
@@ -475,7 +490,7 @@ fn one_open_dont_save_replaces_once_and_clean_content_opens_directly(cx: &mut Te
     let generation = editor.read_with(cx, |view, _| view.project_generation);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path.clone());
+    select_open(&editor, &mut visual, cx, path.clone());
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("don't save");
     visual.run_until_parked();
@@ -490,7 +505,7 @@ fn one_open_dont_save_replaces_once_and_clean_content_opens_directly(cx: &mut Te
         );
         assert!(!view.state.as_ref().unwrap().can_undo);
     });
-    select_open(&mut visual, cx, path);
+    select_open(&editor, &mut visual, cx, path);
     assert!(
         !cx.has_pending_prompt(),
         "saved content is clean even when tracks exist"
@@ -514,7 +529,7 @@ fn one_open_save_as_completes_original_selection_only_after_save_success(cx: &mu
     let generation = editor.read_with(cx, |view, _| view.project_generation);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path.clone());
+    select_open(&editor, &mut visual, cx, path.clone());
     cx.simulate_prompt_answer("save");
     visual.run_until_parked();
     assert!(cx.did_prompt_for_new_path());
@@ -548,7 +563,7 @@ fn one_open_save_as_completes_original_selection_only_after_save_success(cx: &mu
     });
     // Reopen the saved original through the same real worker path, independently
     // proving its contents rather than checking only that a file was created.
-    select_open(&mut visual, cx, current_path);
+    select_open(&editor, &mut visual, cx, current_path);
     pump(&editor, cx, |view| {
         settled(view) && view.project_generation == generation + 2
     });
@@ -584,7 +599,7 @@ fn one_open_save_current_completes_original_selection_after_success(cx: &mut Tes
     let generation = editor.read_with(cx, |view, _| view.project_generation);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path.clone());
+    select_open(&editor, &mut visual, cx, path.clone());
     cx.simulate_prompt_answer("save");
     visual.run_until_parked();
     assert!(
@@ -601,7 +616,7 @@ fn one_open_save_current_completes_original_selection_after_success(cx: &mut Tes
             Some(&path)
         );
     });
-    select_open(&mut visual, cx, current_path);
+    select_open(&editor, &mut visual, cx, current_path);
     assert!(!cx.has_pending_prompt());
     pump(&editor, cx, |view| {
         settled(view) && view.project_generation == generation + 2
@@ -621,7 +636,7 @@ fn one_open_cancel_save_as_clears_intent_so_later_save_does_not_open(cx: &mut Te
     let generation = editor.read_with(cx, |view, _| view.project_generation);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path);
+    select_open(&editor, &mut visual, cx, path);
     cx.simulate_prompt_answer("save");
     visual.run_until_parked();
     cx.simulate_new_path_selection(|_| None);
@@ -677,7 +692,7 @@ fn one_open_save_failure_keeps_document_and_does_not_resume(cx: &mut TestAppCont
         std::fs::write(&current_path, preserved_bytes).unwrap();
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
-        select_open(&mut visual, cx, path);
+        select_open(&editor, &mut visual, cx, path);
         cx.simulate_prompt_answer("save");
         visual.run_until_parked();
         if !named {
@@ -749,7 +764,7 @@ fn one_open_picker_cancel_and_failed_load_preserve_actual_imported_media(cx: &mu
         if invalid.ends_with("malformed.hex") {
             std::fs::write(&invalid, b"not a hex project").unwrap();
         }
-        select_open(&mut visual, cx, invalid);
+        select_open(&editor, &mut visual, cx, invalid);
         cx.simulate_prompt_answer("don't save");
         visual.run_until_parked();
         pump(&editor, cx, |view| settled(view) && view.error.is_some());
@@ -776,6 +791,7 @@ fn one_open_stale_picker_or_confirmation_cannot_replace_a_new_project(cx: &mut T
         if !picker {
             cx.simulate_paths_selection(Some(vec![path.clone()]));
             visual.run_until_parked();
+            pump_open_preflight(&editor, cx);
         }
         // An independent actor replacement is a real generation change, not a
         // manually edited UI generation counter or a fake completion event.
@@ -865,7 +881,7 @@ fn returned_open_failed_load_preserves_acknowledged_tuning_draft_and_history(
         }
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
-        select_open(&mut visual, cx, path);
+        select_open(&editor, &mut visual, cx, path);
         cx.simulate_prompt_answer("don't save");
         visual.run_until_parked();
         pump(&editor, cx, |view| settled(view) && view.error.is_some());
@@ -961,7 +977,7 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
     let before = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().clone());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, destination);
+    select_open(&editor, &mut visual, cx, destination);
     cx.simulate_prompt_answer("save");
     visual.run_until_parked();
     pump(&editor, cx, |view| {
@@ -1124,7 +1140,7 @@ fn selected_open_path_survives_owned_restore_before_render_and_opens_once(cx: &m
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path.clone());
+    select_open(&editor, &mut visual, cx, path.clone());
     assert!(
         injected.get(),
         "real picker callback must reach the tested ordering"
@@ -1133,6 +1149,7 @@ fn selected_open_path_survives_owned_restore_before_render_and_opens_once(cx: &m
         view.worker_requests_pending == 0
             && view.pending_requests.is_empty()
             && view.persistence.project_open.busy()
+            && !view.persistence.project_open.waiting()
     });
     visual.run_until_parked();
     assert!(
@@ -1183,6 +1200,7 @@ fn one_new_action_prompts_and_cancel_preserves_the_complete_current_document(
     });
     visual.dispatch_action(NewProject);
     visual.run_until_parked();
+    pump_open_preflight(&editor, cx);
     assert!(
         cx.has_pending_prompt(),
         "one New must present save / don't save / cancel"
@@ -1192,13 +1210,18 @@ fn one_new_action_prompts_and_cancel_preserves_the_complete_current_document(
     assert_document_unchanged(&editor, cx, &before);
 }
 
-fn select_new(visual: &mut VisualTestContext, cx: &TestAppContext) {
+fn select_new(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    cx: &mut TestAppContext,
+) {
     visual.update(|window, _| {
         window.activate_window();
         window.blur();
     });
     visual.dispatch_action(NewProject);
     visual.run_until_parked();
+    pump_open_preflight(editor, cx);
     assert!(cx.has_pending_prompt());
 }
 
@@ -1227,7 +1250,7 @@ fn one_new_save_waits_for_current_or_new_save_and_replaces_once(cx: &mut TestApp
             )
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
-        select_new(&mut visual, cx);
+        select_new(&editor, &mut visual, cx);
         cx.simulate_prompt_answer("save");
         visual.run_until_parked();
         assert_eq!(cx.did_prompt_for_new_path(), !named);
@@ -1267,7 +1290,7 @@ fn one_new_save_waits_for_current_or_new_save_and_replaces_once(cx: &mut TestApp
         } else {
             path.with_extension("").join("preserved.hex")
         };
-        select_open(&mut visual, cx, path);
+        select_open(&editor, &mut visual, cx, path);
         assert!(!cx.has_pending_prompt());
         pump(&editor, cx, |view| {
             settled(view) && view.project_generation == generation + 2
@@ -1301,7 +1324,7 @@ fn one_new_cancelled_or_failed_save_aborts_continuation_before_a_later_save(
         let collision = directory.0.join("external.hex");
         std::fs::write(&collision, b"preserve external bytes").unwrap();
         let mut visual = VisualTestContext::from_window(handle, cx);
-        select_new(&mut visual, cx);
+        select_new(&editor, &mut visual, cx);
         cx.simulate_prompt_answer("save");
         visual.run_until_parked();
         assert!(cx.did_prompt_for_new_path());

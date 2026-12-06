@@ -336,12 +336,18 @@ fn project_directory_dirty_open_cancel_save_as_cancel_and_dont_save_failure_keep
     open(&mut visual, &editor);
     cx.simulate_paths_selection(Some(vec![target.clone()]));
     visual.run_until_parked();
+    pump(&editor, &mut visual, |view| {
+        !view.persistence.project_open.waiting()
+    });
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("cancel");
     visual.run_until_parked();
     open(&mut visual, &editor);
     cx.simulate_paths_selection(Some(vec![target]));
     visual.run_until_parked();
+    pump(&editor, &mut visual, |view| {
+        !view.persistence.project_open.waiting()
+    });
     cx.simulate_prompt_answer("save");
     pump(&editor, &mut visual, |view| {
         view.persistence.save_dialog_open
@@ -363,6 +369,9 @@ fn project_directory_dirty_open_cancel_save_as_cancel_and_dont_save_failure_keep
     open(&mut visual, &editor);
     cx.simulate_paths_selection(Some(vec![bad]));
     visual.run_until_parked();
+    pump(&editor, &mut visual, |view| {
+        !view.persistence.project_open.waiting()
+    });
     cx.simulate_prompt_answer("don't save");
     pump(&editor, &mut visual, |view| {
         settled(view) && view.error.is_some()

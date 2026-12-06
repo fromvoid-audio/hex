@@ -300,6 +300,9 @@ fn older_format_cancel_during_save_before_open_clears_the_open_intent(cx: &mut T
         cx.notify();
     });
     visual.run_until_parked();
+    pump(&editor, &mut visual, |view| {
+        !view.persistence.project_open.waiting()
+    });
     assert!(visual.has_pending_prompt());
     visual.simulate_prompt_answer("save");
     visual.run_until_parked();

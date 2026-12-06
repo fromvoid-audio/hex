@@ -29,6 +29,17 @@ pub(super) struct State {
     /// Measured during drag input, before render advances the layout epoch.
     pub(super) header_insertion_line_y: Option<f32>,
 }
+
+impl State {
+    pub(in crate::editor) fn clear_on_disconnect(&mut self) -> bool {
+        if let Some(pending) = self.pending.take() {
+            pending.cancel.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+}
 impl EditorView {
     pub(super) fn first_sampler_current(&self) -> bool {
         let Some(state) = self.state.as_ref() else {

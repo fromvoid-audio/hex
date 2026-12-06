@@ -94,7 +94,14 @@ impl EditorView {
         visible_change
     }
 
-    fn handle_service_disconnected(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::editor) fn handle_service_disconnected(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.persistence.service_disconnected {
+            return false;
+        }
+        self.persistence.service_disconnected = true;
         let mut visible_change = self.automation_close_disconnected(cx);
         if self.state.is_none() {
             let reason = self
@@ -127,6 +134,12 @@ impl EditorView {
                 &mut self.error,
                 "project worker stopped · new project cancelled",
             );
+        } else if self.persistence.project_open.busy() {
+            self.cancel_open_after_save();
+            visible_change = true;
+        }
+        if std::mem::take(&mut self.worker_requests_pending) != 0 {
+            visible_change = true;
         }
         while let Some(request) = self.pending_requests.pop_front() {
             visible_change |=
@@ -134,6 +147,46 @@ impl EditorView {
         }
         if !self.device_panel.gesture_barriers.is_empty() {
             self.refuse_device_gesture_barriers("project worker stopped");
+            visible_change = true;
+        }
+        if self.device_panel.gesture.snapshot().is_some()
+            || self.device_panel.gesture.has_pending_terminal()
+        {
+            self.device_panel.gesture.reset();
+            visible_change = true;
+        }
+        if self.device_panel.pending_plugin_effect.is_some() {
+            self.cancel_plugin_effect();
+            self.device_panel.pending_plugin_effect = None;
+            visible_change = true;
+        }
+        if let Some(batch) = self.persistence.audio_batch.take() {
+            let _ = batch.request_cancel();
+            visible_change = true;
+        }
+        if self.persistence.audio_batch_progress.take().is_some()
+            | self.persistence.import_display.take().is_some()
+        {
+            visible_change = true;
+        }
+        if self.recording.native_automation.service_disconnected() {
+            visible_change = true;
+        }
+        if self.sampler_parameter_pending() {
+            self.retire_sampler_parameter();
+            visible_change = true;
+        }
+        if self.device_panel.sampler_load.clear_on_disconnect() {
+            visible_change = true;
+        }
+        if self.audio_pub.stopped_playback_restore.take().is_some() {
+            visible_change = true;
+        }
+        if std::mem::take(&mut self.persistence.export_pending) {
+            if let Some(control) = self.persistence.export_control.take() {
+                control.cancel();
+            }
+            self.persistence.export_progress = None;
             visible_change = true;
         }
         if std::mem::take(&mut self.persistence.saving_project) {

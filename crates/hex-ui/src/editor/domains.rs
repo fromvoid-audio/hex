@@ -224,6 +224,7 @@ pub(in crate::editor) struct SettingsState {
 /// Project open/save, export, bounce, batch import, close, and update workflow state.
 #[derive(Default)]
 pub(in crate::editor) struct PersistenceState {
+    pub(in crate::editor) service_disconnected: bool,
     pub(in crate::editor) opening_project: bool,
     pub(in crate::editor) project_open: dialogs::project_open::State,
     pub(in crate::editor) pending_open_path: Option<PathBuf>,

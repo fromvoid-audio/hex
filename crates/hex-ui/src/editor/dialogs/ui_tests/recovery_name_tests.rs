@@ -43,7 +43,7 @@ fn manual_recovery_cannot_consume_selected_open_before_reconcile(cx: &mut TestAp
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    select_open(&mut visual, cx, path.clone());
+    select_open(&editor, &mut visual, cx, path.clone());
     assert!(injected.get());
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("don't save");
@@ -219,7 +219,7 @@ fn rename_open(cx: &mut TestAppContext, clip: bool, answer: &str, initially_clea
             } else {
                 saved.with_extension("").join("current.hex")
             };
-            select_open(&mut visual, cx, saved);
+            select_open(&editor, &mut visual, cx, saved);
             pump(&editor, cx, |view| {
                 settled(view) && view.project_generation == generation + 2
             });
