@@ -30,6 +30,36 @@ see [development maturity, known limitations and roadmap gaps](#development-matu
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
 
+## what's new in 0.1.2
+
+released 2026-12-06.
+
+### highlights
+
+- **project target gain headroom indicator**: set a project target headroom level and view the reference marker across all track, return, group, and main meters.
+- **multitrack and time-range silence removal**: remove silence directly from audio clips, whole tracks, multitrack selections, or active time ranges with configurable threshold and padding settings.
+- **sticky section focus and track-mark brush mode**: section focus (`q`) adds smart `q` sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with `'`, hold `'` to pick a brush, and right-click the toolbar to edit mark types.
+- **automatable device bypass and unarmed live automation**: device bypass is now an automatable parameter across all devices, and native device and mixer parameters support unarmed live automation and concurrent recording.
+- **console mixer and device picker polish**: resizable console mixer faders, global recently used devices list (top 10), empty device chain `+` insertion section with left-edge hover reveal, and automatic scroll-to-head when creating group tracks.
+
+### instruments and effects
+
+- **new native audio effects**: `filter delay` (3-tap filtered feedback delay) and `multiband dynamics` (3-band upward/downward dynamics processor), plus `gate` sidechain input selection.
+- **external hardware devices**: `external audio effect` and `external instrument` with bounded hardware loopback bridging, impulse latency calibration, and offline export safety guards.
+- **operator, modulation, and factory packages**: `operator` feedback polyphony expanded from 16 to 64 voices, live keyboard note-snapshots modulation mapping, and an offline 11-device factory `.hexdevice` package library.
+- **plug-in hosting and routing**: discrete vst3 auxiliary stereo output bus transport with cycle-safe multi-output routing in live playback and offline bounce, processor midi output routing, and sandboxed macos arm64 clap hosting foundations (persistent helper, native editor lifecycle, realtime bridge, and project persistence).
+
+### arrangement, editing and mixing
+
+- **group and track actions**: move tracks to groups from the track context menu, apply group color to member tracks, clear muted clips from the track header menu, and collapse grouped tracks into a single bounced track in place.
+- **midi, looping, and shortcuts**: grid-aligned midi note resize/move with smooth latching, `§` mapped to toggle the metronome, `command+r` random browser selection auto-expands and focuses the file, and pasting into a time selection extends looped audio clips cleanly.
+
+### fixes and stability
+
+- **audio engine, streaming, and export**: completed mixed verified-streaming ordinary-publication parity across replay, automation, live input, and cross-track moves; tightened live parameter preview drains, note-off/occurrence isolation, filter delay finite tail bounds, hermite ring wrapping, and startup file-descriptor limits for large exports.
+- **plug-in workers and midi**: hardened vst3 editor-frame and host reference custody with single-word atomic cas, guaranteed all-notes-off and sustain-off fallback on stale-release overflow, isolated mpe member `cc 121` resets, and fixed clap scan visibility and stop-processing reporting.
+- **ui, modals, and waveforms**: isolated modal focus, backdrop mouse handling, and update-preparing overlays; prevented audio clip and event waveforms from degrading to coarse peak bins; anchored leading-silence fade previews at the preview start; and hardened storage lock, staging, and temp-file opens.
+
 ## what's new in 0.1.1
 
 released 2026-12-03.
