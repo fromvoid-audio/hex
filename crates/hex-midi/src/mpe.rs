@@ -602,6 +602,7 @@ impl MpeDecoder {
                                 });
                             }
                         }
+                        push(MpeExpressionEvent::MasterControlChange { channel, cc, value });
                     } else {
                         self.sustain_down[usize::from(channel)] = false;
                         if !self.channel_sustained(channel)
@@ -613,9 +614,20 @@ impl MpeDecoder {
                                 pitch: note.pitch,
                                 velocity: 0,
                             });
+                        } else if let Some(note) = self.active[usize::from(channel)].as_mut()
+                            && note.member_bend_cents != 0
+                        {
+                            note.member_bend_cents = 0;
+                            let limit = i32::from(MAX_MPE_PITCH_BEND_CENTS);
+                            let cents =
+                                i32::from(self.master_bend_cents).clamp(-limit, limit) as i16;
+                            push(MpeExpressionEvent::NotePitchBend {
+                                channel,
+                                pitch: note.pitch,
+                                cents,
+                            });
                         }
                     }
-                    push(MpeExpressionEvent::MasterControlChange { channel, cc, value });
                     return count;
                 }
                 if is_member && cc == ControlChange::TIMBRE {
@@ -1384,5 +1396,58 @@ mod tests {
         assert_eq!(&out[..reconf_count], &[MpeExpressionEvent::AllNotesOff]);
         assert!(!mpe.has_active_notes());
         assert_eq!(mpe.active_note(0), None);
+    }
+
+    #[test]
+    fn member_channel_reset_all_controllers_is_local_and_restores_master_bend() {
+        let config = MpeConfig::new(MpeZone::Lower { member_channels: 7 }, 48).unwrap();
+        let mut mpe = MpeDecoder::new(config);
+        let mut out = [MpeExpressionEvent::AllNotesOff; 16];
+
+        // Active note on member channel 1, plus master pitch bend (+200 cents at default 2-semitone master range)
+        // and member pitch bend (+4800 cents at 48-semitone member range).
+        assert_eq!(mpe.decode_message_into(&[0x91, 60, 100], &mut out), 1);
+        let bend_count = mpe.decode_message_into(&[0xE0, 0x7F, 0x7F], &mut out);
+        let master_cents = out[..bend_count]
+            .iter()
+            .find_map(|event| match *event {
+                MpeExpressionEvent::NotePitchBend { cents, .. } => Some(cents),
+                _ => None,
+            })
+            .expect("master pitch bend must retune active member note");
+        assert!(master_cents > 0);
+        assert_eq!(mpe.decode_message_into(&[0xE1, 0x7F, 0x7F], &mut out), 1);
+        assert!(mpe.active_note(1).unwrap().member_bend_cents > 0);
+
+        // CC 121 on member channel 1 must NOT emit MasterControlChange and must reset
+        // channel 1's member_bend_cents back to 0, restoring master_bend_cents.
+        let count = mpe.decode_message_into(&[0xB1, 121, 0], &mut out);
+        assert_eq!(
+            &out[..count],
+            &[MpeExpressionEvent::NotePitchBend {
+                channel: 1,
+                pitch: 60,
+                cents: master_cents,
+            }]
+        );
+        assert_eq!(mpe.active_note(1).unwrap().member_bend_cents, 0);
+
+        // Master channel CC 121 still emits MasterControlChange and clears master bend.
+        let count = mpe.decode_message_into(&[0xB0, 121, 0], &mut out);
+        assert_eq!(
+            &out[..count],
+            &[
+                MpeExpressionEvent::NotePitchBend {
+                    channel: 1,
+                    pitch: 60,
+                    cents: 0,
+                },
+                MpeExpressionEvent::MasterControlChange {
+                    channel: 0,
+                    cc: 121,
+                    value: 0,
+                },
+            ]
+        );
     }
 }

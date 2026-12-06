@@ -409,14 +409,7 @@ impl MpeOutputAllocator {
         if velocity > 127 {
             return Err(MpeOutputError::InvalidVelocity);
         }
-        let current = producer.active_activation();
-        if current == 0 {
-            self.clear_slots();
-            return Err(MpeOutputError::Disconnected);
-        }
-        if activation == 0 || activation != current {
-            return Err(MpeOutputError::StaleActivation);
-        }
+        self.check_activation(activation, producer)?;
         let channel = self
             .find_occurrence(occurrence)
             .ok_or(MpeOutputError::UnknownOccurrence)?;
@@ -1269,6 +1262,59 @@ mod tests {
         assert_eq!(ch, 1);
         let wire = ledger.wait_for(|e| e.iter().any(|w| w.bytes == [0x91, 62, 100]));
         assert!(wire.iter().any(|w| w.bytes == [0x91, 62, 100]));
+    }
+
+    #[test]
+    fn note_off_after_activation_change_resets_stale_slots_without_emitting_note_off() {
+        let ledger = SyntheticMpeLedger::new(vec![OutputPort {
+            id: 77,
+            name: "ext-mpe-2".into(),
+        }]);
+        let mut worker = OutputWorker::start_with_backend(ledger.backend()).unwrap();
+        let handle = worker.handle();
+        let mut producer = worker.take_producer().unwrap();
+        connect(&handle, 1, 77, "ext-mpe-2");
+
+        let config = MpeConfig::with_ranges(MpeZone::Lower { member_channels: 4 }, 48, 2).unwrap();
+        let mut allocator = MpeOutputAllocator::new(config).unwrap();
+        let occ = MpeOutputOccurrence {
+            source_id: 1,
+            occurrence_id: 42,
+        };
+        let ch = allocator
+            .note_on(
+                1,
+                &mut producer,
+                200,
+                MpeNoteOn {
+                    occurrence: occ,
+                    pitch: 60,
+                    velocity: 100,
+                    initial: MpeInitialExpression::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(ch, 1);
+        let _ = ledger.wait_for(|e| e.iter().any(|w| w.bytes == [0x91, 60, 100]));
+
+        // Reconnect under activation 2 without calling reset_for_activation manually.
+        connect(&handle, 2, 77, "ext-mpe-2");
+        let sent_before = ledger.wait_for(|_| true).len();
+
+        // Calling note_off for the old occurrence under the new activation must clear stale
+        // slots via check_activation and return UnknownOccurrence without sending NoteOff.
+        assert_eq!(
+            allocator.note_off(2, &mut producer, 300, occ, 64),
+            Err(MpeOutputError::UnknownOccurrence)
+        );
+        assert_eq!(allocator.active_count(), 0);
+        let sent_after = ledger.wait_for(|_| true);
+        assert!(
+            !sent_after[sent_before..]
+                .iter()
+                .any(|w| w.bytes == [0x81, 60, 64]),
+            "must not emit spurious NoteOff onto the new activation"
+        );
     }
 
     #[test]

@@ -297,25 +297,6 @@ mod platform {
             .map(Arc::new)
             .map_err(str::to_owned)?;
             let pump_signal_epoch = Arc::new(AtomicU64::new(0));
-            let thread_agg = Arc::clone(&aggregator);
-            let thread_stop = Arc::clone(&pump_stop);
-            let thread_wake = Arc::clone(&pump_wake);
-            let thread_notes = Arc::clone(&sink.notes);
-            let thread_signal_epoch = Arc::clone(&pump_signal_epoch);
-            let pump_thread = std::thread::Builder::new()
-                .name("hex-midi-pump".into())
-                .spawn(move || {
-                    run_input_pump(
-                        thread_agg,
-                        thread_notes,
-                        thread_signal_epoch,
-                        thread_stop,
-                        thread_wake,
-                        #[cfg(test)]
-                        None,
-                    );
-                })
-                .map_err(|error| format!("controller pump thread failed: {error}"))?;
             let mut inputs = Vec::with_capacity(sources.len());
             for (port_index, source) in sources.iter().enumerate() {
                 let Some(queue) = aggregator.port_queue(port_index) else {
@@ -356,6 +337,27 @@ mod platform {
                     .map_err(|status| format!("controller connection failed: {status}"))?;
                 inputs.push(input);
             }
+            // Spawn the pump thread only after every CoreMIDI port is connected so
+            // partial port-connection errors never detach an unjoined pump thread.
+            let thread_agg = Arc::clone(&aggregator);
+            let thread_stop = Arc::clone(&pump_stop);
+            let thread_wake = Arc::clone(&pump_wake);
+            let thread_notes = Arc::clone(&sink.notes);
+            let thread_signal_epoch = Arc::clone(&pump_signal_epoch);
+            let pump_thread = std::thread::Builder::new()
+                .name("hex-midi-pump".into())
+                .spawn(move || {
+                    run_input_pump(
+                        thread_agg,
+                        thread_notes,
+                        thread_signal_epoch,
+                        thread_stop,
+                        thread_wake,
+                        #[cfg(test)]
+                        None,
+                    );
+                })
+                .map_err(|error| format!("controller pump thread failed: {error}"))?;
             Ok((inputs, client, pump_thread, aggregator, sources))
         })();
         match result {
