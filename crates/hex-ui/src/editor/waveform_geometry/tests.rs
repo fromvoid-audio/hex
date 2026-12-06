@@ -3586,3 +3586,155 @@ fn warped_musical_event_after_play_start_keeps_unshifted_event_waveform() {
         "event waveform at frame 512 must keep the impulse instead of sliding to silence (max_displacement={max_displacement})"
     );
 }
+
+#[test]
+fn frame_mapping_with_exact_pcm_uses_sample_trace_polyline_at_deep_zoom() {
+    use hex_project::{Command, Created, Editor, Project};
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, .. } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "resident-trace".into(),
+            path: "resident-trace.wav".into(),
+            sample_rate: 48_000,
+            frames: 64,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let samples: Vec<[f32; 2]> = (0..64)
+        .map(|i| {
+            let v = ((i as f32) * 0.4).sin() * 0.8;
+            [v, v]
+        })
+        .collect();
+    let audio = hex_engine::Audio::new(48_000, samples).unwrap();
+    let waveform = hex_media::waveform::summarize(&audio, 64).unwrap();
+    let project = model.project();
+    let clip_ref = project.clip(clip).unwrap();
+    let projection = Arc::new(
+        waveform_frame::Projection::new(project, clip_ref, &waveform, None, None, None)
+            .expect("resident frame projection"),
+    );
+    let mapping = WaveformMapping::Frame {
+        projection,
+        clock: waveform_frame::Clock::Arrangement,
+        fallback: None,
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    let geometry = prepare_waveform_geometry_with_scale(
+        &waveform,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 10,
+            visible_end: 20,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("sample trace geometry for resident frame mapping");
+    // 10 visible samples + 1 neighbor on each side = 12 sample vertices, not 400 stair-stepped columns.
+    assert_eq!(geometry.columns, 10);
+}
+
+#[test]
+fn zoomed_peak_only_frame_mapping_delegates_to_canonical_exact_pcm_fallback() {
+    use hex_project::{Command, Created, Editor, Project};
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, .. } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "pitched-fallback".into(),
+            path: "pitched-fallback.wav".into(),
+            sample_rate: 48_000,
+            frames: 4_096,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    model
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 200,
+        }))
+        .unwrap();
+    let mut samples = vec![[0.0, 0.0]; 4_096];
+    samples[900] = [1.0, -1.0];
+    let audio = hex_engine::Audio::new(48_000, samples).unwrap();
+    let exact_waveform = Arc::new(hex_media::waveform::summarize(&audio, 4).unwrap());
+    let coarse_peak_only =
+        Arc::new(CachedWaveform::from_peaks(4_096, exact_waveform.bins().to_vec()).unwrap());
+    let prepared = hex_session::service::AudioClipWaveform {
+        waveform: Arc::clone(&exact_waveform),
+        offset: 0,
+        length: 4_096,
+        preview_root: None,
+        neutral_musical: None,
+        event_source: Some(hex_session::service::AudioEventSourceWaveform {
+            waveform: Arc::clone(&coarse_peak_only),
+            musical_clock: None,
+            repeat: None,
+            occurrences: None,
+        }),
+        event_sources: None,
+    };
+    let project = model.project();
+    let clip_ref = project.clip(clip).unwrap();
+    let (source_wf, projection) = waveform_frame::Projection::for_display(
+        project,
+        clip_ref,
+        Some(&coarse_peak_only),
+        Some(&prepared),
+        None,
+        None,
+        None,
+    )
+    .expect("prepared peak-only frame projection");
+    assert!(source_wf.bounded_samples(0..1, 1).is_none());
+    let mapping = WaveformMapping::Frame {
+        projection,
+        clock: waveform_frame::Clock::Arrangement,
+        fallback: Some(Arc::new(WaveformWindow {
+            waveform: Arc::clone(&exact_waveform),
+            mapping: WaveformMapping::Prepared {
+                timeline_origin: clip_ref.start(),
+                root_offset: 0,
+                gain: clip_ref.gain(),
+            },
+            visible: 100..300,
+        })),
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    let geometry = prepare_waveform_geometry_with_scale(
+        &source_wf,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 100,
+            visible_end: 300,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("delegated exact fallback geometry");
+    // In 100..300 the real PCM is silent; coarse bin 0 would bleed the full-scale spike at frame 900.
+    let center = 20.0_f32;
+    let max_displacement = geometry.channels[0]
+        .outline
+        .iter()
+        .map(|p| (f32::from(p.y) - center).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_displacement < 0.5,
+        "zoomed canonical frame projection must delegate to exact PCM instead of coarse bin bleed (max_displacement={max_displacement})"
+    );
+}

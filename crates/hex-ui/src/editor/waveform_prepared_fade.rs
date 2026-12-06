@@ -179,7 +179,8 @@ impl PreparedFade {
         &self,
         waveform: &CachedWaveform,
         visible: Range<u64>,
-        detail_limit: usize,
+        frame_detail_budget: usize,
+        detail_budget: usize,
     ) -> Option<[CachedPeak; 2]> {
         let active = self.active(visible.clone())?;
         if active.is_empty() {
@@ -188,7 +189,7 @@ impl PreparedFade {
         let source = self.source(&active)?;
         let mut values = (active.end - active.start < visible.end - visible.start).then_some(ZERO);
         let gain = self.gain.linear();
-        if visible.end - visible.start <= detail_limit as u64 {
+        if visible.end - visible.start <= frame_detail_budget as u64 {
             for (frame, position) in source.zip(active) {
                 let peak =
                     waveform.bounded_exact_peaks_for_frames(frame, frame.checked_add(1)?, 1)?;
@@ -199,7 +200,9 @@ impl PreparedFade {
             }
         } else {
             let midpoint = active.start + (active.end - active.start - 1) / 2;
-            let peak = aggregate_peaks(waveform, source.start, source.end)?;
+            let peak = waveform
+                .bounded_exact_peaks_for_frames(source.start, source.end, detail_budget)
+                .or_else(|| aggregate_peaks(waveform, source.start, source.end))?;
             super::waveform_frame::merge(
                 &mut values,
                 scale(peak, self.fade.gain_at(midpoint), gain),
@@ -311,7 +314,7 @@ impl PreparedExact {
         &self,
         waveform: &CachedWaveform,
         visible: Range<u64>,
-        detail_limit: usize,
+        detail_budget: usize,
     ) -> Option<[CachedPeak; 2]> {
         let active = self.active(visible.clone())?;
         if active.is_empty() {
@@ -320,11 +323,9 @@ impl PreparedExact {
         let source = self.source(&active)?;
         let mut values = (active.end - active.start < visible.end - visible.start).then_some(ZERO);
         let gain = self.gain.linear();
-        let peak = if visible.end - visible.start <= detail_limit as u64 {
-            waveform.bounded_exact_peaks_for_frames(source.start, source.end, detail_limit)?
-        } else {
-            aggregate_peaks(waveform, source.start, source.end)?
-        };
+        let peak = waveform
+            .bounded_exact_peaks_for_frames(source.start, source.end, detail_budget)
+            .or_else(|| aggregate_peaks(waveform, source.start, source.end))?;
         super::waveform_frame::merge(&mut values, scale(peak, 1.0, gain));
         values
     }
@@ -396,13 +397,13 @@ mod tests {
             gain: ClipGain::new(-6_000).unwrap(),
         };
         let gain = projection.gain.linear();
-        assert_eq!(projection.peaks(&repeated, 9..11, 2), Some(ZERO));
+        assert_eq!(projection.peaks(&repeated, 9..11, 2, 2), Some(ZERO));
         let expected = (3.0 * projection.fade.gain_at(1)) * gain;
         assert_eq!(
-            projection.peaks(&repeated, 11..12, 1).unwrap()[0].max,
+            projection.peaks(&repeated, 11..12, 1, 1).unwrap()[0].max,
             expected
         );
-        let wide = projection.peaks(&repeated, 11..14, 1).unwrap();
+        let wide = projection.peaks(&repeated, 11..14, 1, 4).unwrap();
         assert_eq!(wide[0].max, 4.0 * gain);
         let exact = projection.overrange(&repeated, 10..14, 4).unwrap();
         assert_eq!(exact.positive, [true, false]);
@@ -516,11 +517,11 @@ mod tests {
         .unwrap();
         assert_eq!(initial, canonical);
         assert_eq!(
-            canonical.peaks(&prepared.waveform, 8192..8196, 4),
+            canonical.peaks(&prepared.waveform, 8192..8196, 4, 4),
             Some(ZERO)
         );
         let around_event = canonical
-            .peaks(&prepared.waveform, 16_383..16_385, 2)
+            .peaks(&prepared.waveform, 16_383..16_385, 2, 2)
             .unwrap();
         assert_eq!(around_event[0], CachedPeak { min: 0.0, max: 2.0 });
         assert_eq!(
@@ -692,5 +693,59 @@ mod tests {
                 negative: [true, false],
             })
         );
+    }
+
+    #[test]
+    fn prepared_exact_and_prepared_fade_refine_wide_columns_beyond_frame_detail_budget() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "wide-prepared".into(),
+                path: "wide-prepared.wav".into(),
+                sample_rate: 48_000,
+                frames: 4_096,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let mut samples = vec![[0.0, 0.0]; 4_096];
+        // Place a full-scale spike inside leaf bin 0 (0..1024), outside the queried 200-frame column.
+        samples[900] = [1.0, -1.0];
+        let audio = Audio::new(48_000, samples).unwrap();
+        let waveform = Arc::new(waveform::summarize(&audio, 4).unwrap());
+        let prepared = AudioClipWaveform {
+            waveform,
+            offset: 0,
+            length: 4_096,
+            event_source: None,
+            event_sources: None,
+            preview_root: None,
+            neutral_musical: None,
+        };
+        let canonical = editor.project().clip(clip).unwrap();
+        let exact = PreparedExact::for_clip(
+            editor.project(),
+            canonical,
+            &prepared,
+            None,
+            None,
+            ClipGain::UNITY,
+        )
+        .expect("prepared exact");
+        // Querying 200 frames (> 64-frame exact-fade budget) must still use exact PCM
+        // refinement instead of bleeding the distant spike at frame 900 from leaf bin 0.
+        let exact_peaks = exact.peaks(&prepared.waveform, 100..300, 1_024).unwrap();
+        assert_eq!(exact_peaks, ZERO);
+
+        let fade = PreparedFade {
+            timeline_origin: 0,
+            root_offset: 0,
+            end: 4_096,
+            fade: ClipFade::neutral(4_096).unwrap(),
+            gain: ClipGain::UNITY,
+        };
+        let fade_peaks = fade.peaks(&prepared.waveform, 100..300, 64, 1_024).unwrap();
+        assert_eq!(fade_peaks, ZERO);
     }
 }

@@ -171,9 +171,10 @@ impl Projection {
         }
         let exact_pcm = waveform.bounded_samples(0..1, 1).is_some();
         // Plain untouched peak-only clips keep the Clip/ClipDetail path so
-        // zoomed detail caches and shared coarse paths remain active; peak-only
-        // clips with frame edits/fades/events project directly over cached peaks.
-        if !exact_pcm && clip.audio_edit().is_none() && fade.is_none() && events.is_none() {
+        // zoomed detail caches and shared coarse paths remain active, including
+        // during live fade drags; peak-only clips with frame edits/events
+        // project directly over cached peaks.
+        if !exact_pcm && clip.audio_edit().is_none() && events.is_none() {
             return None;
         }
         Self::with_source(
@@ -245,6 +246,10 @@ impl Projection {
         self.exact_pcm && self.prepared_frames.is_none() && self.key.grouped.is_none()
     }
 
+    pub(super) fn uses_canonical_arrangement_fallback(&self) -> bool {
+        self.fade.is_none() && self.events.is_none()
+    }
+
     pub(super) fn grouped_sources(&self) -> Option<&AudioEventSourceWaveforms> {
         self.key.grouped.as_ref().map(|grouped| grouped.0.as_ref())
     }
@@ -299,7 +304,7 @@ pub(super) enum Read<'q, 'source> {
 }
 
 impl Read<'_, '_> {
-    fn sample(&self, frame: u64) -> Result<Option<FrameFadeSample>, Invalid> {
+    pub(super) fn sample(&self, frame: u64) -> Result<Option<FrameFadeSample>, Invalid> {
         match self {
             Self::Arrangement(query) => query.timeline_sample(frame),
             Self::Event(event) => event.sample(frame),
@@ -369,6 +374,7 @@ pub(super) fn coarse(
     waveform: &CachedWaveform,
     grouped: Option<&AudioEventSourceWaveforms>,
     range: Range<u64>,
+    detail_budget: usize,
     remaining: &mut usize,
 ) -> Option<[CachedPeak; 2]> {
     coarse_peaks_from(
@@ -379,12 +385,14 @@ pub(super) fn coarse(
                 Some(waveform)
             }
         },
+        detail_budget,
         |visit| query.visit_ranges(range, remaining, visit),
     )
 }
 
 pub(super) fn coarse_peaks_from<'a>(
     source: impl Fn(u64) -> Option<&'a CachedWaveform>,
+    detail_budget: usize,
     visit_ranges: impl FnOnce(
         &mut dyn FnMut(FrameFadeRange),
     ) -> Result<Option<FrameFadeCoverage>, Invalid>,
@@ -396,13 +404,19 @@ pub(super) fn coarse_peaks_from<'a>(
             available = false;
             return;
         };
+        let range_count = part.source.iter().flatten().count().max(1);
+        let per_range_budget = detail_budget / range_count;
         for range in part.source.into_iter().flatten() {
             let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end))
             else {
                 available = false;
                 continue;
             };
-            let Some(mut pair) = aggregate_peaks(waveform, start, end) else {
+            let Some(mut pair) = (per_range_budget > 0 && end.saturating_sub(start) > 64)
+                .then(|| waveform.bounded_exact_peaks_for_frames(start, end, per_range_budget))
+                .flatten()
+                .or_else(|| aggregate_peaks(waveform, start, end))
+            else {
                 available = false;
                 continue;
             };
@@ -503,7 +517,7 @@ mod tests {
         );
         assert_eq!(exact[1].min, -exact[0].max);
         let mut remaining = RANGE_BUDGET;
-        let coarse = coarse(&event_read, &waveform, None, visible, &mut remaining).unwrap();
+        let coarse = coarse(&event_read, &waveform, None, visible, 0, &mut remaining).unwrap();
         assert_eq!(coarse[0].max, 9.0 * gain.linear());
         assert!(remaining < RANGE_BUDGET);
         assert!(Clock::Event(event.id + 1).resolve(&query).is_none());
@@ -602,6 +616,7 @@ mod tests {
                 &waveform,
                 None,
                 12..24,
+                0,
                 &mut remaining
             )
             .unwrap()[0]
@@ -614,6 +629,7 @@ mod tests {
                 &waveform,
                 None,
                 0..24,
+                0,
                 &mut 0
             )
             .is_none()
@@ -696,6 +712,7 @@ mod tests {
             &waveform,
             None,
             0..64,
+            0,
             &mut remaining,
         )
         .unwrap();
@@ -730,6 +747,7 @@ mod tests {
             &waveform,
             None,
             0..64,
+            0,
             &mut remaining,
         )
         .unwrap();
@@ -770,7 +788,7 @@ mod tests {
             .resolve(&query)
             .expect("surviving left event resolves");
         let mut remaining = RANGE_BUDGET;
-        let left_peaks = coarse(&left_event, &waveform, None, 0..16, &mut remaining).unwrap();
+        let left_peaks = coarse(&left_event, &waveform, None, 0..16, 0, &mut remaining).unwrap();
         assert!((left_peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
 
         model
@@ -804,6 +822,72 @@ mod tests {
             )
             .is_none(),
             "canonical display with exact derived PCM must not downgrade to peak-only original"
+        );
+    }
+
+    #[test]
+    fn coarse_frame_query_refines_wide_columns_with_detail_budget_and_fade_preview_preserves_clip_detail()
+     {
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, .. } = model
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "wide-frame".into(),
+                path: "wide-frame.wav".into(),
+                sample_rate: 48_000,
+                frames: 4_096,
+            }))
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        let mut samples = vec![[0.0, 0.0]; 4_096];
+        samples[900] = [1.0, -1.0];
+        let audio = hex_engine::Audio::new(48_000, samples).unwrap();
+        let resident = hex_media::waveform::summarize(&audio, 4).unwrap();
+        let project = model.project();
+        let clip_ref = project.clip(clip).unwrap();
+        let projection = Projection::new(project, clip_ref, &resident, None, None, None).unwrap();
+        let query = projection.query().unwrap();
+        let mut remaining = RANGE_BUDGET;
+        // Without a detail budget, conservative bin lookup bleeds the spike at frame 900.
+        let unrefined = coarse(
+            &Read::Arrangement(&query),
+            &resident,
+            None,
+            100..300,
+            0,
+            &mut remaining,
+        )
+        .unwrap();
+        assert_eq!(unrefined[0].max, 1.0);
+        // With a detail budget, bounded_exact_peaks_for_frames eliminates bin bleed for > 64-frame columns.
+        let refined = coarse(
+            &Read::Arrangement(&query),
+            &resident,
+            None,
+            100..300,
+            1_024,
+            &mut remaining,
+        )
+        .unwrap();
+        assert_eq!(refined, ZERO);
+
+        // Plain peak-only clip during a live fade drag must still defer to ClipDetail.
+        let peak_only =
+            Arc::new(CachedWaveform::from_peaks(4_096, resident.bins().to_vec()).unwrap());
+        let held_fade = ClipFade::new(4_096, 0, 256, 0).unwrap();
+        assert!(
+            Projection::for_display(
+                project,
+                clip_ref,
+                Some(&peak_only),
+                None,
+                Some(held_fade),
+                None,
+                None,
+            )
+            .is_none(),
+            "plain peak-only clip must stay on ClipDetail during fade drags"
         );
     }
 }

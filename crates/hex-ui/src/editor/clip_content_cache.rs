@@ -37,6 +37,7 @@ struct ContentKey {
     automation_view: bool,
     focus_ranges: std::rc::Rc<[(u64, u64)]>,
     waveform_overrange_epoch: u64,
+    waveform_detail_epoch: u64,
 }
 
 #[derive(Default)]
@@ -435,6 +436,7 @@ impl EditorView {
             automation_view: self.tracks.automation_view.enabled,
             focus_ranges: self.arrangement_focus_ranges(),
             waveform_overrange_epoch: self.timeline_caches.waveform_overrange_epoch,
+            waveform_detail_epoch: self.timeline_caches.waveform_detail_epoch,
             // Match clip_view admission, including physically held track sizing.
             // Otherwise a body painted without controls can survive release.
             drag_available: self.drag_available(),
