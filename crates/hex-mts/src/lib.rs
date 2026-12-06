@@ -199,6 +199,9 @@ impl Handle {
             .mailbox
             .lock()
             .map_err(|_| ControlError::Unavailable)?;
+        if state.shutdown {
+            return Err(ControlError::Unavailable);
+        }
         state.next_client = state
             .next_client
             .checked_add(1)
@@ -305,8 +308,10 @@ impl Handle {
             .mailbox
             .lock()
             .map_err(|_| ControlError::Unavailable)?;
-        if state.shutdown
-            || state.snapshot.owner != Some(publication.revision.owner)
+        if state.shutdown {
+            return Err(ControlError::Unavailable);
+        }
+        if state.snapshot.owner != Some(publication.revision.owner)
             || state.snapshot.desired.is_some_and(|old| {
                 publication.revision.serial <= old.serial
                     || publication.revision.project_revision < old.project_revision
@@ -356,8 +361,10 @@ impl Handle {
             .mailbox
             .lock()
             .map_err(|_| ControlError::Unavailable)?;
-        if state.shutdown
-            || state.snapshot.owner != Some(owner)
+        if state.shutdown {
+            return Err(ControlError::Unavailable);
+        }
+        if state.snapshot.owner != Some(owner)
             || recover
                 && state.snapshot.state
                     != (State::Blocked {
