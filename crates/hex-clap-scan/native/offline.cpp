@@ -36,7 +36,7 @@ struct Owner   {
       active=false;
       lifecycle.push_back("deactivate main");
     }if(plugin)  {
-      plugin->destroy(plugin);
+      if(plugin->destroy)plugin->destroy(plugin);
       plugin=nullptr;
       lifecycle.push_back("destroy main");
     }if(entry_ready)  {
@@ -202,9 +202,10 @@ int main(int argc,char** argv)  {
     check(f&&f->get_plugin_count&&f->get_plugin_descriptor&&f->create_plugin&&f->get_plugin_count(f)==1,"factory profile");
     auto* d=f->get_plugin_descriptor(f,0);
     check(d&&d->id&&!std::strcmp(d->id,expected_id)&&d->clap_version.major==1,"descriptor identity");
-    owner.plugin=f->create_plugin(f,&owner.host.host,expected_id);
-    auto* p=owner.plugin;
-    check(p&&p->desc&&p->desc->id&&!std::strcmp(p->desc->id,expected_id)&&p->init&&p->destroy&&p->activate&&p->deactivate&&p->start_processing&&p->stop_processing&&p->process&&p->get_extension&&p->on_main_thread,"instance profile");
+    auto* p=f->create_plugin(f,&owner.host.host,expected_id);
+    check(p&&p->destroy,"instance profile");
+    owner.plugin=p;
+    check(p->desc&&p->desc->id&&!std::strcmp(p->desc->id,expected_id)&&p->init&&p->activate&&p->deactivate&&p->start_processing&&p->stop_processing&&p->process&&p->get_extension&&p->on_main_thread,"instance profile");
     owner.lifecycle.push_back("create main");
     check(p->init(p),"instance init failed");
     owner.lifecycle.push_back("init main");
