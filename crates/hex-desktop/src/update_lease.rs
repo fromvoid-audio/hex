@@ -132,11 +132,28 @@ fn acquire_for_executable(executable: &Path, build: &str) -> io::Result<Option<U
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(invalid("invalid update lock"));
     }
-    let file = OpenOptions::new().read(true).write(true).open(&path)?;
+    let mut lock_options = OpenOptions::new();
+    lock_options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        lock_options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let file = match lock_options.open(&path) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(nix::libc::ELOOP) => {
+            return Err(invalid("invalid update lock"));
+        }
+        Err(error) => return Err(error),
+    };
+    let opened = file.metadata()?;
+    if !opened.is_file() {
+        return Err(invalid("invalid update lock"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let opened = file.metadata()?;
         let after = fs::symlink_metadata(&path)?;
         if !after.is_file()
             || after.file_type().is_symlink()
@@ -170,15 +187,27 @@ fn acquire_for_executable(executable: &Path, build: &str) -> io::Result<Option<U
     {
         return Err(invalid("development bundle was moved"));
     }
-    let metadata = fs::symlink_metadata(&receipt)?;
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.len() > MAX_RECEIPT_BYTES
+    let mut receipt_options = OpenOptions::new();
+    receipt_options.read(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        receipt_options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let receipt_file = match receipt_options.open(&receipt) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(nix::libc::ELOOP) => {
+            return Err(invalid("invalid test build receipt"));
+        }
+        Err(error) => return Err(error),
+    };
+    let metadata = receipt_file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_RECEIPT_BYTES {
         return Err(invalid("invalid test build receipt"));
     }
     let mut bytes = Vec::new();
-    File::open(&receipt)?
+    receipt_file
         .take(MAX_RECEIPT_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_RECEIPT_BYTES {
@@ -472,5 +501,18 @@ mod tests {
         symlink(&unrelated, fixture.0.join(".hex-test-build.lock")).unwrap();
         assert!(acquire_for_executable(&executable, &Fixture::build()).is_err());
         assert_eq!(fs::read(unrelated).unwrap(), b"preserve");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_receipt_refuses_without_following() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let executable = fixture.executable();
+        let receipt_path = fixture.0.join("hex.app/Contents/Resources/test-build.json");
+        let moved = fixture.0.join("moved-receipt.json");
+        fs::rename(&receipt_path, &moved).unwrap();
+        symlink(&moved, &receipt_path).unwrap();
+        assert!(acquire_for_executable(&executable, &Fixture::build()).is_err());
     }
 }

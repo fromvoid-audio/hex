@@ -118,21 +118,13 @@ pub(super) fn last_result(target: &Path) -> Option<(&'static str, bool)> {
         }
         valid_dirs += 1;
         let path = session.join("result.json");
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(value) => value,
-            Err(_) => continue,
+        let Ok((file, metadata)) = open_regular_nofollow(&path) else {
+            continue;
         };
-        if !metadata.is_file()
-            || metadata.file_type().is_symlink()
-            || metadata.uid() != root_meta.uid()
-            || metadata.len() > 4096
-        {
+        if metadata.uid() != root_meta.uid() || metadata.len() > 4096 {
             continue;
         }
         let Ok(modified) = metadata.modified() else {
-            continue;
-        };
-        let Ok(file) = File::open(path) else {
             continue;
         };
         let mut bytes = Vec::new();
@@ -251,7 +243,10 @@ fn copy_bundle_bounded(
             )?;
         }
     } else if metadata.is_file() && metadata.len() <= MAX_HELPER_FILE {
-        let mut input = File::open(source)?;
+        let (mut input, input_meta) = open_regular_nofollow(source)?;
+        if input_meta.len() > MAX_HELPER_FILE {
+            return Err(invalid("update helper file is too large"));
+        }
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -267,7 +262,7 @@ fn copy_bundle_bounded(
         if copied > MAX_HELPER_FILE || *bytes > 128 * 1024 * 1024 {
             return Err(invalid("update helper file is too large"));
         }
-        fs::set_permissions(target, metadata.permissions())?;
+        output.set_permissions(input_meta.permissions())?;
     } else {
         return Err(invalid("invalid update helper member"));
     }
@@ -367,16 +362,30 @@ pub(super) fn receipt_paths(target: &Path) -> io::Result<(PathBuf, PathBuf)> {
     ))
 }
 
+fn open_regular_nofollow(path: &Path) -> io::Result<(File, fs::Metadata)> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(invalid("update file is not a regular file"));
+    }
+    Ok((file, metadata))
+}
+
 pub(super) fn receipt_digest(receipt: &Path) -> io::Result<String> {
     plain_path(receipt)?;
-    let metadata = fs::metadata(receipt)?;
-    if !metadata.is_file() || metadata.len() > MAX_RECEIPT {
+    let (file, metadata) = open_regular_nofollow(receipt)?;
+    if metadata.len() > MAX_RECEIPT {
         return Err(invalid("invalid pending update receipt"));
     }
     let mut bytes = Vec::new();
-    File::open(receipt)?
-        .take(MAX_RECEIPT + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(MAX_RECEIPT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_RECEIPT {
         return Err(invalid("pending update receipt is too large"));
     }
@@ -619,4 +628,68 @@ pub(super) fn prepare_with_stop(
         io::ErrorKind::Unsupported,
         "local update handoff requires macos",
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "hex-desktop-prepare-{tag}-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn open_regular_nofollow_rejects_symlinks_and_directories() {
+        let dir = TestDir::new("nofollow");
+        let real = dir.0.join("real.json");
+        fs::write(&real, b"{}").unwrap();
+        let link = dir.0.join("link.json");
+        symlink(&real, &link).unwrap();
+
+        assert!(open_regular_nofollow(&link).is_err());
+        assert!(open_regular_nofollow(&dir.0).is_err());
+        assert!(receipt_digest(&link).is_err());
+        let (_file, meta) = open_regular_nofollow(&real).unwrap();
+        assert!(meta.is_file());
+    }
+
+    #[test]
+    fn copy_bundle_preserves_permissions_on_fd_and_rejects_symlinks() {
+        let dir = TestDir::new("copy_bundle");
+        let src = dir.0.join("src");
+        fs::create_dir(&src).unwrap();
+        let tool = src.join("tool");
+        fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dst = dir.0.join("dst");
+        copy_bundle(&src, &dst).unwrap();
+        assert_eq!(
+            fs::metadata(dst.join("tool")).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+
+        let linked_src = dir.0.join("linked_src");
+        fs::create_dir(&linked_src).unwrap();
+        symlink(&tool, linked_src.join("tool_link")).unwrap();
+        assert!(copy_bundle(&linked_src, &dir.0.join("linked_dst")).is_err());
+    }
 }
