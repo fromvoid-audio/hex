@@ -1,6 +1,6 @@
 use super::*;
 use crate::signal_graph::tests::fixture;
-use crate::wave_executor::{SerialWaveExecutor, WaveClockWindow, WaveExecutor, WaveStageArrival};
+use crate::wave_executor::{SerialWaveExecutor, WaveClockWindow, WaveExecutor};
 use crate::{FilteredNodeSignalObserver, NodeSignalPhase, PostNodeIdentity, ProcessorChainOwner};
 use hex_lattice::NativeRuntimeChain;
 use hex_lattice_contract::{DeviceContractError, DeviceTypeId};
@@ -52,25 +52,10 @@ impl WaveExecutor for CountingWaveExecutor {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: crate::wave_executor::WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain> {
-        let slot = self.inner.push_task(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        )?;
+        let slot = self.inner.push_task(audio, spec)?;
         self.tasks_pushed += 1;
         Ok(slot)
     }
@@ -776,25 +761,10 @@ impl WaveExecutor for PipelinedCountingWaveExecutor {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: crate::wave_executor::WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain> {
-        self.inner.push_task(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        )
+        self.inner.push_task(audio, spec)
     }
 
     fn execute_staged(&mut self) {

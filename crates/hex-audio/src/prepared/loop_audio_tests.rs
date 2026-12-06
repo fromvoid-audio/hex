@@ -1802,8 +1802,10 @@ fn live_track_audio_playback_wrapper_has_no_allocations_or_frees() {
     let counts = allocation_counter::measure(|| {
         result = playback.render_with_live_track_audio(
             &mut output,
-            track,
-            &input,
+            hex_engine::LiveTrackAudioInput {
+                track,
+                input: &input,
+            },
             None,
             None,
             None,

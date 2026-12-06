@@ -3627,8 +3627,10 @@ fn playback_wrapper_delivers_live_audio_to_borrowed_foreign_effect() {
     playback
         .render_with_live_track_audio(
             &mut output,
-            track,
-            &live_samples,
+            crate::LiveTrackAudioInput {
+                track,
+                input: &live_samples,
+            },
             None,
             None,
             None,

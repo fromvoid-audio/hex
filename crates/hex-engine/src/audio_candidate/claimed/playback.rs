@@ -244,12 +244,10 @@ impl ClaimedAudioCandidateRuntime {
             .render_with_signal_observers_and_wave(output, observer, project, wave)
     }
     /// Render live input through the current closed runtime and retained resources.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_with_live_track_audio(
         &mut self,
         output: &mut [crate::Frame],
-        track: hex_project::TrackId,
-        input: &[crate::Frame],
+        live: crate::LiveTrackAudioInput<'_>,
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
@@ -260,14 +258,7 @@ impl ClaimedAudioCandidateRuntime {
             output.fill([0.0; 2]);
             return Err(crate::Invalid("candidate runtime is not current"));
         };
-        runtime.render_with_live_track_audio(
-            output,
-            crate::audio_candidate::current_sampler::LiveTrackAudioInput { track, input },
-            pages,
-            observer,
-            project,
-            foreign,
-        )
+        runtime.render_with_live_track_audio(output, live, pages, observer, project, foreign)
     }
     /// Stage native effects through the original closed runtime and sampler
     /// sources. Success is not output acceptance; the audio owner alone accepts

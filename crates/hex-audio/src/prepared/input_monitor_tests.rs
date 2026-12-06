@@ -310,12 +310,14 @@ fn check_accounted_paused_monitor(edit: bool) {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             project,
             &BTreeMap::new(),
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );

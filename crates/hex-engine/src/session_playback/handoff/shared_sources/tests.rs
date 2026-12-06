@@ -764,14 +764,16 @@ fn live_playback_on(
         PreparedRevision::prepare_with_device_resources(
             f.editor.project(),
             &BTreeMap::new(),
-            Arc::new(crate::SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            resources
-                .compiler_scan_work_on_control(f.editor.project())
-                .unwrap(),
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(crate::SineTable::new()),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: resources
+                    .compiler_scan_work_on_control(f.editor.project())
+                    .unwrap(),
+                cancel: &cancel,
+            },
         )
         .unwrap(),
     );
@@ -894,14 +896,16 @@ fn operator_mute_retains_prepared_arrangement_identity() {
         let scoped = PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &BTreeMap::new(),
-            Arc::new(crate::SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            resources
-                .compiler_scan_work_on_control(editor.project())
-                .unwrap(),
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(crate::SineTable::new()),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: resources
+                    .compiler_scan_work_on_control(editor.project())
+                    .unwrap(),
+                cancel: &cancel,
+            },
         )
         .unwrap();
         let retained = scoped.device_handoff_metadata_bytes().unwrap();
@@ -3277,14 +3281,16 @@ fn playback_with_tuning(
     let revision = PreparedRevision::prepare_with_device_resources(
         f.editor.project(),
         &BTreeMap::new(),
-        Arc::new(crate::SineTable::new()),
-        None,
-        &crate::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        resources
-            .compiler_scan_work_on_control(f.editor.project())
-            .unwrap(),
-        &cancel,
+        crate::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(crate::SineTable::new()),
+            previous_session: None,
+            transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: resources
+                .compiler_scan_work_on_control(f.editor.project())
+                .unwrap(),
+            cancel: &cancel,
+        },
     )
     .unwrap();
     let revision = match previous {

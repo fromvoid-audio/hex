@@ -541,12 +541,14 @@ fn prepare_mixed_playback(
             project,
             sources,
             stream_generation,
-            Arc::clone(sine_table),
-            previous.map(|rev| rev.session().as_ref()),
-            &AudioTransformPreparation::default(),
-            &resources,
-            STORAGE_BUDGET_BYTES as u64,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(sine_table),
+                previous_session: previous.map(|rev| rev.session().as_ref()),
+                transforms: &AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: STORAGE_BUDGET_BYTES as u64,
+                cancel: &cancel,
+            },
         )?,
     );
     let playback =

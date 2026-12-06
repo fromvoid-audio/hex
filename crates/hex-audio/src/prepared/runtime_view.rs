@@ -471,13 +471,14 @@ impl RuntimeMut<'_> {
         };
         let mut refuse = hex_lattice::foreign::RefuseForeign;
         let foreign = foreign.unwrap_or(&mut refuse);
+        let live = hex_engine::LiveTrackAudioInput { track, input };
         match self {
-            Self::Ordinary(p) => p.render_with_live_track_audio(
-                output, track, input, None, observer, project, foreign,
-            ),
-            Self::Eligible(p) => p.render_with_live_track_audio(
-                output, track, input, None, observer, project, foreign,
-            ),
+            Self::Ordinary(p) => {
+                p.render_with_live_track_audio(output, live, None, observer, project, foreign)
+            }
+            Self::Eligible(p) => {
+                p.render_with_live_track_audio(output, live, None, observer, project, foreign)
+            }
         }
     }
     /// Clears any active gain-recording override on the current runtime.

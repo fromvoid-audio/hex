@@ -116,12 +116,14 @@ fn pitched_and_raw_file_pages_case() {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &resident,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap(),
     );
@@ -733,12 +735,14 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             project,
             &resident,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancelled,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
         )
         .unwrap(),
     );

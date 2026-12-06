@@ -120,16 +120,7 @@ fn sampler_epochs() {
     )
     .unwrap();
     let dry_revision = Arc::new(
-        hex_engine::PreparedRevision::prepare_with_device_resources(
-            dry_editor.project(),
-            &f.media,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &dry_resources,
-            1_000_000,
-            &cancel,
-        )
+        hex_engine::PreparedRevision::prepare_with_device_resources(dry_editor.project(), &f.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(), resources: &dry_resources, max_scan_frames: 1_000_000, cancel: &cancel })
         .unwrap(),
     );
     let mut dry =

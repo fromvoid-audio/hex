@@ -66,7 +66,7 @@ pub use audio_candidate::{
     AudioCandidateEffects, AudioCandidateIdentity, AudioCandidateOwner, AudioCandidatePreparation,
     AudioCandidateRefusal, AudioCandidateReservationQuote, AudioCandidateRuntimeDisposed,
     AudioCandidateRuntimeStatus, AudioCandidateSplitRefusal, AudioCandidateTransfer,
-    ClaimedAudioCandidateRuntime, StreamPlayback,
+    ClaimedAudioCandidateRuntime, LiveTrackAudioInput, StreamPlayback,
 };
 pub use audio_storage::{
     AudioRootStorageLedger, AudioRootStorageSummary, AudioStorageIncomplete,

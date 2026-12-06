@@ -155,8 +155,18 @@ impl SessionPlayback {
                             hex_lattice::NativeRuntimeChain::empty(),
                         );
                         let frames = &self.scratch.returns[index][..output.len()];
-                        match exec.push_task(index, moved, frames, frame_offset, 0, len, false, &[])
-                        {
+                        match exec.push_task(
+                            frames,
+                            crate::wave_executor::WaveSlotSpec {
+                                owner_index: index,
+                                chain: moved,
+                                frame_offset,
+                                stage_start: 0,
+                                stage_end: len,
+                                compensated: false,
+                                stage_arrivals: &[],
+                            },
+                        ) {
                             Ok(slot) => *slot_out = Some(slot),
                             Err(returned) => {
                                 self.return_chains[index] = returned;

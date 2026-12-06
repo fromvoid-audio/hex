@@ -101,17 +101,7 @@ pub(super) fn assert_guarded_continuation(
             std::slice::from_ref(&facts),
             None,
             &mut |effects| {
-                effects.prepare_registered_revision(
-                    f.editor.project(),
-                    &f.media,
-                    Arc::new(hex_devices::SineTable::new()),
-                    None,
-                    &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                    &f.resources,
-                    1_000_000,
-                    &AtomicBool::new(false),
-                    None,
-                )
+                effects.prepare_registered_revision(f.editor.project(), &f.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(), resources: &f.resources, max_scan_frames: 1_000_000, cancel: &AtomicBool::new(false) }, None)
             },
         ) {
             Ok(revision) => break revision,

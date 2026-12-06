@@ -160,12 +160,14 @@ fn ordinary_stream_publication(compensated: bool) {
                 editor.project(),
                 &sources,
                 generation,
-                Arc::new(hex_devices::SineTable::new()),
-                None,
-                &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                100_000,
-                &cancel,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::new(hex_devices::SineTable::new()),
+                    previous_session: None,
+                    transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                    resources: &resources,
+                    max_scan_frames: 100_000,
+                    cancel: &cancel,
+                },
             )
             .unwrap();
         Playback::try_from_prepared_with_device_resources(Arc::new(prepared), &resources).unwrap()

@@ -168,14 +168,16 @@ fn playback(f: &Fixture) -> SessionPlayback {
     let revision = PreparedRevision::prepare_with_device_resources(
         f.editor.project(),
         &BTreeMap::new(),
-        Arc::new(SineTable::new()),
-        None,
-        &AudioTransformPreparation::default(),
-        &resources,
-        resources
-            .compiler_scan_work_on_control(f.editor.project())
-            .unwrap(),
-        &cancel,
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(SineTable::new()),
+            previous_session: None,
+            transforms: &AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: resources
+                .compiler_scan_work_on_control(f.editor.project())
+                .unwrap(),
+            cancel: &cancel,
+        },
     )
     .unwrap();
     SessionPlayback::new_with_device_resources(Arc::new(revision), &resources).unwrap()

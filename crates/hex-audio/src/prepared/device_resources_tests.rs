@@ -31,12 +31,14 @@ fn compile_with_tuning(
     let revision = PreparedRevision::prepare_with_device_resources(
         editor.project(),
         &BTreeMap::new(),
-        Arc::new(SineTable::new()),
-        None,
-        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        &resources,
-        100_000,
-        &cancel,
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(SineTable::new()),
+            previous_session: None,
+            transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+            resources: &resources,
+            max_scan_frames: 100_000,
+            cancel: &cancel,
+        },
     )
     .unwrap();
     let revision = match previous {
@@ -888,34 +890,37 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
     )]);
     let keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     keys.set_key(0, Some((60, 127, 1))).unwrap();
-    let graph =
-        |project: &Project, attach: bool, input: &Arc<hex_live_input::ComputerKeyboardInput>| {
-            let cancel = AtomicBool::new(false);
-            let resources =
-                PreparedDeviceResources::prepare_on_control(&sources, project, 1_000_000, &cancel)
-                    .unwrap();
-            let revision = Arc::new(
-                PreparedRevision::prepare_with_device_resources(
-                    project,
-                    &media,
-                    Arc::new(SineTable::new()),
-                    None,
-                    &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                    &resources,
-                    100_000,
-                    &cancel,
-                )
-                .unwrap(),
-            );
-            let mut playback =
-                Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
-            if attach {
-                playback
-                    .prepare_computer_keyboard(project, track, Arc::clone(input))
-                    .unwrap();
-            }
+    let graph = |project: &Project,
+                 attach: bool,
+                 input: &Arc<hex_live_input::ComputerKeyboardInput>| {
+        let cancel = AtomicBool::new(false);
+        let resources =
+            PreparedDeviceResources::prepare_on_control(&sources, project, 1_000_000, &cancel)
+                .unwrap();
+        let revision = Arc::new(
+            PreparedRevision::prepare_with_device_resources(
+                project,
+                &media,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                    resources: &resources,
+                    max_scan_frames: 100_000,
+                    cancel: &cancel,
+                },
+            )
+            .unwrap(),
+        );
+        let mut playback =
+            Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
+        if attach {
             playback
-        };
+                .prepare_computer_keyboard(project, track, Arc::clone(input))
+                .unwrap();
+        }
+        playback
+    };
     let (mut control, mut callback) = channel(8000).unwrap();
     control
         .configure_device_resource_publication_on_control(limits())

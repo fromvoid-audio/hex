@@ -289,12 +289,14 @@ fn sampler_constructor_case(grouped: bool) {
             .playback
             .render_with_live_track_audio(
                 &mut missing_scope,
-                track,
-                &[[0.125, -0.25]; 16],
+                crate::LiveTrackAudioInput {
+                    track,
+                    input: &[[0.125, -0.25]; 16]
+                },
                 None,
                 None,
                 None,
-                &mut hex_lattice::foreign::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign
             )
             .is_err()
     );

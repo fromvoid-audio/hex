@@ -722,25 +722,10 @@ impl crate::wave_executor::WaveExecutor for CountingWave {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: hex_lattice::NativeRuntimeChain,
         audio: &[crate::Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[crate::wave_executor::WaveStageArrival],
+        spec: crate::wave_executor::WaveSlotSpec<'_>,
     ) -> Result<usize, hex_lattice::NativeRuntimeChain> {
-        let slot = self.inner.push_task(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        )?;
+        let slot = self.inner.push_task(audio, spec)?;
         self.tasks_pushed += 1;
         Ok(slot)
     }

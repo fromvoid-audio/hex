@@ -449,12 +449,14 @@ impl MediaBank {
             return PreparedRevision::prepare_with_device_resources(
                 project,
                 &self.resident,
-                table,
-                previous,
-                transforms,
-                resources,
-                scan_frames,
-                cancel,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: table,
+                    previous_session: previous,
+                    transforms,
+                    resources,
+                    max_scan_frames: scan_frames,
+                    cancel,
+                },
             );
         }
         let (generation, sources) = if let Some(catalog) = catalog {
@@ -543,12 +545,14 @@ impl MediaBank {
             project,
             &sources,
             generation,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: table,
+                previous_session: previous,
+                transforms,
+                resources,
+                max_scan_frames: scan_frames,
+                cancel,
+            },
         )
     }
 

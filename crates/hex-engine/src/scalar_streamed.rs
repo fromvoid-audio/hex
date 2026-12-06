@@ -112,7 +112,7 @@ impl ScalarSourceMetadata {
         projection: ScalarProjectionIdentity,
         file: ScalarFileIdentity,
     ) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate)
             || start > end
             || file.file_bytes == 0
             || !matches!(file.format_version, 1 | 2)

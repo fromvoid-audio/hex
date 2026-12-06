@@ -71,7 +71,7 @@ pub struct LiveEngine {
 impl LiveEngine {
     /// Allocate and synthesize all media before moving this engine into a callback.
     pub fn demo(rate: u32) -> Result<Self, crate::Invalid> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(crate::Invalid("unsupported demo sample rate"));
         }
         let length = rate as usize * 2; // Four quarter-note beats at source tempo 120 BPM.

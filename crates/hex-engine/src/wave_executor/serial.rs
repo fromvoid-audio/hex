@@ -2,7 +2,7 @@
 
 use super::{
     DeviceContractError, MAX_WAVE_STAGES, MAX_WAVE_TASKS, NativeRuntimeChain, WAVE_MAX_FRAMES,
-    WaveClockWindow, WaveExecutor, WaveStageArrival, WaveTaskSlot,
+    WaveClockWindow, WaveExecutor, WaveTaskSlot,
 };
 use crate::Frame;
 
@@ -57,71 +57,43 @@ impl WaveExecutor for SerialWaveExecutor {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: super::WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain> {
         if self.staged >= self.slots.len()
             || audio.len() > self.max_frames
-            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start) > MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let slot = self.staged;
-        self.slots[slot].load(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        self.slots[slot].load(audio, spec);
         self.staged += 1;
         Ok(slot)
     }
 
     fn stage_task_in_place(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         fallback: &mut [Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: super::WaveSlotSpec<'_>,
         fill: &mut dyn FnMut(&mut [Frame]) -> bool,
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
         if self.staged >= self.slots.len()
             || frames > self.max_frames
-            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start) > MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let slot = self.staged;
         if !fill(&mut self.slots[slot].buffer[..frames]) {
-            return Err(chain);
+            return Err(spec.chain);
         }
-        self.slots[slot].load_in_place(
-            owner_index,
-            chain,
-            frames,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        self.slots[slot].load_in_place(frames, spec);
         self.staged += 1;
         Ok(slot)
     }

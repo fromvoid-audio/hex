@@ -203,14 +203,16 @@ impl SessionPlayback {
                     hex_lattice::NativeRuntimeChain::empty(),
                 );
                 match exec.push_task(
-                    index,
-                    moved,
                     render_output,
-                    ctx.chunk_timing.frame_offset,
-                    0,
-                    effect_count,
-                    false,
-                    &[],
+                    crate::wave_executor::WaveSlotSpec {
+                        owner_index: index,
+                        chain: moved,
+                        frame_offset: ctx.chunk_timing.frame_offset,
+                        stage_start: 0,
+                        stage_end: effect_count,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
                 ) {
                     Ok(slot) => staged_slots[local] = Some(slot),
                     Err(returned) => {

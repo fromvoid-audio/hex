@@ -106,12 +106,14 @@ fn prepare_mixed(
             project,
             sources,
             stream_gen,
-            Arc::clone(sine_table),
-            previous.map(|rev| rev.session().as_ref()),
-            &AudioTransformPreparation::default(),
-            &resources,
-            BUDGET_BYTES as u64,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(sine_table),
+                previous_session: previous.map(|rev| rev.session().as_ref()),
+                transforms: &AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: BUDGET_BYTES as u64,
+                cancel: &cancel,
+            },
         )
         .expect("prepare mixed revision"),
     );

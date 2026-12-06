@@ -13,7 +13,7 @@ use hex_engine::{
     wave_executor::{
         DeviceContractError, MAX_WAVE_STAGES, MAX_WAVE_TASKS, NativeRuntimeChain,
         OFFLINE_WIDE_WAVE_FRAMES, PARALLEL_WAVE_MIN_TASKS, WaveClockWindow, WaveExecutor,
-        WaveStageArrival, WaveTaskSlot, WaveUniformClock,
+        WaveTaskSlot, WaveUniformClock,
     },
 };
 use std::{
@@ -603,36 +603,23 @@ impl WaveExecutor for OfflineWaveExecutor {
 
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: hex_engine::wave_executor::WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain> {
         if self.staged >= self.local_slots.len()
             || audio.len() > OFFLINE_WIDE_WAVE_FRAMES
-            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start) > MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let slot_index = self.staged;
         let Some(task) = self.local_slots[slot_index].as_deref_mut() else {
-            return Err(chain);
+            return Err(spec.chain);
         };
-        task.load(
-            owner_index,
-            chain,
-            audio,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        let owner_index = spec.owner_index;
+        task.load(audio, spec);
         self.slot_owners[slot_index] = owner_index;
         self.staged += 1;
         Ok(slot_index)
@@ -640,41 +627,28 @@ impl WaveExecutor for OfflineWaveExecutor {
 
     fn stage_task_in_place(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         fallback: &mut [Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: hex_engine::wave_executor::WaveSlotSpec<'_>,
         fill: &mut dyn FnMut(&mut [Frame]) -> bool,
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
         if self.staged >= self.local_slots.len()
             || frames > OFFLINE_WIDE_WAVE_FRAMES
-            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
-            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+            || spec.stage_end.saturating_sub(spec.stage_start) > MAX_WAVE_STAGES
+            || (spec.compensated
+                && spec.stage_arrivals.len() < spec.stage_end.saturating_sub(spec.stage_start))
         {
-            return Err(chain);
+            return Err(spec.chain);
         }
         let slot_index = self.staged;
         let Some(task) = self.local_slots[slot_index].as_deref_mut() else {
-            return Err(chain);
+            return Err(spec.chain);
         };
         if !fill(&mut task.buffer[..frames]) {
-            return Err(chain);
+            return Err(spec.chain);
         }
-        task.load_in_place(
-            owner_index,
-            chain,
-            frames,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        );
+        let owner_index = spec.owner_index;
+        task.load_in_place(frames, spec);
         self.slot_owners[slot_index] = owner_index;
         self.staged += 1;
         Ok(slot_index)
@@ -1096,30 +1070,65 @@ mod tests {
         assert!(exec.prepare_clock().is_some());
         let audio = [[0.5_f32, -0.25_f32]; 16];
         let s0 = exec
-            .push_task(0, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .push_task(
+                &audio,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 0,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         let s1 = exec
-            .push_task(1, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .push_task(
+                &audio,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 1,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         // Exceeding slot capacity returns the chain cleanly without dropping it.
         assert!(
-            exec.push_task(2, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
-                .is_err()
+            exec.push_task(
+                &audio,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 2,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[]
+                }
+            )
+            .is_err()
         );
         // Oversized audio slice is rejected cleanly.
         let oversized = [[0.0_f32; 2]; OFFLINE_WIDE_WAVE_FRAMES + 1];
         assert!(
             exec.push_task(
-                2,
-                NativeRuntimeChain::empty(),
                 &oversized,
-                0,
-                0,
-                0,
-                false,
-                &[],
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 2,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[]
+                }
             )
             .is_err()
         );
@@ -1155,11 +1164,33 @@ mod tests {
         let mut exec = OfflineWaveExecutor::new(1, 2).unwrap();
         let audio = [[0.25_f32, -0.5_f32]; 16];
         let s0 = exec
-            .push_task(0, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .push_task(
+                &audio,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 0,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         let s1 = exec
-            .push_task(1, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .push_task(
+                &audio,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index: 1,
+                    chain: NativeRuntimeChain::empty(),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 0,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
             .ok()
             .unwrap();
         // Force a UniformDelta dispatch onto worker 0 without a compatible base so

@@ -22,7 +22,7 @@ pub use clock::{WaveClockWindow, WaveDelayWindow, WaveStageClock, WaveStamp};
 pub use hex_lattice::NativeRuntimeChain;
 pub use hex_lattice_contract::DeviceContractError;
 pub use serial::SerialWaveExecutor;
-pub use slot::{WaveStageArrival, WaveTaskSlot};
+pub use slot::{WaveSlotSpec, WaveStageArrival, WaveTaskSlot};
 pub use uniform_clock::WaveUniformClock;
 
 /// Maximum stereo frame count processed in a single wave dispatch on the real-time path.
@@ -72,17 +72,10 @@ pub trait WaveExecutor {
 
     /// Stage one independent native chain task into a preallocated slot.
     /// Returns `Err(chain)` without dropping `chain` if capacity or bounds are exceeded.
-    #[allow(clippy::too_many_arguments)]
     fn push_task(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         audio: &[Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: WaveSlotSpec<'_>,
     ) -> Result<usize, NativeRuntimeChain>;
 
     /// Stage one independent native chain task by rendering its input audio
@@ -92,32 +85,16 @@ pub trait WaveExecutor {
     /// Returning `false` from `fill` aborts staging and returns `Err(chain)`
     /// without consuming a slot. Executors that do not override this method
     /// fall back cleanly to `fallback` + `push_task`.
-    #[allow(clippy::too_many_arguments)]
     fn stage_task_in_place(
         &mut self,
-        owner_index: usize,
-        chain: NativeRuntimeChain,
         fallback: &mut [Frame],
-        frame_offset: usize,
-        stage_start: usize,
-        stage_end: usize,
-        compensated: bool,
-        stage_arrivals: &[WaveStageArrival],
+        spec: WaveSlotSpec<'_>,
         fill: &mut dyn FnMut(&mut [Frame]) -> bool,
     ) -> Result<usize, NativeRuntimeChain> {
         if !fill(fallback) {
-            return Err(chain);
+            return Err(spec.chain);
         }
-        self.push_task(
-            owner_index,
-            chain,
-            fallback,
-            frame_offset,
-            stage_start,
-            stage_end,
-            compensated,
-            stage_arrivals,
-        )
+        self.push_task(fallback, spec)
     }
 
     /// Execute all staged tasks (fanning out across workers when eligible) and wait

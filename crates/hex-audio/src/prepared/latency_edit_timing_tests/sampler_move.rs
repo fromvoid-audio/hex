@@ -167,12 +167,14 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
         let revision = PreparedRevision::prepare_with_device_resources(
             project,
             &BTreeMap::new(),
-            Arc::clone(&sine),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            1_000_000,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(&sine),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 1_000_000,
+                cancel: &cancel,
+            },
         )
         .unwrap();
         (Arc::new(revision), resources)

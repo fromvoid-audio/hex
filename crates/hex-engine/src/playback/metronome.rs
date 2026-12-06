@@ -53,7 +53,7 @@ impl Metronome {
     /// Prepare the click for a graph whose Main output arrives `latency_frames`
     /// after its content frame.
     pub(super) fn prepare(rate: u32, latency_frames: u32) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(Invalid("metronome sample rate must be 8000..192000 hz"));
         }
         if latency_frames > crate::compensation::MAX_COMPENSATION_FRAMES {

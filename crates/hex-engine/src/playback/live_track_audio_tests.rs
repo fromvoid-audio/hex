@@ -48,8 +48,10 @@ fn live_audio_matches_arrangement_across_large_blocks_and_transport_splits() {
             .unwrap();
         live.render_with_live_track_audio(
             &mut actual,
-            track,
-            &f.samples[..512],
+            crate::LiveTrackAudioInput {
+                track,
+                input: &f.samples[..512],
+            },
             None,
             None,
             None,
@@ -74,8 +76,10 @@ fn invalid_live_input_is_rejected_before_playback_advances() {
     assert!(
         live.render_with_live_track_audio(
             &mut output,
-            track,
-            &input,
+            crate::LiveTrackAudioInput {
+                track,
+                input: &input
+            },
             None,
             None,
             None,
@@ -118,8 +122,10 @@ fn live_audio_still_plays_across_a_declicked_seek() {
     whole
         .render_with_live_track_audio(
             &mut expected,
-            track,
-            &f.samples[..512],
+            crate::LiveTrackAudioInput {
+                track,
+                input: &f.samples[..512],
+            },
             None,
             None,
             None,
@@ -130,8 +136,7 @@ fn live_audio_still_plays_across_a_declicked_seek() {
         partitioned
             .render_with_live_track_audio(
                 out,
-                track,
-                input,
+                crate::LiveTrackAudioInput { track, input },
                 None,
                 None,
                 None,
@@ -157,8 +162,10 @@ fn playback_refuses_project_capture_with_live_input_before_advancing() {
     assert!(
         live.render_with_live_track_audio(
             &mut output,
-            track,
-            &[[0.5; 2]; 512],
+            crate::LiveTrackAudioInput {
+                track,
+                input: &[[0.5; 2]; 512]
+            },
             None,
             None,
             Some(&mut tap),
@@ -203,8 +210,10 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
         let mut output = [[0.0; 2]; 512];
         live.render_with_live_track_audio(
             &mut output,
-            track,
-            &[[0.125; 2]; 512],
+            crate::LiveTrackAudioInput {
+                track,
+                input: &[[0.125; 2]; 512],
+            },
             None,
             None,
             Some(&mut tap),

@@ -350,12 +350,14 @@ pub(super) fn load_and_prepare_project(
             &project,
             &prepared_sources,
             STREAM_GENERATION,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &transforms,
-            &device_resources,
-            compiler_scan_frames,
-            cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &device_resources,
+                max_scan_frames: compiler_scan_frames,
+                cancel,
+            },
         )
         .map_err(|err| {
             if cancel.load(Ordering::Acquire) {

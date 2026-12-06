@@ -607,12 +607,14 @@ fn source_delay_history_survives_live_receiver_move_without_callback_allocations
         let revision = PreparedRevision::prepare_with_device_resources(
             project,
             &BTreeMap::new(),
-            Arc::clone(&table),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            0,
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::clone(&table),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
         )
         .unwrap();
         Arc::new(revision)
@@ -908,12 +910,14 @@ fn fenced_nested_effect_removal(effect: hex_lattice_contract::NativeDeviceState)
             PreparedRevision::prepare_with_device_resources(
                 project,
                 &media,
-                Arc::clone(&table),
-                None,
-                &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                &resources,
-                0,
-                &cancelled,
+                hex_engine::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&table),
+                    previous_session: None,
+                    transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                    resources: &resources,
+                    max_scan_frames: 0,
+                    cancel: &cancelled,
+                },
             )
             .unwrap(),
         )

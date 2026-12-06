@@ -147,12 +147,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             editor.project(),
             &sources,
             91,
-            Arc::new(hex_devices::SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000_000,
-            &cancelled,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 100_000_000,
+                cancel: &cancelled,
+            },
         )?;
     let playback =
         Playback::try_from_prepared_with_device_resources(Arc::new(revision), &resources)?;
