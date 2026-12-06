@@ -339,10 +339,11 @@ fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_part
     let mut offset = 0;
     for len in partitions {
         Oversampler8x::process_stereo_block_with_scratch(
-            &mut stereo_l,
-            &mut stereo_r,
-            &mut actual_l[offset..offset + len],
-            &mut actual_r[offset..offset + len],
+            [&mut stereo_l, &mut stereo_r],
+            [
+                &mut actual_l[offset..offset + len],
+                &mut actual_r[offset..offset + len],
+            ],
             4.5,
             kernel,
             &SliceTanhShaper,
@@ -418,10 +419,11 @@ fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_part
     let mut offset = 0;
     for len in partitions {
         Oversampler8x::process_stereo_block_with_scratch(
-            &mut shifted_l,
-            &mut shifted_r,
-            &mut shifted_actual_l[offset..offset + len],
-            &mut shifted_actual_r[offset..offset + len],
+            [&mut shifted_l, &mut shifted_r],
+            [
+                &mut shifted_actual_l[offset..offset + len],
+                &mut shifted_actual_r[offset..offset + len],
+            ],
             4.5,
             kernel,
             &ShiftedSliceShaper,

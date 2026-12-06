@@ -223,10 +223,8 @@ impl OverdriveRuntime {
         right_ch.low = [pre_state.l0[1], pre_state.l1[1]];
         let shaper = *AsymmetricPedal::shared();
         Oversampler::process_stereo_block_with_scratch(
-            &mut left_ch.oversampler,
-            &mut right_ch.oversampler,
-            &mut scratch.band_l[..n],
-            &mut scratch.band_r[..n],
+            [&mut left_ch.oversampler, &mut right_ch.oversampler],
+            [&mut scratch.band_l[..n], &mut scratch.band_r[..n]],
             coeffs.drive,
             kernel,
             &shaper,
