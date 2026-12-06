@@ -367,6 +367,7 @@ impl Command {
                 | TrackCommand::SetTrackGains { .. }
                 | TrackCommand::Balance { .. }
                 | TrackCommand::MasterGain { .. }
+                | TrackCommand::SetTargetGain { .. }
                 | TrackCommand::SetProjectTempo { .. }
                 | TrackCommand::SetTempoPoint { .. }
                 | TrackCommand::SetMeterPoint { .. }

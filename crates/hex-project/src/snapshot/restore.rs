@@ -170,6 +170,10 @@ impl Project {
         if !snapshot.master_gain.is_finite() || !(0.0..=2.0).contains(&snapshot.master_gain) {
             return Err(Invalid("master gain must be finite and within 0..2"));
         }
+        let target_gain_db = snapshot
+            .target_gain_db
+            .map(crate::validate_target_gain_db)
+            .transpose()?;
 
         let mut ids = BTreeSet::new();
         let mut max_id = 0_u64;
@@ -379,6 +383,7 @@ impl Project {
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
+        project.target_gain_db = target_gain_db;
         for track in project.tracks() {
             for device in track
                 .devices()

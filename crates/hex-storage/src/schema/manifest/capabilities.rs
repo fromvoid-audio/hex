@@ -140,6 +140,12 @@ pub(crate) fn contains_device_bypass_automation(project: &Project) -> bool {
     })
 }
 
+/// True when `project` carries a project-wide meter target gain (`target_gain_db`),
+/// requiring schema 141 (`project_target_gain`).
+pub(crate) fn contains_project_target_gain(project: &Project) -> bool {
+    project.target_gain_db().is_some()
+}
+
 /// Deterministic, strictly sorted capability manifest for `project`.
 pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
     SCHEMA_FEATURES

@@ -29,6 +29,7 @@ pub(in crate::editor) struct LiveMetersView {
     tracks: BTreeMap<TrackId, MeterReading>,
     returns: BTreeMap<ReturnId, MeterReading>,
     main: MeterReading,
+    target_db: Option<f32>,
     clip_latches: std::collections::HashMap<MeterLatchKey, [MeterClipLatch; 2]>,
     held_peaks: std::collections::HashMap<MeterLatchKey, f32>,
     palette: ThemePreferences,
@@ -46,6 +47,7 @@ impl LiveMetersView {
             tracks: BTreeMap::new(),
             returns: BTreeMap::new(),
             main: MeterReading::default(),
+            target_db: None,
             clip_latches: std::collections::HashMap::new(),
             held_peaks: std::collections::HashMap::new(),
             palette: theme::preferences_in(theme),
@@ -98,9 +100,11 @@ impl LiveMetersView {
         &mut self,
         meters: &crate::editor::track_meters::State,
         palette: ThemePreferences,
+        target_db: Option<f32>,
     ) -> bool {
-        let mut changed =
-            self.palette != palette || !reading_bits_eq(self.main, meters.main_reading());
+        let mut changed = self.palette != palette
+            || self.target_db.map(f32::to_bits) != target_db.map(f32::to_bits)
+            || !reading_bits_eq(self.main, meters.main_reading());
         let main = meters.main_reading();
         if !changed {
             changed = self.tracks.len() != meters.track_count()
@@ -120,6 +124,7 @@ impl LiveMetersView {
             return false;
         }
         self.palette = palette;
+        self.target_db = target_db;
         self.main = main;
         self.tracks.clear();
         self.tracks.extend(meters.iter_track_readings());
@@ -169,6 +174,11 @@ impl Render for LiveMetersView {
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::track_meter_style(active_theme);
         let colors = theme::meter_colors(active_theme);
+        let target_spec = theme::meter_target_spec(active_theme, style.rail, self.target_db);
+        let target_fraction = target_spec.map(|spec| {
+            hex_ui_model::track_meter_scale::fraction(10_f32.powf(spec.target_db / 20.0))
+                .clamp(0.0, 1.0)
+        });
         let bar_w = hex_widgets::STEREO_PEAK_BAR_WIDTH;
         let bar_gap = hex_widgets::STEREO_PEAK_BAR_GAP;
         let unity_fraction = hex_ui_model::track_meter_scale::UNITY_FRACTION;
@@ -286,24 +296,140 @@ impl Render for LiveMetersView {
                                 // 1. Background rail.
                                 window.paint_quad(gpui::fill(bar_bounds, rgb(style.rail)));
 
-                                // 2. Active signal fill anchored at bottom.
+                                // 2. Active signal fill anchored at bottom (with optional target zone & pop-out).
                                 let peak = entry.reading.level[ch];
                                 let hold = entry.reading.peak_hold[ch];
                                 let clipped =
                                     entry.reading.clipped[ch] || (peak.is_finite() && peak > 1.0);
                                 let frac =
                                     hex_ui_model::track_meter_scale::fraction(peak).clamp(0.0, 1.0);
-                                let fill_h = if frac.is_finite() { well_h * frac } else { 0.0 };
-                                let fill_bounds = Bounds::new(
-                                    gpui::point(bar_x, well_bounds.origin.y + px(well_h - fill_h)),
-                                    gpui::size(px(bar_w), px(fill_h)),
-                                );
-                                if fill_h > 0.0 {
-                                    window.paint_quad(gpui::fill(fill_bounds, rgb(style.accent)));
+                                if let (Some(spec), Some(thresh)) = (target_spec, target_fraction) {
+                                    let intersecting = spec.intersects_amplitude(peak);
+                                    let zone_h = well_h * (1.0 - thresh);
+                                    if zone_h > 0.0 {
+                                        let zone_bounds = Bounds::new(
+                                            gpui::point(bar_x, well_bounds.origin.y),
+                                            gpui::size(px(bar_w), px(zone_h)),
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            zone_bounds,
+                                            rgb(if intersecting {
+                                                spec.colors.zone_active
+                                            } else {
+                                                spec.colors.zone
+                                            }),
+                                        ));
+                                        #[cfg(feature = "ui-test-support")]
+                                        window.record_debug_bounds(
+                                            format!("{channel_id}-target-zone"),
+                                            zone_bounds,
+                                        );
+                                    }
+                                    let lower_frac = if intersecting || frac > thresh {
+                                        frac.min(thresh)
+                                    } else {
+                                        frac
+                                    };
+                                    let fill_h = if lower_frac.is_finite() {
+                                        well_h * lower_frac
+                                    } else {
+                                        0.0
+                                    };
+                                    let fill_bounds = Bounds::new(
+                                        gpui::point(
+                                            bar_x,
+                                            well_bounds.origin.y + px(well_h - fill_h),
+                                        ),
+                                        gpui::size(px(bar_w), px(fill_h)),
+                                    );
+                                    if fill_h > 0.0 {
+                                        window
+                                            .paint_quad(gpui::fill(fill_bounds, rgb(style.accent)));
+                                    }
+                                    #[cfg(feature = "ui-test-support")]
+                                    window.record_debug_bounds(
+                                        format!("{channel_id}-fill"),
+                                        fill_bounds,
+                                    );
+                                    if frac > thresh {
+                                        let hit_bottom =
+                                            well_bounds.origin.y + px(well_h * (1.0 - thresh));
+                                        let hit_top =
+                                            well_bounds.origin.y + px(well_h * (1.0 - frac));
+                                        let hit_h = (f32::from(hit_bottom - hit_top)).max(1.0);
+                                        let hit_bounds = Bounds::new(
+                                            gpui::point(bar_x, hit_top),
+                                            gpui::size(px(bar_w), px(hit_h)),
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            hit_bounds,
+                                            rgb(if clipped {
+                                                colors.clipping
+                                            } else {
+                                                spec.colors.hit
+                                            }),
+                                        ));
+                                        #[cfg(feature = "ui-test-support")]
+                                        window.record_debug_bounds(
+                                            format!("{channel_id}-target-hit"),
+                                            hit_bounds,
+                                        );
+                                    }
+                                    let line_y = well_h * (1.0 - thresh);
+                                    if intersecting {
+                                        let pop_y =
+                                            (line_y - 1.0).clamp(0.0, (well_h - 2.0).max(0.0));
+                                        let pop_bounds = Bounds::new(
+                                            gpui::point(bar_x, well_bounds.origin.y + px(pop_y)),
+                                            gpui::size(px(bar_w), px(2.0)),
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            pop_bounds,
+                                            rgb(spec.colors.intersection),
+                                        ));
+                                        #[cfg(feature = "ui-test-support")]
+                                        window.record_debug_bounds(
+                                            format!("{channel_id}-target-intersection"),
+                                            pop_bounds,
+                                        );
+                                    } else {
+                                        let clamped_y = line_y.clamp(0.0, (well_h - 1.0).max(0.0));
+                                        let line_bounds = Bounds::new(
+                                            gpui::point(
+                                                bar_x,
+                                                well_bounds.origin.y + px(clamped_y),
+                                            ),
+                                            gpui::size(px(bar_w), px(1.0)),
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            line_bounds,
+                                            rgb(spec.colors.threshold_line),
+                                        ));
+                                        #[cfg(feature = "ui-test-support")]
+                                        window.record_debug_bounds(
+                                            format!("{channel_id}-target-line"),
+                                            line_bounds,
+                                        );
+                                    }
+                                } else {
+                                    let fill_h = if frac.is_finite() { well_h * frac } else { 0.0 };
+                                    let fill_bounds = Bounds::new(
+                                        gpui::point(
+                                            bar_x,
+                                            well_bounds.origin.y + px(well_h - fill_h),
+                                        ),
+                                        gpui::size(px(bar_w), px(fill_h)),
+                                    );
+                                    if fill_h > 0.0 {
+                                        window
+                                            .paint_quad(gpui::fill(fill_bounds, rgb(style.accent)));
+                                    }
+                                    #[cfg(feature = "ui-test-support")]
+                                    window.record_debug_bounds(
+                                        format!("{channel_id}-fill"),
+                                        fill_bounds,
+                                    );
                                 }
-                                #[cfg(feature = "ui-test-support")]
-                                window
-                                    .record_debug_bounds(format!("{channel_id}-fill"), fill_bounds);
 
                                 // 3. Latched clipping cap (4 px at top).
                                 if entry.latched[ch] {
@@ -326,6 +452,10 @@ impl Render for LiveMetersView {
                                     let hold_color = if clipped || (hold.is_finite() && hold > 1.0)
                                     {
                                         colors.clipping
+                                    } else if let Some(spec) =
+                                        target_spec.filter(|spec| spec.intersects_amplitude(hold))
+                                    {
+                                        spec.colors.hit
                                     } else {
                                         style.text
                                     };

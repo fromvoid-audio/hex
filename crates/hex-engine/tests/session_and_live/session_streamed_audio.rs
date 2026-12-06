@@ -36,6 +36,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         native_sources: Vec::new(),
         arrangement_sections: Vec::new(),
         auto_first_section: Default::default(),
+        target_gain_db: None,
         arrangement_locators: Vec::new(),
         main_devices: Vec::new(),
         tuning: Default::default(),

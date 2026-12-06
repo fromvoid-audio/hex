@@ -130,10 +130,11 @@ impl EditorView {
             crate::editor::refresh::AudioFrame::meter_input,
         );
         let reading = self.tracks.meters.main_reading();
+        let target_db = self.active_target_gain_db();
         let palette = theme::preferences_in(&*cx);
         let entity = self.audio_pub.playback_subviews.output_meter.clone();
         let changed = entity.update(cx, |view, cx| {
-            let changed = view.sync(meter_input, reading, palette);
+            let changed = view.sync(meter_input, reading, target_db, palette);
             if changed && notify {
                 cx.notify();
             }
@@ -228,10 +229,11 @@ impl EditorView {
         notify: bool,
     ) -> bool {
         let palette = theme::preferences_in(&*cx);
+        let target_db = self.active_target_gain_db();
         let entity = self.audio_pub.playback_subviews.live_meters.clone();
         let track_meters = &self.tracks.meters;
         let changed = entity.update(cx, |view, cx| {
-            let changed = view.sync_from(track_meters, palette);
+            let changed = view.sync_from(track_meters, palette, target_db);
             if changed && notify {
                 cx.notify();
             }
@@ -536,6 +538,7 @@ impl EditorView {
                 .inset_0(),
             );
         }
+        let target_db = self.active_target_gain_db();
         match target {
             MeterTarget::ArrangementTrack { id, height } => {
                 crate::editor::track_meters::render_arrangement(
@@ -543,6 +546,7 @@ impl EditorView {
                     id,
                     self.tracks.meters.reading(id),
                     height,
+                    target_db,
                 )
             }
             MeterTarget::ConsoleTrack { id, height } => div()
@@ -552,6 +556,7 @@ impl EditorView {
                     id,
                     self.tracks.meters.reading(id),
                     height,
+                    target_db,
                 )]),
             MeterTarget::ConsoleReturn { id, height } => {
                 crate::editor::track_meters::render_console_return(
@@ -559,6 +564,7 @@ impl EditorView {
                     id,
                     self.tracks.meters.return_reading(id),
                     height,
+                    target_db,
                 )
             }
             MeterTarget::ConsoleMain { height } => {
@@ -566,6 +572,7 @@ impl EditorView {
                     theme,
                     self.tracks.meters.main_reading(),
                     height,
+                    target_db,
                 )
             }
             MeterTarget::Return { id, height } => crate::editor::track_meters::render_return(
@@ -573,11 +580,13 @@ impl EditorView {
                 id,
                 self.tracks.meters.return_reading(id),
                 height,
+                target_db,
             ),
             MeterTarget::Main { height } => crate::editor::track_meters::render_main(
                 theme,
                 self.tracks.meters.main_reading(),
                 height,
+                target_db,
             ),
         }
     }

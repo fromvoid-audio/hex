@@ -40,28 +40,35 @@ impl NumericControl {
                     .border_color(rgb(style.border))
                     .when(meter, |rail| {
                         let amplitude = self.meter_readout.level;
-                        let fraction = if amplitude.is_finite() && amplitude > 0.0 {
-                            {
-                                let (min, max) = self.spec.bounds();
-                                ((f64::from(20.0 * amplitude.log10()) - min) / (max - min))
-                                    .clamp(0.0, 1.0) as f32
-                            }
+                        let (min, max) = self.spec.bounds();
+                        let span = max - min;
+                        let fraction = if amplitude.is_finite() && amplitude > 0.0 && span > 0.0 {
+                            ((f64::from(20.0 * amplitude.log10()) - min) / span).clamp(0.0, 1.0)
+                                as f32
                         } else {
                             0.0
                         };
-                        let selector = format!("{}-input-fill", self.id);
-                        rail.child(
-                            div()
-                                .debug_selector(move || selector.clone())
-                                .absolute()
-                                .bottom_0()
-                                .w_full()
-                                .h(relative(fraction))
-                                .bg(rgb(if amplitude > 1.0 {
-                                    self.meter_readout.clipping
-                                } else {
-                                    self.meter_readout.signal
-                                })),
+                        let fill_color = if amplitude.is_finite() && amplitude > 1.0 {
+                            self.meter_readout.clipping
+                        } else {
+                            self.meter_readout.signal
+                        };
+                        let resolved_target = self.meter_readout.target.and_then(|spec| {
+                            (span > 0.0).then(|| {
+                                let thresh = ((f64::from(spec.target_db) - min) / span)
+                                    .clamp(0.0, 1.0)
+                                    as f32;
+                                spec.resolve_fraction_amplitude(thresh, amplitude)
+                            })?
+                        });
+                        crate::level_meter::append_fill_and_target(
+                            rail,
+                            format!("{}-input-fill", self.id),
+                            &self.id,
+                            fraction,
+                            fill_color,
+                            self.meter_readout.clipping,
+                            resolved_target,
                         )
                     })
                     .when(self.spec.scale() == crate::NumericScale::Bipolar, |rail| {

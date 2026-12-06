@@ -613,4 +613,7 @@ mod track_model;
 pub(crate) use track_model::CowContent;
 pub use track_model::{OrderedDeviceChain, Track, TrackData, TrackDeviceRef};
 mod project_model;
-pub use project_model::Project;
+pub use project_model::{
+    DEFAULT_TARGET_GAIN_DB, MAX_TARGET_GAIN_DB, MIN_TARGET_GAIN_DB, Project,
+    validate_target_gain_db,
+};

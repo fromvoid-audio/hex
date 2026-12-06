@@ -40,6 +40,7 @@ pub(super) fn command_validation_scope(
             | TrackCommand::BalanceBy { .. }
             | TrackCommand::MasterGain { .. }
             | TrackCommand::MasterGainBy { .. }
+            | TrackCommand::SetTargetGain { .. }
             | TrackCommand::Mute { .. }
             | TrackCommand::ToggleMute(..)
             | TrackCommand::ToggleTracksMute(..)
@@ -134,6 +135,14 @@ pub(super) fn is_pure_mixer_noop(project: &Project, command: &Command) -> bool {
                     .is_some_and(|t| t.balance() == *balance)
         }
         TrackCommand::MasterGain { gain } => gain.is_finite() && project.master_gain() == *gain,
+        TrackCommand::SetTargetGain { target_db } => match target_db {
+            None => project.target_gain_db().is_none(),
+            Some(db) => crate::validate_target_gain_db(*db)
+                .ok()
+                .is_some_and(|normalized| {
+                    project.target_gain_db().map(f32::to_bits) == Some(normalized.to_bits())
+                }),
+        },
         TrackCommand::Mute { track, muted } => {
             project.track(*track).is_some_and(|t| t.muted() == *muted)
         }
@@ -160,6 +169,7 @@ pub(super) fn is_pure_mixer_noop(project: &Project, command: &Command) -> bool {
 /// O(tracks + returns) diff for `PureMixer` commands, avoiding full-project `PartialEq`.
 pub(super) fn pure_mixer_changed(before: &Project, after: &Project) -> bool {
     if before.master_gain() != after.master_gain()
+        || before.target_gain_db().map(f32::to_bits) != after.target_gain_db().map(f32::to_bits)
         || before.tracks().len() != after.tracks().len()
         || before.return_tracks().len() != after.return_tracks().len()
     {

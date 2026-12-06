@@ -214,6 +214,20 @@ impl EditorView {
                     cx.notify();
                 }
             }
+            EditorContextAction::ProjectTargetGain {
+                generation,
+                target_db,
+                open_settings,
+            } => {
+                if generation != self.project_generation {
+                    return;
+                }
+                if open_settings {
+                    self.open_theme_settings(window, cx);
+                } else {
+                    self.set_project_target_gain(target_db, cx);
+                }
+            }
             EditorContextAction::InsertScene {
                 generation,
                 revision,
@@ -623,6 +637,9 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|state| utility_device_exists(&state.project, action.device));
                     !owner_matches || !device_exists || action.generation != self.project_generation
+                }
+                EditorContextAction::ProjectTargetGain { generation, .. } => {
+                    *generation != self.project_generation
                 }
             })
         }) {

@@ -175,6 +175,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::MasterGain { gain } => {
             describe!("master_gain"; ["gain" => gain]; omitted="")
         }
+        TrackCommand::SetTargetGain { target_db } => {
+            describe!("set_target_gain"; ["target_db" => target_db]; omitted="")
+        }
         TrackCommand::SetProjectTempo { .. } => {
             describe!("set_project_tempo"; []; omitted="tempo")
         }

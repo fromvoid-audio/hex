@@ -91,6 +91,7 @@ impl EditorView {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.load_vst3_editor_settings(cx);
         self.settings.project_rate.clear_draft();
+        self.cancel_project_target_gain_preview(cx);
         self.settings.theme.open = true;
         if self.settings.theme.loading {
             self.settings.theme.error = Some("loading theme settings…".into());
@@ -284,6 +285,7 @@ impl EditorView {
             return;
         }
         self.settings.project_rate.clear_draft();
+        self.cancel_project_target_gain_preview(cx);
         if self.settings.theme.saving {
             self.settings.theme.error = Some("theme save in progress".into());
             cx.notify();

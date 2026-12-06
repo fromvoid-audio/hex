@@ -357,6 +357,10 @@ impl Project {
                 self.master_gain = gain;
                 Ok(Created::None)
             }
+            TrackCommand::SetTargetGain { target_db } => {
+                self.target_gain_db = target_db.map(crate::validate_target_gain_db).transpose()?;
+                Ok(Created::None)
+            }
             TrackCommand::SetProjectTempo { tempo } => {
                 self.set_project_tempo(tempo)?;
                 Ok(Created::None)

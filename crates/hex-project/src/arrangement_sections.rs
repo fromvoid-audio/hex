@@ -358,6 +358,7 @@ impl Project {
             session,
             loop_region,
             master_gain,
+            target_gain_db,
             main_devices,
             tempo_map,
             meter_map,
@@ -365,6 +366,7 @@ impl Project {
         *sample_rate == other.sample_rate
             && *sample_rate_mode == other.sample_rate_mode
             && master_gain.to_bits() == other.master_gain.to_bits()
+            && target_gain_db.map(f32::to_bits) == other.target_gain_db.map(f32::to_bits)
             && *loop_region == other.loop_region
             && *tempo_map == other.tempo_map
             && *meter_map == other.meter_map

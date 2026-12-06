@@ -51,6 +51,45 @@ pub fn meter_colors(theme: impl ThemeSource) -> hex_widgets::MeterColors {
     }
 }
 
+/// Theme-adapted warm amber/gold headroom target colors for a meter rail.
+/// Distinct from cool signal fills and red clipping, with a high-contrast
+/// pop-out highlight right at the intersection point.
+pub fn meter_target_colors(theme: impl ThemeSource, rail: u32) -> hex_widgets::MeterTargetColors {
+    let theme = theme.active_theme();
+    let warm = mix(theme.color(PaletteRole::WarmAccent), 0xf59e0b, 0.55);
+    let light_rail = contrast_ratio(rail, 0x000000) > contrast_ratio(rail, 0xffffff);
+    if light_rail {
+        hex_widgets::MeterTargetColors {
+            zone: mix(rail, 0xd97706, 0.24),
+            zone_active: mix(rail, 0xd97706, 0.42),
+            threshold_line: 0xb45309,
+            hit: 0xd97706,
+            intersection: 0x7c2d12,
+        }
+    } else {
+        hex_widgets::MeterTargetColors {
+            zone: mix(rail, warm, 0.34),
+            zone_active: mix(rail, warm, 0.56),
+            threshold_line: mix(rail, warm, 0.80),
+            hit: mix(warm, 0xffbe3b, 0.55),
+            intersection: 0xfff4c2,
+        }
+    }
+}
+
+/// Pair an optional project target gain (dBFS) with theme-adapted target colors.
+pub fn meter_target_spec(
+    theme: impl ThemeSource,
+    rail: u32,
+    target_db: Option<f32>,
+) -> Option<hex_widgets::MeterTargetSpec> {
+    let target_db = target_db.filter(|db| db.is_finite())?;
+    Some(hex_widgets::MeterTargetSpec {
+        target_db,
+        colors: meter_target_colors(theme, rail),
+    })
+}
+
 /// Three-band waveform palette (Low / Mid / High) adapted to dark or light display surfaces.
 pub fn multiband_waveform_palette(
     theme: impl ThemeSource,

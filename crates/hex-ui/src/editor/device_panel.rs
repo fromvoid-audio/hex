@@ -91,6 +91,11 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
     needs_root
 }
 
+pub(in crate::editor) fn sync_target_gain(view: &EditorView, cx: &mut Context<EditorView>) {
+    device_meter::sync_target_gain(view, cx);
+    compressor_panel::display::sync_target_gain(view, cx);
+}
+
 /// Push live EQ / EQ8 analyzer traces directly into mounted `ResponseGraph`
 /// entities without forcing a root `EditorView::render`. Returns
 /// `(any_graph_updated, needs_root_redraw)`.

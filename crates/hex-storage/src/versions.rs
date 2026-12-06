@@ -39,7 +39,7 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TARGET_GAIN_SCHEMA_VERSION;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
@@ -50,6 +50,12 @@ pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION;
 pub const fn is_capability_manifest_schema(version: u32) -> bool {
     version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
 }
+/// Schema141 persists the optional project-wide meter target gain in dBFS
+/// (`project_target_gain` capability) on top of the unified capability manifest
+/// layout. Older schema140 readers refuse schema141 cleanly; historical schemas
+/// `<= 140` migrate with no target gain (`None`), and projects without a target
+/// gain keep their oldest compatible schema.
+pub const TARGET_GAIN_SCHEMA_VERSION: u32 = 141;
 /// Schema140 persists host-owned device bypass automation lanes (`HostBypass`,
 /// `device_bypass_automation` capability) across all device classes on top of
 /// the unified capability manifest layout. Older schema139 readers refuse

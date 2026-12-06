@@ -87,6 +87,7 @@ impl Project {
             session,
             loop_region,
             master_gain,
+            target_gain_db,
             main_devices,
             tempo_map,
             meter_map,
@@ -113,6 +114,7 @@ impl Project {
             || session != &target.session
             || loop_region != &target.loop_region
             || master_gain != &target.master_gain
+            || target_gain_db != &target.target_gain_db
             || main_devices != &target.main_devices
             || tempo_map != &target.tempo_map
             || meter_map != &target.meter_map

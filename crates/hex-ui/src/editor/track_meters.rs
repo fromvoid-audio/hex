@@ -292,8 +292,9 @@ pub(super) fn render_arrangement(
     track: TrackId,
     reading: MeterReading,
     row_height: f32,
+    target_db: Option<f32>,
 ) -> Div {
-    render_arrangement_bars(theme, track, reading, row_height).mt(px(2.0))
+    render_arrangement_bars(theme, track, reading, row_height, target_db).mt(px(2.0))
 }
 
 pub(super) fn render_arrangement_bars(
@@ -301,12 +302,14 @@ pub(super) fn render_arrangement_bars(
     track: TrackId,
     reading: MeterReading,
     row_height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     render_meter(
         theme,
         format!("track-output-meter-{}", track.value()),
         reading,
         row_height - 6.0,
+        target_db,
     )
 }
 
@@ -315,12 +318,14 @@ pub(super) fn render_console(
     track: TrackId,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     render_meter(
         theme,
         format!("track-output-meter-{}", track.value()),
         reading,
         height.max(10.0),
+        target_db,
     )
 }
 
@@ -329,12 +334,14 @@ pub(super) fn render_console_return(
     id: ReturnId,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     render_meter(
         theme,
         format!("return-output-meter-{}", id.value()),
         reading,
         height.max(10.0),
+        target_db,
     )
 }
 
@@ -342,8 +349,15 @@ pub(super) fn render_console_main(
     theme: impl theme::ThemeSource,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
-    render_meter(theme, "main-output-meter".into(), reading, height.max(10.0))
+    render_meter(
+        theme,
+        "main-output-meter".into(),
+        reading,
+        height.max(10.0),
+        target_db,
+    )
 }
 
 pub(super) fn render_return(
@@ -351,12 +365,14 @@ pub(super) fn render_return(
     id: ReturnId,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     render_meter(
         theme,
         format!("return-output-meter-{}", id.value()),
         reading,
         compact_meter_height(height),
+        target_db,
     )
 }
 
@@ -364,12 +380,14 @@ pub(super) fn render_main(
     theme: impl theme::ThemeSource,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     render_meter(
         theme,
         "main-output-meter".into(),
         reading,
         (height - 6.0).max(10.0),
+        target_db,
     )
 }
 
@@ -382,10 +400,14 @@ fn render_meter(
     id: String,
     reading: MeterReading,
     height: f32,
+    target_db: Option<f32>,
 ) -> Div {
     let theme = theme.active_theme();
     let style = theme::track_meter_style(theme);
     let colors = theme::meter_colors(theme);
+    let target_spec = theme::meter_target_spec(theme, style.rail, target_db);
+    let target_fraction =
+        target_spec.map(|spec| scale::fraction(10_f32.powf(spec.target_db / 20.0)).clamp(0.0, 1.0));
     let peaks = reading.level;
     let description = format!(
         "output peak l {} · r {} · scale −70 to +6 dbfs · marks at 0 and +3 dbfs",
@@ -411,10 +433,15 @@ fn render_meter(
         let channel_id = format!("{id}-{side}");
         let hold_color = if clipped || (hold.is_finite() && hold > 1.0) {
             colors.clipping
+        } else if let Some(spec) = target_spec.filter(|spec| spec.intersects_amplitude(hold)) {
+            spec.colors.hit
         } else {
             style.text
         };
-        let mut bar = crate::output_meter::render_meter_bar(
+        let resolved_target = target_spec
+            .zip(target_fraction)
+            .and_then(|(spec, thresh)| spec.resolve_fraction_amplitude(thresh, peak));
+        let mut bar = crate::output_meter::render_meter_bar_with_target(
             channel_id.clone().into(),
             scale::fraction(peak),
             scale::fraction(hold),
@@ -425,6 +452,7 @@ fn render_meter(
                 above: colors.clipping,
             },
             hold_color,
+            resolved_target,
         )
         .w(px(hex_widgets::STEREO_PEAK_BAR_WIDTH))
         .h_full()
@@ -486,6 +514,7 @@ mod tests {
                     "scale-probe".into(),
                     MeterReading::from_peaks(self.peak),
                     compact_meter_height(self.height),
+                    None,
                 ))
             }
         }

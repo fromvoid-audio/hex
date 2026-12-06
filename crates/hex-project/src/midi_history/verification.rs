@@ -491,6 +491,7 @@ pub(super) fn same_shell(
         session: _,
         loop_region,
         master_gain,
+        target_gain_db,
         main_devices,
         tempo_map,
         meter_map,
@@ -564,6 +565,7 @@ pub(super) fn same_shell(
         || returns != &b.returns
         || loop_region != &b.loop_region
         || master_gain != &b.master_gain
+        || target_gain_db != &b.target_gain_db
         || main_devices != &b.main_devices
         || tempo_map != &b.tempo_map
         || meter_map != &b.meter_map

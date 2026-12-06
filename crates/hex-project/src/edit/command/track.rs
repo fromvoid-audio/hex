@@ -203,6 +203,10 @@ pub enum TrackCommand {
     MasterGain {
         gain: f32,
     },
+    /// Set or clear the project-wide meter target gain in dBFS (`-60.0..=0.0`).
+    SetTargetGain {
+        target_db: Option<f32>,
+    },
     /// Replace all project tempo points and retain musical clip onsets.
     /// Audio keeps its source processing; colliding tails are non-destructively
     /// cropped at the next placed clip's onset, preserving all clip identities.

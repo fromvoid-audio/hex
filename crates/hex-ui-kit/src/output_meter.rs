@@ -43,6 +43,19 @@ pub fn render_meter_bar(
     style: hex_widgets::LevelMeterStyle,
     hold_color: u32,
 ) -> Div {
+    render_meter_bar_with_target(id, fraction, hold_fraction, above, style, hold_color, None)
+}
+
+/// [`render_meter_bar`] with an optional target-gain headroom overlay.
+pub fn render_meter_bar_with_target(
+    id: SharedString,
+    fraction: f32,
+    hold_fraction: f32,
+    above: bool,
+    style: hex_widgets::LevelMeterStyle,
+    hold_color: u32,
+    target: Option<hex_widgets::MeterTarget>,
+) -> Div {
     let hold_selector = format!("{id}-peak-hold");
     let show_hold = hold_fraction.is_finite() && hold_fraction > 0.0;
     let clamped_hold = if hold_fraction.is_finite() {
@@ -50,17 +63,20 @@ pub fn render_meter_bar(
     } else {
         0.0
     };
-    hex_widgets::level_meter(id, fraction, above, style).when(show_hold, |bar| {
-        bar.child(
-            div()
-                .debug_selector(move || hold_selector.clone())
-                .absolute()
-                .top(relative(1.0 - clamped_hold))
-                .w_full()
-                .h(px(1.0))
-                .bg(rgb(hold_color)),
-        )
-    })
+    hex_widgets::level_meter_with_target(id, fraction, above, style, target).when(
+        show_hold,
+        |bar| {
+            bar.child(
+                div()
+                    .debug_selector(move || hold_selector.clone())
+                    .absolute()
+                    .top(relative(1.0 - clamped_hold))
+                    .w_full()
+                    .h(px(1.0))
+                    .bg(rgb(hold_color)),
+            )
+        },
+    )
 }
 
 use hex_ui_model::output_meter_logic as logic;
@@ -93,6 +109,7 @@ fn control(
     value: Peak,
     hold: Peak,
     clipped: bool,
+    target_db: Option<f32>,
 ) -> Div {
     let background = theme.color(theme::PaletteRole::Raised);
     let colors = theme::meter_colors(theme);
@@ -114,9 +131,31 @@ fn control(
         } => hex_widgets::MeterLevel::from_dbfs(db as f32, clipped || hold_above),
         _ => hex_widgets::MeterLevel::Normal,
     };
+    let target_spec = theme::meter_target_spec(theme, background, target_db);
+    let value_db = match value {
+        Peak::Level { db, .. } => db as f32,
+        _ => f32::NEG_INFINITY,
+    };
+    let hold_db = match hold {
+        Peak::Level { db, .. } => db as f32,
+        _ => f32::NEG_INFINITY,
+    };
+    let resolved_target = target_spec.and_then(|spec| spec.resolve_60db_dbfs(value_db));
+    let hold_color = match hold_level {
+        hex_widgets::MeterLevel::Normal => {
+            if let Some(spec) =
+                target_spec.filter(|spec| hold_db.is_finite() && hold_db >= spec.target_db)
+            {
+                spec.colors.hit
+            } else {
+                colors.color(hold_level)
+            }
+        }
+        other => colors.color(other),
+    };
     // Canonical availability/peak interpretation stays here; the shared gauge
     // only receives bounded display geometry and caller-resolved colors.
-    render_meter_bar(
+    render_meter_bar_with_target(
         format!("output-meter-{channel}").into(),
         value.fraction(),
         hold.fraction(),
@@ -126,7 +165,8 @@ fn control(
             fill: colors.color(level),
             above: colors.clipping,
         },
-        colors.color(hold_level),
+        hold_color,
+        resolved_target,
     )
     .w(px(6.0))
     .h(px(BAR_HEIGHT))
@@ -149,8 +189,8 @@ pub fn render(theme: impl theme::ThemeSource, input: MeterInput) -> Stateful<Div
         .items_center()
         .gap(px(4.0))
         .bg(rgb(theme.color(theme::PaletteRole::Surface)))
-        .child(control(theme, "left", left, Peak::Zero, false))
-        .child(control(theme, "right", right, Peak::Zero, false))
+        .child(control(theme, "left", left, Peak::Zero, false, None))
+        .child(control(theme, "right", right, Peak::Zero, false, None))
         .child(field(theme, input, false))
 }
 
@@ -160,6 +200,16 @@ pub fn render_unified(
     theme: impl theme::ThemeSource,
     input: MeterInput,
     reading: MeterReading,
+) -> Stateful<Div> {
+    render_unified_with_target(theme, input, reading, None)
+}
+
+/// [`render_unified`] with an optional project target gain in dBFS.
+pub fn render_unified_with_target(
+    theme: impl theme::ThemeSource,
+    input: MeterInput,
+    reading: MeterReading,
+    target_db: Option<f32>,
 ) -> Stateful<Div> {
     let theme = theme.active_theme();
     let active = !matches!(input, MeterInput::Offline | MeterInput::Fault);
@@ -194,8 +244,12 @@ pub fn render_unified(
         .items_center()
         .gap(px(4.0))
         .bg(rgb(theme.color(theme::PaletteRole::Surface)))
-        .child(control(theme, "left", left, hold_left, clip_left))
-        .child(control(theme, "right", right, hold_right, clip_right))
+        .child(control(
+            theme, "left", left, hold_left, clip_left, target_db,
+        ))
+        .child(control(
+            theme, "right", right, hold_right, clip_right, target_db,
+        ))
         .child(field(theme, input, clip_left || clip_right))
 }
 

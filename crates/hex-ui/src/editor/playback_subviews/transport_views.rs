@@ -222,8 +222,10 @@ impl Render for CpuMeterView {
 
 /// Isolated status-bar stereo output meter (`output-meter`).
 pub(in crate::editor) struct OutputMeterView {
+    editor: WeakEntity<EditorView>,
     meter_input: MeterInput,
     reading: MeterReading,
+    target_db: Option<f32>,
     palette: ThemePreferences,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     use_sibling_overlay: Rc<Cell<bool>>,
@@ -233,13 +235,16 @@ pub(in crate::editor) struct OutputMeterView {
 
 impl OutputMeterView {
     pub(super) fn new(
+        editor: WeakEntity<EditorView>,
         slots: Rc<RefCell<PlaybackOverlaySlots>>,
         use_sibling_overlay: Rc<Cell<bool>>,
         theme: impl theme::ThemeSource,
     ) -> Self {
         Self {
+            editor,
             meter_input: MeterInput::Offline,
             reading: MeterReading::default(),
+            target_db: None,
             palette: theme::preferences_in(theme),
             slots,
             use_sibling_overlay,
@@ -252,16 +257,19 @@ impl OutputMeterView {
         &mut self,
         meter_input: MeterInput,
         reading: MeterReading,
+        target_db: Option<f32>,
         palette: ThemePreferences,
     ) -> bool {
         if self.meter_input == meter_input
             && reading_bits_eq(self.reading, reading)
+            && self.target_db.map(f32::to_bits) == target_db.map(f32::to_bits)
             && self.palette == palette
         {
             return false;
         }
         self.meter_input = meter_input;
         self.reading = reading;
+        self.target_db = target_db;
         self.palette = palette;
         true
     }
@@ -274,15 +282,29 @@ impl Render for OutputMeterView {
             self.render_count = self.render_count.saturating_add(1);
         }
         let meter_input = self.meter_input;
-        let meter = crate::output_meter::render_unified(&*cx, meter_input, self.reading).tooltip(
-            move |_, cx| {
-                cx.new(|_| crate::editor::transport::MiniTooltip {
-                    kind: crate::tooltips::Kind::Identification,
-                    description: crate::output_meter::description(meter_input).into(),
-                })
-                .into()
+        let editor = self.editor.clone();
+        let meter = crate::output_meter::render_unified_with_target(
+            &*cx,
+            meter_input,
+            self.reading,
+            self.target_db,
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            move |event: &gpui::MouseDownEvent, window, cx| {
+                let _ = editor.update(cx, |view, cx| {
+                    view.open_target_gain_menu(event.position, window, cx);
+                });
+                cx.stop_propagation();
             },
-        );
+        )
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::editor::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: crate::output_meter::description(meter_input).into(),
+            })
+            .into()
+        });
         if !self.use_sibling_overlay.get() {
             return meter.into_any_element();
         }

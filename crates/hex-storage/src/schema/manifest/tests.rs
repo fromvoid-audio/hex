@@ -2196,6 +2196,70 @@ fn schema_140_round_trips_device_bypass_automation_and_refuses_downgrade() {
 }
 
 #[test]
+fn schema_141_round_trips_project_target_gain_and_migrates_older_projects() {
+    let historical_bytes =
+        include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let migrated = crate::decode(historical_bytes).unwrap();
+    assert_eq!(migrated.target_gain_db(), None);
+    assert!(crate::schema_version_for(&migrated) < crate::TARGET_GAIN_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(migrated, 8).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTargetGain {
+            target_db: Some(-6.0),
+        }))
+        .unwrap();
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::TARGET_GAIN_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        serde_json::json!(crate::TARGET_GAIN_SCHEMA_VERSION)
+    );
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "project_target_gain")
+    );
+    assert_eq!(json["project"]["target_gain_db"], serde_json::json!(-6.0));
+    assert_eq!(crate::decode(&encoded).unwrap(), project);
+
+    // Schema 140 must refuse target_gain_db cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Malformed / out-of-range target gains are rejected without data corruption.
+    for invalid in [
+        serde_json::json!(1.0),
+        serde_json::json!(-61.0),
+        serde_json::json!("loud"),
+    ] {
+        let mut malformed = json.clone();
+        malformed["project"]["target_gain_db"] = invalid;
+        assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    }
+
+    // Legacy encoders refuse projects carrying a target gain.
+    assert!(crate::encode_schema22(&project).is_err());
+    assert!(crate::encode_schema20(&project).is_err());
+
+    // Clearing target gain returns the project below schema 141.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTargetGain {
+            target_db: None,
+        }))
+        .unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::TARGET_GAIN_SCHEMA_VERSION);
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1
