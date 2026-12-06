@@ -413,9 +413,24 @@ impl FilterRuntime {
         }
         self.comb_write = (self.comb_write + 1) & MAX_COMB_MASK;
 
+        let mode_quiet = match MODE_KIND {
+            0 => self.lane.into_iter().all(SvfFilter::is_quiet),
+            1 => {
+                self.lane.into_iter().all(SvfFilter::is_quiet)
+                    && self.secondary_lp.into_iter().all(SvfSection::is_clear)
+            }
+            3 => self.resample_hold.iter().all(|&v| v == 0.0),
+            4 => self
+                .vowel_banks
+                .iter()
+                .flatten()
+                .all(|section| section.is_clear()),
+            _ => false,
+        };
         if silent_input
-            && MODE_KIND != 2
-            && self.lane.into_iter().all(SvfFilter::is_quiet)
+            && mode_quiet
+            && self.env_level == 0.0
+            && self.env_hold_remaining == 0
             && out0 == 0.0
             && out1 == 0.0
         {

@@ -377,11 +377,9 @@ impl MultisampleInstrumentRuntime {
         resources: &dyn DeviceResources,
     ) {
         if events.is_empty() && self.is_quiescent() {
-            frames.fill([0.0; 2]);
             return;
         }
         let Some(zone_views) = self.prepared.resolve_zone_views(resources) else {
-            frames.fill([0.0; 2]);
             return;
         };
         let voice_limit = self.prepared.voice_limit;
@@ -432,7 +430,6 @@ impl MultisampleInstrumentRuntime {
                 }
             }
             if active_len == 0 && fading_len == 0 {
-                frames[span_start..span_end].fill([0.0; 2]);
                 span_start = span_end;
                 continue;
             }
@@ -500,10 +497,8 @@ impl MultisampleInstrumentRuntime {
                     .iter_mut()
                     .zip(chunk_acc.iter())
                 {
-                    *out_slot = [
-                        if l.is_finite() { l as f32 } else { 0.0 },
-                        if r.is_finite() { r as f32 } else { 0.0 },
-                    ];
+                    out_slot[0] += if l.is_finite() { l as f32 } else { 0.0 };
+                    out_slot[1] += if r.is_finite() { r as f32 } else { 0.0 };
                 }
                 chunk_start += chunk_len;
             }

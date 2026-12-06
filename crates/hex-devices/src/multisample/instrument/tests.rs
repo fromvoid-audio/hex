@@ -816,11 +816,13 @@ fn missing_changed_or_stale_resources_fail_preflight_and_preserve_runtime() {
             .unwrap_err(),
         NativeInstrumentRuntimeError::ResourceUnavailable
     );
-    // Original resource still works cleanly on the next block (state preserved).
+    // Original resource still works cleanly on the next block (state preserved)
+    // and mixes additively into pre-existing buffer audio.
+    let prior = out[0][0];
     pair.begin_block();
     pair.process_block(&[], &mut out, &resources).unwrap();
     pair.commit_block();
-    assert!((out[0][0] - 0.25).abs() < 1e-6);
+    assert!((out[0][0] - (prior + 0.25)).abs() < 1e-6);
 }
 
 #[test]

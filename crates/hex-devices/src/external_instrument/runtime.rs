@@ -237,7 +237,6 @@ impl ExternalInstrumentRuntime {
             let _ = Self::apply_event(&mut self.active_occurrences, event);
         }
         let Some(ret_buf) = hardware_return.filter(|_| self.config.audio_return_assigned) else {
-            frames.fill([0.0, 0.0]);
             return;
         };
         let gain = self.config.gain_linear;
@@ -245,10 +244,8 @@ impl ExternalInstrumentRuntime {
             let ret_frame = ret_buf.get(index).copied().unwrap_or([0.0, 0.0]);
             let left = sanitize_sample(ret_frame[0]) * gain;
             let right = sanitize_sample(ret_frame[1]) * gain;
-            *out = [
-                if left.is_finite() { left as f32 } else { 0.0 },
-                if right.is_finite() { right as f32 } else { 0.0 },
-            ];
+            out[0] += if left.is_finite() { left as f32 } else { 0.0 };
+            out[1] += if right.is_finite() { right as f32 } else { 0.0 };
         }
     }
 }

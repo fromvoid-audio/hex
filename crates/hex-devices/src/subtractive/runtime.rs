@@ -344,7 +344,8 @@ impl Runtime {
                 sum += 0.5 * y * sustain * *vel;
             }
             let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-            *slot = [out, out];
+            slot[0] += out;
+            slot[1] += out;
         }
 
         let n = frames.len() as u64;
@@ -490,7 +491,8 @@ impl Runtime {
                 sum += 0.5 * y * amp * *vel;
             }
             let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-            *slot = [out, out];
+            slot[0] += out;
+            slot[1] += out;
         }
 
         let n = frames.len() as u64;

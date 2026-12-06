@@ -326,3 +326,47 @@ fn bypass_advances_the_same_filter_history_as_active_processing() {
         assert_eq!(after_bypass, after_active);
     }
 }
+
+#[test]
+fn non_finite_inputs_never_poison_dc_or_bass_mono_filter_state() {
+    for (dc, bass) in [(true, false), (false, true), (true, true)] {
+        let mut proc = UtilityFilterProcessor::new(prepared(dc, bass, false));
+        let mut bad = [
+            [f32::NAN, f32::INFINITY],
+            [f32::NEG_INFINITY, f32::NAN],
+            [0.25, -0.25],
+            [0.125, -0.125],
+        ];
+        proc.process_block(&mut bad);
+        for (i, frame) in bad.iter().enumerate() {
+            assert!(
+                frame[0].is_finite() && frame[1].is_finite(),
+                "dc={dc} bass={bass} frame {i} must be finite after NaN/Inf input, got {frame:?}"
+            );
+        }
+        let mut recovery = [[0.5_f32, -0.5_f32]; 64];
+        proc.process_block(&mut recovery);
+        assert!(
+            recovery
+                .iter()
+                .all(|f| f[0].is_finite() && f[1].is_finite())
+        );
+        assert!(
+            recovery.iter().any(|f| f[0].abs() > 0.05),
+            "dc={dc} bass={bass} must continue outputting valid finite audio after NaN/Inf"
+        );
+        // Draining silence must return to quiescence (never latched to NaN).
+        let mut silence = [[0.0_f32; 2]; 4096];
+        for _ in 0..64 {
+            silence.fill([0.0; 2]);
+            proc.process_block(&mut silence);
+            if proc.is_quiescent() {
+                break;
+            }
+        }
+        assert!(
+            proc.is_quiescent(),
+            "dc={dc} bass={bass} must drain back to quiescent"
+        );
+    }
+}

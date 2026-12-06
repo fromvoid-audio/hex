@@ -138,17 +138,20 @@ impl UtilityFilterProcessor {
                         dirty_gain = true;
                     }
                     let gained = if current_gain == 1.0 {
-                        *frame
+                        [sanitize_f32(frame[0]), sanitize_f32(frame[1])]
                     } else {
-                        let l = frame[0];
-                        let r = frame[1];
-                        [current_gain * l + 0.0 * r, 0.0 * l + current_gain * r]
+                        let l = sanitize_f32(frame[0]);
+                        let r = sanitize_f32(frame[1]);
+                        [
+                            sanitize_f32(current_gain * l),
+                            sanitize_f32(current_gain * r),
+                        ]
                     };
                     *frame = gained;
                     let s0 = f64::from(gained[0]);
                     let s1 = f64::from(gained[1]);
-                    let f0 = flush_quiet(s0 - dc_in[0] + dc_pole * dc_out[0]);
-                    let f1 = flush_quiet(s1 - dc_in[1] + dc_pole * dc_out[1]);
+                    let f0 = sanitize_f64(flush_quiet(s0 - dc_in[0] + dc_pole * dc_out[0]));
+                    let f1 = sanitize_f64(flush_quiet(s1 - dc_in[1] + dc_pole * dc_out[1]));
                     dc_in = [s0, s1];
                     dc_out = [f0, f1];
                     let pair = [(s0 - s1) * 0.5, (s0 + s1) * 0.5];
@@ -402,11 +405,16 @@ impl UtilityFilterProcessor {
     }
 
     pub(super) fn process_frame_at_mute(&mut self, input: StereoFrame, muted: bool) -> StereoFrame {
+        let input = [sanitize_f32(input[0]), sanitize_f32(input[1])];
         let input = self
             .automation
             .as_ref()
             .map_or(input, |automation| automation.matrix.apply(input));
-        let input = if muted { [0.0; 2] } else { input };
+        let input = if muted {
+            [0.0; 2]
+        } else {
+            [sanitize_f32(input[0]), sanitize_f32(input[1])]
+        };
         let mut signal = [f64::from(input[0]), f64::from(input[1])];
         // Modes which this revision can enable retain their dormant histories.
         // A skipped mode is explicitly invalidated so a later revision starts it
@@ -418,10 +426,10 @@ impl UtilityFilterProcessor {
             || self.prepared.dc_enabled;
         if self.dc_history_valid {
             for (channel, sample) in signal.iter_mut().enumerate() {
-                let filtered = flush_quiet(
+                let filtered = sanitize_f64(flush_quiet(
                     *sample - self.dc_input[channel]
                         + self.prepared.dc_pole * self.dc_output[channel],
-                );
+                ));
                 self.dc_input[channel] = *sample;
                 self.dc_output[channel] = filtered;
                 if self.prepared.dc_enabled {
@@ -535,10 +543,10 @@ impl UtilityFilterProcessor {
             && !bypassed
         {
             for frame in frames.iter_mut() {
-                let s0 = f64::from(frame[0]);
-                let s1 = f64::from(frame[1]);
-                let f0 = flush_quiet(s0 - dc_in[0] + dc_pole * dc_out[0]);
-                let f1 = flush_quiet(s1 - dc_in[1] + dc_pole * dc_out[1]);
+                let s0 = f64::from(sanitize_f32(frame[0]));
+                let s1 = f64::from(sanitize_f32(frame[1]));
+                let f0 = sanitize_f64(flush_quiet(s0 - dc_in[0] + dc_pole * dc_out[0]));
+                let f1 = sanitize_f64(flush_quiet(s1 - dc_in[1] + dc_pole * dc_out[1]));
                 dc_in = [s0, s1];
                 dc_out = [f0, f1];
                 let mid = (f0 + f1) * 0.5;
@@ -546,21 +554,26 @@ impl UtilityFilterProcessor {
                 let pair = tdf2_pair(pair, coeffs, &mut st0_0, &mut st0_1);
                 let pair = tdf2_pair(pair, coeffs, &mut st1_0, &mut st1_1);
                 let side = pair[0];
-                *frame = [(mid + side) as f32, (mid - side) as f32];
+                *frame = [
+                    sanitize_f32((mid + side) as f32),
+                    sanitize_f32((mid - side) as f32),
+                ];
             }
         } else {
             for frame in frames.iter_mut() {
+                let raw = [sanitize_f32(frame[0]), sanitize_f32(frame[1])];
                 let input = if muted {
                     [0.0; 2]
                 } else if let Some(m) = matrix {
-                    m.apply(*frame)
+                    let applied = m.apply(raw);
+                    [sanitize_f32(applied[0]), sanitize_f32(applied[1])]
                 } else {
-                    *frame
+                    raw
                 };
                 let mut signal = [f64::from(input[0]), f64::from(input[1])];
                 if dc_valid {
-                    let f0 = flush_quiet(signal[0] - dc_in[0] + dc_pole * dc_out[0]);
-                    let f1 = flush_quiet(signal[1] - dc_in[1] + dc_pole * dc_out[1]);
+                    let f0 = sanitize_f64(flush_quiet(signal[0] - dc_in[0] + dc_pole * dc_out[0]));
+                    let f1 = sanitize_f64(flush_quiet(signal[1] - dc_in[1] + dc_pole * dc_out[1]));
                     dc_in = signal;
                     dc_out = [f0, f1];
                     if dc_enabled {

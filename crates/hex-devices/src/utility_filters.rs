@@ -31,21 +31,43 @@ impl PairedBiquadCoefficients {
 }
 
 #[inline(always)]
+fn sanitize_f32(sample: f32) -> f32 {
+    if sample.is_finite() { sample } else { 0.0 }
+}
+
+#[inline(always)]
+fn sanitize_f64(sample: f64) -> f64 {
+    if sample.is_finite() { sample } else { 0.0 }
+}
+
+#[inline(always)]
 fn tdf2_pair(
     x: [f64; 2],
     c: PairedBiquadCoefficients,
     s0: &mut [f64; 2],
     s1: &mut [f64; 2],
 ) -> [f64; 2] {
-    let out0 = c.b0[0] * x[0] + s0[0];
-    let out1 = c.b0[1] * x[1] + s0[1];
-    let n0_0 = (c.b1[0] * x[0] + s1[0]) + c.neg_a1[0] * out0;
-    let n0_1 = (c.b1[1] * x[1] + s1[1]) + c.neg_a1[1] * out1;
-    let n1_0 = c.b2[0] * x[0] + c.neg_a2[0] * out0;
-    let n1_1 = c.b2[1] * x[1] + c.neg_a2[1] * out1;
-    *s0 = [flush_quiet(n0_0), flush_quiet(n0_1)];
-    *s1 = [flush_quiet(n1_0), flush_quiet(n1_1)];
-    [flush_quiet(out0), flush_quiet(out1)]
+    let x0 = sanitize_f64(x[0]);
+    let x1 = sanitize_f64(x[1]);
+    let out0 = c.b0[0] * x0 + s0[0];
+    let out1 = c.b0[1] * x1 + s0[1];
+    let n0_0 = (c.b1[0] * x0 + s1[0]) + c.neg_a1[0] * out0;
+    let n0_1 = (c.b1[1] * x1 + s1[1]) + c.neg_a1[1] * out1;
+    let n1_0 = c.b2[0] * x0 + c.neg_a2[0] * out0;
+    let n1_1 = c.b2[1] * x1 + c.neg_a2[1] * out1;
+    let (r0, next_s0_0, next_s1_0) = if out0.is_finite() && n0_0.is_finite() && n1_0.is_finite() {
+        (flush_quiet(out0), flush_quiet(n0_0), flush_quiet(n1_0))
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+    let (r1, next_s0_1, next_s1_1) = if out1.is_finite() && n0_1.is_finite() && n1_1.is_finite() {
+        (flush_quiet(out1), flush_quiet(n0_1), flush_quiet(n1_1))
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+    *s0 = [next_s0_0, next_s0_1];
+    *s1 = [next_s1_0, next_s1_1];
+    [r0, r1]
 }
 
 /// Control-prepared coefficients and settings; construction validates all input.

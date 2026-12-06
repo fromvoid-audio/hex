@@ -192,7 +192,6 @@ impl Runtime {
     ) {
         if events.is_empty() && self.is_quiescent() {
             self.advance_smoothers_only(frames.len());
-            frames.fill([0.0; 2]);
             return;
         }
         let total_frames = frames.len();
@@ -229,7 +228,6 @@ impl Runtime {
             }
             if active_len == 0 {
                 self.advance_smoothers_only(span_end - span_start);
-                frames[span_start..span_end].fill([0.0; 2]);
                 span_start = span_end;
                 continue;
             }
@@ -331,7 +329,8 @@ impl Runtime {
                                 voice.advance_metadata(1);
                             }
                             let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-                            *slot = [out, out];
+                            slot[0] += out;
+                            slot[1] += out;
                         }
                     }
                 } else {
@@ -370,7 +369,8 @@ impl Runtime {
                             voice.advance_metadata(1);
                         }
                         let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-                        *slot = [out, out];
+                        slot[0] += out;
+                        slot[1] += out;
                     }
                 }
             } else {
@@ -432,7 +432,8 @@ impl Runtime {
                         voice.advance_metadata(1);
                     }
                     let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-                    *slot = [out, out];
+                    slot[0] += out;
+                    slot[1] += out;
                 }
             }
 
