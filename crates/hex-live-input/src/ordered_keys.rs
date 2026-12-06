@@ -217,11 +217,20 @@ impl OrderedKeys {
         }
     }
     pub fn fault(&self, token: MidiKeyActivation) {
-        let raw = self.state.load(Acquire);
-        if Self::token(raw) == token {
-            let _ = self
-                .state
-                .compare_exchange(raw, (token.0 << BITS) | FAULTED, AcqRel, Acquire);
+        let mut raw = self.state.load(Acquire);
+        loop {
+            if Self::token(raw) != token || Self::phase(raw) == FAULTED {
+                return;
+            }
+            match self.state.compare_exchange_weak(
+                raw,
+                (token.0 << BITS) | FAULTED,
+                AcqRel,
+                Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => raw = actual,
+            }
         }
     }
     pub fn faulted(&self, token: MidiKeyActivation) -> bool {
@@ -606,6 +615,39 @@ mod tests {
             // Queue must now be IDLE and reusable.
             let next = queue.begin([0; COMPUTER_KEY_COUNT], epoch + 1000).unwrap();
             queue.seal(next).unwrap();
+        }
+    }
+
+    #[test]
+    fn concurrent_fault_never_silently_loses_to_accept_or_seal() {
+        for round in 0..200 {
+            let queue = std::sync::Arc::new(OrderedKeys::default());
+            let epoch = (round as u64) + 1;
+            let token = queue.begin([0; COMPUTER_KEY_COUNT], epoch).unwrap();
+            let q_audio = std::sync::Arc::clone(&queue);
+            let audio = std::thread::spawn(move || {
+                let _ = q_audio.accept(token, epoch);
+            });
+            queue.fault(token);
+            audio.join().unwrap();
+            assert!(
+                queue.faulted(token),
+                "fault racing accept must always transition token to FAULTED"
+            );
+
+            let queue2 = std::sync::Arc::new(OrderedKeys::default());
+            let token2 = queue2.begin([0; COMPUTER_KEY_COUNT], epoch).unwrap();
+            queue2.accept(token2, epoch).unwrap();
+            let q_ctrl = std::sync::Arc::clone(&queue2);
+            let ctrl = std::thread::spawn(move || {
+                let _ = q_ctrl.seal(token2);
+            });
+            queue2.fault(token2);
+            ctrl.join().unwrap();
+            assert!(
+                queue2.faulted(token2),
+                "fault racing seal must always transition token to FAULTED"
+            );
         }
     }
 }
