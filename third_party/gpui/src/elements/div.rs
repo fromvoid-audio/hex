@@ -1508,10 +1508,16 @@ impl Element for Div {
                         );
                     }
                 }
-                window.with_element_offset(scroll_offset, |window| {
-                    for child in &mut self.children {
-                        child.prepaint(window, cx);
-                    }
+                let modal_hitbox = self
+                    .modal_mouse
+                    .then(|| hitbox.as_ref().map(|hitbox| hitbox.id))
+                    .flatten();
+                window.with_modal_mouse_prepaint(modal_hitbox, |window| {
+                    window.with_element_offset(scroll_offset, |window| {
+                        for child in &mut self.children {
+                            child.prepaint(window, cx);
+                        }
+                    });
                 });
 
                 if let Some(listener) = self.prepaint_listener.as_ref() {
@@ -1539,9 +1545,12 @@ impl Element for Div {
             .as_mut()
             .map(|provider| provider.provide(window, cx));
 
-        let modal = self.modal_mouse && hitbox.is_some();
+        let modal_hitbox = self
+            .modal_mouse
+            .then(|| hitbox.as_ref().map(|hitbox| hitbox.id))
+            .flatten();
         window.with_image_cache(image_cache, |window| {
-            window.with_modal_mouse_scope(modal, |window| {
+            window.with_modal_mouse_scope(modal_hitbox, |window| {
                 self.interactivity.paint(
                     global_id,
                     inspector_id,

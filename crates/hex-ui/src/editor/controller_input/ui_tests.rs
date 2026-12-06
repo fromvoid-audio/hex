@@ -1165,3 +1165,56 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         let _ = token;
     });
 }
+
+#[gpui::test]
+fn settings_modal_selector_popup_accepts_mouse_clicks_under_modal_mouse(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point};
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        std::sync::Arc::default(),
+    );
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Open Hex Settings (`Cmd+,`), whose backdrop uses `Div::modal_mouse()`.
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("theme settings backdrop").is_some());
+
+    // Open the MIDI channel Selector dropdown (rendered via `gpui::deferred(...)`).
+    let channel = visual
+        .debug_bounds("controller-input-channel")
+        .expect("channel selector must render inside Settings");
+    let trigger = point(channel.origin.x + px(10.0), channel.origin.y + px(10.0));
+    visual.simulate_mouse_down(trigger, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(trigger, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("controller-input-channel-popup")
+            .is_some(),
+        "deferred Selector popup must open inside Settings modal"
+    );
+
+    // Click option 15 inside the deferred popup; `modal_mouse` must dispatch it.
+    let option = visual
+        .debug_bounds("controller-input-channel-option-15")
+        .expect("channel option 15 must render in deferred popup");
+    let target = point(option.origin.x + px(10.0), option.origin.y + px(9.0));
+    visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.recording.controller_input.channel, 15,
+            "clicking a deferred Selector option inside .modal_mouse() Settings must apply"
+        );
+        assert!(view.settings.theme.open);
+    });
+}

@@ -681,6 +681,7 @@ pub(crate) struct DeferredDraw {
     current_view: EntityId,
     priority: usize,
     parent_node: DispatchNodeId,
+    modal_mouse_owner: Option<HitboxId>,
     element_id_stack: SmallVec<[ElementId; 8]>,
     text_style_stack: Vec<TextStyleRefinement>,
     element: Option<AnyElement>,
@@ -689,10 +690,14 @@ pub(crate) struct DeferredDraw {
     paint_range: Range<PaintIndex>,
 }
 
-// A full-window modal owns the painted interval in both flat dispatch lists.
+// A full-window modal owns the painted interval in both flat dispatch lists,
+// plus any deferred popup/prompt subtrees painted after root_element.
 struct ModalMouseScope {
+    hitbox: HitboxId,
     listeners: Range<usize>,
     capture_owners: Range<usize>,
+    extra_listeners: SmallVec<[Range<usize>; 2]>,
+    extra_capture_owners: SmallVec<[Range<usize>; 2]>,
 }
 
 pub(crate) struct Frame {
@@ -758,7 +763,7 @@ impl DebugBounds {
 
 #[derive(Clone, Default)]
 pub(crate) struct PrepaintStateIndex {
-    accessibility_index: usize,
+    accessibility_checkpoint: crate::accessibility::AccessibilityCheckpoint,
     hitboxes_index: usize,
     tooltips_index: usize,
     deferred_draws_index: usize,
@@ -977,6 +982,7 @@ pub struct Window {
     pub(crate) pending_input_observers: SubscriberSet<(), AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
+    modal_mouse_prepaint_stack: Vec<HitboxId>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -1391,6 +1397,7 @@ impl Window {
             prompt: None,
             client_inset: None,
             image_cache_stack: Vec::new(),
+            modal_mouse_prepaint_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
         })
@@ -2180,14 +2187,24 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         let pointer_owners = &self.rendered_frame.pointer_capture_owners;
-        let pointer_owners = self.rendered_frame.modal_mouse_scopes.last().map_or(
-            pointer_owners.as_slice(),
-            |scope| &pointer_owners[scope.capture_owners.clone()],
-        );
+        let pointer_owner_active = |owner: &EntityId| match self
+            .rendered_frame
+            .modal_mouse_scopes
+            .last()
+        {
+            Some(scope) => {
+                pointer_owners[scope.capture_owners.clone()].contains(owner)
+                    || scope
+                        .extra_capture_owners
+                        .iter()
+                        .any(|range| pointer_owners[range.clone()].contains(owner))
+            }
+            None => pointer_owners.contains(owner),
+        };
         if self
             .pointer_capture
             .as_ref()
-            .is_some_and(|capture| !pointer_owners.contains(&capture.owner))
+            .is_some_and(|capture| !pointer_owner_active(&capture.owner))
         {
             // Roots have finished updating their entities. A control that is
             // absent, no longer held or outside a modal cannot retain input.
@@ -2301,11 +2318,11 @@ impl Window {
         self.paint_deferred_draws(&sorted_deferred_draws, cx);
 
         if let Some(mut prompt_element) = prompt_element {
-            prompt_element.paint(self, cx);
+            self.paint_in_topmost_modal_mouse_scope(|window| prompt_element.paint(window, cx));
         } else if let Some(mut drag_element) = active_drag_element {
             drag_element.paint(self, cx);
         } else if let Some(mut tooltip_element) = tooltip_element {
-            tooltip_element.paint(self, cx);
+            self.paint_in_topmost_modal_mouse_scope(|window| tooltip_element.paint(window, cx));
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -2436,6 +2453,8 @@ impl Window {
                 .set_active_node(deferred_draw.parent_node);
 
             let paint_start = self.paint_index();
+            let first_listener = self.next_frame.mouse_listeners.len();
+            let first_owner = self.next_frame.pointer_capture_owners.len();
             if let Some(element) = deferred_draw.element.as_mut() {
                 self.with_rendered_view(deferred_draw.current_view, |window| {
                     element.paint(window, cx);
@@ -2445,6 +2464,23 @@ impl Window {
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
+            let listener_range = first_listener..self.next_frame.mouse_listeners.len();
+            let owner_range = first_owner..self.next_frame.pointer_capture_owners.len();
+            if let Some(owner_hitbox) = deferred_draw.modal_mouse_owner
+                && let Some(scope) = self
+                    .next_frame
+                    .modal_mouse_scopes
+                    .iter_mut()
+                    .rev()
+                    .find(|scope| scope.hitbox == owner_hitbox)
+            {
+                if !listener_range.is_empty() {
+                    scope.extra_listeners.push(listener_range);
+                }
+                if !owner_range.is_empty() {
+                    scope.extra_capture_owners.push(owner_range);
+                }
+            }
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
@@ -2452,7 +2488,7 @@ impl Window {
 
     pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
         PrepaintStateIndex {
-            accessibility_index: self.next_frame.accessibility.nodes.len(),
+            accessibility_checkpoint: self.next_frame.accessibility.checkpoint(),
             hitboxes_index: self.next_frame.hitboxes.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
@@ -2464,7 +2500,7 @@ impl Window {
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
         for (node, callback) in &self.rendered_frame.accessibility.nodes
-            [range.start.accessibility_index..range.end.accessibility_index]
+            [range.start.accessibility_checkpoint.nodes..range.end.accessibility_checkpoint.nodes]
         {
             self.next_frame
                 .accessibility
@@ -2501,6 +2537,7 @@ impl Window {
             self.next_frame.focus = self.focus;
         }
 
+        let active_modal = self.modal_mouse_prepaint_stack.last().copied();
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
@@ -2508,6 +2545,7 @@ impl Window {
                 .map(|deferred_draw| DeferredDraw {
                     current_view: deferred_draw.current_view,
                     parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                    modal_mouse_owner: deferred_draw.modal_mouse_owner.or(active_modal),
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     priority: deferred_draw.priority,
@@ -2552,6 +2590,7 @@ impl Window {
                 [range.start.modal_mouse_scopes_index..range.end.modal_mouse_scopes_index]
                 .iter()
                 .map(|scope| ModalMouseScope {
+                    hitbox: scope.hitbox,
                     listeners: rebase(
                         &scope.listeners,
                         range.start.mouse_listeners_index,
@@ -2562,6 +2601,8 @@ impl Window {
                         range.start.pointer_capture_owners_index,
                         next_owner,
                     ),
+                    extra_listeners: SmallVec::new(),
+                    extra_capture_owners: SmallVec::new(),
                 }),
         );
         self.next_frame.pointer_capture_owners.extend_from_slice(
@@ -2747,6 +2788,9 @@ impl Window {
         let index = self.prepaint_index();
         let result = f(self);
         if result.is_err() {
+            self.next_frame
+                .accessibility
+                .rollback(index.accessibility_checkpoint);
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
             self.next_frame
                 .tooltip_requests
@@ -3060,6 +3104,7 @@ impl Window {
         self.next_frame.deferred_draws.push(DeferredDraw {
             current_view: self.current_view(),
             parent_node,
+            modal_mouse_owner: self.modal_mouse_prepaint_stack.last().copied(),
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
             priority,
@@ -3763,17 +3808,54 @@ impl Window {
         }
     }
 
-    pub(crate) fn with_modal_mouse_scope(&mut self, modal: bool, paint: impl FnOnce(&mut Self)) {
-        if modal {
+    pub(crate) fn with_modal_mouse_prepaint(
+        &mut self,
+        modal_hitbox: Option<HitboxId>,
+        prepaint: impl FnOnce(&mut Self),
+    ) {
+        if let Some(hitbox) = modal_hitbox {
+            self.modal_mouse_prepaint_stack.push(hitbox);
+            prepaint(self);
+            self.modal_mouse_prepaint_stack.pop();
+        } else {
+            prepaint(self);
+        }
+    }
+
+    pub(crate) fn with_modal_mouse_scope(
+        &mut self,
+        modal_hitbox: Option<HitboxId>,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        if let Some(hitbox) = modal_hitbox {
             let first_listener = self.next_frame.mouse_listeners.len();
             let first_owner = self.next_frame.pointer_capture_owners.len();
             paint(self);
             self.next_frame.modal_mouse_scopes.push(ModalMouseScope {
+                hitbox,
                 listeners: first_listener..self.next_frame.mouse_listeners.len(),
                 capture_owners: first_owner..self.next_frame.pointer_capture_owners.len(),
+                extra_listeners: SmallVec::new(),
+                extra_capture_owners: SmallVec::new(),
             });
         } else {
             paint(self);
+        }
+    }
+
+    fn paint_in_topmost_modal_mouse_scope(&mut self, paint: impl FnOnce(&mut Self)) {
+        let first_listener = self.next_frame.mouse_listeners.len();
+        let first_owner = self.next_frame.pointer_capture_owners.len();
+        paint(self);
+        if let Some(scope) = self.next_frame.modal_mouse_scopes.last_mut() {
+            let listener_range = first_listener..self.next_frame.mouse_listeners.len();
+            let owner_range = first_owner..self.next_frame.pointer_capture_owners.len();
+            if !listener_range.is_empty() {
+                scope.extra_listeners.push(listener_range);
+            }
+            if !owner_range.is_empty() {
+                scope.extra_capture_owners.push(owner_range);
+            }
         }
     }
 
@@ -4390,31 +4472,35 @@ impl Window {
         }
 
         let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
-        let modal_range = self
-            .rendered_frame
-            .modal_mouse_scopes
-            .last()
-            .map(|scope| scope.listeners.clone())
-            .unwrap_or(0..mouse_listeners.len());
-        let listeners = &mut mouse_listeners[modal_range];
+        let mut ranges: SmallVec<[Range<usize>; 4]> = SmallVec::new();
+        if let Some(scope) = self.rendered_frame.modal_mouse_scopes.last() {
+            ranges.push(scope.listeners.clone());
+            ranges.extend(scope.extra_listeners.iter().cloned());
+        } else {
+            ranges.push(0..mouse_listeners.len());
+        }
 
         // Capture phase, events bubble from back to front. Handlers for this phase are used for
         // special purposes, such as detecting events outside of a given Bounds.
-        for listener in &mut *listeners {
-            let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
-            if !cx.propagate_event {
-                break;
+        'capture: for range in &ranges {
+            for listener in &mut mouse_listeners[range.clone()] {
+                let listener = listener.as_mut().unwrap();
+                listener(event, DispatchPhase::Capture, self, cx);
+                if !cx.propagate_event {
+                    break 'capture;
+                }
             }
         }
 
         // Bubble phase, where most normal handlers do their work.
         if cx.propagate_event {
-            for listener in listeners.iter_mut().rev() {
-                let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
-                if !cx.propagate_event {
-                    break;
+            'bubble: for range in ranges.iter().rev() {
+                for listener in mouse_listeners[range.clone()].iter_mut().rev() {
+                    let listener = listener.as_mut().unwrap();
+                    listener(event, DispatchPhase::Bubble, self, cx);
+                    if !cx.propagate_event {
+                        break 'bubble;
+                    }
                 }
             }
         }

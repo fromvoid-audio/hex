@@ -587,3 +587,16 @@ Native file drops sample the platform modifiers on every update and submit.
 Synthetic mouse events carry those modifiers and leaving refreshes the window
 to retire drop previews. Test support can construct external path payloads
 for the same window dispatch path.
+
+6 December modal-owned deferred mouse dispatch & transact accessibility rollback:
+`Div::modal_mouse` records its owning modal hitbox on `DeferredDraw` entries
+created (or replayed via `reuse_prepaint`) inside its prepaint subtree, and
+attaches mouse-listener and pointer-capture ranges painted by matching
+`paint_deferred_draws` (plus top-level prompt/tooltip elements painted above the
+modal) onto that `ModalMouseScope`. `dispatch_mouse_event` and pointer-capture
+validation include those modal-owned extra ranges in capture/bubble order while
+still excluding background deferred draws. `Window::transact` also checkpoints
+and rolls back `next_frame.accessibility` (`nodes`, `text_bytes`, `invalid`) on
+`Err` so `List` autoscroll retries never duplicate `AccessibilityId`s or
+invalidate `AnyView` caches. Confined to `src/accessibility.rs`,
+`src/elements/div.rs`, and `src/window.rs`.
