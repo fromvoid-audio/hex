@@ -62,13 +62,20 @@ impl Config {
 }
 
 pub(super) fn phase_step_and_cap(frequency_hz: f64, sample_rate: u32) -> (u64, u8) {
+    const MAX_PHASE_STEP: u64 = (1_u64 << 63) - 1;
     let nyquist = 0.5 * f64::from(sample_rate);
     if !frequency_hz.is_finite() || frequency_hz <= 0.0 || frequency_hz >= nyquist {
         return (0, 0);
     }
-    let step = ((frequency_hz / f64::from(sample_rate)) * TWO_POW_64)
-        .round()
-        .clamp(1.0, (1_u64 << 63) as f64 - 1.0) as u64;
+    let scaled = (frequency_hz / f64::from(sample_rate)) * TWO_POW_64;
+    if !scaled.is_finite() || scaled <= 0.0 {
+        return (0, 0);
+    }
+    let step = if scaled >= (1_u64 << 63) as f64 {
+        MAX_PHASE_STEP
+    } else {
+        (scaled.round() as u64).clamp(1, MAX_PHASE_STEP)
+    };
     match operator_waveform::harmonic_cap_index(step) {
         Some(cap) => (step, cap),
         None => (0, 0),
@@ -107,7 +114,7 @@ pub(super) fn bent_steps_and_caps(
         if !scaled.is_finite() || scaled < 1.0 || scaled >= (1_u64 << 63) as f64 {
             continue;
         }
-        let step = scaled.round() as u64;
+        let step = (scaled.round() as u64).clamp(1, (1_u64 << 63) - 1);
         if let Some(cap) = operator_waveform::harmonic_cap_index(step) {
             steps[k] = step;
             caps[k] = cap;
@@ -221,5 +228,32 @@ impl PreparedInstrumentHistoryRetarget for Retarget {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod phase_step_tests {
+    use super::*;
+
+    #[test]
+    fn near_nyquist_phase_step_clamps_strictly_below_nyquist() {
+        let sample_rate = 48_000;
+        let near_nyquist = f64::from_bits((24_000.0_f64).to_bits() - 1);
+        let (step, _cap) = phase_step_and_cap(near_nyquist, sample_rate);
+        assert!(
+            step > 0 && step < (1_u64 << 63),
+            "near-Nyquist step must stay strictly below Nyquist, got {step:#x}"
+        );
+        assert!(
+            operator_waveform::harmonic_cap_index(step).is_some(),
+            "clamped near-Nyquist step must remain valid for harmonic_cap_index"
+        );
+        // Upward bend from just below Nyquist must never produce step == 1 << 63.
+        let (bent_steps, _) = bent_steps_and_caps([step, 0], 1, 0);
+        assert!(
+            bent_steps[0] < (1_u64 << 63),
+            "bent step must stay strictly below Nyquist, got {:#x}",
+            bent_steps[0]
+        );
     }
 }

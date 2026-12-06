@@ -119,6 +119,8 @@ impl FilterDelayRuntime {
         let mut wet_r = 0.0;
         let mut write_entry = [0.0_f32; 3];
         let mut max_tap_energy = 0.0_f64;
+        let silent_input = in_l == 0.0 && in_r == 0.0;
+        let had_active_history = self.speculative.valid > 0;
 
         for tap in 0..3 {
             let delay_ms = self.speculative.taps[tap].time_ms.advance();
@@ -152,31 +154,52 @@ impl FilterDelayRuntime {
             wet_r += delayed * vol * pr;
         }
 
-        let len = self.scratch.len();
-        let pos = self.speculative.next;
-        self.scratch[pos] = write_entry;
-        self.speculative.next = (pos + 1) % len;
-        if self.speculative.valid < len {
-            self.speculative.valid += 1;
-        }
-        if self.dirty_len < len {
-            self.dirty_len += 1;
-        }
-
-        if in_l == 0.0 && in_r == 0.0 && max_tap_energy < 1.0e-7 {
-            self.speculative.silent_frames = self
-                .speculative
-                .silent_frames
-                .saturating_add(1)
-                .min(self.tail_limit);
+        let tail_gain = if silent_input {
+            if !had_active_history && max_tap_energy == 0.0 {
+                0.0
+            } else {
+                self.speculative.silent_frames = self
+                    .speculative
+                    .silent_frames
+                    .saturating_add(1)
+                    .min(self.tail_limit);
+                let remaining = self
+                    .tail_limit
+                    .saturating_sub(self.speculative.silent_frames);
+                let fade_len = 256_u32.min(self.tail_limit).max(1);
+                if remaining < fade_len {
+                    f64::from(remaining) / f64::from(fade_len)
+                } else {
+                    1.0
+                }
+            }
         } else {
             self.speculative.silent_frames = 0;
+            1.0
+        };
+
+        if silent_input && self.speculative.silent_frames >= self.tail_limit {
+            self.speculative.valid = 0;
+            for tap in &mut self.speculative.taps {
+                tap.filter = super::dsp::BiquadState::default();
+            }
+        } else if !silent_input || had_active_history || max_tap_energy > 0.0 {
+            let len = self.scratch.len();
+            let pos = self.speculative.next;
+            self.scratch[pos] = write_entry;
+            self.speculative.next = (pos + 1) % len;
+            if self.speculative.valid < len {
+                self.speculative.valid += 1;
+            }
+            if self.dirty_len < len {
+                self.dirty_len += 1;
+            }
         }
 
         if !bypassed {
             *frame = [
-                (in_l * dry_gain + wet_l) as f32,
-                (in_r * dry_gain + wet_r) as f32,
+                (in_l * dry_gain + wet_l * tail_gain) as f32,
+                (in_r * dry_gain + wet_r * tail_gain) as f32,
             ];
         }
     }

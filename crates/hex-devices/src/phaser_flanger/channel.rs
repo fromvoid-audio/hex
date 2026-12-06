@@ -116,16 +116,25 @@ impl ChannelState {
 
     #[inline]
     fn read_ring_hermite(&self, delay_frames: f64) -> f64 {
-        let clamped = delay_frames.clamp(1.0, (DELAY_RING_LEN - 4) as f64);
+        let clamped = if delay_frames.is_finite() {
+            delay_frames.clamp(1.0, (DELAY_RING_LEN - 4) as f64)
+        } else {
+            1.0
+        };
         let int_delay = clamped as usize;
         let frac = clamped - int_delay as f64;
         let idx0 = self.write_pos.wrapping_sub(int_delay) & DELAY_RING_MASK;
         let idx1 = idx0.wrapping_sub(1) & DELAY_RING_MASK;
+        let y0 = f64::from(self.ring[idx0]);
+        let y1 = f64::from(self.ring[idx1]);
+        if int_delay < 2 {
+            // `read_ring_hermite` runs before writing `self.ring[self.write_pos]`, so
+            // `idx_m1 == write_pos` would read stale `x[n - DELAY_RING_LEN]`.
+            return flush_quiet(y0 + (y1 - y0) * frac);
+        }
         let idx_m1 = idx0.wrapping_add(1) & DELAY_RING_MASK;
         let idx2 = idx1.wrapping_sub(1) & DELAY_RING_MASK;
         let ym1 = f64::from(self.ring[idx_m1]);
-        let y0 = f64::from(self.ring[idx0]);
-        let y1 = f64::from(self.ring[idx1]);
         let y2 = f64::from(self.ring[idx2]);
         let c0 = y0;
         let c1 = 0.5 * (y1 - ym1);

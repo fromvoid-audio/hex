@@ -59,10 +59,16 @@ impl MidiState {
                 }
                 * 200.0
         };
+        const MAX_PHASE_STEP: u64 = (1_u64 << 63) - 1;
         let ratio = 2.0_f64.powf((f64::from(voice_pitch_offset_cents) + channel_cents) / 1200.0);
-        ((base_step as f64) * ratio)
-            .round()
-            .clamp(1.0, (1_u64 << 63) as f64 - 1.0) as u64
+        let scaled = (base_step as f64) * ratio;
+        if !scaled.is_finite() || scaled <= 1.0 {
+            return 1;
+        }
+        if scaled >= (1_u64 << 63) as f64 {
+            return MAX_PHASE_STEP;
+        }
+        (scaled.round() as u64).clamp(1, MAX_PHASE_STEP)
     }
 
     #[inline]
@@ -412,5 +418,25 @@ impl WavetableInstrumentRuntime {
             Self::advance_pools(prepared, active, fading, 0);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod phase_step_tests {
+    use super::*;
+
+    #[test]
+    fn effective_step_clamps_strictly_below_nyquist_in_u64_space() {
+        let midi = MidiState {
+            channel_pitch_bend: 8191,
+            ..MidiState::default()
+        };
+        let base_step = (1_u64 << 63) - 10_000;
+        let step = midi.effective_step(base_step, 4800);
+        assert!(
+            step < (1_u64 << 63),
+            "effective_step must stay strictly below Nyquist, got {step:#x}"
+        );
+        assert_eq!(step, (1_u64 << 63) - 1);
     }
 }
