@@ -191,35 +191,6 @@ impl SvfFilter {
             w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
         ];
 
-        let min_chan = |vals: [f64; 6]| -> f64 {
-            let mut m = f64::INFINITY;
-            for v in vals {
-                if !v.is_finite() {
-                    return 0.0;
-                }
-                m = m.min(v.abs());
-            }
-            m
-        };
-        let min_mag = [
-            min_chan([
-                next_s0_ic1[0],
-                next_s0_ic2[0],
-                first[0],
-                next_s1_ic1[0],
-                next_s1_ic2[0],
-                second[0],
-            ]),
-            min_chan([
-                next_s0_ic1[1],
-                next_s0_ic2[1],
-                first[1],
-                next_s1_ic1[1],
-                next_s1_ic2[1],
-                second[1],
-            ]),
-        ];
-
         let filtered = [
             first[0] + (second[0] - first[0]) * frame.cascade,
             first[1] + (second[1] - first[1]) * frame.cascade,
@@ -227,6 +198,30 @@ impl SvfFilter {
         let out = [
             input[0] + (filtered[0] - input[0]) * frame.wet,
             input[1] + (filtered[1] - input[1]) * frame.wet,
+        ];
+        let min_mag = [
+            finite_min_mag(
+                [
+                    next_s0_ic1[0],
+                    next_s0_ic2[0],
+                    first[0],
+                    next_s1_ic1[0],
+                    next_s1_ic2[0],
+                    second[0],
+                ],
+                out[0],
+            ),
+            finite_min_mag(
+                [
+                    next_s0_ic1[1],
+                    next_s0_ic2[1],
+                    first[1],
+                    next_s1_ic1[1],
+                    next_s1_ic2[1],
+                    second[1],
+                ],
+                out[1],
+            ),
         ];
         (out, min_mag)
     }
@@ -272,28 +267,6 @@ impl SvfFilter {
         *s1_ic1 = next_s1_ic1;
         *s1_ic2 = next_s1_ic2;
 
-        let min0 = [
-            next_s0_ic1[0]
-                .abs()
-                .min(next_s0_ic2[0].abs())
-                .min(v2_0[0].abs()),
-            next_s0_ic1[1]
-                .abs()
-                .min(next_s0_ic2[1].abs())
-                .min(v2_0[1].abs()),
-        ];
-        let min1 = [
-            next_s1_ic1[0]
-                .abs()
-                .min(next_s1_ic2[0].abs())
-                .min(v2_1[0].abs()),
-            next_s1_ic1[1]
-                .abs()
-                .min(next_s1_ic2[1].abs())
-                .min(v2_1[1].abs()),
-        ];
-        let min_mag = [min0[0].min(min1[0]), min0[1].min(min1[1])];
-
         let filtered = [
             v2_0[0] + (v2_1[0] - v2_0[0]) * cascade,
             v2_0[1] + (v2_1[1] - v2_0[1]) * cascade,
@@ -301,6 +274,30 @@ impl SvfFilter {
         let out = [
             input[0] + (filtered[0] - input[0]) * wet,
             input[1] + (filtered[1] - input[1]) * wet,
+        ];
+        let min_mag = [
+            finite_min_mag(
+                [
+                    next_s0_ic1[0],
+                    next_s0_ic2[0],
+                    v2_0[0],
+                    next_s1_ic1[0],
+                    next_s1_ic2[0],
+                    v2_1[0],
+                ],
+                out[0],
+            ),
+            finite_min_mag(
+                [
+                    next_s0_ic1[1],
+                    next_s0_ic2[1],
+                    v2_0[1],
+                    next_s1_ic1[1],
+                    next_s1_ic2[1],
+                    v2_1[1],
+                ],
+                out[1],
+            ),
         ];
         (out, min_mag)
     }
@@ -334,6 +331,21 @@ impl SvfFilter {
         let out = input + (filtered - input) * frame.wet;
         if out.is_finite() { out } else { 0.0 }
     }
+}
+
+#[inline(always)]
+fn finite_min_mag(vals: [f64; 6], out: f64) -> f64 {
+    if !out.is_finite() {
+        return 0.0;
+    }
+    let mut m = f64::INFINITY;
+    for v in vals {
+        if !v.is_finite() {
+            return 0.0;
+        }
+        m = m.min(v.abs());
+    }
+    m
 }
 
 #[cfg(test)]
@@ -419,5 +431,58 @@ mod tests {
             "NaN must force fallback min_mag == 0.0"
         );
         assert!(nan_min_mag[1] > 0.0);
+    }
+
+    #[test]
+    fn lowpass_unflushed_min_mag_returns_zero_on_non_finite_input_or_state() {
+        let lp = SvfFrame {
+            g: 0.25,
+            k: 0.707,
+            weights: [1.0, 0.0, 0.0],
+            cascade: 1.0,
+            wet: 1.0,
+        };
+        let spec = SvfLowpassSpec {
+            g: lp.g,
+            norm: lp.norm(),
+            cascade: lp.cascade,
+            wet: lp.wet,
+        };
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut state = StereoSvfState {
+                s0_ic1: [0.5, 0.5],
+                s0_ic2: [0.5, 0.5],
+                s1_ic1: [0.5, 0.5],
+                s1_ic2: [0.5, 0.5],
+            };
+            let (_, min_mag) =
+                SvfFilter::step_stereo_lowpass_precomputed_unflushed([bad, 0.5], &mut state, spec);
+            assert_eq!(
+                min_mag[0], 0.0,
+                "non-finite input {bad} must force lowpass fallback min_mag == 0.0"
+            );
+            assert!(
+                min_mag[1] > 0.0,
+                "healthy lane must keep positive min_mag for input {bad}"
+            );
+        }
+
+        let mut poisoned_state = StereoSvfState {
+            s0_ic1: [0.5, f64::INFINITY],
+            s0_ic2: [0.5, 0.5],
+            s1_ic1: [0.5, 0.5],
+            s1_ic2: [0.5, 0.5],
+        };
+        let (_, min_mag) = SvfFilter::step_stereo_lowpass_precomputed_unflushed(
+            [0.5, 0.5],
+            &mut poisoned_state,
+            spec,
+        );
+        assert!(min_mag[0] > 0.0);
+        assert_eq!(
+            min_mag[1], 0.0,
+            "non-finite integrator state must force lowpass fallback min_mag == 0.0"
+        );
     }
 }
