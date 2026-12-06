@@ -300,6 +300,38 @@ impl Command {
         }
     }
 
+    /// Wrap this command in `WithAutoGroupColor` when `enabled` is true without
+    /// introducing redundant nesting.
+    pub fn with_auto_group_color(self, enabled: bool) -> Self {
+        if !enabled || matches!(self.as_track(), Some(TrackCommand::WithAutoGroupColor(_))) {
+            self
+        } else {
+            Self::from(TrackCommand::WithAutoGroupColor(Box::new(self)))
+        }
+    }
+
+    /// Inspect the underlying command inside any `WithAutoGroupColor` wrapper.
+    pub fn unwrap_auto_group_color(&self) -> &Self {
+        let mut current = self;
+        while let Some(TrackCommand::WithAutoGroupColor(inner)) = current.as_track() {
+            current = inner;
+        }
+        current
+    }
+
+    /// Unwrap any `WithAutoGroupColor` wrappers by value without panicking.
+    pub(crate) fn into_without_auto_group_color(mut self) -> Self {
+        loop {
+            self = match self {
+                Self::Track(inner_track) => match *inner_track {
+                    TrackCommand::WithAutoGroupColor(inner) => *inner,
+                    other => return Self::Track(Box::new(other)),
+                },
+                other => return other,
+            };
+        }
+    }
+
     /// Wrap this command in `WithLockedAutomation` when `locked` is true without
     /// introducing redundant nesting.
     pub fn with_locked_automation(self, locked: bool) -> Self {

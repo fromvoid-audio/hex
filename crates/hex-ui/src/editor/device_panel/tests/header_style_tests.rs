@@ -188,6 +188,7 @@ fn device_shell_outline_is_visible_rounded_and_tracks_selection_across_owners(
                 text: hex_preferences::RgbColor::new(24, 27, 34),
                 primary: hex_preferences::RgbColor::new(145, 25, 45),
                 secondary: hex_preferences::RgbColor::new(16, 70, 145),
+                ..hex_preferences::ThemePreferences::default()
             },
         );
     });

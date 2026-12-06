@@ -76,6 +76,7 @@ fn glyph_toggles_keep_small_corners_and_show_hover_feedback(cx: &mut TestAppCont
             text: hex_preferences::RgbColor::new(24, 27, 34),
             primary: hex_preferences::RgbColor::new(145, 25, 45),
             secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            ..hex_preferences::ThemePreferences::default()
         },
     ] {
         cx.update(|cx| theme::apply_preferences_in(cx, palette));
@@ -427,6 +428,7 @@ fn shared_splitter_sandbox_axes_keep_release_cancel_focus_theme_and_disabled_pol
             text: hex_preferences::RgbColor::new(24, 27, 34),
             primary: hex_preferences::RgbColor::new(145, 25, 45),
             secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            ..hex_preferences::ThemePreferences::default()
         },
     ] {
         cx.update(|cx| theme::apply_preferences_in(cx, palette));

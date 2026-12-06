@@ -40,7 +40,7 @@ fn empty_track_key(request: &Request) -> Option<(Option<TrackId>, u32)> {
     let Request::Edit(cmd) = request else {
         return None;
     };
-    match cmd.as_track() {
+    match cmd.unwrap_auto_group_color().as_track() {
         Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track, gain }) => {
             Some((*before_track, gain.to_bits()))
         }
@@ -81,6 +81,10 @@ impl State {
         self.committed.gain()
     }
 
+    pub(super) fn auto_color_group_tracks(&self) -> bool {
+        self.committed.auto_color_group_tracks()
+    }
+
     pub(super) fn captured_gain(&self) -> Result<f32, &'static str> {
         if self.loading {
             return Err("track defaults are loading · retry shortly");
@@ -117,7 +121,11 @@ impl EditorView {
                 let state = &mut view.settings.track_defaults;
                 state.loading = false;
                 match result {
-                    Ok(preferences) => state.committed = preferences,
+                    Ok(preferences) => {
+                        state.committed = preferences;
+                        view.service
+                            .set_auto_color_group_tracks(preferences.auto_color_group_tracks());
+                    }
                     Err(error) => {
                         state.writable = false;
                         state.error = Some(format!(
@@ -134,14 +142,11 @@ impl EditorView {
         .detach();
     }
 
-    fn save_track_default_gain(&mut self, gain: f64, cx: &mut Context<Self>) {
+    fn save_track_defaults_value(&mut self, preferences: TrackDefaults, cx: &mut Context<Self>) {
         let state = &mut self.settings.track_defaults;
         if state.loading || state.saving || !state.writable {
             return;
         }
-        let Ok(preferences) = TrackDefaults::new(gain as f32) else {
-            return;
-        };
         if preferences == state.committed {
             return;
         }
@@ -168,7 +173,11 @@ impl EditorView {
                 let state = &mut view.settings.track_defaults;
                 state.saving = false;
                 match result {
-                    Ok(()) => state.committed = preferences,
+                    Ok(()) => {
+                        state.committed = preferences;
+                        view.service
+                            .set_auto_color_group_tracks(preferences.auto_color_group_tracks());
+                    }
                     Err(error) => {
                         state.error = Some(format!(
                             "could not save track defaults · {}",
@@ -183,6 +192,24 @@ impl EditorView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn save_track_default_gain(&mut self, gain: f64, cx: &mut Context<Self>) {
+        let auto_color = self
+            .settings
+            .track_defaults
+            .committed
+            .auto_color_group_tracks();
+        let Ok(preferences) = TrackDefaults::new(gain as f32) else {
+            return;
+        };
+        self.save_track_defaults_value(preferences.with_auto_color_group_tracks(auto_color), cx);
+    }
+
+    pub(super) fn toggle_auto_color_group_tracks(&mut self, cx: &mut Context<Self>) {
+        let current = self.settings.track_defaults.committed;
+        let next = current.with_auto_color_group_tracks(!current.auto_color_group_tracks());
+        self.save_track_defaults_value(next, cx);
     }
 
     pub(super) fn device_track_gain(
@@ -228,9 +255,14 @@ impl EditorView {
                     });
                 id
             });
-        let accepted = self.enqueue(Request::Edit(Command::from(
-            hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track, gain },
-        )));
+        let auto_color = self.settings.track_defaults.auto_color_group_tracks();
+        let accepted = self.enqueue(Request::Edit(
+            Command::from(hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                before_track,
+                gain,
+            })
+            .with_auto_group_color(auto_color),
+        ));
         if let Some(id) = preview {
             if accepted {
                 self.reveal_session_track_proposal(before_track);
@@ -464,6 +496,29 @@ impl EditorView {
                     .child(div().flex_1().children([binding.control.clone()])),
             );
         }
+        let auto_color_label = if state.loading {
+            "auto-color tracks added to groups · loading…"
+        } else if state.saving {
+            "auto-color tracks added to groups · saving…"
+        } else if state.committed.auto_color_group_tracks() {
+            "auto-color tracks added to groups · on"
+        } else {
+            "auto-color tracks added to groups · off"
+        };
+        let style = theme::control_style(&*cx);
+        row = row.child(
+            div()
+                .id("auto color group tracks")
+                .debug_selector(|| "auto color group tracks".into())
+                .text_xs()
+                .px(px(4.0))
+                .py(px(3.0))
+                .border_1()
+                .border_color(rgb(style.border))
+                .cursor_pointer()
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_auto_color_group_tracks(cx)))
+                .child(theme::text(auto_color_label)),
+        );
         let status = state.error.as_deref().unwrap_or(if state.loading {
             "loading track defaults…"
         } else if state.saving {
@@ -698,5 +753,83 @@ mod tests {
             );
         });
         assert_eq!(std::fs::read(path).unwrap(), b"invalid");
+    }
+
+    #[gpui::test]
+    fn auto_color_group_tracks_toggle_persists_and_colors_tracks_added_to_groups(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, _, _, files) = super::super::loop_selection_ui_test::fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        wait(&editor, &mut visual);
+
+        editor.read_with(&visual, |v, _| {
+            assert!(!v.settings.track_defaults.auto_color_group_tracks());
+            assert!(!v.service.auto_color_group_tracks());
+        });
+
+        visual.simulate_keystrokes("cmd-,");
+        visual.run_until_parked();
+        let toggle = visual
+            .debug_bounds("auto color group tracks")
+            .expect("auto color group tracks toggle")
+            .center();
+        visual.simulate_mouse_down(toggle, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(toggle, MouseButton::Left, Modifiers::default());
+        wait(&editor, &mut visual);
+
+        let saved =
+            hex_preferences::load_track_defaults(&files.root().join("config/track-defaults.json"))
+                .unwrap();
+        assert!(saved.auto_color_group_tracks());
+        editor.read_with(&visual, |v, _| {
+            assert!(v.settings.track_defaults.auto_color_group_tracks());
+            assert!(v.service.auto_color_group_tracks());
+        });
+
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+
+        // Create a Cyan group containing track 0, then insert a new track inside that group.
+        let child = editor.read_with(&visual, |v, _| {
+            v.state.as_ref().unwrap().project.tracks()[0].id()
+        });
+        editor.update(&mut visual, |v, _| {
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetTrackColor {
+                    track: child,
+                    color: hex_project::ElementColor::Cyan,
+                },
+            )));
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
+                    name: "group".into(),
+                },
+            )));
+        });
+        super::super::loop_selection_ui_test::pump(&editor, &mut visual);
+        let group = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(child)
+                .unwrap()
+                .parent_group()
+                .expect("child inside group")
+        });
+
+        editor.update(&mut visual, |v, _| v.insert_default_track(Some(child)));
+        super::super::loop_selection_ui_test::pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let inserted = p
+                .tracks()
+                .iter()
+                .find(|t| t.parent_group() == Some(group) && t.id() != child)
+                .expect("inserted track inside group");
+            assert_eq!(inserted.color(), hex_project::ElementColor::Cyan);
+        });
     }
 }

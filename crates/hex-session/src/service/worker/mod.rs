@@ -74,6 +74,7 @@ pub(super) struct WorkerDocumentState<'a> {
     pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
     pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
     pub(super) automation_locked: Arc<AtomicBool>,
+    pub(super) auto_color_group_tracks: Arc<AtomicBool>,
     pub(super) defaults_root: Option<&'a Path>,
 }
 
@@ -341,6 +342,7 @@ struct CoreDocumentState {
     track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
     device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
     automation_locked: Arc<AtomicBool>,
+    auto_color_group_tracks: Arc<AtomicBool>,
     pending_recovery_notifications: Vec<recovery::CompletedCheckpoint>,
 }
 
@@ -448,6 +450,7 @@ pub(super) struct WorkerInit {
     pub(super) arrangement_edit_views: arrangement_edit_views::Sender,
     pub(super) clip_audition: Arc<clip_audition::Mailbox>,
     pub(super) automation_locked: Arc<AtomicBool>,
+    pub(super) auto_color_group_tracks: Arc<AtomicBool>,
 }
 
 pub(super) fn run_worker(init: WorkerInit) {

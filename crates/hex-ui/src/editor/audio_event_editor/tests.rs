@@ -622,6 +622,7 @@ fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut Te
                         text: hex_preferences::RgbColor::new(16, 16, 16),
                         primary: hex_preferences::RgbColor::new(166, 65, 47),
                         secondary: hex_preferences::RgbColor::new(40, 88, 170),
+                        ..hex_preferences::ThemePreferences::default()
                     }
                 },
             );

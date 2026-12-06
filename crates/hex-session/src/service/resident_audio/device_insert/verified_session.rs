@@ -35,7 +35,7 @@ impl Session {
         let Some(hex_project::TrackCommand::ReparentTracks {
             tracks,
             destination,
-        }) = command.as_track()
+        }) = command.unwrap_auto_group_color().as_track()
         else {
             return false;
         };

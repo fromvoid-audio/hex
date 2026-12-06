@@ -16,6 +16,7 @@ impl WorkerLoop {
                     revision,
                     track_clipboard,
                     device_clipboard,
+                    auto_color_group_tracks,
                     project_generation,
                     ..
                 },
@@ -30,6 +31,7 @@ impl WorkerLoop {
         } = core;
         let revision = *revision;
         let project_generation = *project_generation;
+        let auto_color = auto_color_group_tracks.load(Ordering::Acquire);
         let defaults_root = exec
             .meta
             .defaults_directory
@@ -225,6 +227,7 @@ impl WorkerLoop {
                                                 clipboard: Arc::clone(clipboard),
                                                 destination,
                                             })
+                                            .with_auto_group_color(auto_color)
                                         })
                                         .map_err(|error| error.to_string())
                                 }),
@@ -299,11 +302,13 @@ impl WorkerLoop {
                                     tracks: tracks.clone(),
                                     destination,
                                 })
+                                .with_auto_group_color(auto_color)
                             } else {
                                 Command::from(hex_project::TrackCommand::MoveTracksBefore {
                                     tracks: tracks.clone(),
                                     before: *before,
                                 })
+                                .with_auto_group_color(auto_color)
                             }
                         })
                         .map_err(|error| error.to_string())
@@ -338,7 +343,8 @@ impl WorkerLoop {
                     Ok(Command::from(hex_project::TrackCommand::ReparentTracks {
                         tracks: tracks.clone(),
                         destination: *destination,
-                    }))
+                    })
+                    .with_auto_group_color(auto_color))
                 },
             ),
             Request::InsertBrowserInstrumentTrack {
@@ -380,7 +386,7 @@ impl WorkerLoop {
                         })
                         .map(|prepared| {
                             exec.meta.pending_unit_originals = prepared.originals;
-                            prepared.command
+                            prepared.command.with_auto_group_color(auto_color)
                         })
                 },
             ),

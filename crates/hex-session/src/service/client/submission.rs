@@ -13,6 +13,17 @@ impl Service {
         self.automation_locked.load(Ordering::Acquire)
     }
 
+    /// Enable or disable automatic group-color inheritance when tracks are added
+    /// to or reparented into a group.
+    pub fn set_auto_color_group_tracks(&self, enabled: bool) {
+        self.auto_color_group_tracks
+            .store(enabled, Ordering::Release);
+    }
+
+    pub fn auto_color_group_tracks(&self) -> bool {
+        self.auto_color_group_tracks.load(Ordering::Acquire)
+    }
+
     /// Install or replace an optional control-side wake callback invoked whenever
     /// the session worker (or its export/seek lanes) enqueues an `Event` or status
     /// observation. Never called from the audio callback.

@@ -488,3 +488,126 @@ fn queued_device_bypass_toggles_apply_in_order_and_undo_individually() {
     let redo = run(&service, Request::Redo);
     assert!(!redo.state.project.device(device).unwrap().bypassed());
 }
+
+#[test]
+fn reparenting_into_group_inherits_group_color_only_when_auto_color_is_enabled() {
+    let service = Service::new(48_000, 16, 32).unwrap();
+    next_event(&service);
+    assert!(!service.auto_color_group_tracks());
+
+    let added_a = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "a".into(),
+        })),
+    );
+    let Some(Created::Track(a)) = added_a.created else {
+        panic!("track a");
+    };
+    let added_b = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "b".into(),
+        })),
+    );
+    let Some(Created::Track(b)) = added_b.created else {
+        panic!("track b");
+    };
+    let added_c = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "c".into(),
+        })),
+    );
+    let Some(Created::Track(c)) = added_c.created else {
+        panic!("track c");
+    };
+
+    run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::SetTrackColor {
+            track: a,
+            color: hex_project::ElementColor::Cyan,
+        })),
+    );
+    run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::SetTrackColor {
+            track: b,
+            color: hex_project::ElementColor::Rose,
+        })),
+    );
+    run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::SetTrackColor {
+            track: c,
+            color: hex_project::ElementColor::Amber,
+        })),
+    );
+
+    let grouped = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[a]).unwrap(),
+            name: "bus".into(),
+        })),
+    );
+    let Some(Created::Track(group)) = grouped.created else {
+        panic!("group");
+    };
+
+    // With auto-color disabled (default), reparenting b preserves its Rose color.
+    let reparent_off = run(
+        &service,
+        Request::ReparentTracks {
+            project_generation: 0,
+            revision: grouped.state.revision,
+            tracks: hex_project::TrackSelectionIds::new(&[b]).unwrap(),
+            destination: hex_project::TrackDestination {
+                parent_group: Some(group),
+                before: None,
+            },
+        },
+    );
+    assert!(reparent_off.error.is_none());
+    assert_eq!(
+        reparent_off.state.project.track(b).unwrap().parent_group(),
+        Some(group)
+    );
+    assert_eq!(
+        reparent_off.state.project.track(b).unwrap().color(),
+        hex_project::ElementColor::Rose
+    );
+
+    // With auto-color enabled, reparenting c into the Cyan group adopts Cyan.
+    service.set_auto_color_group_tracks(true);
+    assert!(service.auto_color_group_tracks());
+    let reparent_on = run(
+        &service,
+        Request::ReparentTracks {
+            project_generation: 0,
+            revision: reparent_off.state.revision,
+            tracks: hex_project::TrackSelectionIds::new(&[c]).unwrap(),
+            destination: hex_project::TrackDestination {
+                parent_group: Some(group),
+                before: None,
+            },
+        },
+    );
+    assert!(reparent_on.error.is_none());
+    assert_eq!(
+        reparent_on.state.project.track(c).unwrap().parent_group(),
+        Some(group)
+    );
+    assert_eq!(
+        reparent_on.state.project.track(c).unwrap().color(),
+        hex_project::ElementColor::Cyan
+    );
+
+    let undone = run(&service, Request::Undo);
+    assert_eq!(undone.state.project.track(c).unwrap().parent_group(), None);
+    assert_eq!(
+        undone.state.project.track(c).unwrap().color(),
+        hex_project::ElementColor::Amber
+    );
+}

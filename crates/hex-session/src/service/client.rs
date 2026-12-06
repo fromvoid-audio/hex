@@ -66,6 +66,7 @@ pub struct Service {
     pub(super) worker_exited: Arc<WakeSignal>,
     pub(super) export_busy: Arc<AtomicBool>,
     pub(super) automation_locked: Arc<AtomicBool>,
+    pub(super) auto_color_group_tracks: Arc<AtomicBool>,
     pub(super) shutdown: Arc<AtomicBool>,
     pub(super) arrangement_seek: Option<ArrangementSeekWorker>,
     pub(super) resident_seek_results: Option<Receiver<ResidentArrangementSeekResult>>,
@@ -418,6 +419,8 @@ impl Service {
         let export_busy = Arc::new(AtomicBool::new(false));
         let automation_locked = Arc::new(AtomicBool::new(false));
         let worker_automation_locked = Arc::clone(&automation_locked);
+        let auto_color_group_tracks = Arc::new(AtomicBool::new(false));
+        let worker_auto_color_group_tracks = Arc::clone(&auto_color_group_tracks);
         #[cfg(test)]
         let export_test_hook = Arc::new(std::sync::Mutex::new(None));
         #[cfg(test)]
@@ -570,6 +573,7 @@ impl Service {
                     arrangement_edit_views: arrangement_edit_view_tx,
                     clip_audition: worker_clip_audition,
                     automation_locked: worker_automation_locked,
+                    auto_color_group_tracks: worker_auto_color_group_tracks,
                 })
             })
             .map_err(ServiceError::Worker)?;
@@ -599,6 +603,7 @@ impl Service {
             worker_exited,
             export_busy,
             automation_locked,
+            auto_color_group_tracks,
             shutdown,
             arrangement_seek,
             resident_seek_results: Some(seek_results_rx),

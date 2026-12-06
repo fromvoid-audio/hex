@@ -63,7 +63,7 @@ pub use recent_projects::{
 };
 pub use storage::{PreferencesError, app_support_dir, app_support_dir_from};
 pub use theme::{
-    RgbColor, ThemePreferences, load_theme_preferences, save_theme_preferences,
+    ElementPalette, RgbColor, ThemePreferences, load_theme_preferences, save_theme_preferences,
     theme_preferences_path,
 };
 pub use track_defaults::{

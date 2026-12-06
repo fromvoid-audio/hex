@@ -23,27 +23,35 @@ pub fn element_colors(
     theme.active_theme().tokens.elements[identity as usize]
 }
 
+pub(super) fn element_hue(
+    palette: hex_preferences::ElementPalette,
+    identity: hex_project::ElementColor,
+) -> u32 {
+    use hex_project::ElementColor;
+    match identity {
+        ElementColor::Gray => palette.gray.packed(),
+        ElementColor::Red => palette.red.packed(),
+        ElementColor::Orange => palette.orange.packed(),
+        ElementColor::Amber => palette.amber.packed(),
+        ElementColor::Olive => palette.olive.packed(),
+        ElementColor::Green => palette.green.packed(),
+        ElementColor::Cyan => palette.cyan.packed(),
+        ElementColor::Blue => palette.blue.packed(),
+        ElementColor::Violet => palette.violet.packed(),
+        ElementColor::Rose => palette.rose.packed(),
+    }
+}
+
 pub(super) fn resolve_element_colors(
     identity: hex_project::ElementColor,
+    hue: u32,
     surface: u32,
 ) -> ElementColors {
-    use hex_project::ElementColor;
-    // Frame r188's eight hue families use the bright clip shade as the accent;
-    // the existing surface mix and contrast-bound darkening resolve the other tiers.
-    let hue = match identity {
-        ElementColor::Gray => 0xa4a4a4,
-        ElementColor::Red => 0xce7967,
-        ElementColor::Orange => 0xd79659,
-        ElementColor::Amber => 0xc5ae5b,
-        ElementColor::Olive => 0x95b56b,
-        ElementColor::Green => 0x6bb68b,
-        ElementColor::Cyan => 0x6bb3aa,
-        ElementColor::Blue => 0x809fca,
-        ElementColor::Violet => 0xb780ad,
-        ElementColor::Rose => 0xd37c94,
-    };
-    // Neutral markers stay neutral even when a custom surface is tinted.
-    let surface = if identity == ElementColor::Gray {
+    // Neutral gray markers stay neutral even when a custom surface is tinted.
+    let is_neutral_gray = identity == hex_project::ElementColor::Gray
+        && ((hue >> 16) & 255) == ((hue >> 8) & 255)
+        && ((hue >> 8) & 255) == (hue & 255);
+    let surface = if is_neutral_gray {
         let channel = ((surface >> 16 & 255) + (surface >> 8 & 255) + (surface & 255)) / 3;
         channel * 0x010101
     } else {
@@ -175,13 +183,14 @@ pub fn clip_waveform_ink(
 }
 
 /// Darken the track hue by removing neutral light, increasing saturation without
-/// shifting its hue. Resolve once per theme; retain 4.5:1 contrast for the existing
-/// note ink and Console foregrounds, including historical gray.
+/// shifting its hue. Resolve once per theme; retain 4.5:1 contrast for the
+/// readable foreground on that fill, including dark custom hues and historical gray.
 pub(super) fn muted_clip_fill(accent: u32) -> u32 {
+    let ink = contrast_text(accent, 0x000000);
     (0..=40)
         .rev()
         .map(|amount| darken(accent, amount))
-        .find(|fill| contrast_ratio(*fill, 0x000000) >= 4.5)
+        .find(|fill| contrast_ratio(*fill, ink) >= 4.5)
         .unwrap_or(accent)
 }
 

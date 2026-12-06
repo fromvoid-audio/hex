@@ -1,6 +1,6 @@
 //! Color picker, RGB/HSB numeric controls, and draft collection for theme settings.
 use super::EditorView;
-use super::model::{ColorControl, HsbChannel, ThemeChannel, ThemeRole};
+use super::model::{ColorControl, HsbChannel, RgbChannel, ThemeChannel, ThemeRole};
 use crate::theme;
 use gpui::{AppContext, Context};
 use hex_preferences::ThemePreferences;
@@ -11,13 +11,13 @@ use hex_widgets::{
 };
 
 impl EditorView {
-    pub(super) fn create_theme_controls(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.theme.controls.is_empty() {
-            self.sync_theme_controls(cx);
-            return;
-        }
+    pub(super) fn ensure_role_rgb_controls(&mut self, role: ThemeRole, cx: &mut Context<Self>) {
         let style = crate::theme::control_style(&*cx);
-        for channel in ThemeChannel::ALL {
+        for component in RgbChannel::ALL {
+            let channel = ThemeChannel::new(role, component);
+            if self.settings.theme.controls.contains_key(&channel) {
+                continue;
+            }
             let spec = match NumericSpec::new(
                 0.0,
                 255.0,
@@ -67,6 +67,16 @@ impl EditorView {
                 },
             );
         }
+    }
+
+    pub(super) fn create_theme_controls(&mut self, cx: &mut Context<Self>) {
+        let role = self.settings.theme.selected_role;
+        self.ensure_role_rgb_controls(role, cx);
+        if self.settings.theme.picker.is_some() {
+            self.sync_theme_controls(cx);
+            return;
+        }
+        let style = crate::theme::control_style(&*cx);
         for channel in HsbChannel::ALL {
             let (minimum, maximum, precision) = channel.range();
             let spec = match NumericSpec::new(
@@ -118,7 +128,6 @@ impl EditorView {
                 },
             );
         }
-        let role = self.settings.theme.selected_role;
         let color = role.color(self.settings.theme.draft);
         let rgb = RgbColor::new(color.red, color.green, color.blue);
         let hue = self
@@ -158,7 +167,7 @@ impl EditorView {
             return;
         }
         channel.set(&mut self.settings.theme.draft, value.round() as u8);
-        if self.settings.theme.selected_role.name() == channel.color_name() {
+        if self.settings.theme.selected_role == channel.role {
             self.sync_theme_controls(cx);
         }
         let valid = theme::colors_are_legible(self.settings.theme.draft);
@@ -224,6 +233,7 @@ impl EditorView {
 
     pub(super) fn select_theme_role(&mut self, role: ThemeRole, cx: &mut Context<Self>) {
         self.settings.theme.selected_role = role;
+        self.ensure_role_rgb_controls(role, cx);
         if let Some(picker) = self.settings.theme.picker.as_ref() {
             let color = role.color(self.settings.theme.draft);
             let rgb = RgbColor::new(color.red, color.green, color.blue);
@@ -307,6 +317,7 @@ impl EditorView {
         }
         self.settings.theme.draft = colors;
         let mut hsv = self.selected_hsv();
+        let mut hsb_edited = false;
         for (channel, control) in &self.settings.theme.hsb_controls {
             let result = control.entity.update(cx, |control, cx| {
                 let prepared = control
@@ -315,22 +326,25 @@ impl EditorView {
                 if let Some(prepared) = prepared {
                     channel.set(&mut hsv, prepared.value);
                     control.accept_finish_edit_for_owner(prepared, cx);
+                    hsb_edited = true;
                 }
                 Ok::<(), String>(())
             });
             result.map_err(|error| error.to_string())?;
         }
-        let Some(color) = hex_widgets::hsv_to_rgb(hsv) else {
-            return Err("hsv value is outside its valid range".into());
-        };
-        self.settings.theme.selected_role.set(
-            &mut self.settings.theme.draft,
-            hex_preferences::RgbColor::new(color.red, color.green, color.blue),
-        );
-        self.settings
-            .theme
-            .role_hues
-            .insert(self.settings.theme.selected_role, hsv.hue);
+        if hsb_edited {
+            let Some(color) = hex_widgets::hsv_to_rgb(hsv) else {
+                return Err("hsv value is outside its valid range".into());
+            };
+            self.settings.theme.selected_role.set(
+                &mut self.settings.theme.draft,
+                hex_preferences::RgbColor::new(color.red, color.green, color.blue),
+            );
+            self.settings
+                .theme
+                .role_hues
+                .insert(self.settings.theme.selected_role, hsv.hue);
+        }
         let colors = self.settings.theme.draft;
         let valid = theme::colors_are_legible(colors);
         if valid {

@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum TrackCommand {
+    /// Apply an edit so any track newly created inside or moved into a group
+    /// automatically inherits that group's color in the same history step.
+    WithAutoGroupColor(Box<Command>),
     /// One retrospective performance, prepared and committed in a single history step.
     RetrospectiveCapture {
         commands: Vec<Command>,

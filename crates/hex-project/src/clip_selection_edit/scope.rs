@@ -324,6 +324,7 @@ impl Command {
                 }
             },
             Self::Track(c) => match c.as_ref() {
+                TrackCommand::WithAutoGroupColor(inner) => inner.clip_scope(),
                 TrackCommand::RetrospectiveCapture { .. }
                 | TrackCommand::GroupTracks { .. }
                 | TrackCommand::UngroupTrack(..)
