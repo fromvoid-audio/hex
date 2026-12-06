@@ -52,6 +52,7 @@ commands = [
 
 [build]
 commands = [
+  ["cargo", "update", "--workspace", "--offline"],
   ["cargo", "build", "--release", "--locked", "-p", "hex-desktop", "--bin", "hex-desktop"],
 ]
 
