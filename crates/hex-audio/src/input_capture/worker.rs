@@ -166,7 +166,7 @@ impl CaptureWorker {
         let handle = thread::Builder::new()
             .name("hex-audio-input".into())
             .spawn(move || {
-                let _lease = lease;
+                let lease = lease;
                 let mut custody = Custody::default();
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     run_worker(&mut custody, &worker_state, id, config, output)
@@ -179,6 +179,7 @@ impl CaptureWorker {
                         let _ = error_sender.try_send(reason);
                     }
                     Err(_) => {
+                        let _keep_lease = lease;
                         worker_state.fail(WORKER_FAILED);
                         worker_state.phase.store(STOPPING, Release);
                         worker_state.notify_control();
@@ -188,7 +189,7 @@ impl CaptureWorker {
                         }
                     }
                 }
-                finish_worker(custody, &worker_state);
+                finish_worker(custody, Some(lease), &worker_state);
             })
             .map_err(InputCaptureError::Spawn)?;
         Ok(Self {
@@ -266,12 +267,13 @@ impl Custody {
     }
 }
 
-pub(super) fn finish_worker(mut custody: Custody, shared: &Shared) {
+pub(super) fn finish_worker(mut custody: Custody, lease: Option<Lease>, shared: &Shared) {
     shared.phase.store(STOPPING, Release);
     shared.notify_control();
     // A blocking or panicking native destructor is contained on this worker.
     // An uncertain owner is retained with the lease held.
     if catch_unwind(AssertUnwindSafe(|| drop(custody.stream.take()))).is_err() {
+        let _keep_lease = lease;
         shared.fail(WORKER_FAILED);
         shared.notify_control();
         loop {
@@ -282,6 +284,10 @@ pub(super) fn finish_worker(mut custody: Custody, shared: &Shared) {
         thread::park_timeout(Duration::from_millis(5));
     }
     drop(custody);
+    // All native stream and callback ownership is now quiescent. Release the
+    // global input lease BEFORE publishing terminal/FINISHED so any caller
+    // observing Finished or Err(InputEnd) can immediately reopen capture.
+    drop(lease);
     let fault = shared.fault.load(Acquire);
     shared.terminal.store(fault.saturating_add(1), Release);
     shared.phase.store(FINISHED, Release);
