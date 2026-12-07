@@ -198,11 +198,23 @@ impl SessionPlayback {
     /// Only the separate paused input owner calls this after binding and
     /// validating the borrowed quantum. The ordinary live track entry stays
     /// restricted to the playing Arrangement runtime.
+    #[cfg(test)]
     pub(in crate::session_playback) fn render_paused_pcm(
         &mut self,
         track: TrackId,
         input: &[Frame],
         output: &mut [Frame],
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_paused_pcm_with_tap(track, input, output, None, foreign)
+    }
+
+    pub(in crate::session_playback) fn render_paused_pcm_with_tap(
+        &mut self,
+        track: TrackId,
+        input: &[Frame],
+        output: &mut [Frame],
+        mut project: Option<&mut ProjectOutputTap<'_, '_>>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         if self.clocks.playing
@@ -214,12 +226,15 @@ impl SessionPlayback {
             output.fill([0.0; 2]);
             return Err(SessionPlaybackError::InvalidCommand);
         }
+        let capture = project
+            .as_mut()
+            .map(|tap| &mut **tap as &mut dyn CaptureSink);
         self.render_internal_with_live_audio::<dyn MediaPages>(
             output,
             None,
             super::dispatch::RenderHost {
                 observer: None,
-                capture: None,
+                capture,
                 foreign,
                 wave: None,
             },
@@ -232,6 +247,9 @@ impl SessionPlayback {
                 pending_monitor_pcm: false,
             },
         )?;
+        if let Some(project) = project {
+            project.main(output);
+        }
         if !input.is_empty()
             && let Some(scope) = &mut self.handoff_policy.stopped_input
         {

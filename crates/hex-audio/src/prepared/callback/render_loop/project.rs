@@ -105,7 +105,12 @@ impl Callback {
                             .is_none_or(|streams| streams.permits_paused_monitor())
                 })
                 .map(|graph| graph.playback.as_mut());
-            let (stages, spectrum_target, _) = self.capture.spectrum_parts_mut();
+            let CaptureRenderParts {
+                rolling_recorder,
+                spectrum_stages: stages,
+                spectrum_target,
+                ..
+            } = self.capture.render_parts_mut();
             let paused_targets = spectrum_target.current_targets();
             let mut observe = hex_engine::FilteredNodeSignalObserver::new(
                 move |owner| paused_targets.is_some_and(|targets| targets.observes_owner(owner)),
@@ -118,14 +123,27 @@ impl Callback {
             );
             let observer: Option<&mut hex_engine::NodeSignalObserver<'_>> =
                 node_observed.then_some(&mut observe);
+            let rolling_track = rolling_recorder.track_target();
+            let rolling_supported = rolling_track.filter(|track_id| {
+                playback
+                    .as_ref()
+                    .is_some_and(|playback| playback.project_output_supported(&[*track_id]))
+            });
+            let rolling_track_slice = rolling_supported.map(|id| [id]);
+            let mut observe_rolling = |signal, offset, frames: &[Frame]| {
+                rolling_recorder.observe_track(signal, capture_offset + offset, frames);
+            };
+            let mut rolling_tap = rolling_track_slice
+                .as_ref()
+                .and_then(|tracks| hex_engine::ProjectOutputTap::new(tracks, &mut observe_rolling));
             let (paused_notes, native_sources, paused_native_sources, paused_monitor_host_frames) =
                 self.plugins.paused_note_render_parts_mut();
-            if paused_notes.render_paused_source(
+            let handled = paused_notes.render_paused_source(
                 recording_source,
                 self.transport.status().transport_epoch.load(Acquire),
                 playback,
                 output,
-                observer,
+                (observer, rolling_tap.as_mut()),
                 paused_monitor_host_frames.map(|frames| {
                     native_effects::PausedNoteBanks::new(
                         native_sources,
@@ -133,7 +151,11 @@ impl Callback {
                         frames,
                     )
                 }),
-            ) {
+            );
+            if handled {
+                if rolling_track.is_some() && rolling_supported.is_none() {
+                    rolling_recorder.discard_stage();
+                }
                 self.publish_transport();
                 self.publish_active_routes(false);
                 return Ok(());
@@ -172,14 +194,31 @@ impl Callback {
                             .is_none_or(|streams| streams.permits_paused_monitor())
                 })
                 .map(|active| active.playback.as_ref());
-            if input_monitor.render_paused(
+            let paused_rolling_track = rolling_recorder.track_target();
+            let paused_rolling_supported = paused_rolling_track.filter(|track_id| {
+                paused_playback
+                    .is_some_and(|playback| playback.project_output_supported(&[*track_id]))
+            });
+            let paused_rolling_slice = paused_rolling_supported.map(|id| [id]);
+            let mut observe_paused_rolling = |signal, offset, frames: &[Frame]| {
+                rolling_recorder.observe_track(signal, capture_offset + offset, frames);
+            };
+            let mut paused_rolling_tap = paused_rolling_slice.as_ref().and_then(|tracks| {
+                hex_engine::ProjectOutputTap::new(tracks, &mut observe_paused_rolling)
+            });
+            let handled = input_monitor.render_paused(
                 recording_source,
                 self.transport.status().transport_epoch.load(Acquire),
                 paused_playback,
                 output,
+                paused_rolling_tap.as_mut(),
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 self.plugins.paused_monitor_sources_mut(),
-            ) {
+            );
+            if handled {
+                if paused_rolling_track.is_some() && paused_rolling_supported.is_none() {
+                    rolling_recorder.discard_stage();
+                }
                 self.publish_transport();
                 self.publish_active_routes(false);
                 return Ok(());
@@ -215,9 +254,10 @@ impl Callback {
         });
         let mut rolling_track = rolling_recorder.track_target();
         if let Some(track_id) = rolling_track
-            && active
-                .as_ref()
-                .is_none_or(|active| !active.playback.project_output_supported(&[track_id]))
+            && (monitor.is_some()
+                || active
+                    .as_ref()
+                    .is_none_or(|active| !active.playback.project_output_supported(&[track_id])))
         {
             rolling_recorder.discard_stage();
             rolling_track = None;

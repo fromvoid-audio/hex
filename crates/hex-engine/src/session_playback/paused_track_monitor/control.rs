@@ -314,7 +314,7 @@ impl PausedTrackMonitor {
         input: &[Frame],
         output: &mut [Frame],
     ) -> Result<(), SessionPlaybackError> {
-        self.render_with_foreign(arrangement, input, output, &mut RefuseForeign)
+        self.render_with_foreign(arrangement, input, output, None, &mut RefuseForeign)
     }
 
     pub(crate) fn render_with_foreign(
@@ -322,6 +322,7 @@ impl PausedTrackMonitor {
         arrangement: &SessionPlayback,
         input: &[Frame],
         output: &mut [Frame],
+        project: Option<&mut super::super::capture::ProjectOutputTap<'_, '_>>,
         foreign: &mut dyn ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let cursor = self.validate_cursor(arrangement, output)?;
@@ -334,25 +335,27 @@ impl PausedTrackMonitor {
             output.fill([0.0; 2]);
             return Err(SessionPlaybackError::InvalidCommand);
         }
-        self.render_input(cursor, input, output, foreign)
+        self.render_input(cursor, input, output, project, foreign)
     }
 
     /// Feed silence through the same paused route. The rendered block is valid
     /// even when `false` reports that no further drain is needed. Only this
     /// private runtime advances. The existing bounded effect horizon also
     /// retires processors with indefinite or conservatively reported tails.
+    #[cfg(test)]
     pub(crate) fn drain(
         &mut self,
         arrangement: &SessionPlayback,
         output: &mut [Frame],
     ) -> Result<bool, SessionPlaybackError> {
-        self.drain_with_foreign(arrangement, output, &mut RefuseForeign)
+        self.drain_with_foreign(arrangement, output, None, &mut RefuseForeign)
     }
 
     pub(crate) fn drain_with_foreign(
         &mut self,
         arrangement: &SessionPlayback,
         output: &mut [Frame],
+        project: Option<&mut super::super::capture::ProjectOutputTap<'_, '_>>,
         foreign: &mut dyn ForeignProcessors,
     ) -> Result<bool, SessionPlaybackError> {
         let cursor = if self.handoff_release {
@@ -381,6 +384,9 @@ impl PausedTrackMonitor {
         {
             self.release_remaining = Some(0);
             output.fill([0.0; 2]);
+            if let Some(project) = project {
+                project.main(output);
+            }
             return Ok(false);
         }
         let remaining = match self.release_remaining {
@@ -402,7 +408,13 @@ impl PausedTrackMonitor {
         let frames = remaining.min(output.len() as u64) as usize;
         // Finish the physical extent even at the horizon so copied foreign
         // transports can accept a complete block. Mute PCM past the bound.
-        self.render_input(cursor, &[[0.0; 2]; 256][..output.len()], output, foreign)?;
+        self.render_input(
+            cursor,
+            &[[0.0; 2]; 256][..output.len()],
+            output,
+            project,
+            foreign,
+        )?;
         output[frames..].fill([0.0; 2]);
         let remaining = remaining - frames as u64;
         let active = remaining != 0 && !self.is_quiescent();
@@ -473,12 +485,13 @@ impl PausedTrackMonitor {
         cursor: Cursor,
         input: &[Frame],
         output: &mut [Frame],
+        project: Option<&mut super::super::capture::ProjectOutputTap<'_, '_>>,
         foreign: &mut dyn ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         if !input.is_empty() {
             self.set_cursor_on_private_playback(cursor);
             self.playback
-                .render_paused_pcm(self.track, input, output, foreign)?;
+                .render_paused_pcm_with_tap(self.track, input, output, project, foreign)?;
             self.cursor = Some(cursor);
         }
         Ok(())

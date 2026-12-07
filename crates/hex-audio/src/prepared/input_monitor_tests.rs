@@ -928,3 +928,114 @@ fn priming_and_refusal_preserve_existing_audible_playback() {
         input_monitor::MonitorStatus::Unsupported
     );
 }
+
+#[test]
+fn paused_input_monitor_feeds_isolated_track_rolling_recorder_at_zero_callback_allocations() {
+    use crate::rolling_recorder::{RollingHistory, RollingSource};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(monitored_track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "input".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("monitored_track")
+    };
+    let Created::Track(silent_track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "other".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("silent_track")
+    };
+    let revision = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            editor.project(),
+            &BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    publish_paused_fixture_graph(&mut control, Arc::clone(&revision));
+    let _ = render_paused_fixture_block(&mut callback);
+    let source = callback.recording_source().unwrap();
+    let epoch = control.status.transport_epoch.load(Acquire);
+    let monitor = PausedTrackMonitor::prepare_on_control(
+        Arc::clone(&revision),
+        monitored_track,
+        MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+    )
+    .unwrap();
+    let (mut input, stream) = test_monitor_source();
+    assert_eq!(input.submit(&[0.25; 1024]), 4);
+    assert!(
+        control
+            .input_monitor
+            .publish_paused(stream, monitor, source, epoch)
+            .is_ok()
+    );
+
+    let mut reader = control
+        .rolling_recorder
+        .start(7, RollingSource::Track(monitored_track.value()))
+        .unwrap();
+    let mut history = RollingHistory::new(48_000, 2).unwrap();
+
+    let render_confirmed = |callback: &mut Callback| {
+        let mut output = [[0.0; 2]; 64];
+        let mut run = || {
+            callback.begin_block();
+            callback.render(&mut output).unwrap();
+            callback.finish_rolling_recorder(true);
+        };
+        #[cfg(feature = "allocation-probe")]
+        {
+            let counts = allocation_counter::measure(&mut run);
+            assert_eq!(
+                (
+                    counts.count_total,
+                    counts.bytes_total,
+                    counts.count_current,
+                    counts.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+        #[cfg(not(feature = "allocation-probe"))]
+        run();
+        output
+    };
+
+    // Monitored track isolated in paused mode: rolling history receives the
+    // exact monitored track signal without dropping blocks.
+    let monitored_out = render_confirmed(&mut callback);
+    assert!(monitored_out.iter().flatten().any(|s| *s != 0.0));
+    history.drain(&mut reader);
+    let snap = history.snapshot();
+    assert_eq!(snap.source, RollingSource::Track(monitored_track.value()));
+    assert_eq!(snap.frames.as_slice(), &monitored_out[..]);
+    assert_eq!(reader.dropped_blocks(), 0);
+
+    // Switching isolation to an unmonitored track during paused monitoring
+    // records clean silence without dropping blocks.
+    control
+        .rolling_recorder
+        .set_source(7, RollingSource::Track(silent_track.value()))
+        .unwrap();
+    let _ = render_confirmed(&mut callback);
+    history.drain(&mut reader);
+    let silent_snap = history.snapshot();
+    assert_eq!(silent_snap.source, RollingSource::Track(silent_track.value()));
+    assert_eq!(silent_snap.frames.as_slice(), &[[0.0; 2]; 64][..]);
+    assert_eq!(reader.dropped_blocks(), 0);
+
+    control.rolling_recorder.stop();
+    let _ = render_confirmed(&mut callback);
+    control.rolling_recorder.reclaim();
+    assert!(!control.rolling_recorder.is_active());
+}
