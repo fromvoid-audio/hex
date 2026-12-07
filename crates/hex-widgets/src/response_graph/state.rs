@@ -304,6 +304,7 @@ impl ResponseGraph {
                 self.curve_epoch = self.curve_epoch.wrapping_add(1);
             }
             self.retire_missing_scroll_node(cx);
+            self.reconcile_active_node_policy(cx);
             self.style = style;
             self.refresh_creation_hint(cx);
             self.refresh_node_hover(cx);
@@ -364,9 +365,12 @@ impl ResponseGraph {
         if let Some(drag) = self.drag
             && drag.node_id != 0
         {
-            let still_valid = self
-                .node_policy(drag.node_id)
-                .is_some_and(|policy| policy.selectable && policy.editable);
+            let still_valid = if self.node_policies.is_some() {
+                self.node_policy(drag.node_id)
+                    .is_some_and(|policy| policy.selectable && policy.editable)
+            } else {
+                self.model.nodes.iter().any(|node| node.id == drag.node_id)
+            };
             if !still_valid {
                 self.drag = None;
                 let position = self
@@ -386,13 +390,24 @@ impl ResponseGraph {
         if let Some(press) = self.press
             && press.node_id != 0
         {
-            match self.node_policy(press.node_id) {
-                Some(policy) if policy.selectable => {
+            let next_policy = if self.node_policies.is_some() {
+                self.node_policy(press.node_id)
+                    .filter(|policy| policy.selectable)
+                    .map(Some)
+            } else {
+                self.model
+                    .nodes
+                    .iter()
+                    .any(|node| node.id == press.node_id)
+                    .then_some(None)
+            };
+            match next_policy {
+                Some(policy) => {
                     if let Some(active) = self.press.as_mut() {
-                        active.policy = Some(policy);
+                        active.policy = policy;
                     }
                 }
-                _ => {
+                None => {
                     self.press = None;
                     let position = self
                         .model
