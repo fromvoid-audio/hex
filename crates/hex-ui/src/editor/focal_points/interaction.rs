@@ -49,6 +49,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.has_strict_blocking_modal() {
+            return false;
+        }
         if self.interaction.focal_delete.is_editing() {
             if event.keystroke.modifiers == gpui::Modifiers::default() {
                 if event.keystroke.key == "enter" {

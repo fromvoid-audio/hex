@@ -49,7 +49,8 @@ mod render_body;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use actions::{
-    graph_for_test, queued_scrolls_for_test, selection_for_test, spectrum_intent_for_test,
+    graph_for_test, nested_pair_begin_for_test, queued_scrolls_for_test, selection_for_test,
+    spectrum_intent_for_test,
 };
 use interaction::{
     handle_event, marquee_event, reconcile_creation, remove_nodes, update_creation_node,

@@ -467,6 +467,7 @@ impl EditorView {
                 self.cancel_pending_loop_focus();
                 self.session_grid.send_menu_track = None;
             }
+            self.tracks.io.menu = None;
             self.timeline_nav.section_loop_key = Default::default();
             self.cancel_focal_on_mode_change();
             self.cancel_arrangement_pan();

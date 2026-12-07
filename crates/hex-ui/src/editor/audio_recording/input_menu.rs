@@ -12,12 +12,18 @@ impl EditorView {
         self.toggle_track_arm(track, generation, false);
     }
 
+    pub(super) fn can_show_audio_input_menu(&self) -> bool {
+        !self.recording.audio.blocks_edits()
+            && !self.has_blocking_overlay()
+            && !self.persistence.close_prompt_open
+    }
+
     pub(in crate::editor) fn open_audio_input_menu(
         &mut self,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.recording.audio.blocks_edits() || self.recording.audio.listing_inputs {
+        if !self.can_show_audio_input_menu() || self.recording.audio.listing_inputs {
             return;
         }
         self.recording.audio.listing_inputs = true;
@@ -31,10 +37,7 @@ impl EditorView {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.recording.audio.listing_inputs = false;
                 match result {
-                    Ok(inputs)
-                        if !view.recording.audio.blocks_edits()
-                            && view.interaction.context_menu.is_none() =>
-                    {
+                    Ok(inputs) if view.can_show_audio_input_menu() => {
                         view.show_audio_input_menu(inputs.devices().to_vec(), position, window, cx);
                     }
                     Ok(_) => {}
@@ -48,13 +51,16 @@ impl EditorView {
         .detach();
     }
 
-    pub(super) fn show_audio_input_menu(
+    pub(in crate::editor) fn show_audio_input_menu(
         &mut self,
         inputs: Vec<InputDevice>,
         position: gpui::Point<gpui::Pixels>,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !self.can_show_audio_input_menu() {
+            return;
+        }
         use crate::context_menu::{MenuItem, PopupMenu};
         use crate::editor::context_menu::EditorContextAction;
         let focus = cx.focus_handle();

@@ -130,7 +130,7 @@ impl EditorView {
                         return;
                     }
                     let captured = down.update(cx, |view, cx| {
-                        if view.interaction.context_menu.is_some()
+                        if view.has_blocking_overlay()
                             || view.gain_numeric_editing(cx)
                             || view.clip_numeric_editing(cx)
                             || view.project_tempo_editing(cx)

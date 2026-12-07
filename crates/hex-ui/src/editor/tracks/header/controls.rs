@@ -298,6 +298,9 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            if next.is_some() {
+                view.tracks.io.menu = None;
+            }
             view.session_grid.send_menu_track = next;
             cx.notify();
         }));

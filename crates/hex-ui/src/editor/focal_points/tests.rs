@@ -1171,13 +1171,41 @@ fn send_menu_hold_picker_toggle_browser_and_modal_openers_respect_overlay_lifecy
             view.active_overlay_kind(),
             Some(ActiveOverlayKind::ControllerInput)
         );
-        // Strict blocking modal prevents opening controller input menu or device picker.
+        // Strict blocking modal prevents opening controller input menu, device picker,
+        // audio input menu, or letting focal_delete_key_down consume Escape/Enter.
         view.close_controller_input_menu(window, cx);
+        view.open_mark_type_editor(window, cx);
+        assert!(view.is_focal_mark_editor_open());
         view.persistence.close_prompt_open = true;
         view.open_controller_input_menu(window, cx);
         assert!(!view.controller_input_is_open());
         crate::editor::device_panel::open_picker(view, window, cx);
         assert!(!crate::editor::device_panel::picker_is_open(view));
+        let escape_event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+            is_held: false,
+        };
+        assert!(
+            !view.focal_delete_key_down(&escape_event, window, cx),
+            "strict blocking modal must prevent focal_delete_key_down from consuming Escape"
+        );
+        assert!(
+            view.is_focal_mark_editor_open(),
+            "background mark type editor must remain untouched behind strict modal"
+        );
+        view.show_audio_input_menu(Vec::new(), gpui::point(px(100.0), px(100.0)), window, cx);
+        assert!(
+            view.interaction.context_menu.is_none(),
+            "audio input menu must not mount behind strict modal"
+        );
         view.persistence.close_prompt_open = false;
+        view.close_mark_type_editor(window, cx);
+        view.settings.theme.open = true;
+        view.show_audio_input_menu(Vec::new(), gpui::point(px(100.0), px(100.0)), window, cx);
+        assert!(
+            view.interaction.context_menu.is_none(),
+            "audio input menu must not mount behind blocking settings modal"
+        );
+        view.settings.theme.open = false;
     });
 }

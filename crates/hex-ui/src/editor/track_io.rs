@@ -955,4 +955,140 @@ mod tests {
             assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 1);
         });
     }
+
+    #[gpui::test]
+    fn track_io_and_send_menus_block_arrangement_input_dismiss_outside_and_clear_on_mode_switch(
+        cx: &mut TestAppContext,
+    ) {
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "Lead".into(),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "Rev".into(),
+            }))
+            .unwrap();
+        let track = editor.project().tracks()[0].id();
+        let (handle, entity) = crate::editor::rendered_test_fixture::editor_window(
+            cx,
+            editor.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.update(|window, _| window.activate_window());
+        entity.update(&mut visual, |view, cx| {
+            view.mode = EditorMode::Arrangement;
+            view.selected_track = Some(track);
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // Open Track I/O output menu and verify overlay guards cover range/scrub/wheel/paste.
+        let out_bounds = visual
+            .debug_bounds(Box::leak(
+                format!("track-output-picker-{}", track.value()).into_boxed_str(),
+            ))
+            .expect("output picker bounds");
+        visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let menu_bounds = visual
+            .debug_bounds("track-io-menu")
+            .expect("io menu bounds");
+        entity.update_in(&mut visual, |view, window, cx| {
+            assert!(view.tracks.io.menu.is_some());
+            assert!(!view.range_input_available());
+            assert!(!view.paste_in_place(window, cx));
+            assert!(!view.zoom_piano_wheel_at([0.0, 0.0, 200.0, 100.0], 50.0, 120.0));
+            assert!(!view.zoom_piano_pitch_wheel_at([0.0, 0.0, 200.0, 100.0], 50.0, 120.0));
+        });
+
+        // Clicking an enabled item inside track-io-menu executes it without starting a time selection.
+        let item_bounds = visual
+            .debug_bounds("track-io-out-main")
+            .expect("main output item");
+        visual.simulate_mouse_down(
+            item_bounds.center(),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_up(
+            item_bounds.center(),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(view.tracks.io.menu.is_none());
+            assert!(view.interaction.time_selection.is_none());
+            assert!(view.interaction.time_selection_gesture.is_none());
+        });
+
+        // Re-open Track I/O menu and click outside over the Arrangement lane -> dismisses without selecting.
+        visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let outside = gpui::point(
+            (menu_bounds.left() - px(80.0)).max(px(20.0)),
+            menu_bounds.top() + px(20.0),
+        );
+        visual.simulate_mouse_down(outside, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.tracks.io.menu.is_none(),
+                "clicking outside track-io-menu must dismiss it"
+            );
+            assert!(
+                view.interaction.time_selection.is_none()
+                    && view.interaction.time_selection_gesture.is_none(),
+                "outside click must not start an Arrangement time selection"
+            );
+        });
+
+        // Mode switch clears tracks.io.menu.
+        visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, cx| {
+            assert!(view.tracks.io.menu.is_some());
+            view.set_mode(EditorMode::Session);
+            assert!(
+                view.tracks.io.menu.is_none(),
+                "set_mode must clear open tracks.io.menu"
+            );
+            view.set_mode(EditorMode::Arrangement);
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // Opening return-send-menu clears any open tracks.io.menu and dismisses on outside click.
+        entity.update(&mut visual, |view, cx| {
+            view.session_grid.send_menu_track = Some(track);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let send_bounds = visual
+            .debug_bounds(Box::leak(
+                format!("return-send-menu-{}", track.value()).into_boxed_str(),
+            ))
+            .expect("return send menu bounds");
+        let send_outside = gpui::point(px(10.0), send_bounds.bottom() + px(80.0));
+        visual.simulate_mouse_down(send_outside, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(send_outside, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.session_grid.send_menu_track.is_none(),
+                "clicking outside return-send-menu must dismiss it"
+            );
+            assert!(view.interaction.time_selection.is_none());
+            assert!(view.interaction.time_selection_gesture.is_none());
+        });
+    }
 }

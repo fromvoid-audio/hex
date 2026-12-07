@@ -114,11 +114,61 @@ impl EditorView {
         .clamp(0.0, (window_height - menu_height).max(0.0));
         Some(
             div()
+                .modal_mouse()
                 .id("return-send-menu-overlay")
                 .absolute()
-                .left(px(left.max(0.0)))
-                .top(px(top))
-                .child(self.return_send_menu(&track, cx)),
+                .inset_0()
+                .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if super::device_panel::finalize_send_controls_for_track(view, cx, track_id)
+                        {
+                            view.session_grid.send_menu_track = None;
+                            view.focus.focus(window);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if super::device_panel::finalize_send_controls_for_track(view, cx, track_id)
+                        {
+                            view.session_grid.send_menu_track = None;
+                            view.focus.focus(window);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if super::device_panel::finalize_send_controls_for_track(view, cx, track_id)
+                        {
+                            view.session_grid.send_menu_track = None;
+                            view.focus.focus(window);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(left.max(0.0)))
+                        .top(px(top))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                        .child(self.return_send_menu(&track, cx)),
+                ),
         )
     }
 
