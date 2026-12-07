@@ -449,7 +449,11 @@ fn compact_selector_propagates_idle_escape_and_ignores_modified_arrow_shortcuts(
         escapes: Rc<Cell<usize>>,
     }
     impl gpui::Render for EscapeRoot {
-        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
             let escapes = self.escapes.clone();
             div()
                 .size_full()
@@ -524,4 +528,69 @@ fn compact_selector_propagates_idle_escape_and_ignores_modified_arrow_shortcuts(
             assert_eq!(selector.read_with(cx, |s, _| s.selected()), 1);
         }
     }
+}
+
+#[gpui::test]
+fn compact_dial_ignores_non_left_mouse_up_and_accessibility_press_gates_non_popup(
+    cx: &mut TestAppContext,
+) {
+    let (handle, dial, root) = fixture(cx, SelectorAppearance::CompactDial);
+    root.update(cx, |r, cx| {
+        r.height = 64.0;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("choice-knob").unwrap();
+
+    // 1. Start left-button dial drag, drag up one step, release right mouse button -> must NOT commit.
+    visual.simulate_mouse_down(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    visual.simulate_mouse_move(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    assert!(
+        dial.read_with(cx, |s, _| s.dial_press.is_some()),
+        "right mouse-up must not prematurely end left-button dial capture"
+    );
+    assert_eq!(dial.read_with(cx, |s, _| s.selected()), 0);
+    // Actual left mouse-up commits cleanly.
+    visual.simulate_mouse_up(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert!(dial.read_with(cx, |s, _| s.dial_press.is_none()));
+    assert_eq!(dial.read_with(cx, |s, _| s.selected()), 1);
+
+    // 2. AccessibilityAction::Press on CompactDial does NOT flip `open` to true.
+    let dial_id =
+        visual.update(|window, _| window.accessibility_nodes().next().unwrap().descriptor.id);
+    let handled_dial = visual.update(|window, app| {
+        window.perform_accessibility_action(dial_id, &gpui::AccessibilityAction::Press, app)
+    });
+    assert!(!handled_dial);
+    assert!(!dial.read_with(cx, |s, _| s.open));
+
+    // 3. AccessibilityAction::Press on CompactSelector opens popup and initializes `highlighted`.
+    let (popup_handle, popup, _) = fixture(cx, SelectorAppearance::CompactSelector);
+    let mut popup_visual = VisualTestContext::from_window(popup_handle, cx);
+    popup_visual.run_until_parked();
+    let popup_id =
+        popup_visual.update(|window, _| window.accessibility_nodes().next().unwrap().descriptor.id);
+    let handled_popup = popup_visual.update(|window, app| {
+        window.perform_accessibility_action(popup_id, &gpui::AccessibilityAction::Press, app)
+    });
+    assert!(handled_popup);
+    assert!(popup.read_with(cx, |s, _| s.open && s.highlighted == Some(s.selected)));
 }

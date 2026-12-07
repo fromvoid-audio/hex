@@ -90,6 +90,7 @@ impl NumericControl {
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> Result<(), NumericError> {
         self.text_mouse = None;
         self.text_click.clear();
+        self.pending_busy_press = None;
         if let Some(press) = self.press.take() {
             if press.dragging {
                 cx.emit(NumericControlEvent {
@@ -276,13 +277,15 @@ impl NumericControl {
         self.invalidate_pending_text();
         self.text_mouse = None;
         self.text_click.clear();
-        if self.press.is_some() {
+        if self.press.is_some() || self.pending_busy_press.is_some() {
             self.cancel(cx);
         } else if self.editing.is_editing() {
             self.end_text_edit();
             self.edit
                 .set_plain_text(self.spec.format(self.value).unwrap_or_default());
             cx.notify();
+        } else {
+            cx.propagate();
         }
     }
 

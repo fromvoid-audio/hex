@@ -428,6 +428,7 @@ impl Render for ColorPicker {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|picker, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
                             picker.begin(GestureSurface::Field, event.position, window, cx);
                         }),
                     ),
@@ -485,6 +486,7 @@ impl Render for ColorPicker {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|picker, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
                             picker.begin(GestureSurface::Hue, event.position, window, cx);
                         }),
                     ),

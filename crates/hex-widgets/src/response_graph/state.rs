@@ -380,26 +380,38 @@ impl ResponseGraph {
         if let Some(drag) = self.drag
             && drag.node_id != 0
         {
-            let still_valid = if self.node_policies.is_some() {
+            let next_policy = if self.node_policies.is_some() {
                 self.node_policy(drag.node_id)
-                    .is_some_and(|policy| policy.selectable && policy.editable)
+                    .filter(|policy| policy.selectable && policy.editable)
+                    .map(Some)
             } else {
-                self.model.nodes.iter().any(|node| node.id == drag.node_id)
-            };
-            if !still_valid {
-                self.drag = None;
-                let position = self
-                    .model
+                self.model
                     .nodes
                     .iter()
-                    .find(|node| node.id == drag.node_id)
-                    .map_or(drag.node_origin, |node| node.position);
-                cx.emit(ResponseGraphEvent {
-                    phase: ResponseGraphPhase::Cancel,
-                    node_id: drag.node_id,
-                    position,
-                    modifiers: drag.modifiers,
-                });
+                    .any(|node| node.id == drag.node_id)
+                    .then_some(None)
+            };
+            match next_policy {
+                Some(policy) => {
+                    if let Some(active) = self.drag.as_mut() {
+                        active.policy = policy;
+                    }
+                }
+                None => {
+                    self.drag = None;
+                    let position = self
+                        .model
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == drag.node_id)
+                        .map_or(drag.node_origin, |node| node.position);
+                    cx.emit(ResponseGraphEvent {
+                        phase: ResponseGraphPhase::Cancel,
+                        node_id: drag.node_id,
+                        position,
+                        modifiers: drag.modifiers,
+                    });
+                }
             }
         }
         if let Some(press) = self.press

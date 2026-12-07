@@ -641,3 +641,68 @@ fn scroll_wheel_respects_node_policy_and_set_model_reconciles_active_gestures(
         "removing a dragged node in set_model must cancel the active drag"
     );
 }
+
+#[gpui::test]
+fn mid_drag_policy_update_refreshes_active_drag_constraints(cx: &mut TestAppContext) {
+    let nodes = vec![node(1, [0.5, 0.5], true)];
+    let initial_policy = vec![ResponseGraphNodePolicy {
+        node_id: 1,
+        selectable: true,
+        editable: true,
+        x: ResponseGraphAxisConstraint::full(),
+        y: ResponseGraphAxisConstraint::full(),
+    }];
+    let (handle, graph, events) = mount_graph(cx, nodes, initial_policy);
+    let mut v = VisualTestContext::from_window(handle, cx);
+    v.simulate_resize(size(px(300.), px(160.)));
+    v.run_until_parked();
+    let plot = graph.read_with(cx, |g, _| g.plot_bounds().unwrap());
+
+    let start = point_for(plot, [0.5, 0.5]);
+    let mid = point_for(plot, [0.6, 0.6]);
+    v.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::default());
+    v.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.is_dragging()));
+
+    // Tighten policy mid-drag: lock Y axis and clamp X to [0.2, 0.7].
+    graph.update(cx, |g, cx| {
+        g.set_model_with_node_policies(
+            model_with(vec![node(1, [0.6, 0.6], true)]),
+            vec![ResponseGraphNodePolicy {
+                node_id: 1,
+                selectable: true,
+                editable: true,
+                x: ResponseGraphAxisConstraint::range(0.2, 0.7),
+                y: ResponseGraphAxisConstraint::locked(),
+            }],
+            crate::tests::STYLE,
+            cx,
+        )
+        .unwrap();
+    });
+    events.borrow_mut().clear();
+
+    // Drag past X=0.95 and Y=0.95 -> must obey updated policy (X <= 0.7, Y locked at origin 0.5).
+    let far = point_for(plot, [0.95, 0.95]);
+    v.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::default());
+    v.run_until_parked();
+    let last_change = events
+        .borrow()
+        .iter()
+        .rev()
+        .find(|e| e.phase == ResponseGraphPhase::Change)
+        .copied()
+        .expect("change event after policy update");
+    assert!(
+        last_change.position[0] <= 0.7 + 1e-3,
+        "updated X upper bound must apply mid-drag, got {:?}",
+        last_change.position
+    );
+    assert!(
+        (last_change.position[1] - 0.5).abs() < 1e-3,
+        "updated Y lock must apply mid-drag, got {:?}",
+        last_change.position
+    );
+    v.simulate_mouse_up(far, MouseButton::Left, Modifiers::default());
+}

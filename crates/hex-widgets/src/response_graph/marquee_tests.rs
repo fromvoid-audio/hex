@@ -370,3 +370,54 @@ fn command_drag_creates_from_blank_but_targets_an_existing_node(cx: &mut TestApp
         ]
     );
 }
+
+#[gpui::test]
+fn scroll_wheel_is_ignored_while_marquee_capture_is_active(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+
+    let mut fixture = fixture(cx, true, &[]);
+    let scroll_events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = scroll_events.clone();
+    let _sub = fixture.visual.update(|_, cx| {
+        fixture.graph.update(cx, |graph, cx| {
+            graph.set_blank_marquee_enabled(true, cx);
+            graph.set_scroll_nodes(vec![1, 2, 3], cx).unwrap();
+        });
+        cx.subscribe(
+            &fixture.graph,
+            move |_, event: &crate::ResponseGraphScrollEvent, _| {
+                sink.borrow_mut().push(*event);
+            },
+        )
+    });
+    std::mem::forget(_sub);
+
+    // Begin marquee drag on blank canvas.
+    let blank = at(&mut fixture, [0.55, 0.55]);
+    fixture
+        .visual
+        .simulate_mouse_down(blank, MouseButton::Left, Modifiers::default());
+    let over_node = at(&mut fixture, NODES[0].1);
+    fixture
+        .visual
+        .simulate_mouse_move(over_node, Some(MouseButton::Left), Modifiers::default());
+    assert!(fixture.graph.read_with(cx, |g, _| g.marquee.is_some()));
+
+    // Wheel scrolling over a scroll-enabled node while marquee is active must emit nothing.
+    fixture.visual.simulate_event(ScrollWheelEvent {
+        position: over_node,
+        delta: ScrollDelta::Lines(gpui::point(0.0, 2.0)),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    fixture.visual.run_until_parked();
+    assert!(
+        scroll_events.borrow().is_empty(),
+        "scroll wheel must not start a scroll gesture while marquee capture is active"
+    );
+
+    fixture
+        .visual
+        .simulate_mouse_up(over_node, MouseButton::Left, Modifiers::default());
+}
