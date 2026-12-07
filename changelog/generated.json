@@ -1,77 +1,213 @@
 {
   "batches": [
     {
-      "execution": {
-        "evidence_commit": "ea4492ff33003c6a3a995087ab6cccd796268381",
-        "execution_sha256": "eb7529cf6ca344a457f9f7856e90621f6747ae1bf4a3aa276411ba83fd06fcc0",
-        "origin": "configured mac codex cli",
-        "result_sha256": "80ff2b23e017a75bc553ecbe7696e79cd57a4fac4738bba932d5f58b642eced2"
-      },
-      "generated_at": "2026-10-18T18:23:00.383562+00:00",
-      "generator": "configured codex cli",
+      "generated_at": "2026-11-26T16:22:08+00:00",
+      "generator": "manual release sync",
       "input": {
-        "base": "cdba26a815a2286ed43c2a6ed5089f5c9b88613f",
         "format": 1,
-        "input_sha256": "e2c0bf048f28ac36c9f201ba6e154c669a8f730e582856d2dbb774016ab8ef20",
-        "input_tree": "999a3b3640bf3f2151a96c954175b7368eb776ab2d05d01abb80c2199a9836f2",
-        "prompt_sha256": "29382d674fdfe3640daabe2fea0725685f7a95a01ebae4f8a60cf4b69358627a",
-        "prompt_version": 1,
-        "schema_sha256": "2c3b465d30445567dfb7a75bc850bcc47974b6c20bdd080952f43790cb71a988",
-        "source": "cb8befc4f2dd19d0af1fd02932cb52941653b479",
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "e836dcf77d0c3918bcab6cb3398aa340bdaa793d3d75fed3a8c716a036d459ce",
+        "source": "59782abc8b53610b5baac2e291f3c6bd1a9b9ee7",
         "version": "0.1.0"
       },
-      "input_sha256": "e2c0bf048f28ac36c9f201ba6e154c669a8f730e582856d2dbb774016ab8ef20",
+      "input_sha256": "51d5601d6395c4e1b5bc9fd4e7724160eda70223aa09cb21253184c680227f3d",
       "result": {
         "entries": [
           {
             "category": "features",
-            "commits": [
-              "3b78d458e05b4aeb3d604b7e3c86e424a84154c3"
-            ],
-            "text": "adjust track volume with a live slider or editable db value in resident audio projects. each drag takes one undo step, and automated tracks show “auto”."
+            "text": "initial signed and notarized macos apple silicon release: native rust + gpui desktop architecture with compact lowercase interface and bundled ioskeley mono typography."
           },
           {
             "category": "features",
-            "commits": [
-              "dd6f983d9fcab93704af8da5cd414b3f4eaa6a42"
-            ],
-            "text": "right-click a custom browser place to choose an icon. icon choices are saved for future sessions."
+            "text": "core workspaces: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (command+d), non-destructive event-container clip grouping (g), and 6 audio warp modes (beats, re-pitch, tones, texture, complex, complex pro)."
+          },
+          {
+            "category": "features",
+            "text": "fluid bouncing and capture: per-track, muted-source, mixed-range, group-submix, in-place, and hold-b drag-drop bouncing with up to 30 seconds of automatic release-tail detection; always-on rolling audio recorder and retrospective capture midi (command+option+c)."
+          },
+          {
+            "category": "features",
+            "text": "built-in sound engine: 14 native audio effects (mix, eq, eq8, compressor, limiter, gate, filter, saturator, overdrive, rattle, reverb, delay, chorus, pan), 5 native instruments (vector, sampler, fm4, subtractive, sine), 16 device-local modulators, live pre/post fft spectra, universal a/b compare."
+          },
+          {
+            "category": "features",
+            "text": "built-in sound engine: out-of-process vst3 plug-in hosting."
+          },
+          {
+            "category": "features",
+            "text": "microtonal tuning: built-in repeating-scale tuning editor (command+option+t) with ji lattice snapping, harmonic analysis, audition synth, and live mts-esp master broadcasting."
+          },
+          {
+            "category": "features",
+            "text": "project safety: versioned schema persistence and migration, verified file-backed audio streaming, missing-media relinking, multi-tier explicit recovery, and in-app diagnostic log viewer."
+          }
+        ],
+        "reason": ""
+      }
+    },
+    {
+      "generated_at": "2026-12-03T11:41:15+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "59782abc8b53610b5baac2e291f3c6bd1a9b9ee7",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "d14de3c16e7b0807041bad48397ca55a48a9e9ce74c80f241e5989f411bd9224",
+        "source": "d6258943b351c550c3bf2216f1136d8171866d82",
+        "version": "0.1.1"
+      },
+      "input_sha256": "209b411e8359c34660176f45849021a2b807d7c7bfc04d1f1a4423d5483a300f",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "track focal points (8): mark primary arrangement elements across time on any track, delete focal marks with hold-8 + click, and watch track headers spotlight in real time as the playhead passes through active focal ranges."
+          },
+          {
+            "category": "features",
+            "text": "capture automation (command+option+a): retrospective automation capture records recent live parameter gestures after the fact and commits them to the arrangement on demand, alongside a new lock automation toggle and automation transforms on time-range edits."
+          },
+          {
+            "category": "features",
+            "text": "recording overhaul: unified track arming, two-mode transport record controls, midi overdub vs. replace mode, real-time midi note painting in arrangement and piano roll while recording, and vst3 instrument midi capture."
+          },
+          {
+            "category": "features",
+            "text": "zoom, paste, and fade ergonomics: z now toggles zoom-to-fit and restores your prior viewport, v performs quantized paste in place, / mutes or unmutes active time selections in the audio clip editor, global vertical waveform zoom (command+option+=/-/0) scales waveforms across the arranger."
+          },
+          {
+            "category": "features",
+            "text": "zoom, paste, and fade ergonomics: option-dragging clip or event fade endpoints adjusts floor gains."
+          },
+          {
+            "category": "features",
+            "text": "deep-zoom and live-filling waveforms: audio imports draw waveforms progressively while loading, and zooming deep switches to on-demand exact pcm, sample-trace, and rms rendering (up to 65,536 bins), including warped previews."
+          },
+          {
+            "category": "features",
+            "text": "file-backed event and transform editing: audio event and transform editing now works on file-backed clips through bounded source windows."
+          },
+          {
+            "category": "features",
+            "text": "6 new native audio effects: shifter (pitch/frequency/ring-mod shifter with delay, lfo, and envelope follower), eq three (linkwitz-riley 3-band dj isolator), channel eq (3-band musical channel strip), redux (sample-rate reducer and bitcrusher), erosion (audio-rate phase-modulation degradation)."
+          },
+          {
+            "category": "features",
+            "text": "6 new native audio effects: phaser-flanger (multi-mode phaser/flanger/doubler)."
+          },
+          {
+            "category": "features",
+            "text": "3 new native instruments: multisample, wavetable, and drum rack (note: their custom uis are still early; see hex instrument reference)."
+          },
+          {
+            "category": "features",
+            "text": "9 new native midi effects: pitch, chord, velocity, scale, random, cc control, note length, arpeggiator, and midi rack (insertable from the device panel picker)."
+          },
+          {
+            "category": "features",
+            "text": "major upgrades to existing devices: vector gained a bipolar pitch envelope, filter envelope/shaper/nonlinear drive, oscillator envelope slopes/end-level/loop-sync, extended lfo, and oscillator-to-pitch fm; filter gained circuit models, beat-synced lfo, and envelope hold/key."
+          },
+          {
+            "category": "features",
+            "text": "major upgrades to existing devices: eq supports command-drag in empty space to create and position a band in one gesture; device a/b shortcuts (,, ., option+,, option+.) now work even while focusing or adjusting parameters."
           },
           {
             "category": "improvements",
-            "commits": [
-              "b9d3572fb5ad1ba3a4a92fc0ceb05756420abeaa",
-              "cb8befc4f2dd19d0af1fd02932cb52941653b479"
-            ],
-            "text": "resize the browser sidebar continuously down to icons only, with aligned icons and labels that clip without shifting rows."
+            "text": "arrangement sections: section 1 auto-creates and auto-sizes on new projects until manually edited; splitting a section assigns a fresh random semantic color to the right section; section focus (q) keeps selected empty tracks visible during editing."
           },
           {
             "category": "improvements",
-            "commits": [
-              "a18baca9f21554f964c1316a0ad94572c4ef34f2"
-            ],
-            "text": "focusing browser search selects the current query for quick replacement. click again to position the caret, or drag to select part of the text."
+            "text": "collections and protected folders: editable color-coded browser collections (up to 8 active collections supporting drag-and-drop for samples, native devices, and vst3 plug-ins), plus skipping protected apple media containers with folder access recovery ux."
           },
           {
             "category": "improvements",
-            "commits": [
-              "56e6c9c1fce398c7c7e1bdacd6ca08169ffb99d6"
-            ],
-            "text": "names and numeric fields display lowercase while editing, while preserving the original case in saved names and copied text."
+            "text": "routing and export: multi-output routing, vst3 processor midi output routing, offline vst3 export with captured mix/stems and real-time fallback, flac (16-bit and 24-bit) export alongside wav, and held-drag clip audition in verified-streaming mode."
+          },
+          {
+            "category": "improvements",
+            "text": "diagnostics and updates: in-app redacted issue reporter (command+shift+r) with offline outbox and smart log slicing, plus next-launch local update installation."
+          }
+        ],
+        "reason": ""
+      }
+    },
+    {
+      "generated_at": "2026-12-06T21:59:51+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "d6258943b351c550c3bf2216f1136d8171866d82",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "67c40c2b433923ac5e2ebdd43762ed8a2de5ac7a3af182008776d9953f8a6382",
+        "source": "5fc9f2110f21aa3323cba8fb9c3cfe5b2ed7ad0c",
+        "version": "0.1.2"
+      },
+      "input_sha256": "1251cba2b4605db2fc07945d28ffc1b3e8d29d70d334631a7d4cc51bf3c2a034",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "project target gain headroom indicator: set a project target headroom level and view the reference marker across all track, return, group, and main meters."
+          },
+          {
+            "category": "features",
+            "text": "multitrack and time-range silence removal: remove silence directly from audio clips, whole tracks, multitrack selections, or active time ranges with configurable threshold and padding settings."
+          },
+          {
+            "category": "features",
+            "text": "sticky section focus and track-mark brush mode: section focus (q) adds smart q sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with ', hold ' to pick a brush, and right-click the toolbar to edit mark types."
+          },
+          {
+            "category": "features",
+            "text": "automatable device bypass and unarmed live automation: device bypass is now an automatable parameter across all devices, and native device and mixer parameters support unarmed live automation and concurrent recording."
+          },
+          {
+            "category": "features",
+            "text": "console mixer and device picker polish: resizable console mixer faders, global recently used devices list (top 10), empty device chain + insertion section with left-edge hover reveal, and automatic scroll-to-head when creating group tracks."
+          },
+          {
+            "category": "features",
+            "text": "new native audio effects: filter delay (3-tap filtered feedback delay) and multiband dynamics (3-band upward/downward dynamics processor), plus gate sidechain input selection."
+          },
+          {
+            "category": "features",
+            "text": "external hardware devices: external audio effect and external instrument with bounded hardware loopback bridging, impulse latency calibration, and offline export safety guards."
+          },
+          {
+            "category": "features",
+            "text": "operator, modulation, and factory packages: operator feedback polyphony expanded from 16 to 64 voices, live keyboard note-snapshots modulation mapping, and an offline 11-device factory .hexdevice package library."
+          },
+          {
+            "category": "features",
+            "text": "plug-in hosting and routing: discrete vst3 auxiliary stereo output bus transport with cycle-safe multi-output routing in live playback and offline bounce, processor midi output routing."
+          },
+          {
+            "category": "features",
+            "text": "plug-in hosting and routing: sandboxed macos arm64 clap hosting foundations (persistent helper, native editor lifecycle, realtime bridge, and project persistence)."
+          },
+          {
+            "category": "improvements",
+            "text": "group and track actions: move tracks to groups from the track context menu, apply group color to member tracks, clear muted clips from the track header menu, and collapse grouped tracks into a single bounced track in place."
+          },
+          {
+            "category": "improvements",
+            "text": "midi, looping, and shortcuts: grid-aligned midi note resize/move with smooth latching, § mapped to toggle the metronome, command+r random browser selection auto-expands and focuses the file, and pasting into a time selection extends looped audio clips cleanly."
           },
           {
             "category": "fixes",
-            "commits": [
-              "5e0677815ded0880cfd436d805a6f86710ac6097"
-            ],
-            "text": "selected audio and midi clips keep their complete outlines visible where they meet track separators."
+            "text": "audio engine, streaming, and export: completed mixed verified-streaming ordinary-publication parity across replay, automation, live input, and cross-track moves."
           },
           {
             "category": "fixes",
-            "commits": [
-              "78d83486f13e2d7981622cee0ebb83d78ea980de"
-            ],
-            "text": "the browser settings button now closes open settings at compact sidebar widths without widening the sidebar."
+            "text": "audio engine, streaming, and export: tightened live parameter preview drains, note-off/occurrence isolation, filter delay finite tail bounds, hermite ring wrapping, and startup file-descriptor limits for large exports."
+          },
+          {
+            "category": "fixes",
+            "text": "plug-in workers and midi: hardened vst3 editor-frame and host reference custody with single-word atomic cas, guaranteed all-notes-off and sustain-off fallback on stale-release overflow, isolated mpe member cc 121 resets, and fixed clap scan visibility and stop-processing reporting."
+          },
+          {
+            "category": "fixes",
+            "text": "ui, modals, and waveforms: isolated modal focus, backdrop mouse handling, and update-preparing overlays; prevented audio clip and event waveforms from degrading to coarse peak bins; anchored leading-silence fade previews at the preview start; and hardened storage lock, staging, and temp-file opens."
           }
         ],
         "reason": ""

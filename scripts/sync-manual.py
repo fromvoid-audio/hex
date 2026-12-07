@@ -321,9 +321,9 @@ strict rules (must follow all):
 1. all app-owned prose and every markdown heading MUST be strictly **lowercase** (exact file paths, urls, and inline `code` tokens keep their exact case).
 2. be 100% factual and grounded strictly in the commits and existing manual below. never invent unimplemented features, never exaggerate alpha/beta maturity, and never copy third-party manual prose.
 3. NEVER mention any existing daw product names anywhere in the document. present hex clearly as its own workstation with its own features and interpretation of what a daw can be (drawing inspiration from many daws without naming commercial/external daws).
-3. write a clear, user-facing `whats_new_markdown` body for `## what's new in {version}` (do NOT include the `## what's new in {version}` heading line itself; use `###` subheadings like `### highlights`, `### instruments and effects`, `### arrangement, editing and mixing`, `### fixes and stability`). focus on user-visible workflows, shortcuts, devices, routing, browser, and reliability improvements; skip purely internal refactors unless they improve observable performance or reliability.
-4. if any commit adds/changes user-visible features, shortcuts, devices, standout differentiators, or matures/adds an underdeveloped component, emit surgical `section_updates` targeting exact existing headings from the table of contents below. keep `[early / underdeveloped]` markers accurate.
-5. return valid json conforming strictly to the provided json schema.
+4. write a clear, user-facing `whats_new_markdown` body for `## what's new in {version}` (do NOT include the `## what's new in {version}` heading line itself; use `###` subheadings like `### highlights`, `### instruments and effects`, `### arrangement, editing and mixing`, `### fixes and stability`). keep each bullet concise (ideally under 280 characters) and focused on user-visible workflows, shortcuts, devices, routing, browser, and reliability improvements because these bullets also populate hex's in-app changelog; skip purely internal refactors unless they improve observable performance or reliability.
+5. if any commit adds/changes user-visible features, shortcuts, devices, standout differentiators, or matures/adds an underdeveloped component, emit surgical `section_updates` targeting exact existing headings from the table of contents below. keep `[early / underdeveloped]` markers accurate.
+6. return valid json conforming strictly to the provided json schema.
 
 current manual table of contents:
 {chr(10).join(toc_lines)}

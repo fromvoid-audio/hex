@@ -547,6 +547,21 @@ mod tests {
         }
         assert!(notes(&raw.replace("first fix", &"é".repeat(320))).is_ok());
     }
+
+    #[test]
+    fn embedded_generated_changelog_parses_cleanly_newest_first() {
+        let embedded = include_str!(concat!(env!("OUT_DIR"), "/changelog.json"));
+        let document = notes(embedded).expect("committed changelog/generated.json must parse");
+        assert!(document.message.is_none());
+        assert!(!document.batches.is_empty());
+        assert!(
+            document.batches[0]
+                .groups
+                .iter()
+                .any(|entries| !entries.is_empty()),
+            "latest release batch must have user-visible entries"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
