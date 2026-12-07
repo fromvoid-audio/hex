@@ -423,6 +423,18 @@ never bypass this workflow without an explicit user instruction.
   with a clear purpose and finite acceptance criteria. Keep related tests and
   documentation with that change; split unrelated features, fixes and refactors
   into separate PRs. Do not bundle accumulated work into a broad catch-all PR.
+- For Pulse-tracked issues, keep **one canonical PR per issue**: only start an
+  issue when implementation actually begins, and call `start_task` (assigning
+  the ticket first if unassigned) so Pulse synchronously activates
+  (`started = true`) and returns the canonical `pulse/task-<id>-g<N>-...` branch
+  and draft PR. Base the isolated worktree on that canonical branch (rebasing
+  onto `origin/main` as needed before pushing with `--force-with-lease`), mark
+  the existing draft PR ready (`gh pr ready`), update its title and verification
+  description, merge **that** PR (deleting the branch), and call `reconcile_task`.
+  Never push to a `pulse/task-*` branch before `start_task` activates it, and
+  never open a second custom branch/PR alongside an active Pulse draft PR. If a
+  merged PR already exists for an issue with no active Pulse workflow, attach it
+  via `adopt_task_pr` rather than triggering a new empty draft PR.
 - Complete the post-implementation cleanup pass, inspect the final diff, and
   re-run checks appropriate to the change on the exact final candidate before
   requesting review or merging. The PR description explains the resulting behavior,
@@ -525,7 +537,10 @@ bug, improvement, documentation, maintenance or testing tags.
 
 Keep ticket states accurate: `todo`, `in_progress`, `blocked`,
 `ready_for_review`, `in_review`, `done` or `cancelled`. Move active work to
-`in_progress`. For Hex, keep unmerged and merge-queued work `in_progress`;
+`in_progress` only when implementation actually begins—prefer `start_task` so
+Pulse synchronously activates the canonical `pulse/task-*` branch and draft PR
+instead of creating an uncoordinated background draft PR. For Hex, keep unmerged
+and merge-queued work `in_progress`;
 use `ready_for_review` only after the owning canonical PR's merge is
 authenticated, with native/user acceptance still open, and `in_review` while
 that acceptance review is underway. A source merge does not imply deployment
