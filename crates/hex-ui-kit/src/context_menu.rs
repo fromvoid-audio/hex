@@ -144,7 +144,8 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
             offset: point(px(0.0), px(4.0)),
         }])
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
     let is_icon_menu = grid.is_some();
     let mut cells = Vec::new();
     let mut trailing = Vec::new();

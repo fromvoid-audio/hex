@@ -262,7 +262,13 @@ impl Toggle {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+        let m = event.keystroke.modifiers;
+        if m.platform || m.control || m.alt || m.shift {
+            return;
+        }
+        let accepts_input = self.availability.interactive()
+            || (self.queue_busy_clicks && self.availability == crate::ControlAvailability::Busy);
+        if accepts_input && matches!(event.keystroke.key.as_str(), "space" | "enter") {
             cx.stop_propagation();
             self.toggle(window, cx);
         }
@@ -683,5 +689,54 @@ mod tests {
         visual.run_until_parked();
         assert!(toggle.read_with(visual, |t, _| t.checked()));
         assert!(emitted.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn toggle_key_down_ignores_modifiers_and_propagates_when_unavailable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        struct Host {
+            toggle: gpui::Entity<Toggle>,
+            parent_keys: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let keys = self.parent_keys.clone();
+                div()
+                    .size_full()
+                    .on_key_down(move |_, _, _| keys.set(keys.get() + 1))
+                    .child(div().w(px(60.0)).h(px(24.0)).child(self.toggle.clone()))
+            }
+        }
+        let parent_keys = Rc::new(Cell::new(0));
+        let toggle = cx.new(|cx| {
+            Toggle::from_config(
+                cx,
+                ToggleConfig::new("t", "toggle", false, crate::tests::STYLE).unwrap(),
+            )
+        });
+        let handle = cx.add_window(|_, _| Host {
+            toggle: toggle.clone(),
+            parent_keys: parent_keys.clone(),
+        });
+        let mut visual = gpui::VisualTestContext::from_window(*handle, cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| toggle.read(cx).focus.focus(window));
+
+        // Modified Space/Enter must not toggle and must propagate to parent.
+        visual.simulate_keystrokes("cmd-enter");
+        visual.simulate_keystrokes("shift-space");
+        assert!(!toggle.read_with(cx, |t, _| t.checked()));
+        assert_eq!(parent_keys.get(), 2);
+
+        // Unavailable Toggle must not swallow unmodified Space/Enter.
+        toggle.update(cx, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Unavailable, cx);
+        });
+        visual.simulate_keystrokes("space");
+        assert!(!toggle.read_with(cx, |t, _| t.checked()));
+        assert_eq!(parent_keys.get(), 3);
     }
 }

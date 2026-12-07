@@ -630,3 +630,85 @@ fn deferred_text_edit_on_blur_with_revert_invalid_stays_pending_until_host_resol
             .any(|ev| ev.phase == NumericEventPhase::Commit && ev.value == 0.75)
     );
 }
+
+#[gpui::test]
+fn idle_escape_propagates_and_escape_or_finish_edit_clears_pending_busy_press(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::bind_numeric_control_keys);
+    let spec =
+        NumericSpec::new(0.0, 1.0, 0.5, crate::NumericScale::Linear, 2, None::<&str>).unwrap();
+    let control = cx.new(|cx| {
+        NumericControl::from_config(
+            cx,
+            NumericControlConfig::new(
+                "escape-busy",
+                "escape busy",
+                NumericControlPresentation::FilledSlider,
+                spec,
+                0.5,
+                crate::tests::STYLE,
+            )
+            .unwrap(),
+        )
+    });
+    let parent_escapes = Rc::new(Cell::new(0_usize));
+    struct Host {
+        control: Entity<NumericControl>,
+        escapes: Rc<Cell<usize>>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let escapes = self.escapes.clone();
+            div()
+                .size_full()
+                .on_action(move |_: &crate::NumericEscape, _, _| {
+                    escapes.set(escapes.get() + 1);
+                })
+                .child(div().w(px(100.0)).h(px(18.0)).child(self.control.clone()))
+        }
+    }
+    let handle = cx.add_window(|_, _| Host {
+        control: control.clone(),
+        escapes: parent_escapes.clone(),
+    });
+    let mut visual = VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    // 1. When idle and focused, NumericEscape must propagate to ancestor handlers.
+    visual.update(|window, cx| control.read(cx).focus_handle(cx).focus(window));
+    visual.simulate_keystrokes("escape");
+    assert_eq!(
+        parent_escapes.get(),
+        1,
+        "idle NumericControl must propagate NumericEscape"
+    );
+
+    // 2. Active pending_busy_press is cleared by Escape (without propagating) and by finish_edit.
+    let bounds = visual.debug_bounds("escape-busy").unwrap();
+    control.update(cx, |c, cx| {
+        c.set_availability(crate::ControlAvailability::Busy, cx);
+    });
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    assert!(control.read_with(cx, |c, _| c.pending_busy_press.is_some()));
+
+    visual.simulate_keystrokes("escape");
+    assert!(
+        control.read_with(cx, |c, _| c.pending_busy_press.is_none()),
+        "Escape must clear pending_busy_press"
+    );
+    assert_eq!(
+        parent_escapes.get(),
+        1,
+        "Escape clearing pending_busy_press must not propagate"
+    );
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    assert!(control.read_with(cx, |c, _| c.pending_busy_press.is_some()));
+    control.update(cx, |c, cx| c.finish_edit(cx).unwrap());
+    assert!(
+        control.read_with(cx, |c, _| c.pending_busy_press.is_none()),
+        "finish_edit must clear pending_busy_press"
+    );
+}

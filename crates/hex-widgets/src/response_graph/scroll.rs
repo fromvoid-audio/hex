@@ -146,6 +146,7 @@ impl ResponseGraph {
         if !self.editable
             || self.drag.is_some()
             || self.press.is_some()
+            || self.marquee.is_some()
             || event.modifiers.alt
             || event.modifiers.platform
             || event.modifiers.control

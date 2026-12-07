@@ -361,7 +361,9 @@ impl Selector {
                                 as usize;
                             cx.notify();
                         }
-                    } else if event.downcast_ref::<gpui::MouseUpEvent>().is_some()
+                    } else if event
+                        .downcast_ref::<gpui::MouseUpEvent>()
+                        .is_some_and(|up| up.button == MouseButton::Left)
                         && let Some(press) = selector.dial_press.take()
                     {
                         if press.preview != press.start {
@@ -457,9 +459,14 @@ impl Selector {
                         match &request.action {
                             gpui::AccessibilityAction::Focus => control.focus.focus(window),
                             gpui::AccessibilityAction::Press => {
-                                control.open = !control.open;
-                                control.focus.focus(window);
-                                cx.notify();
+                                if !matches!(
+                                    control.appearance,
+                                    SelectorAppearance::Standard
+                                        | SelectorAppearance::CompactSelector
+                                ) {
+                                    return false;
+                                }
+                                control.toggle_popup(window, cx);
                             }
                             gpui::AccessibilityAction::Choose(index)
                                 if *index < control.choices.len() =>
