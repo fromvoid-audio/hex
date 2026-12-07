@@ -36,7 +36,7 @@ use event::{Context, Record};
 use std::{
     path::PathBuf,
     sync::{
-        Arc, Mutex, TryLockError,
+        Arc, Condvar, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
     },
@@ -148,6 +148,10 @@ pub struct LogStatistics {
     pub write_failed: u64,
     pub abandoned: u64,
 }
+struct FlushState {
+    flushed_sequence: u64,
+    exited: bool,
+}
 struct Shared {
     started: Instant,
     started_unix: u128,
@@ -156,6 +160,9 @@ struct Shared {
     written: AtomicU64,
     admission: Mutex<()>,
     sequence: AtomicU64,
+    enqueued_sequence: AtomicU64,
+    flush_state: Mutex<FlushState>,
+    flush_ready: Condvar,
     queue_full: AtomicU64,
     closed: AtomicU64,
     truncated: AtomicU64,
@@ -173,12 +180,32 @@ impl Shared {
             written: AtomicU64::new(0),
             admission: Mutex::new(()),
             sequence: AtomicU64::new(0),
+            enqueued_sequence: AtomicU64::new(0),
+            flush_state: Mutex::new(FlushState {
+                flushed_sequence: 0,
+                exited: false,
+            }),
+            flush_ready: Condvar::new(),
             queue_full: AtomicU64::new(0),
             closed: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
             write_failed: AtomicU64::new(0),
             abandoned: AtomicU64::new(0),
             last_error: Mutex::new(None),
+        }
+    }
+    fn mark_flushed(&self, sequence: u64) {
+        if let Ok(mut state) = self.flush_state.lock() {
+            if sequence > state.flushed_sequence {
+                state.flushed_sequence = sequence;
+            }
+            self.flush_ready.notify_all();
+        }
+    }
+    fn mark_worker_exited(&self) {
+        if let Ok(mut state) = self.flush_state.lock() {
+            state.exited = true;
+            self.flush_ready.notify_all();
         }
     }
     fn next_sequence(&self) -> Option<u64> {
@@ -276,7 +303,12 @@ impl DiagnosticsHandle {
             message: bounded,
         };
         match self.sender.try_send(record) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.shared
+                    .enqueued_sequence
+                    .store(sequence, Ordering::Release);
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => {
                 self.shared.queue_full.fetch_add(1, Ordering::Relaxed);
                 Err(PublishError::Full)
@@ -357,6 +389,42 @@ impl SessionLog {
     }
     pub fn path(&self) -> PathBuf {
         self.handle.path()
+    }
+    /// Wait up to the bounded shutdown timeout for all records already enqueued
+    /// to be written and flushed to disk without closing the session log.
+    pub fn flush(&self) -> Result<(), String> {
+        self.flush_with_timeout(SHUTDOWN_TIMEOUT)
+    }
+    fn flush_with_timeout(&self, timeout: Duration) -> Result<(), String> {
+        let target = self.handle.shared.enqueued_sequence.load(Ordering::Acquire);
+        let deadline = Instant::now() + timeout;
+        let Ok(mut state) = self.handle.shared.flush_state.lock() else {
+            return Err("session log flush state unavailable".into());
+        };
+        while state.flushed_sequence < target && !state.exited {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(
+                    "session log flush timed out · recent records may still be buffered".into(),
+                );
+            }
+            let Ok((next, wait_result)) = self
+                .handle
+                .shared
+                .flush_ready
+                .wait_timeout(state, remaining)
+            else {
+                return Err("session log flush wait interrupted".into());
+            };
+            state = next;
+            if wait_result.timed_out() && state.flushed_sequence < target && !state.exited {
+                return Err(
+                    "session log flush timed out · recent records may still be buffered".into(),
+                );
+            }
+        }
+        drop(state);
+        self.handle.failure().map_or(Ok(()), Err)
     }
     pub fn shutdown(&mut self) -> Result<(), String> {
         self.shutdown_with_timeout(SHUTDOWN_TIMEOUT)
@@ -484,8 +552,16 @@ fn run_worker_with_pruner(
     }
     run_records(&mut writer, &receiver, &shared);
 }
+struct WorkerExitGuard<'a>(&'a Shared);
+impl Drop for WorkerExitGuard<'_> {
+    fn drop(&mut self) {
+        self.0.mark_worker_exited();
+    }
+}
 fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared: &Shared) {
+    let _exit_guard = WorkerExitGuard(shared);
     let mut reported = LogStatistics::default();
+    let mut last_written_seq = 0_u64;
     loop {
         // A producer may have passed the closing check while holding the
         // enqueue gate. Only the worker's observation of that gate released
@@ -510,12 +586,15 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                             abandon(receiver, shared);
                             return;
                         }
+                        last_written_seq = last_written_seq.max(record.sequence);
                     }
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
             }
-            if write_statistics(writer, shared, "session_finished", &mut reported, true) {
-                let _ = flush_writer(writer, shared);
+            if write_statistics(writer, shared, "session_finished", &mut reported, true)
+                && flush_writer(writer, shared)
+            {
+                shared.mark_flushed(last_written_seq);
             }
             return;
         }
@@ -525,6 +604,7 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                     abandon(receiver, shared);
                     return;
                 }
+                last_written_seq = last_written_seq.max(first.sequence);
                 let mut disconnected = false;
                 for _ in 1..FLUSH_BATCH_RECORDS {
                     match receiver.try_recv() {
@@ -533,6 +613,7 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                                 abandon(receiver, shared);
                                 return;
                             }
+                            last_written_seq = last_written_seq.max(record.sequence);
                         }
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => {
@@ -542,8 +623,10 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                     }
                 }
                 if disconnected {
-                    if write_statistics(writer, shared, "session_finished", &mut reported, true) {
-                        let _ = flush_writer(writer, shared);
+                    if write_statistics(writer, shared, "session_finished", &mut reported, true)
+                        && flush_writer(writer, shared)
+                    {
+                        shared.mark_flushed(last_written_seq);
                     }
                     return;
                 }
@@ -555,6 +638,7 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                     abandon(receiver, shared);
                     return;
                 }
+                shared.mark_flushed(last_written_seq);
             }
             Err(RecvTimeoutError::Timeout) => {
                 let stats_before = reported;
@@ -568,8 +652,10 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
-                if write_statistics(writer, shared, "session_finished", &mut reported, true) {
-                    let _ = flush_writer(writer, shared);
+                if write_statistics(writer, shared, "session_finished", &mut reported, true)
+                    && flush_writer(writer, shared)
+                {
+                    shared.mark_flushed(last_written_seq);
                 }
                 return;
             }

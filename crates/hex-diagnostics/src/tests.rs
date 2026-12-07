@@ -621,3 +621,39 @@ fn run_records_batches_ready_burst_flushes_instead_of_flushing_every_line() {
         "expected batched flushes (1..=6) for 96 pre-queued records, got {flush_count}"
     );
 }
+
+#[test]
+fn flush_drains_enqueued_records_without_closing_the_session_log() {
+    let directory = fixture();
+    let mut log = SessionLog::start(directory.clone()).unwrap();
+    let handle = log.handle();
+    let path = log.path();
+
+    handle
+        .record_typed(Level::Error, Category::Uncategorised, "caught panic")
+        .unwrap();
+    log.flush().unwrap();
+    let after_first_flush = fs::read_to_string(&path).unwrap();
+    assert!(
+        after_first_flush.contains("caught panic"),
+        "flush must persist enqueued records before returning"
+    );
+    assert!(
+        !after_first_flush.contains("session_finished"),
+        "flush must not shut down the session log"
+    );
+
+    // Subsequent records continue logging and flushing cleanly until explicit shutdown.
+    handle
+        .record_typed(Level::Info, Category::Ui, "session continues after panic")
+        .unwrap();
+    log.flush().unwrap();
+    let after_second_flush = fs::read_to_string(&path).unwrap();
+    assert!(after_second_flush.contains("session continues after panic"));
+    assert_eq!(handle.statistics().closed, 0);
+
+    log.shutdown().unwrap();
+    let final_contents = fs::read_to_string(&path).unwrap();
+    assert!(final_contents.contains("session_finished"));
+    fs::remove_dir_all(directory).unwrap();
+}
