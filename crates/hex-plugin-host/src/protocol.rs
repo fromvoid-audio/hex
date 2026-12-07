@@ -26,8 +26,10 @@ pub use edits::{
     parameter_edits, parameter_edits_at_least, recovery_edit_request, recovery_edits,
     recovery_edits_at_least,
 };
+pub(crate) use frames::buffer;
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+pub(crate) use frames::quiesce_for_stopped_restore;
 use frames::{Reader, control_prefix, finish_control, read_pcm};
-pub(crate) use frames::{buffer, quiesce_for_stopped_restore};
 pub use frames::{
     control, error, pcm, quiesce, quiescent_facts, reactivate, reactivated_facts,
     restore_state_request, restored_facts, resume_request, resumed, stamp, stop, validate_resume,
