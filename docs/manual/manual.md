@@ -168,7 +168,7 @@ press `tab` (or click the top header switcher) to switch between **arrangement v
 
 the **scope bar** at the top of the arranger (and at the top of each clip editor) defines a time span called the **scope**.
 
-- in arrangement, pressing `l` or `w` (with computer midi keyboard off) frames the scope around selected clips, a time selection, or selected sections and enables looping. pressing again on identical bounds toggles looping without moving the scope. `command+l` toggles transport looping directly.
+- in arrangement, pressing `l` or `w` (with computer midi keyboard off) frames the scope around selected clips, a time selection, or selected sections and enables looping. pressing again on identical bounds toggles looping without moving the scope. `command+l` or `command+w` toggles transport looping directly.
 - starting playback with `space` always starts at the time-selection start or edit cursor even when looping is enabled elsewhere: starting before the scope plays into it and loops; starting after its end plays on without looping. moving or resizing the scope during playback updates immediately using the same rule.
 
 ## resident vs. verified-streaming audio
@@ -752,7 +752,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | copy / cut / paste / duplicate / delete song-wide time | `command+shift+c` / `x` / `v` / `d` / `backspace` |
 | momentary time-selection tool | hold `2` |
 | momentary fade handles / create fades or crossfade | hold `f` / `command+f` |
-| set scope from selection & loop / toggle transport loop | `l` or `w` / `command+l` |
+| set scope from selection & loop / toggle transport loop | `l` or `w` / `command+l` or `command+w` |
 | add arrangement locator / previous & next locator | `i` / `command+option+left` & `right` |
 | drop temporary review marker at live playhead | `command+i` |
 | toggle track focal point / delete focal mark | `8` / hold `8` + click |

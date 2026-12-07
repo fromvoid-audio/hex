@@ -4,6 +4,7 @@ use super::*;
 
 // Text drafts and TextInput fields own printable keys; modified commands retain their finalization paths.
 const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input";
+const TOGGLE_LOOP_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
 const METRONOME_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
 const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
@@ -150,7 +151,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-up", MoveSceneUp, Some("hex_editor")),
         KeyBinding::new("cmd-alt-down", MoveSceneDown, Some("hex_editor")),
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        KeyBinding::new("cmd-l", ToggleLoop, Some("hex_editor && !hex_text_editing")),
+        KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
+        KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
         // Arrangement has no draw mode, so `b` bounces and mutes sources there,
         // while `cmd-b` bounces while retaining the originals unmuted.
@@ -379,6 +381,32 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn command_w_loop_toggle_binding_parses_and_respects_text_editing_context() {
+        let keystroke = gpui::Keystroke::parse("cmd-w").expect("cmd-w keystroke must parse");
+        assert_eq!(keystroke.key, "w");
+        assert_eq!(keystroke.modifiers, gpui::Modifiers::command());
+
+        let predicate = gpui::KeyBindingContextPredicate::parse(TOGGLE_LOOP_KEY_CONTEXT).unwrap();
+        let matches = |stack: &[&str]| {
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            predicate.depth_of(&contexts).is_some()
+        };
+
+        assert!(matches(&["hex_editor"]));
+        assert!(matches(&["hex_editor", "hex_midi"]));
+        assert!(!matches(&["hex_editor hex_text_editing"]));
+        assert!(!matches(&["hex_editor", "hex_text_editing"]));
+        assert!(!matches(&["hex_project_tempo_editor hex_text_editing"]));
+        assert!(!matches(&["hex_browser_search"]));
+
+        let binding = KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
+        assert_eq!(binding.keystrokes().len(), 1);
+    }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -457,6 +485,114 @@ mod metronome_shortcut_ui_tests {
                 view.audio_pub.pending_audio_commands.is_empty(),
                 "pressing § in search must not toggle metronome"
             );
+        });
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod loop_toggle_shortcut_ui_tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn command_w_toggles_loop_on_and_off_across_modes_and_respects_text_editing(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(bind_editor_keys);
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            hex_project::Project::new(48_000).unwrap(),
+            Arc::default(),
+        );
+        let visual = &mut VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| editor.read(cx).focus.focus(window));
+
+        // Seed a disabled loop region so we verify toggle on -> off while preserving bounds.
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::TrackCommand::SetLoopRegion {
+                    start: 24_000,
+                    end: 48_000,
+                    enabled: false,
+                })
+            )));
+        });
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+
+        let loop_region = |visual: &VisualTestContext| {
+            editor.read_with(visual, |view, _| {
+                view.state.as_ref().unwrap().project.loop_region()
+            })
+        };
+
+        // Arrangement: cmd-w toggles loop on, preserving bounds.
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        let region = loop_region(visual).unwrap();
+        assert_eq!(
+            (region.start(), region.end(), region.enabled()),
+            (24_000, 48_000, true)
+        );
+
+        // Arrangement: cmd-w toggles loop off, preserving bounds.
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        let region = loop_region(visual).unwrap();
+        assert_eq!(
+            (region.start(), region.end(), region.enabled()),
+            (24_000, 48_000, false)
+        );
+
+        // Computer MIDI keyboard enabled: cmd-w still toggles loop on (unlike plain `w`).
+        editor.update(visual, |view, _| {
+            view.recording.computer_keyboard.enabled = true;
+        });
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        assert!(loop_region(visual).unwrap().enabled());
+
+        // Session mode: cmd-w toggles loop off.
+        editor.update(visual, |view, cx| {
+            view.recording.computer_keyboard.enabled = false;
+            view.mode = EditorMode::Session;
+            cx.notify();
+        });
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        assert!(!loop_region(visual).unwrap().enabled());
+
+        // Text editing (tempo field): cmd-w must not toggle loop.
+        let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
+        let tempo = visual.debug_bounds("project-tempo-value").unwrap().center();
+        visual.simulate_click(tempo, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        editor.read_with(visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().revision,
+                revision,
+                "numeric text editing must prevent cmd-w loop toggle"
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| editor.read(cx).focus.focus(window));
+
+        // No loop region present: cmd-w is a no-op and does not create one.
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::TrackCommand::ClearLoopRegion)
+            )));
+        });
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
+        visual.simulate_keystrokes("cmd-w");
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+        assert!(loop_region(visual).is_none());
+        editor.read_with(visual, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
         });
     }
 }
