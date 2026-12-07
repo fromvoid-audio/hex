@@ -251,13 +251,32 @@ struct State {
     next_output_reply: u64,
     parameter_capacity: usize,
 }
+#[derive(Clone, Copy)]
+struct StagedRequestMeta {
+    parameter_capacity: usize,
+    authored_program: Option<NonZeroU64>,
+    manual_origin: Option<ManualParameterOrigin>,
+    editor_scope: Option<NonZeroU64>,
+}
+
+#[derive(Clone, Copy)]
+enum StagedRequestSource {
+    None,
+    /// Completed quantum remains in `Callback::state.input` + `input_sidechain`,
+    /// avoiding an intermediate ~8.5 KiB copy on aligned physical callbacks.
+    InInput(StagedRequestMeta),
+    /// Completed quantum was spilled into `Callback::staged_request` because a
+    /// subsequent misaligned quantum opened later in the same physical callback.
+    Spilled,
+}
+
 /// Lightweight per-callback staging metadata. Because any callback staging
 /// failure or refusal permanently revokes the endpoint, `Callback::state` and
 /// `Callback::staged_request` are mutated in place without ~50 KiB rollback
 /// copies on every physical callback.
 #[derive(Clone, Copy)]
 struct Stage {
-    has_request: bool,
+    request: StagedRequestSource,
     manual: Option<AcceptedManualParameter>,
     editor: Option<AcceptedEditorQuantum>,
     concealed: Option<DeadlineMiss>,

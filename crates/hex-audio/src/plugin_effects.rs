@@ -174,6 +174,9 @@ struct NativeEffectCallbackInner {
     // Validated segment-relative MIDI output events emitted during the current
     // callback, preserving Note-Off / release events under ring overflow.
     output_events: segment::OutputMidiQueue,
+    // Reusable scratch buffer for raw segment MIDI replies, avoiding per-call
+    // stack zero-initialization on the audio callback.
+    raw_output_events: hex_plugin_host::transport::Events,
 }
 
 /// One source's callback endpoint and aligned dry history. All storage is

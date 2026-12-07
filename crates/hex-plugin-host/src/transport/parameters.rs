@@ -40,6 +40,10 @@ impl Default for Parameters {
     }
 }
 impl Parameters {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.len = 0;
+    }
     pub fn as_slice(&self) -> &[ParameterPoint] {
         &self.values[..self.len]
     }

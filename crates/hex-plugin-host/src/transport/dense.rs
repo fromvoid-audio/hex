@@ -34,13 +34,12 @@ impl DenseStaging {
 
     // Keep the sidecar copy and its stack storage outside the ordinary
     // callback's commit path.
-    fn publish(&mut self, request: &InputRequest) -> Result<(), Fault> {
+    fn publish(&mut self, block: &Block) -> Result<(), Fault> {
         let Some(dense) = self.pending.take() else {
             return Ok(());
         };
-        if dense.sequence != request.block.sequence
-            || request
-                .block
+        if dense.sequence != block.sequence
+            || block
                 .parameters
                 .as_slice()
                 .iter()
@@ -242,10 +241,13 @@ impl DenseEffectCallback {
     ) -> Result<(), Fault> {
         if host_accepted
             && !self.callback.is_revoked()
-            && let Some(stage) = &self.callback.staged
-            && stage.staged_frames == stage.expected_frames
-            && stage.has_request
-            && let Err(fault) = self.staging.publish(&self.callback.staged_request)
+            && self
+                .callback
+                .staged
+                .as_ref()
+                .is_some_and(|stage| stage.staged_frames == stage.expected_frames)
+            && let Some(block) = self.callback.staged_request_block()
+            && let Err(fault) = self.staging.publish(block)
         {
             return self.callback.fail(fault);
         }
