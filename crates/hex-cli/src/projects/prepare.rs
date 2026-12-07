@@ -64,12 +64,10 @@ pub(super) fn load_and_prepare_project(
         }
         for clip in track.clips() {
             let clip_assets = clip.referenced_assets();
-            let needs_resident = clip.audio_edit().is_some_and(|edit| {
-                edit.domain.content.pitch_cents != 0
-                    || edit.domain.content.warp_enabled
-                    || edit.domain.content.warp.is_some()
-                    || edit.domain.content.events.is_some()
-            });
+            let needs_resident =
+                hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                    clip,
+                );
             for asset_id in clip_assets {
                 timeline_assets.insert(asset_id);
                 if needs_resident {
