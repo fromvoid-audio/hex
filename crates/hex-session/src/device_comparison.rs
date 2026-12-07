@@ -63,6 +63,29 @@ pub(crate) fn validate_project(project: &Project) -> Result<(), Invalid> {
     Ok(())
 }
 
+/// Fast O(devices) pre-check: `metadata_pair` can only be true when every
+/// canonical device keeps the same identity/audible state and at least one
+/// device's comparison bank actually differs between `source` and `target`.
+fn has_comparison_only_device_delta(source: &Project, target: &Project) -> bool {
+    let mut left = source.devices();
+    let mut right = target.devices();
+    let mut saw_comparison_diff = false;
+    loop {
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) => {
+                if a.id() != b.id() || a.bypassed() != b.bypassed() || a.state() != b.state() {
+                    return false;
+                }
+                if a.comparison() != b.comparison() {
+                    saw_comparison_diff = true;
+                }
+            }
+            (None, None) => return saw_comparison_diff,
+            _ => return false,
+        }
+    }
+}
+
 /// True only for a single comparison operation (or its exact history inverse).
 /// Strip no audible field: active provider bytes, assets, host metadata, bypass,
 /// routing, MIDI, tuning, IDs and every other Project field must stay identical.
@@ -72,6 +95,9 @@ pub(crate) fn metadata_pair(
 ) -> Result<bool, crate::SessionError> {
     validate_project(source)?;
     validate_project(target)?;
+    if !has_comparison_only_device_delta(source, target) {
+        return Ok(false);
+    }
     let mut left = source.snapshot();
     let mut right = target.snapshot();
     let devices = |snapshot: &mut hex_project::Snapshot| {
@@ -366,5 +392,67 @@ mod metadata_tests {
             ))
             .unwrap();
         assert!(metadata_pair(&source, broken.project()).is_err());
+    }
+
+    #[test]
+    fn comparison_delta_precheck_short_circuits_ordinary_edits_even_with_active_ab_device() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "one".into(),
+            }))
+            .unwrap();
+        let track = editor.project().tracks()[0].id();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::Effect,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            }))
+            .unwrap();
+        let initial = editor.project().clone();
+        let device = initial.tracks()[0].devices()[0].id();
+
+        // Ordinary mixer edit with no A/B banks on any device short-circuits pre-check.
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
+            .unwrap();
+        assert!(!has_comparison_only_device_delta(
+            &initial,
+            editor.project()
+        ));
+        assert!(!metadata_pair(&initial, editor.project()).unwrap());
+
+        // Create an A/B bank on the device, then perform an unrelated volume edit.
+        let before_switch = editor.project().clone();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
+                device,
+                expected: Slot::A,
+                action: Action::Switch,
+            }))
+            .unwrap();
+        let with_ab = editor.project().clone();
+        assert!(has_comparison_only_device_delta(&before_switch, &with_ab));
+        assert!(metadata_pair(&before_switch, &with_ab).unwrap());
+
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.75,
+            }))
+            .unwrap();
+        assert!(!has_comparison_only_device_delta(
+            &with_ab,
+            editor.project()
+        ));
+        assert!(!metadata_pair(&with_ab, editor.project()).unwrap());
     }
 }
