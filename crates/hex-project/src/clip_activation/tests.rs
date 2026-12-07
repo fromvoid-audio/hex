@@ -838,3 +838,139 @@ fn clear_muted_clips_noop_preserves_redo_and_rejects_stale_tracks() {
     );
     assert_eq!(editor.project().snapshot(), before);
 }
+
+#[test]
+fn set_time_range_active_toggles_and_splits_group_output_mutes_with_undo() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(child) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "child".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("child");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[child]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    let full = TimeRange::new(vec![group], 10_000, 40_000).unwrap();
+    let middle = TimeRange::new(vec![group], 20_000, 30_000).unwrap();
+    let disjoint = TimeRange::new(vec![group], 50_000, 60_000).unwrap();
+    let mut editor = Editor::new(editor.project().clone(), 16).unwrap();
+
+    // An unmuted group-only selection reports active (Some(true)) so `/` can mute it.
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&full),
+        Ok(Some(true))
+    );
+    let initial_snapshot = editor.project().snapshot();
+    // Activating an already unmuted group-only range is a no-op.
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: full.clone(),
+            active: true,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().snapshot(), initial_snapshot);
+    assert!(!editor.can_undo());
+
+    // Deactivating (`active: false`) on a group-only selection adds the mute range.
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: full.clone(),
+            active: false,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[crate::GroupOutputMuteRange::new(10_000, 40_000).unwrap()]
+    );
+    let muted_snapshot = editor.project().snapshot();
+
+    // Querying any overlapping span on the muted group reports inactive (Some(false)),
+    // while a disjoint span reports active (Some(true)).
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&middle),
+        Ok(Some(false))
+    );
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&disjoint),
+        Ok(Some(true))
+    );
+
+    // Activating (`active: true`) over the interior splits [10k, 40k) -> [10k, 20k) and [30k, 40k).
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: middle.clone(),
+            active: true,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[
+            crate::GroupOutputMuteRange::new(10_000, 20_000).unwrap(),
+            crate::GroupOutputMuteRange::new(30_000, 40_000).unwrap(),
+        ]
+    );
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&middle),
+        Ok(Some(true))
+    );
+
+    // Activating over the full span clears both remainders.
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: full.clone(),
+            active: true,
+        }))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(group)
+            .unwrap()
+            .group_output_mutes()
+            .is_empty()
+    );
+    let unmuted_snapshot = editor.project().snapshot();
+
+    // Mixed [group, child] selection with no clips does not secretly mute the group bus.
+    let mixed = TimeRange::new(vec![group, child], 10_000, 40_000).unwrap();
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&mixed),
+        Ok(None)
+    );
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: mixed,
+            active: false,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().snapshot(), unmuted_snapshot);
+
+    // Undo restores split -> muted -> unmuted; Redo replays cleanly.
+    assert!(editor.undo());
+    assert_eq!(
+        editor
+            .project()
+            .track(group)
+            .unwrap()
+            .group_output_mutes()
+            .len(),
+        2
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), muted_snapshot);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), initial_snapshot);
+    assert!(editor.redo());
+    assert!(editor.redo());
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), unmuted_snapshot);
+}

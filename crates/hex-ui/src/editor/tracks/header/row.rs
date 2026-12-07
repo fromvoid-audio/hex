@@ -194,6 +194,13 @@ impl EditorView {
                 })
                 .child(content),
         );
+        clip_area = clip_area.children(self.group_output_mute_lane_overlays(
+            state,
+            track,
+            viewport,
+            scale_factor,
+            active_theme,
+        ));
         if let Some(overlay) = self.in_place_bounce_lane_overlay(track, viewport, active_theme) {
             clip_area = clip_area.child(overlay);
         }

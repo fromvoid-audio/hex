@@ -193,6 +193,7 @@ mod console_mixer;
 mod console_mixer_resize;
 mod console_returns;
 mod frame_timing;
+mod group_output_mute;
 mod group_overview;
 mod midi_loop_notes;
 #[cfg(all(test, feature = "ui-test-support"))]

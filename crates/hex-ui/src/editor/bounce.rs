@@ -673,7 +673,68 @@ mod tests {
             }
             assert_eq!(tracks, before.tracks);
         });
+        let group_mute_selector =
+            Box::leak(format!("group-output-mute-{}-0", group.value()).into_boxed_str());
+        let group_badge_selector =
+            Box::leak(format!("group-output-mute-badge-{}-0", group.value()).into_boxed_str());
+        let first_child = before.tracks[1].id;
+        let child_mute_selector =
+            Box::leak(format!("inherited-group-output-mute-{first_child}-0").into_boxed_str());
         if mute {
+            let group_mute = visual
+                .debug_bounds(group_mute_selector)
+                .expect("group lane must show a visual output mute overlay after `b`");
+            let child_mute = visual
+                .debug_bounds(child_mute_selector)
+                .expect("expanded child lane must show inherited group mute overlay after `b`");
+            assert!(
+                visual.debug_bounds(group_badge_selector).is_some(),
+                "wide group mute overlay should show the lowercase `muted` badge"
+            );
+            let expected_left = f32::from(lane.origin.x)
+                + f32::from(lane.size.width) * (range.start() as f32 / 96_000.0);
+            let expected_width = f32::from(lane.size.width) * (range.duration() as f32 / 96_000.0);
+            assert!((f32::from(group_mute.origin.x) - expected_left).abs() < 1.5);
+            assert!((f32::from(group_mute.size.width) - expected_width).abs() < 1.5);
+            assert!((f32::from(child_mute.origin.x) - expected_left).abs() < 1.5);
+            assert!((f32::from(child_mute.size.width) - expected_width).abs() < 1.5);
+
+            // Pressing `/` on the same group time selection unmutes the group
+            // range and clears both group and descendant mute overlays.
+            visual.simulate_keystrokes("/");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_none(), "{:?}", v.error);
+                let p = &v.state.as_ref().unwrap().project;
+                assert!(p.track(group).unwrap().group_output_mutes().is_empty());
+            });
+            assert!(visual.debug_bounds(group_mute_selector).is_none());
+            assert!(visual.debug_bounds(child_mute_selector).is_none());
+
+            // Pressing `/` again on the same group time selection toggles the
+            // group output mute back on and restores both overlays.
+            visual.simulate_keystrokes("/");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_none(), "{:?}", v.error);
+                let p = &v.state.as_ref().unwrap().project;
+                assert_eq!(
+                    p.track(group).unwrap().group_output_mutes(),
+                    &[hex_project::GroupOutputMuteRange::new(range.start(), range.end()).unwrap()]
+                );
+            });
+            assert!(visual.debug_bounds(group_mute_selector).is_some());
+            assert!(visual.debug_bounds(child_mute_selector).is_some());
+
+            // Undo re-mute, undo unmute, then undo the bounce itself.
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            assert!(visual.debug_bounds(group_mute_selector).is_none());
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            assert!(visual.debug_bounds(group_mute_selector).is_some());
+            assert!(visual.debug_bounds(child_mute_selector).is_some());
+
             visual.simulate_keystrokes("cmd-z");
             pump(&editor, &mut visual);
             editor.read_with(&visual, |v, _| {
@@ -682,6 +743,11 @@ mod tests {
                     before.tracks
                 );
             });
+            assert!(visual.debug_bounds(group_mute_selector).is_none());
+            assert!(visual.debug_bounds(child_mute_selector).is_none());
+        } else {
+            assert!(visual.debug_bounds(group_mute_selector).is_none());
+            assert!(visual.debug_bounds(child_mute_selector).is_none());
         }
     }
     #[gpui::test]
