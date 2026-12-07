@@ -21,6 +21,20 @@ pub(in crate::editor::device_panel) struct Control {
     stroke: Option<Stroke>,
     overview: OverviewCache,
 }
+impl Control {
+    pub(in crate::editor::device_panel) fn entity_id(&self) -> gpui::EntityId {
+        self.entity.entity_id()
+    }
+
+    pub(in crate::editor::device_panel) fn release_pointer_capture(
+        &mut self,
+        cx: &mut Context<EditorView>,
+    ) {
+        self.stroke = None;
+        self.entity
+            .update(cx, |editor, cx| editor.release_pointer_capture(cx));
+    }
+}
 #[derive(Clone, Copy)]
 struct Stroke {
     values: [f32; 64],
@@ -303,9 +317,10 @@ pub(super) fn graph(
                     super::display_style(active_theme),
                 )
             });
-            let subscription = cx.subscribe(&entity, move |view, _, event: &BarEditorEvent, cx| {
-                handle(view, key, *event, cx)
-            });
+            let subscription =
+                cx.subscribe(&entity, move |view, editor, event: &BarEditorEvent, cx| {
+                    handle(view, key, editor.entity_id(), *event, cx)
+                });
             Control {
                 entity,
                 _subscription: subscription,
@@ -601,10 +616,16 @@ fn paint(stroke: &mut Stroke, position: [f32; 2]) {
     }
     stroke.last = position;
 }
-fn handle(view: &mut EditorView, key: Key, event: BarEditorEvent, cx: &mut Context<EditorView>) {
+fn handle(
+    view: &mut EditorView,
+    key: Key,
+    editor_id: gpui::EntityId,
+    event: BarEditorEvent,
+    cx: &mut Context<EditorView>,
+) {
     if event.phase == BarEditorPhase::Begin {
         if !super::context::Owner::capture(view, key.0).is_some_and(|o| o.is_current(view))
-            || !finalize_controls(view, cx)
+            || !finalize_controls_except_graph(view, cx, editor_id)
             || view.device_panel.gesture.snapshot().is_some()
         {
             return;

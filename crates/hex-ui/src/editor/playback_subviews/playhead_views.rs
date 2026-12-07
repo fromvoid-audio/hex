@@ -431,14 +431,17 @@ impl Render for DeviceOverlaysView {
         let editor = self.editor.clone();
         // Track a non-tab-stop container focus handle so EditorView recognizes
         // focused sibling ResponseGraphs as mounted editor surfaces and routes
-        // Spacebar transport toggles without blurring an active drag.
+        // Spacebar transport toggles and A/B comparison shortcuts cleanly.
         let mut container = div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
             .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 let handled = editor
-                    .update(cx, |view, cx| view.handle_space_key_down(event, window, cx))
+                    .update(cx, |view, cx| {
+                        view.handle_space_key_down(event, window, cx)
+                            || view.handle_device_comparison_key_down(event, window, cx)
+                    })
                     .unwrap_or(false);
                 if handled {
                     cx.stop_propagation();

@@ -7,12 +7,11 @@ use hex_engine::NativeDeviceClass;
 use hex_project::{DeviceChainOwner, DeviceId, DeviceUnitClass, Project};
 use hex_session::service::preset::Owner;
 
-pub(super) fn device_in_panel(
+fn locate_device_in_panel(
     panel: device_panel::DevicePanelOwner,
     project: &Project,
     id: DeviceId,
-    class: NativeDeviceClass,
-) -> Option<&hex_project::Device> {
+) -> Option<(&hex_project::Device, NativeDeviceClass)> {
     use device_panel::DevicePanelOwner;
     if let DevicePanelOwner::Source(source) = panel {
         if project
@@ -24,7 +23,7 @@ pub(super) fn device_in_panel(
         }
         let definition = project.native_source(source)?;
         let device = definition.instrument();
-        return (class == NativeDeviceClass::Instrument && device.id() == id).then_some(device);
+        return (device.id() == id).then_some((device, NativeDeviceClass::Instrument));
     }
     let chain = match panel {
         DevicePanelOwner::Main => DeviceChainOwner::Main,
@@ -33,12 +32,30 @@ pub(super) fn device_in_panel(
         DevicePanelOwner::Source(_) => return None,
     };
     let location = project.device_in_chain(chain, id)?;
-    let actual = match location.class {
+    let class = match location.class {
         DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
         DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
         DeviceUnitClass::Effect => NativeDeviceClass::Effect,
     };
-    (actual == class).then_some(location.device)
+    Some((location.device, class))
+}
+
+pub(super) fn device_class_in_panel(
+    panel: device_panel::DevicePanelOwner,
+    project: &Project,
+    id: DeviceId,
+) -> Option<NativeDeviceClass> {
+    locate_device_in_panel(panel, project, id).map(|(_, class)| class)
+}
+
+pub(super) fn device_in_panel(
+    panel: device_panel::DevicePanelOwner,
+    project: &Project,
+    id: DeviceId,
+    class: NativeDeviceClass,
+) -> Option<&hex_project::Device> {
+    let (device, actual) = locate_device_in_panel(panel, project, id)?;
+    (actual == class).then_some(device)
 }
 
 #[derive(Clone, Copy)]

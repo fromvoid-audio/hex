@@ -38,11 +38,16 @@ impl Control {
         self.entity.entity_id()
     }
 
+    pub(in crate::editor::device_panel) fn cancel(&self, cx: &mut Context<EditorView>) {
+        self.entity.update(cx, |graph, cx| graph.cancel(cx));
+    }
+
     pub(in crate::editor::device_panel) fn release_pointer_capture(
         &self,
         cx: &mut Context<EditorView>,
     ) {
-        self.entity.update(cx, |graph, cx| graph.cancel(cx));
+        self.entity
+            .update(cx, |graph, cx| graph.release_pointer_capture(cx));
     }
 }
 

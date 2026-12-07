@@ -322,7 +322,7 @@ pub(super) fn create_parameter_control(
                     let Some(&value) = event_values.get(event.index) else {
                         return;
                     };
-                    if !finalize_controls(view, cx) {
+                    if !finalize_controls_except_graph(view, cx, emitter.entity_id()) {
                         return;
                     }
                     view.remember_automation_parameter(key.device, automation_target(key.parameter));

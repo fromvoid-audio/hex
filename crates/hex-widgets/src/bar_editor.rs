@@ -111,6 +111,14 @@ impl BarEditor {
             cx.notify();
         }
     }
+
+    /// Release an active paint drag without emitting `Cancel`. Used when the
+    /// owning editor commits or supersedes the live gesture through a barrier.
+    pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
+    }
     fn position(&self, point: Point<Pixels>) -> Option<[f32; 2]> {
         let b = self.bounds?;
         if b.size.width <= px(0.0) || b.size.height <= px(0.0) {

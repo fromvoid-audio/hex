@@ -435,26 +435,31 @@ pub(super) fn focus_listener(
             {
                 return;
             }
+            let select_eq =
+                move |view: &mut EditorView, window: &mut Window, cx: &mut Context<EditorView>| {
+                    if view.project_generation == generation
+                        && view.state.as_ref().is_some_and(|state| {
+                            state
+                                .project
+                                .device(device)
+                                .is_some_and(|device| device.state().type_id() == eq::EQ_TYPE_ID)
+                        })
+                    {
+                        view.device_panel.select_only(Some(device));
+                        // Focus is delivered after paint; dirty the next frame,
+                        // following the existing Operator focus subscription seam.
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
+                };
             let handle = view.device_panel.chain_window.focus(device, cx);
-            let subscription = cx.on_focus_in(&handle, window, move |view, window, cx| {
-                if view.project_generation == generation
-                    && view.state.as_ref().is_some_and(|state| {
-                        state
-                            .project
-                            .device(device)
-                            .is_some_and(|device| device.state().type_id() == eq::EQ_TYPE_ID)
-                    })
-                {
-                    view.device_panel.select_only(Some(device));
-                    // Focus is delivered after paint; dirty the next frame,
-                    // following the existing Operator focus subscription seam.
-                    cx.defer_in(window, |_, _, cx| cx.notify());
-                }
-            });
+            let subscription = cx.on_focus_in(&handle, window, select_eq);
             let graph_focus = view.device_panel.eq_panels[&device]
                 .entity
                 .read(cx)
                 .focus_handle(cx);
+            // Under EditorWindowRoot the ResponseGraph renders in sibling
+            // DeviceOverlaysView, outside the card's focus subtree.
+            let graph_subscription = cx.on_focus_in(&graph_focus, window, select_eq);
             let blur = cx.on_blur(&graph_focus, window, move |view, _, _| {
                 if view.project_generation == generation {
                     super::scroll_queue::cancel_queued(view, device);
@@ -462,6 +467,7 @@ pub(super) fn focus_listener(
             });
             if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
                 panel.focus_subscription = Some(subscription);
+                panel.graph_focus_subscription = Some(graph_subscription);
                 panel.scroll_blur_subscription = Some(blur);
             }
         });

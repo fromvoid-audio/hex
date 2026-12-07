@@ -214,18 +214,25 @@ fn release_active_graph_captures(
     cx: &mut Context<EditorView>,
     excluded_graph: Option<gpui::EntityId>,
 ) {
+    let mut cancel_audition = false;
     for panel in view.device_panel.eq_panels.values_mut() {
-        if Some(panel.entity_id()) != excluded_graph {
-            panel.release_pointer_capture(cx);
+        if Some(panel.entity_id()) != excluded_graph && panel.release_pointer_capture(cx) {
+            cancel_audition = true;
         }
     }
     let mut excluded_eq8_device = None;
     for (&device, graph) in &mut view.device_panel.eq8_graphs {
         if Some(graph.entity_id()) == excluded_graph {
             excluded_eq8_device = Some(device);
-        } else {
-            graph.release_pointer_capture(cx);
+        } else if graph.release_pointer_capture(cx) {
+            cancel_audition = true;
+            if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
+                panel.audition_gesture_active = false;
+            }
         }
+    }
+    if cancel_audition && let Some(audio) = view.audio.as_mut() {
+        let _ = audio.control.audition_cancel();
     }
     if let Some(device) = excluded_eq8_device {
         view.device_panel
@@ -244,12 +251,54 @@ fn release_active_graph_captures(
             graph.release_pointer_capture(cx);
         }
     }
-    for preview in view.device_panel.operator_previews.values() {
+    for preview in view.device_panel.operator_previews.values_mut() {
+        preview.routing_popup = None;
         if let Some(control) = preview.filter_response.as_ref()
             && Some(control.entity_id()) != excluded_graph
         {
             control.release_pointer_capture(cx);
         }
+        if let Some(control) = preview.pitch_envelope.as_mut()
+            && Some(control.entity_id()) != excluded_graph
+        {
+            control.release_pointer_capture(cx);
+        }
+    }
+    let mut excluded_envelope_key = None;
+    for (&key, graph) in &view.device_panel.operator_envelope_graphs {
+        if Some(graph.entity_id()) == excluded_graph {
+            excluded_envelope_key = Some(key);
+        } else {
+            graph.release_pointer_capture(cx);
+        }
+    }
+    if let Some(key) = excluded_envelope_key {
+        view.device_panel
+            .operator_envelope_gestures
+            .retain(|&gesture_key, _| gesture_key == key);
+    } else {
+        view.device_panel.operator_envelope_gestures.clear();
+    }
+    for control in view.device_panel.operator_harmonics.values_mut() {
+        if Some(control.entity_id()) != excluded_graph {
+            control.release_pointer_capture(cx);
+        }
+    }
+    let selectors: Vec<_> = view
+        .device_panel
+        .controls
+        .values()
+        .filter_map(|control| match control {
+            ParameterControl::Choice { entity, .. }
+                if Some(entity.entity_id()) != excluded_graph =>
+            {
+                Some(entity.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    for entity in selectors {
+        entity.update(cx, |selector, cx| selector.release_pointer_capture(cx));
     }
 }
 

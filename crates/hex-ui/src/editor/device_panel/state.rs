@@ -375,6 +375,25 @@ impl DevicePanelState {
         self.chain_window.focus(device, cx).focus(window);
     }
 
+    /// Resolve the device owning current keyboard focus, checking sibling
+    /// overlay response graphs (EQ / EQ8) as well as inline device cards and
+    /// their descendant parameter controls.
+    pub(in crate::editor) fn focused_device(&self, window: &Window, cx: &App) -> Option<DeviceId> {
+        for (&device, panel) in &self.eq_panels {
+            let handle = panel.entity_focus_handle(cx);
+            if handle.is_focused(window) || handle.contains_focused(window, cx) {
+                return Some(device);
+            }
+        }
+        for (&device, graph) in &self.eq8_graphs {
+            let handle = graph.entity_focus_handle(cx);
+            if handle.is_focused(window) || handle.contains_focused(window, cx) {
+                return Some(device);
+            }
+        }
+        self.chain_window.focused_device(window, cx)
+    }
+
     /// A menu selecting another card restores that card only when a card owned
     /// focus. Nested numeric/text/graph and browser focus remain untouched.
     pub(in crate::editor) fn comparison_return_focus(

@@ -118,10 +118,10 @@ pub(in crate::editor::device_panel) fn cancel_interactions(
     for state in view.device_panel.operator_previews.values_mut() {
         state.routing_popup = None;
         if let Some(control) = state.filter_response.as_ref() {
-            control.release_pointer_capture(cx);
+            control.cancel(cx);
         }
-        if let Some(control) = state.pitch_envelope.as_ref() {
-            control.release_pointer_capture(cx);
+        if let Some(control) = state.pitch_envelope.as_mut() {
+            control.cancel(cx);
         }
     }
 }
@@ -146,12 +146,12 @@ pub(in crate::editor::device_panel) fn cancel_all(
     cx: &mut Context<EditorView>,
 ) {
     let previews = std::mem::take(&mut view.device_panel.operator_previews);
-    for (_, state) in previews {
+    for (_, mut state) in previews {
         if let Some(control) = state.filter_response {
-            control.release_pointer_capture(cx);
+            control.cancel(cx);
         }
-        if let Some(control) = state.pitch_envelope {
-            control.release_pointer_capture(cx);
+        if let Some(mut control) = state.pitch_envelope.take() {
+            control.cancel(cx);
         }
     }
 }

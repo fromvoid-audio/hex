@@ -594,3 +594,53 @@ fn compact_dial_ignores_non_left_mouse_up_and_accessibility_press_gates_non_popu
     assert!(handled_popup);
     assert!(popup.read_with(cx, |s, _| s.open && s.highlighted == Some(s.selected)));
 }
+
+#[gpui::test]
+fn release_pointer_capture_clears_dial_drag_and_open_popup_without_change(cx: &mut TestAppContext) {
+    let dial_window = cx.add_window(|_, cx| {
+        Selector::from_config(
+            cx,
+            SelectorConfig::new("dial", ["a", "b", "c"], 1, STYLE)
+                .unwrap()
+                .with_appearance(SelectorAppearance::CompactDial),
+        )
+    });
+    let dial = dial_window.entity(cx).unwrap();
+    let mut visual = VisualTestContext::from_window(dial_window.into(), cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("dial").unwrap();
+    visual.simulate_mouse_down(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    visual.simulate_mouse_move(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    dial.update(&mut visual, |s, cx| s.release_pointer_capture(cx));
+    assert!(dial.read_with(cx, |s, _| s.dial_press.is_none()));
+    visual.simulate_mouse_up(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(dial.read_with(cx, |s, _| s.selected()), 1);
+
+    let dropdown_window = cx.add_window(|_, cx| {
+        Selector::from_config(
+            cx,
+            SelectorConfig::new("drop", ["a", "b", "c"], 1, STYLE).unwrap(),
+        )
+    });
+    let dropdown = dropdown_window.entity(cx).unwrap();
+    let mut visual = VisualTestContext::from_window(dropdown_window.into(), cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("drop").unwrap();
+    visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+    assert!(dropdown.read_with(cx, |s, _| s.is_open()));
+    dropdown.update(&mut visual, |s, cx| s.release_pointer_capture(cx));
+    assert!(!dropdown.read_with(cx, |s, _| s.is_open()));
+    assert_eq!(dropdown.read_with(cx, |s, _| s.selected()), 1);
+}

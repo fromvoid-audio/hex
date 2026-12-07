@@ -161,6 +161,13 @@ impl ChainWindow {
             .is_some_and(|focus| focus.is_focused(window))
     }
 
+    /// Return the device card that owns direct or descendant keyboard focus.
+    pub(in crate::editor) fn focused_device(&self, window: &Window, cx: &App) -> Option<DeviceId> {
+        self.focus.iter().find_map(|(&device, focus)| {
+            (focus.is_focused(window) || focus.contains_focused(window, cx)).then_some(device)
+        })
+    }
+
     /// Scroll the least distance that shows `device` with its gutters, or its
     /// start when wider than the viewport. Unknown geometry leaves it alone.
     pub(super) fn reveal(&self, device: DeviceId) {

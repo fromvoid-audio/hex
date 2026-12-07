@@ -588,16 +588,22 @@ impl ResponseGraph {
         }
     }
 
-    /// Release active node pointer capture without emitting a `Cancel` event.
-    /// Used when the owning editor finalizes or supersedes the live gesture
-    /// via a barrier (such as Undo, Redo, or Save) while the pointer is held.
-    pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
+    /// Release active pointer, marquee, and scroll interaction state without
+    /// emitting a `Cancel` event. Returns `true` when any interaction state was
+    /// cleared. Used when the owning editor finalizes or supersedes the live
+    /// gesture via a barrier (such as A/B comparison, Undo, Redo, or Save)
+    /// while input is active.
+    pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) -> bool {
         self.clear_creation_hint(cx);
         self.clear_curve_hover(cx);
-        let changed = self.drag.take().is_some() | self.press.take().is_some();
+        let changed = self.drag.take().is_some()
+            | self.press.take().is_some()
+            | self.marquee.take().is_some()
+            | self.release_scroll();
         if changed {
             cx.notify();
         }
+        changed
     }
 
     pub(super) fn normalized_position(&self, position: Point<Pixels>) -> Option<[f32; 2]> {

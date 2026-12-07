@@ -1,14 +1,14 @@
-//! Shared authored A/B controls and exact-card keyboard ownership.
+//! Shared authored A/B controls and capture-phase keyboard ownership.
 use super::{EditorView, context_menu::EditorContextAction, device_panel};
 use crate::context_menu::{MenuItem, PopupMenu};
 use crate::theme;
-use gpui::{
-    Context, Div, FocusHandle, MouseButton, Pixels, Point, Stateful, Window, div, prelude::*, px,
-    rgb,
-};
+use gpui::{Context, Div, MouseButton, Pixels, Point, Stateful, Window, div, prelude::*, px, rgb};
 use hex_engine::NativeDeviceClass;
 use hex_project::{DeviceComparisonAction as Action, DeviceId, DeviceVariant as Slot};
-use hex_session::service::{Request, preset::Owner};
+use hex_session::{
+    device_gesture::GestureTarget,
+    service::{Request, preset::Owner},
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Intent {
@@ -138,71 +138,121 @@ pub(super) fn source_title(
         )
 }
 
-/// Focused device cards and their non-text-editing parameter/graph descendants
-/// consume comparison shortcuts; text inputs, active numeric drafts, modals,
-/// and focus outside the card keep their own routes.
-pub(super) fn card(
-    view: &EditorView,
-    cx: &Context<EditorView>,
-    device: DeviceId,
-    class: NativeDeviceClass,
-    focus: FocusHandle,
-    card: Stateful<Div>,
-) -> Stateful<Div> {
-    let Some(target) = intent(view, device, class, Action::Switch) else {
-        return card;
-    };
-    if target.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
-        return card;
+fn gesture_device(target: GestureTarget) -> Option<DeviceId> {
+    match target {
+        GestureTarget::DeviceParameter { device, .. }
+        | GestureTarget::DeviceParameterPair { device, .. }
+        | GestureTarget::DeviceParameterSnapshot { device }
+        | GestureTarget::EqNodeCreation { device } => Some(device),
+        GestureTarget::MainGain
+        | GestureTarget::TrackGain { .. }
+        | GestureTarget::TrackGains { .. }
+        | GestureTarget::TrackBalance { .. }
+        | GestureTarget::ReturnGain { .. }
+        | GestureTarget::ReturnSend { .. }
+        | GestureTarget::PluginParameter { .. } => None,
     }
-    card.on_key_down(
-        cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
-            let directly_focused = focus.is_focused(window);
-            if !directly_focused && !focus.contains_focused(window, cx) {
-                return;
-            }
-            if !directly_focused
-                && window.context_stack().iter().any(|context| {
-                    context.contains("hex_text_input") || context.contains("hex_text_editing")
-                })
-            {
-                return;
-            }
-            let slot = match event.keystroke.key.as_str() {
-                "," => Slot::A,
-                "." => Slot::B,
-                _ => return,
-            };
-            let modifiers = event.keystroke.modifiers;
-            let live = match intent(view, device, class, Action::Switch) {
-                Some(live)
-                    if live.owner.project_generation == target.owner.project_generation
-                        && live.panel == target.panel
-                        && live.owner.type_id == target.owner.type_id =>
-                {
-                    live
-                }
-                _ => return,
-            };
-            let action = if modifiers == gpui::Modifiers::alt() {
-                Some(Action::CopyFrom(slot))
-            } else if !modifiers.modified() {
-                (slot != live.expected).then_some(Action::Switch)
-            } else {
-                return;
-            };
-            cx.stop_propagation();
-            if event.is_held || !view.audio_detail.clip_view_open || !view.device_panel.active {
-                return;
-            }
-            if let Some(action) = action {
-                view.perform_device_comparison(Intent { action, ..live }, cx);
-            }
-        }),
-    )
+}
+
+fn is_text_input_focused(view: &EditorView, window: &Window, cx: &gpui::App) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("hex_text_input") || context.contains("hex_text_editing"))
+        || view.device_panel.has_pending_text_edit(cx)
+        || device_panel::source_naming(view)
+}
+
+fn comparison_target_device(
+    view: &EditorView,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<(DeviceId, NativeDeviceClass)> {
+    if !view.audio_detail.clip_view_open || !view.device_panel.active {
+        return None;
+    }
+    let state = view.state.as_ref()?;
+    let panel = view.device_panel.owner?;
+    let resolve = |device: DeviceId| {
+        super::device_action_owner::device_class_in_panel(panel, &state.project, device)
+            .map(|class| (device, class))
+    };
+
+    // 1. An active native parameter adjustment (drag, pair/group drag, slope
+    //    scroll, node creation, harmonics paint) always routes A/B to its owner.
+    if let Some(device) = view
+        .device_panel
+        .gesture
+        .snapshot()
+        .and_then(|snapshot| gesture_device(snapshot.target))
+        && let Some(found) = resolve(device)
+    {
+        return Some(found);
+    }
+
+    // 2. Focused sibling device overlay (EQ / EQ8 ResponseGraph) or focused
+    //    device card / non-text-editing descendant parameter control.
+    view.device_panel
+        .focused_device(window, cx)
+        .and_then(resolve)
 }
 
 impl EditorView {
+    /// Handle `,`, `.`, `alt-,`, and `alt-.` A/B comparison shortcuts in
+    /// capture phase so they take precedence over any device parameter
+    /// adjustment (including sibling-mounted EQ/EQ8 response graphs, dial
+    /// drags, bar editors, and knobs), yielding only to text input fields
+    /// and blocking modals.
+    pub(in crate::editor) fn handle_device_comparison_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let slot = match event.keystroke.key.as_str() {
+            "," => Slot::A,
+            "." => Slot::B,
+            _ => return false,
+        };
+        let modifiers = event.keystroke.modifiers;
+        let copy = if modifiers == gpui::Modifiers::alt() {
+            true
+        } else if !modifiers.modified() {
+            false
+        } else {
+            return false;
+        };
+        if is_text_input_focused(self, window, cx)
+            || device_panel::picker_is_open(self)
+            || self.has_strict_blocking_modal()
+            || self.settings.issue_report.is_open()
+            || self.settings.theme.open
+            || self.settings.tuning.open
+        {
+            return false;
+        }
+        let Some((device, class)) = comparison_target_device(self, window, cx) else {
+            return false;
+        };
+        let Some(live) = intent(self, device, class, Action::Switch) else {
+            return false;
+        };
+        if live.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+            return false;
+        }
+        let action = if copy {
+            Some(Action::CopyFrom(slot))
+        } else {
+            (slot != live.expected).then_some(Action::Switch)
+        };
+        if !event.is_held
+            && let Some(action) = action
+        {
+            self.perform_device_comparison(Intent { action, ..live }, cx);
+        }
+        true
+    }
+
     fn comparison_blocked_by_modal_or_recording(&self) -> bool {
         self.persistence.opening_project
             || self.persistence.close_prompt_open

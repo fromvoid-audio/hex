@@ -83,6 +83,12 @@ impl ResponseGraph {
         }
     }
 
+    pub(super) fn release_scroll(&mut self) -> bool {
+        self.scroll.gesture.take().is_some()
+            | self.scroll.quiet.take().is_some()
+            | std::mem::take(&mut self.scroll.phased)
+    }
+
     pub(super) fn finish_scroll(&mut self, cancel: bool, cx: &mut Context<Self>) {
         self.scroll.quiet = None;
         self.scroll.phased = false;
