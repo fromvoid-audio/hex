@@ -460,7 +460,7 @@ impl Device {
         };
 
         let mut class_id: AudioClassID = 0;
-        let data_size = size_of::<AudioClassID>() as u32;
+        let mut data_size = size_of::<AudioClassID>() as u32;
 
         // SAFETY: AudioObjectGetPropertyData is documented to write an AudioClassID
         // for kAudioObjectPropertyClass. We check the status before using the value.
@@ -470,7 +470,7 @@ impl Device {
                 NonNull::from(&property_address),
                 0,
                 null(),
-                NonNull::from(&data_size),
+                NonNull::from(&mut data_size),
                 NonNull::from(&mut class_id).cast(),
             )
         };
@@ -566,38 +566,30 @@ impl Device {
                 NonNull::from(&mut data_size),
             );
             check_os_status(status)?;
+            if data_size == 0 {
+                return Ok(vec![].into_iter());
+            }
 
-            let mut audio_buffer_list: Vec<u8> = vec![];
-            audio_buffer_list.reserve_exact(data_size as usize);
+            let mut audio_buffer_list = vec![0u8; data_size as usize];
+            let mut actual_size = data_size;
             let status = AudioObjectGetPropertyData(
                 self.audio_device_id,
                 NonNull::from(&property_address),
                 0,
                 null(),
-                NonNull::from(&mut data_size),
+                NonNull::from(&mut actual_size),
                 NonNull::new(audio_buffer_list.as_mut_ptr()).unwrap().cast(),
             );
             check_os_status(status)?;
 
-            let audio_buffer_list = audio_buffer_list.as_mut_ptr() as *mut AudioBufferList;
-
-            // Read the number of buffers without assuming alignment (avoid UB).
-            let nb_ptr = core::ptr::addr_of!((*audio_buffer_list).mNumberBuffers);
-            let n_buffers = core::ptr::read_unaligned(nb_ptr) as usize;
-            // If there are no buffers, skip.
-            if n_buffers == 0 {
+            let valid_len = (actual_size as usize).min(audio_buffer_list.len());
+            let Some(n_channels) =
+                parse_stream_configuration_channel_count(&audio_buffer_list[..valid_len])
+            else {
+                return Err(ErrorKind::DeviceNotAvailable.into());
+            };
+            if n_channels == 0 {
                 return Ok(vec![].into_iter());
-            }
-
-            // Count the number of channels as the sum of all channels in all output buffers.
-            let first_buf_ptr =
-                core::ptr::addr_of!((*audio_buffer_list).mBuffers) as *const AudioBuffer;
-            let mut n_channels = 0usize;
-            for i in 0..n_buffers {
-                let buf_ptr = first_buf_ptr.add(i);
-                // Read potentially unaligned
-                let buf: AudioBuffer = core::ptr::read_unaligned(buf_ptr);
-                n_channels += buf.mNumberChannels as usize;
             }
 
             // TODO: macOS should support U8, I16, I32, F32 and F64. This should allow for using
@@ -2687,4 +2679,83 @@ pub(crate) fn get_device_buffer_frame_size(
         Element::Output,
     )?;
     Ok(frames as usize)
+}
+
+#[allow(clippy::cast_ptr_alignment)]
+fn parse_stream_configuration_channel_count(bytes: &[u8]) -> Option<usize> {
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    if bytes.len() < size_of::<u32>() {
+        return None;
+    }
+    // SAFETY: `bytes.len() >= size_of::<u32>()`; `mNumberBuffers` is at offset 0 of `AudioBufferList`.
+    let n_buffers = unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<u32>()) } as usize;
+    if n_buffers == 0 {
+        return Some(0);
+    }
+    let buffers_offset = core::mem::offset_of!(AudioBufferList, mBuffers);
+    let required = buffers_offset.checked_add(n_buffers.checked_mul(size_of::<AudioBuffer>())?)?;
+    if bytes.len() < required {
+        return None;
+    }
+    let mut n_channels = 0usize;
+    for i in 0..n_buffers {
+        let offset = buffers_offset + i * size_of::<AudioBuffer>();
+        // SAFETY: `offset + size_of::<AudioBuffer>() <= required <= bytes.len()`.
+        let buf = unsafe {
+            core::ptr::read_unaligned(bytes.as_ptr().add(offset).cast::<AudioBuffer>())
+        };
+        n_channels = n_channels.checked_add(buf.mNumberChannels as usize)?;
+    }
+    Some(n_channels)
+}
+
+#[cfg(test)]
+mod stream_configuration_bounds_regression {
+    use super::*;
+
+    #[test]
+    fn rejects_truncated_or_overflowing_audio_buffer_lists_and_handles_empty() {
+        assert_eq!(parse_stream_configuration_channel_count(&[]), Some(0));
+        assert_eq!(parse_stream_configuration_channel_count(&[1, 2]), None);
+        assert_eq!(
+            parse_stream_configuration_channel_count(&0u32.to_ne_bytes()),
+            Some(0)
+        );
+        // Declares 2 buffers but supplies only the 4-byte count header.
+        assert_eq!(
+            parse_stream_configuration_channel_count(&2u32.to_ne_bytes()),
+            None
+        );
+        // Valid 2-buffer layout with 2 + 4 channels.
+        let buffers_offset = core::mem::offset_of!(AudioBufferList, mBuffers);
+        let mut raw = vec![0u8; buffers_offset + 2 * size_of::<AudioBuffer>()];
+        raw[..4].copy_from_slice(&2u32.to_ne_bytes());
+        let b0 = AudioBuffer {
+            mNumberChannels: 2,
+            mDataByteSize: 0,
+            mData: core::ptr::null_mut(),
+        };
+        let b1 = AudioBuffer {
+            mNumberChannels: 4,
+            mDataByteSize: 0,
+            mData: core::ptr::null_mut(),
+        };
+        unsafe {
+            core::ptr::write_unaligned(raw.as_mut_ptr().add(buffers_offset).cast::<AudioBuffer>(), b0);
+            core::ptr::write_unaligned(
+                raw.as_mut_ptr()
+                    .add(buffers_offset + size_of::<AudioBuffer>())
+                    .cast::<AudioBuffer>(),
+                b1,
+            );
+        }
+        assert_eq!(parse_stream_configuration_channel_count(&raw), Some(6));
+        // Truncating 1 byte off the second buffer must be rejected.
+        assert_eq!(
+            parse_stream_configuration_channel_count(&raw[..raw.len() - 1]),
+            None
+        );
+    }
 }
