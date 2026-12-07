@@ -62,14 +62,18 @@ Antigravity CLI `agy` headless mode when installed, falling back to `codex` or
 entries, standout features, and `[early / underdeveloped]` notices—synchronized
 with `HEAD`, verifies the result via `scripts/sync-manual.py verify`, and renders
 offline HTML and PDF manuals into `target/ship-manual` for sealing into `hex.app`
-and uploading alongside the release archive. You can also run these steps
-independently:
+and uploading alongside the release archive. During `[build]`, `ship` also runs
+`scripts/capture-screenshots.py` against the freshly built `hex-desktop` binary
+in isolated `--screenshot-showcase` mode to refresh `docs/screenshots/arrangement.png`
+(browser closed, deterministic showcase project) and commits it alongside the
+release. You can also run these steps independently:
 
 ```sh
 ship docs                # run AI manual sync + strict verification
 ship docs check          # verify manual structure and HEAD sync without calling AI
 ship docs build          # render offline HTML and PDF manual into target/ship-manual
 python3 scripts/sync-manual.py status
+python3 scripts/capture-screenshots.py
 ```
 
 Full exact-source local CI runs after all release inputs are frozen, with those

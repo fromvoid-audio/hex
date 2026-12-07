@@ -18,6 +18,7 @@ pub mod gain_recording;
 mod midi_overdub;
 pub mod midi_recording;
 pub mod session_performance;
+pub mod showcase;
 
 use hex_engine::{Audio, Project as PlaybackProject};
 use hex_media::{

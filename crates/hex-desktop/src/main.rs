@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 
 mod nofile_limit;
 mod report_worker;
+mod screenshot_showcase;
 #[cfg(test)]
 pub(crate) mod test_temp;
 #[cfg(feature = "profiling-tools")]
@@ -48,6 +49,9 @@ pub(crate) fn desktop_diagnostic_build_identity() -> &'static str {
 fn main() -> ExitCode {
     let nofile_limit = nofile_limit::raise_process_nofile_limit();
     hex_ui::install_build_identity(DESKTOP_BUILD_IDENTITY);
+    if let Some(code) = screenshot_showcase::maybe_run() {
+        return code;
+    }
     // Keep shared publication custody until every desktop worker has shut
     // down. Do not pass this file descriptor to any update helper.
     let update_lease = update_lease::acquire_for_current_executable()

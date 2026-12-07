@@ -39,14 +39,15 @@ build_commands = [
   ["python3", "scripts/manual.py", "render", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
   ["python3", "scripts/manual.py", "verify", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
 ]
-commit_paths = ["docs/manual", "Cargo.lock"]
+commit_paths = ["docs/manual", "docs/screenshots", "Cargo.lock"]
 
 [checks]
 # Runs before building or tagging. For a full repository CI gate, swap in:
 #   ["python3", "scripts/local-ci.py"]
 commands = [
   ["python3", "scripts/check-architecture.py"],
-  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py"],
+  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py", "scripts/tests/test_capture_screenshots.py"],
+  ["python3", "scripts/capture-screenshots.py", "--verify", "--output", "docs/screenshots"],
   ["cargo", "test", "--locked", "-p", "hex-desktop", "--bin", "hex-desktop"],
 ]
 
@@ -54,6 +55,7 @@ commands = [
 commands = [
   ["cargo", "update", "--workspace", "--offline"],
   ["cargo", "build", "--release", "--locked", "-p", "hex-desktop", "--bin", "hex-desktop"],
+  ["python3", "scripts/capture-screenshots.py", "--binary", "target/release/hex-desktop", "--output", "docs/screenshots"],
 ]
 
 [build.env]

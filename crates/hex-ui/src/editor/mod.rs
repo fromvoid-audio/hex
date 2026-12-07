@@ -258,6 +258,7 @@ mod sampler_fixtures;
 mod sampler_load;
 mod sampler_parameter;
 mod save;
+pub(crate) mod screenshot_showcase;
 mod scrub;
 mod seek;
 mod selection;

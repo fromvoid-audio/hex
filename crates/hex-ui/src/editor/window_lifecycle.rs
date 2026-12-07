@@ -1,7 +1,7 @@
 //! Editor window options, close-guard wiring, backend bootstrap, and home-directory lookup.
 use super::*;
 
-fn configure_editor_app(cx: &mut App) -> Result<(), String> {
+pub(super) fn configure_editor_app(cx: &mut App) -> Result<(), String> {
     theme::load_fonts(cx)?;
     bind_editor_keys(cx);
     menus::install(cx, &[]);
@@ -18,7 +18,11 @@ fn configure_editor_app(cx: &mut App) -> Result<(), String> {
 use keybindings::bind_editor_keys;
 
 pub(super) fn editor_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1240.0), px(760.0)), cx);
+    editor_window_options_with_size(cx, 1240.0, 760.0)
+}
+
+pub(super) fn editor_window_options_with_size(cx: &App, width: f32, height: f32) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     WindowOptions {
         titlebar: Some(gpui::TitlebarOptions {
             title: Some("hex".into()),

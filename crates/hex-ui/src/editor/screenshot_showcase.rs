@@ -1,0 +1,340 @@
+//! Disposable native showcase root for automated release screenshots.
+//!
+//! Preloads the deterministic showcase project and all asset waveforms on an
+//! isolated `Service`, opens the GPUI window with the browser closed, renders
+//! directly to an offscreen Metal GPU RGBA8 buffer via `Window::capture_frame_rgba`
+//! (working even when the macOS screen is locked or headless), writes the raw
+//! frame + metadata atomically, and exits cleanly.
+
+use super::{EditorMode, EditorView};
+use gpui::{App, AppContext};
+use hex_session::{
+    service::{Request, Service, ViewState},
+    showcase::{ShowcaseArtifacts, write_showcase_project},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{SyncSender, TryRecvError},
+    },
+    time::{Duration, Instant},
+};
+
+const DEFAULT_WIDTH: f32 = 1500.0;
+const DEFAULT_HEIGHT: f32 = 920.0;
+const MIN_WIDTH: f32 = 960.0;
+const MAX_WIDTH: f32 = 3840.0;
+const MIN_HEIGHT: f32 = 600.0;
+const MAX_HEIGHT: f32 = 2160.0;
+const DEFAULT_TIMEOUT_SECS: u64 = 30;
+const MAX_TIMEOUT_SECS: u64 = 300;
+
+/// Editor view presented during a screenshot capture run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScreenshotShowcaseView {
+    #[default]
+    Arrangement,
+    Console,
+}
+
+impl ScreenshotShowcaseView {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "arrangement" => Ok(Self::Arrangement),
+            "console" => Ok(Self::Console),
+            _ => Err(format!(
+                "unknown screenshot view '{value}' (expected 'arrangement' or 'console')"
+            )),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Arrangement => "arrangement",
+            Self::Console => "console",
+        }
+    }
+}
+
+/// Validated configuration for an isolated offscreen screenshot showcase capture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenshotShowcaseConfig {
+    pub work_dir: PathBuf,
+    pub output_rgba: PathBuf,
+    pub meta_file: PathBuf,
+    pub view: ScreenshotShowcaseView,
+    pub width: f32,
+    pub height: f32,
+    pub timeout_secs: u64,
+}
+
+impl ScreenshotShowcaseConfig {
+    pub fn new(work_dir: PathBuf, output_rgba: PathBuf, meta_file: PathBuf) -> Self {
+        Self {
+            work_dir,
+            output_rgba,
+            meta_file,
+            view: ScreenshotShowcaseView::Arrangement,
+            width: DEFAULT_WIDTH,
+            height: DEFAULT_HEIGHT,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.work_dir.is_absolute() {
+            return Err("screenshot work directory must be an absolute path".into());
+        }
+        if !self.output_rgba.is_absolute() {
+            return Err("screenshot output RGBA path must be an absolute path".into());
+        }
+        if !self.meta_file.is_absolute() {
+            return Err("screenshot metadata path must be an absolute path".into());
+        }
+        if !self.width.is_finite() || !(MIN_WIDTH..=MAX_WIDTH).contains(&self.width) {
+            return Err(format!(
+                "screenshot width must be between {MIN_WIDTH} and {MAX_WIDTH}"
+            ));
+        }
+        if !self.height.is_finite() || !(MIN_HEIGHT..=MAX_HEIGHT).contains(&self.height) {
+            return Err(format!(
+                "screenshot height must be between {MIN_HEIGHT} and {MAX_HEIGHT}"
+            ));
+        }
+        if self.timeout_secs == 0 || self.timeout_secs > MAX_TIMEOUT_SECS {
+            return Err(format!(
+                "screenshot timeout must be between 1 and {MAX_TIMEOUT_SECS} seconds"
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn state_has_all_waveforms(state: &ViewState) -> bool {
+    state.document_path.is_some()
+        && state
+            .project
+            .assets()
+            .all(|asset| state.waveforms.contains_key(&asset.id()))
+}
+
+/// Preload the showcase project, render it via Metal GPU offscreen capture, and
+/// notify `result` once raw RGBA bytes and metadata are written.
+pub fn open(
+    cx: &mut App,
+    config: ScreenshotShowcaseConfig,
+    result: SyncSender<Result<(), String>>,
+) -> Result<(), String> {
+    config.validate()?;
+    crate::assets::validate(cx)?;
+    super::window_lifecycle::configure_editor_app(cx)?;
+
+    let project_dir = config.work_dir.join("project");
+    let settings_dir = config.work_dir.join("settings");
+    fs::create_dir_all(&settings_dir)
+        .map_err(|error| format!("create isolated screenshot settings: {error}"))?;
+    let artifacts = write_showcase_project(&project_dir)?;
+    let service = Service::new(48_000, 8, 8_000_000).map_err(|error| error.to_string())?;
+    service
+        .submit(Request::Open(artifacts.project_path.clone()))
+        .map_err(|error| format!("submit showcase project open: {error:?}"))?;
+
+    let started = Instant::now();
+    let timeout = Duration::from_secs(config.timeout_secs);
+    let result_on_fail = result.clone();
+    cx.spawn(async move |cx| {
+        let mut loaded_state: Option<Arc<ViewState>> = None;
+        loop {
+            loop {
+                match service.try_event() {
+                    Ok(event) => {
+                        if let Some(error) = event.error {
+                            let _ = result_on_fail
+                                .try_send(Err(format!("showcase project open failed: {error}")));
+                            return;
+                        }
+                        if state_has_all_waveforms(&event.state) {
+                            loaded_state = Some(event.state);
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        let _ = result_on_fail.try_send(Err(
+                            "showcase session worker disconnected before project loaded".into(),
+                        ));
+                        return;
+                    }
+                }
+            }
+            if let Some(state) = loaded_state.take() {
+                let outcome = cx.update(|cx| {
+                    capture_populated_window(cx, &config, &settings_dir, &artifacts, service, state)
+                });
+                let final_outcome = match outcome {
+                    Ok(inner) => inner,
+                    Err(error) => Err(format!(
+                        "could not access app context for showcase capture: {error}"
+                    )),
+                };
+                let _ = result.try_send(final_outcome);
+                return;
+            }
+            if started.elapsed() > timeout {
+                let _ = result_on_fail.try_send(Err(format!(
+                    "timed out waiting for showcase project and waveforms after {}s",
+                    config.timeout_secs
+                )));
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(15))
+                .await;
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+fn capture_populated_window(
+    cx: &mut App,
+    config: &ScreenshotShowcaseConfig,
+    settings_dir: &Path,
+    artifacts: &ShowcaseArtifacts,
+    service: Service,
+    preloaded_state: Arc<ViewState>,
+) -> Result<(), String> {
+    let options =
+        super::window_lifecycle::editor_window_options_with_size(cx, config.width, config.height);
+    let view_mode = config.view;
+    let settings_dir = settings_dir.to_path_buf();
+    let selected_track_name = artifacts.selected_track_name;
+    let total_frames = artifacts.total_frames;
+
+    let handle = cx
+        .open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let mut view = EditorView::new_with_isolated_preferences(
+                    window,
+                    cx,
+                    service,
+                    Err("offline showcase".into()),
+                    &settings_dir,
+                );
+                view.state = Some(preloaded_state);
+                view.project_generation = view.project_generation.saturating_add(1);
+                view.browser.open = false;
+                view.error = None;
+                view.status = "ready".into();
+                view.mode = match view_mode {
+                    ScreenshotShowcaseView::Arrangement => EditorMode::Arrangement,
+                    ScreenshotShowcaseView::Console => EditorMode::Session,
+                };
+                let track_id = view.state.as_ref().and_then(|state| {
+                    state
+                        .project
+                        .tracks()
+                        .iter()
+                        .find(|track| track.name() == selected_track_name)
+                        .map(|track| track.id())
+                });
+                if let Some(track_id) = track_id {
+                    view.select_track(track_id, window);
+                }
+                view.focus_track_details(window);
+                view.audio_detail.clip_view_open = true;
+                view.browser.open = false;
+                view.error = None;
+                view.status = "ready".into();
+                view.viewport = Some(super::viewport::Viewport::fit(total_frames));
+                view.focus.focus(window);
+                view
+            })
+        })
+        .map_err(|error| format!("could not open screenshot showcase window: {error}"))?;
+
+    // Pass 1 warms layout/bounds caches (timeline lane bounds, device panel geometry);
+    // Pass 2 renders the settled GPU scene directly to an offscreen RGBA8 buffer.
+    let (width, height, rgba) = cx
+        .update_window(handle.into(), |_, window, cx| {
+            let _ = window.capture_frame_rgba(cx)?;
+            window.refresh();
+            window.capture_frame_rgba(cx)
+        })
+        .map_err(|error| format!("failed updating showcase window for capture: {error}"))??;
+
+    write_atomic(&config.output_rgba, &rgba)?;
+    let meta = serde_json::json!({
+        "width": width,
+        "height": height,
+        "view": config.view.as_str(),
+    });
+    let meta_bytes = serde_json::to_vec_pretty(&meta)
+        .map_err(|error| format!("serialize screenshot metadata: {error}"))?;
+    write_atomic(&config.meta_file, &meta_bytes)?;
+    Ok(())
+}
+
+fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "screenshot output path has no parent directory".to_owned())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("create screenshot parent directory: {error}"))?;
+    let name = destination
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("output");
+    let tmp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|error| format!("write temp screenshot output: {error}"))?;
+    fs::rename(&tmp, destination).map_err(|error| {
+        let _ = fs::remove_file(&tmp);
+        format!("publish screenshot output: {error}")
+    })
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_parser_accepts_known_views_and_rejects_unknown_values() {
+        assert_eq!(
+            ScreenshotShowcaseView::parse("arrangement"),
+            Ok(ScreenshotShowcaseView::Arrangement)
+        );
+        assert_eq!(
+            ScreenshotShowcaseView::parse("console"),
+            Ok(ScreenshotShowcaseView::Console)
+        );
+        assert!(ScreenshotShowcaseView::parse("mixer").is_err());
+    }
+
+    #[test]
+    fn config_validation_guards_paths_dimensions_and_timeout() {
+        let base = std::env::temp_dir();
+        let valid = ScreenshotShowcaseConfig::new(
+            base.join("work"),
+            base.join("frame.rgba"),
+            base.join("meta.json"),
+        );
+        assert_eq!(valid.validate(), Ok(()));
+
+        let mut relative_work = valid.clone();
+        relative_work.work_dir = PathBuf::from("relative/work");
+        assert!(relative_work.validate().is_err());
+
+        let mut bad_width = valid.clone();
+        bad_width.width = 400.0;
+        assert!(bad_width.validate().is_err());
+
+        let mut nan_height = valid.clone();
+        nan_height.height = f32::NAN;
+        assert!(nan_height.validate().is_err());
+
+        let mut zero_timeout = valid;
+        zero_timeout.timeout_secs = 0;
+        assert!(zero_timeout.validate().is_err());
+    }
+}
