@@ -501,7 +501,8 @@ impl NativeEffectCallback {
                 })
             },
         };
-        let input = &self.inner.input[..frames.len()];
+        let inner = &mut *self.inner;
+        let input = &inner.input[..frames.len()];
         let authored_program = node.automation.map(automation::TransportProgram);
         let authored_origin = |index| clock?.authored_arrangement_frame_at_offset(index);
         let manual_origin = |index| {
@@ -512,31 +513,30 @@ impl NativeEffectCallback {
                 loop_pass: clock.loop_pass_at_offset(index)?,
             })
         };
-        let mut raw_output_events = hex_plugin_host::transport::Events::default();
-        let result =
-            self.inner
-                .transport
-                .stage_effect_pcm_segment(super::transport::EffectPcmSegment {
-                    offset,
-                    input,
-                    sidechain,
-                    events,
-                    parameters,
-                    frames,
-                    timing,
-                    origins: EffectSegmentOrigins {
-                        authored: authored_program.as_ref().map(|program| AuthoredSegment {
-                            program,
-                            origin: &authored_origin,
-                        }),
-                        manual: Some(&manual_origin),
-                    },
-                    lane: lane.map(|lane| hex_plugin_host::transport::DenseParameterLane {
-                        id: lane.id,
-                        normalized: lane.normalized,
+        inner.raw_output_events.clear();
+        let result = inner
+            .transport
+            .stage_effect_pcm_segment(super::transport::EffectPcmSegment {
+                offset,
+                input,
+                sidechain,
+                events,
+                parameters,
+                frames,
+                timing,
+                origins: EffectSegmentOrigins {
+                    authored: authored_program.as_ref().map(|program| AuthoredSegment {
+                        program,
+                        origin: &authored_origin,
                     }),
-                    output_events: &mut raw_output_events,
-                });
+                    manual: Some(&manual_origin),
+                },
+                lane: lane.map(|lane| hex_plugin_host::transport::DenseParameterLane {
+                    id: lane.id,
+                    normalized: lane.normalized,
+                }),
+                output_events: &mut inner.raw_output_events,
+            });
         let Ok(concealed_output) = result else {
             self.inner.output_events.clear();
             // The transport revoked only this endpoint's epoch. Leave the
@@ -560,9 +560,10 @@ impl NativeEffectCallback {
             // priority_releases or cleanup_channels so downstream notes release cleanly.
             self.inner.output_events.clear_ordinary();
         } else if !node.bypassed {
-            for &event in raw_output_events.as_slice() {
+            let inner = &mut *self.inner;
+            for &event in inner.raw_output_events.as_slice() {
                 if let Some(translated) = translate_output_midi_event(event, offset) {
-                    self.inner.output_events.push(translated);
+                    inner.output_events.push(translated);
                 }
             }
         }

@@ -482,6 +482,10 @@ impl<const CAPACITY: usize> Default for Events<CAPACITY> {
     }
 }
 impl<const CAPACITY: usize> Events<CAPACITY> {
+    #[inline]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
     pub fn as_slice(&self) -> &[MidiEvent] {
         &self.values[..self.len]
     }
@@ -536,6 +540,10 @@ pub struct TimingChanges {
 }
 
 impl TimingChanges {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.len = 0;
+    }
     pub fn as_slice(&self) -> &[TimingChange] {
         &self.values[..self.len]
     }
@@ -601,6 +609,24 @@ impl Block {
             timing: None,
             timing_changes: TimingChanges::default(),
         }
+    }
+
+    #[inline]
+    pub(super) fn reset_for_quantum(
+        &mut self,
+        binding: Binding,
+        quantum: u16,
+        sequence: u64,
+        first_frame: u64,
+    ) {
+        self.binding = binding;
+        self.sequence = sequence;
+        self.first_frame = first_frame;
+        self.frames = quantum;
+        self.events.clear();
+        self.parameters.clear();
+        self.timing = None;
+        self.timing_changes.clear();
     }
 
     pub(super) fn latest_timing_entry(&self) -> Option<(u16, ProcessTiming)> {

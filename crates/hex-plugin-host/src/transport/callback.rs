@@ -37,6 +37,15 @@ impl Callback {
     pub fn matches_control(&self, control: &Control) -> bool {
         Arc::ptr_eq(&self.revoked, &control.revoked)
     }
+    pub(super) fn staged_request_block(&self) -> Option<&Block> {
+        let stage = self.staged.as_ref()?;
+        match stage.request {
+            StagedRequestSource::None => None,
+            StagedRequestSource::InInput(_) => Some(&self.state.input),
+            StagedRequestSource::Spilled => Some(&self.staged_request.block),
+        }
+    }
+
     pub fn binding(&self) -> Binding {
         self.binding
     }
@@ -118,7 +127,7 @@ impl Callback {
         self.accepted_manual = None;
         self.accepted_editor = None;
         self.staged = Some(Stage {
-            has_request: false,
+            request: StagedRequestSource::None,
             manual: None,
             editor: None,
             concealed: None,
@@ -255,7 +264,11 @@ impl Callback {
             parameters: Parameters::default(),
             concealed_output: None,
         };
-        reply.concealed_output = self.stage_effect_segment_with_reply(segment, Some(&mut reply))?;
+        reply.concealed_output = self.stage_effect_segment_with_outputs(
+            segment,
+            Some(&mut reply.events),
+            Some(&mut reply.parameters),
+        )?;
         Ok(reply)
     }
 
@@ -267,7 +280,7 @@ impl Callback {
         &mut self,
         segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_effect_segment_with_reply(segment, None)
+        self.stage_effect_segment_with_outputs(segment, None, None)
     }
 
     /// Stage native PCM alongside an optional sidechain key and capture
@@ -278,21 +291,16 @@ impl Callback {
         segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         output_events: &mut Events,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        let mut reply = SegmentReply {
-            events: Events::default(),
-            parameters: Parameters::default(),
-            concealed_output: None,
-        };
-        let concealed = self.stage_effect_segment_with_reply(segment, Some(&mut reply))?;
-        *output_events = reply.events;
-        Ok(concealed)
+        output_events.clear();
+        self.stage_effect_segment_with_outputs(segment, Some(output_events), None)
     }
 
     #[inline]
-    pub(super) fn stage_effect_segment_with_reply(
+    pub(super) fn stage_effect_segment_with_outputs(
         &mut self,
         segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
-        reply: Option<&mut SegmentReply>,
+        output_events: Option<&mut Events>,
+        output_parameters: Option<&mut Parameters>,
     ) -> Result<Option<(usize, usize)>, Fault> {
         let EffectSegment {
             frame_offset,
@@ -304,7 +312,6 @@ impl Callback {
             timing,
             origins,
         } = segment;
-        output.fill([0.0; 2]);
         let result = self.stage_segment_inner(
             EffectSegment {
                 frame_offset,
@@ -316,7 +323,8 @@ impl Callback {
                 timing,
                 origins,
             },
-            reply,
+            output_events,
+            output_parameters,
         );
         if let Err(fault) = result {
             output.fill([0.0; 2]);
@@ -329,7 +337,8 @@ impl Callback {
     pub(super) fn stage_segment_inner(
         &mut self,
         segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
-        mut reply: Option<&mut SegmentReply>,
+        mut out_events_dst: Option<&mut Events>,
+        mut out_parameters_dst: Option<&mut Parameters>,
     ) -> Result<Option<(usize, usize)>, Fault> {
         let EffectSegment {
             frame_offset,
@@ -410,6 +419,148 @@ impl Callback {
                 return Err(Fault::InvalidParameters);
             }
         }
+        if initial_offset == 0
+            && input.len() == quantum_frames
+            && events.is_empty()
+            && parameters.is_empty()
+            && authored.is_none()
+        {
+            let position = self.state.position;
+            let next_position = position.checked_add(q).ok_or(Fault::Exhausted)?;
+            let sequence = position / q;
+            if let StagedRequestSource::InInput(meta) = stage.request {
+                self.staged_request = InputRequest {
+                    block: self.state.input,
+                    sidechain: self.state.input_sidechain.take(),
+                    parameter_capacity: meta.parameter_capacity,
+                    authored_program: meta.authored_program,
+                    manual_origin: meta.manual_origin,
+                    editor_scope: meta.editor_scope,
+                    published_at_ns: None,
+                };
+                stage.request = StagedRequestSource::Spilled;
+            }
+            self.state
+                .input
+                .reset_for_quantum(self.binding, self.quantum, sequence, position);
+            self.state.input.pcm[..quantum_frames].copy_from_slice(input);
+            if let Some(key) = sidechain {
+                let buf = self
+                    .state
+                    .input_sidechain
+                    .get_or_insert([[0.0; 2]; MAX_FRAMES]);
+                buf[..quantum_frames].copy_from_slice(key);
+            } else {
+                self.state.input_sidechain = None;
+            }
+            self.state.input_manual_origin = manual.and_then(|origin| origin(0));
+            let editor_scope = self.revoked.editor_scope.load(Acquire);
+            self.state.input_editor_scope = if editor_scope & 1 != 0 {
+                NonZeroU64::new(editor_scope >> 1)
+            } else {
+                None
+            };
+            self.state.parameter_capacity = MAX_PARAMETER_POINTS;
+            self.authored_origins.open(None, None);
+            self.state.input.timing = (timing.at)(0);
+            if self.state.input.timing.is_some_and(|origin| {
+                !origin.is_valid()
+                    || timing
+                        .playing
+                        .is_some_and(|playing| origin.playing != playing)
+            }) {
+                return Err(Fault::Protocol);
+            }
+            let mut concealed_output = None;
+            if sequence >= self.first_reply_sequence {
+                stage_reply(
+                    &mut self.replies,
+                    &self.revoked,
+                    self.binding,
+                    self.quantum,
+                    self.conceal_output_gap,
+                    &mut self.state,
+                    sequence - 2,
+                )?;
+                if self.state.output_gap {
+                    stage.concealed = Some(DeadlineMiss {
+                        reply_sequence: sequence - 2,
+                        worker_phase: self.revoked.worker_progress(sequence - 2).0,
+                    });
+                    concealed_output = Some((0, quantum_frames));
+                }
+                if let Some(manual) = self.state.output.manual {
+                    stage.manual = Some(AcceptedManualParameter {
+                        binding: self.binding,
+                        sequence: self.state.output.block.sequence,
+                        first_frame: self.state.output.block.first_frame,
+                        callback_offset: frame_offset as u16,
+                        input: manual.input,
+                        origin: manual.origin,
+                    });
+                }
+                if let Some(editor) = self.state.output.editor {
+                    stage.editor = Some(AcceptedEditorQuantum {
+                        binding: self.binding,
+                        sequence: self.state.output.block.sequence,
+                        first_frame: self.state.output.block.first_frame,
+                        callback_offset: frame_offset as u16,
+                        scope: editor.scope,
+                        performs: editor.facts.performs,
+                        restorations: editor.facts.restorations,
+                        lost_origin: editor.facts.lost_origin,
+                        origin: editor.origin,
+                    });
+                }
+            }
+            let mut output_events = 0;
+            let mut output_parameters = 0;
+            if sequence >= 2 {
+                output.copy_from_slice(&self.state.output.block.pcm[..quantum_frames]);
+                let out_events = self.state.output.block.events.as_slice();
+                if !out_events.is_empty() {
+                    output_events = out_events.len();
+                    self.state.output_event_cursor = out_events.len();
+                    if let Some(dst) = out_events_dst.as_deref_mut() {
+                        for &event in out_events {
+                            dst.push(event)?;
+                        }
+                    }
+                }
+                let out_parameters = self.state.output.block.parameters.as_slice();
+                if !out_parameters.is_empty() {
+                    output_parameters = out_parameters.len();
+                    self.state.output_parameter_cursor = out_parameters.len();
+                    if let Some(dst) = out_parameters_dst.as_deref_mut() {
+                        for &point in out_parameters {
+                            dst.push(point)?;
+                        }
+                    }
+                }
+            } else {
+                output.fill([0.0; 2]);
+            }
+            if output_events > MAX_EVENTS - stage.output_events {
+                return Err(Fault::InvalidEvents);
+            }
+            if output_parameters > MAX_PARAMETER_POINTS - stage.output_parameters {
+                return Err(Fault::InvalidParameters);
+            }
+            self.state.position = next_position;
+            stage.request = StagedRequestSource::InInput(StagedRequestMeta {
+                parameter_capacity: self.state.parameter_capacity,
+                authored_program: self.authored_origins.program,
+                manual_origin: self.state.input_manual_origin,
+                editor_scope: self.state.input_editor_scope,
+            });
+            stage.input_events = input_event_count;
+            stage.legacy_input_events = legacy_input_events;
+            stage.output_events += output_events;
+            stage.output_parameters += output_parameters;
+            stage.staged_frames = end;
+            return Ok(concealed_output);
+        }
+
         let mut concealed_output = (initial_offset != 0 && self.state.output_gap)
             .then_some((0, input.len().min(quantum_frames - initial_offset)));
         let mut output_events = 0;
@@ -425,10 +576,30 @@ impl Callback {
                 .as_ref()
                 .and_then(|segment| (segment.origin)(index));
             if offset == 0 {
-                self.state.input = Block::empty(self.binding, self.quantum);
-                self.state.input.sequence = sequence;
-                self.state.input.first_frame = position;
-                self.state.input_sidechain = sidechain.map(|_| [[0.0; 2]; MAX_FRAMES]);
+                if let StagedRequestSource::InInput(meta) = stage.request {
+                    self.staged_request = InputRequest {
+                        block: self.state.input,
+                        sidechain: self.state.input_sidechain.take(),
+                        parameter_capacity: meta.parameter_capacity,
+                        authored_program: meta.authored_program,
+                        manual_origin: meta.manual_origin,
+                        editor_scope: meta.editor_scope,
+                        published_at_ns: None,
+                    };
+                    stage.request = StagedRequestSource::Spilled;
+                }
+                self.state
+                    .input
+                    .reset_for_quantum(self.binding, self.quantum, sequence, position);
+                if sidechain.is_some() {
+                    if let Some(buf) = self.state.input_sidechain.as_mut() {
+                        buf[..quantum_frames].fill([0.0; 2]);
+                    } else {
+                        self.state.input_sidechain = Some([[0.0; 2]; MAX_FRAMES]);
+                    }
+                } else {
+                    self.state.input_sidechain = None;
+                }
                 self.state.input_manual_origin = manual.and_then(|origin| origin(index));
                 let editor_scope = self.revoked.editor_scope.load(Acquire);
                 self.state.input_editor_scope = if editor_scope & 1 != 0 {
@@ -563,10 +734,10 @@ impl Callback {
                 {
                     self.state.output_event_cursor += 1;
                     output_events += 1;
-                    if let Some(reply) = reply.as_deref_mut() {
+                    if let Some(dst) = out_events_dst.as_deref_mut() {
                         let mut event = *event;
                         event.frame = index as u16;
-                        reply.events.push(event)?;
+                        dst.push(event)?;
                     }
                 }
                 let out_parameters = self.state.output.block.parameters.as_slice();
@@ -576,13 +747,15 @@ impl Callback {
                 {
                     self.state.output_parameter_cursor += 1;
                     output_parameters += 1;
-                    if let Some(reply) = reply.as_deref_mut() {
-                        reply.parameters.push(ParameterPoint {
+                    if let Some(dst) = out_parameters_dst.as_deref_mut() {
+                        dst.push(ParameterPoint {
                             frame: index as u16,
                             ..*point
                         })?;
                     }
                 }
+            } else {
+                *destination = [0.0; 2];
             }
             if authored.is_some() {
                 self.authored_origins.frames[offset] = origin;
@@ -606,16 +779,12 @@ impl Callback {
                     }
                     self.state.input.parameters = points;
                 }
-                self.staged_request = InputRequest {
-                    block: self.state.input,
-                    sidechain: self.state.input_sidechain.take(),
+                stage.request = StagedRequestSource::InInput(StagedRequestMeta {
                     parameter_capacity: self.state.parameter_capacity,
                     authored_program: self.authored_origins.program,
                     manual_origin: self.state.input_manual_origin,
                     editor_scope: self.state.input_editor_scope,
-                    published_at_ns: None,
-                };
-                stage.has_request = true;
+                });
             }
         }
         if output_events > MAX_EVENTS - stage.output_events {
@@ -665,14 +834,32 @@ impl Callback {
             return self.fail(Fault::Protocol);
         }
         let remaining = MAX_PARAMETER_POINTS - stage.input_parameters;
-        if stage.has_request {
-            self.staged_request.parameter_capacity =
-                self.staged_request.parameter_capacity.min(remaining);
-            self.staged_request.published_at_ns = published_at_ns;
-            if self.requests.push(self.staged_request).is_err() {
-                return self.fail(Fault::Saturated);
+        match stage.request {
+            StagedRequestSource::None => {}
+            StagedRequestSource::InInput(meta) => {
+                let req = InputRequest {
+                    block: self.state.input,
+                    sidechain: self.state.input_sidechain.take(),
+                    parameter_capacity: meta.parameter_capacity.min(remaining),
+                    authored_program: meta.authored_program,
+                    manual_origin: meta.manual_origin,
+                    editor_scope: meta.editor_scope,
+                    published_at_ns,
+                };
+                if self.requests.push(req).is_err() {
+                    return self.fail(Fault::Saturated);
+                }
+                self.revoked.wake_worker();
             }
-            self.revoked.wake_worker();
+            StagedRequestSource::Spilled => {
+                self.staged_request.parameter_capacity =
+                    self.staged_request.parameter_capacity.min(remaining);
+                self.staged_request.published_at_ns = published_at_ns;
+                if self.requests.push(self.staged_request).is_err() {
+                    return self.fail(Fault::Saturated);
+                }
+                self.revoked.wake_worker();
+            }
         }
         if !self.state.position.is_multiple_of(u64::from(self.quantum)) {
             self.state.parameter_capacity = self.state.parameter_capacity.min(remaining);
@@ -862,7 +1049,7 @@ pub(super) fn stage_reply(
     if state.next_output_reply > expected {
         return Err(Fault::Protocol);
     }
-    let mut stale_releases = Events::default();
+    let mut stale_releases: Option<Events> = None;
     let mut stale_cleanup_channels = 0u16;
     let mut stale_sustain_off_channels = 0u16;
     // At most MAX_CONCEALED_OUTPUT_GAPS stale replies and the current reply can
@@ -874,12 +1061,14 @@ pub(super) fn stage_reply(
                 let sequence = state.next_output_reply;
                 state.next_output_reply = sequence.checked_add(1).ok_or(Fault::Exhausted)?;
                 if sequence == expected {
-                    merge_stale_releases(
-                        &stale_releases,
-                        stale_cleanup_channels,
-                        stale_sustain_off_channels,
-                        &mut reply.block.events,
-                    );
+                    if let Some(stale) = stale_releases.as_ref() {
+                        merge_stale_releases(
+                            stale,
+                            stale_cleanup_channels,
+                            stale_sustain_off_channels,
+                            &mut reply.block.events,
+                        );
+                    }
                     state.output = reply;
                     state.output_event_cursor = 0;
                     state.output_parameter_cursor = 0;
@@ -891,7 +1080,8 @@ pub(super) fn stage_reply(
                     if is_release_midi_event(&event) {
                         let mut deferred = event;
                         deferred.frame = 0;
-                        if stale_releases.push(deferred).is_err() {
+                        let stale = stale_releases.get_or_insert_with(Events::default);
+                        if stale.push(deferred).is_err() {
                             let bit = 1u16 << (deferred.bytes[0] & 0x0f);
                             stale_cleanup_channels |= bit;
                             if is_sustain_off_midi_event(&deferred) {
@@ -905,18 +1095,18 @@ pub(super) fn stage_reply(
                 if conceal_output_gap
                     && state.consecutive_output_gaps < MAX_CONCEALED_OUTPUT_GAPS =>
             {
-                let mut empty = Block::empty(binding, quantum);
-                merge_stale_releases(
-                    &stale_releases,
-                    stale_cleanup_channels,
-                    stale_sustain_off_channels,
-                    &mut empty.events,
-                );
-                state.output = OutputReply {
-                    block: empty,
-                    manual: None,
-                    editor: None,
-                };
+                state.output.block.reset_for_quantum(binding, quantum, 0, 0);
+                state.output.block.pcm[..usize::from(quantum)].fill([0.0; 2]);
+                if let Some(stale) = stale_releases.as_ref() {
+                    merge_stale_releases(
+                        stale,
+                        stale_cleanup_channels,
+                        stale_sustain_off_channels,
+                        &mut state.output.block.events,
+                    );
+                }
+                state.output.manual = None;
+                state.output.editor = None;
                 state.output_event_cursor = 0;
                 state.output_parameter_cursor = 0;
                 state.output_gap = true;
@@ -1033,5 +1223,135 @@ mod merge_stale_releases_tests {
                 .iter()
                 .any(|e| e.frame == 0 && e.bytes == [0xb0 | 15, 64, 0])
         );
+    }
+
+    #[test]
+    fn aligned_fast_path_and_misaligned_spill_preserve_pcm_sidechain_and_events() {
+        let binding = Binding {
+            root: 1,
+            instance: 2,
+            graph: 3,
+            epoch: 4,
+        };
+        let quantum: u16 = 8;
+        let (_control, mut cb, mut worker) =
+            native_pcm_channel_from_completed_prefix(binding, quantum, 0).unwrap();
+
+        // 1. Aligned full-quantum callbacks (exercises fast path + InInput zero-spill push).
+        let mut out_events = Events::default();
+        for seq in 0..4_u64 {
+            let input: [[f32; 2]; 8] = std::array::from_fn(|i| {
+                let v = (seq as f32) * 10.0 + i as f32;
+                [v, -v]
+            });
+            let key: [[f32; 2]; 8] = std::array::from_fn(|i| [0.5 + i as f32, 0.25]);
+            let mut output = [[9.0_f32; 2]; 8];
+            cb.begin_physical_callback(8).unwrap();
+            let concealed = cb
+                .stage_effect_pcm_and_events_segment(
+                    EffectSegment {
+                        frame_offset: 0,
+                        input: &input,
+                        sidechain: Some(&key),
+                        events: &[],
+                        parameters: &[],
+                        output: &mut output,
+                        timing: SegmentTiming {
+                            playing: Some(true),
+                            at: |_| None,
+                        },
+                        origins: EffectSegmentOrigins::default(),
+                    },
+                    &mut out_events,
+                )
+                .unwrap();
+            assert_eq!(concealed, None);
+            cb.finish(true).unwrap();
+            if seq < 2 {
+                assert_eq!(output, [[0.0; 2]; 8]);
+                assert!(out_events.as_slice().is_empty());
+            } else {
+                let expected_seq = seq - 2;
+                for (i, frame) in output.iter().enumerate() {
+                    let v = (expected_seq as f32) * 10.0 + i as f32;
+                    assert_eq!(*frame, [v * 2.0, -v * 2.0]);
+                }
+                assert_eq!(out_events.as_slice().len(), 1);
+                assert_eq!(out_events.as_slice()[0].frame, 3);
+            }
+
+            let req = worker.receive_request().unwrap().unwrap();
+            assert_eq!(req.block.sequence, seq);
+            assert_eq!(&req.block.pcm[..8], &input);
+            assert_eq!(&req.sidechain.unwrap()[..8], &key);
+            let mut reply = Block::empty(binding, quantum);
+            reply.sequence = seq;
+            reply.first_frame = seq * u64::from(quantum);
+            for i in 0..8 {
+                reply.pcm[i] = [req.block.pcm[i][0] * 2.0, req.block.pcm[i][1] * 2.0];
+            }
+            reply.events.push(note_off(3, 0, 60)).unwrap();
+            worker.complete(reply).unwrap();
+        }
+
+        // 2. Misaligned callback: 4 frames open quantum 4, then 8 frames close quantum 4
+        //    and open quantum 5 (exercises StagedRequestSource::InInput -> Spilled).
+        let q4_a: [[f32; 2]; 4] = [[100.0, -100.0]; 4];
+        let q4_b_and_q5_a: [[f32; 2]; 8] = [
+            [101.0, -101.0],
+            [102.0, -102.0],
+            [103.0, -103.0],
+            [104.0, -104.0],
+            [200.0, -200.0],
+            [201.0, -201.0],
+            [202.0, -202.0],
+            [203.0, -203.0],
+        ];
+        let mut out4 = [[0.0; 2]; 4];
+        cb.begin_physical_callback(4).unwrap();
+        cb.stage_effect_pcm_and_events_segment(
+            EffectSegment {
+                frame_offset: 0,
+                input: &q4_a,
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut out4,
+                timing: SegmentTiming {
+                    playing: Some(true),
+                    at: |_| None,
+                },
+                origins: EffectSegmentOrigins::default(),
+            },
+            &mut out_events,
+        )
+        .unwrap();
+        cb.finish(true).unwrap();
+
+        let mut out8 = [[0.0; 2]; 8];
+        cb.begin_physical_callback(8).unwrap();
+        cb.stage_effect_pcm_and_events_segment(
+            EffectSegment {
+                frame_offset: 0,
+                input: &q4_b_and_q5_a,
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut out8,
+                timing: SegmentTiming {
+                    playing: Some(true),
+                    at: |_| None,
+                },
+                origins: EffectSegmentOrigins::default(),
+            },
+            &mut out_events,
+        )
+        .unwrap();
+        cb.finish(true).unwrap();
+
+        let req4 = worker.receive_request().unwrap().unwrap();
+        assert_eq!(req4.block.sequence, 4);
+        assert_eq!(&req4.block.pcm[..4], &q4_a);
+        assert_eq!(&req4.block.pcm[4..8], &q4_b_and_q5_a[..4]);
     }
 }
