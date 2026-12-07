@@ -100,6 +100,16 @@ pub(super) fn save(
     let comparison = device.comparison().cloned();
     crate::device_comparison::validate_states(owner.class, &state, comparison.as_ref())
         .map_err(|error| format!("device preset refused · {error}"))?;
+    // State-only presets exclude host input/output trims (load_command retains
+    // the target slot's trims); normalize to unity explicitly before encoding.
+    let state = state
+        .with_input_gain_millidb(0)
+        .and_then(|state| state.with_output_gain_millidb(0))
+        .map_err(|error| format!("device preset refused · {error}"))?;
+    let comparison = comparison
+        .map(|comparison| comparison.with_global_trims_from(&state))
+        .transpose()
+        .map_err(|error| format!("device preset refused · {error}"))?;
     hex_storage::preset::save_new(
         path,
         &Preset {
