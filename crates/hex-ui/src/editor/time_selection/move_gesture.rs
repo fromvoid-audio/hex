@@ -205,15 +205,25 @@ impl EditorView {
         else {
             return true;
         };
-        let row_count = gesture.range.tracks().len();
-        let max_first = state.project.tracks().len().saturating_sub(row_count);
-        let first_index = pointer_index
-            .saturating_sub(gesture.grab_track_offset)
-            .min(max_first);
-        let Some(last_index) = first_index.checked_add(gesture.range.tracks().len() - 1) else {
-            gesture.preview = None;
-            self.interaction.time_range_move_gesture = Some(gesture);
+        let Some((source_first, source_last, source_contiguous)) =
+            time_range_track_span(&state.project, &gesture.range)
+        else {
             return true;
+        };
+        let (first_index, last_index) = if source_contiguous {
+            let row_count = gesture.range.tracks().len();
+            let max_first = state.project.tracks().len().saturating_sub(row_count);
+            let first_index = pointer_index
+                .saturating_sub(gesture.grab_track_offset)
+                .min(max_first);
+            let Some(last_index) = first_index.checked_add(gesture.range.tracks().len() - 1) else {
+                gesture.preview = None;
+                self.interaction.time_range_move_gesture = Some(gesture);
+                return true;
+            };
+            (first_index, last_index)
+        } else {
+            (source_first, source_last)
         };
         let Some(rows) = state.project.tracks().get(first_index..=last_index) else {
             self.interaction.time_range_move_gesture = Some(gesture);
@@ -308,14 +318,21 @@ impl EditorView {
         else {
             return true;
         };
-        let Some(rows) = state.project.tracks().get(first..=last) else {
+        let Some((_, _, source_contiguous)) = time_range_track_span(&state.project, &gesture.range)
+        else {
             return true;
         };
-        let Ok(destination) = hex_project::TimeRange::new(
-            rows.iter().map(|track| track.id()).collect(),
-            preview.start_frame,
-            preview.end_frame,
-        ) else {
+        let destination_tracks = if source_contiguous {
+            let Some(rows) = state.project.tracks().get(first..=last) else {
+                return true;
+            };
+            rows.iter().map(|track| track.id()).collect()
+        } else {
+            gesture.range.tracks().to_vec()
+        };
+        let Ok(destination) =
+            hex_project::TimeRange::new(destination_tracks, preview.start_frame, preview.end_frame)
+        else {
             return true;
         };
         let target = preview.first_track;
@@ -343,18 +360,20 @@ impl EditorView {
             );
             return true;
         };
-        if self.enqueue(Request::Edit(command)) {
-            self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
-                selection_intent_epoch,
-                source,
-                range: destination,
-                project_scope,
-                destination_first_index: first,
-                destination_last_index: last,
-                source_revision,
-                copy_modifier: gesture.copy_modifier,
-                keyboard: None,
-            });
+        self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+            receipt: Receipt::new(self.project_generation),
+            selection_intent_epoch,
+            source,
+            range: destination,
+            project_scope,
+            destination_first_index: first,
+            destination_last_index: last,
+            source_revision,
+            copy_modifier: gesture.copy_modifier,
+            keyboard: None,
+        });
+        if !self.enqueue(Request::Edit(command)) {
+            self.interaction.pending_time_range_move = None;
         }
         true
     }
@@ -363,20 +382,20 @@ impl EditorView {
         let Some(mut pending) = self.interaction.pending_time_range_move.take() else {
             return 0;
         };
+        match pending.receipt.observe(
+            self.project_generation,
+            event.project_replaced,
+            event.request_complete && !event.plugin_parameter_observation,
+        ) {
+            Disposition::Waiting => {
+                self.interaction.pending_time_range_move = Some(pending);
+                return 0;
+            }
+            Disposition::Invalidated => return 0,
+            Disposition::Terminal => {}
+        }
         let mut repeats = 0;
         if let Some(keyboard) = &mut pending.keyboard {
-            match keyboard.receipt.observe(
-                self.project_generation,
-                event.project_replaced,
-                event.request_complete && !event.plugin_parameter_observation,
-            ) {
-                Disposition::Waiting => {
-                    self.interaction.pending_time_range_move = Some(pending);
-                    return 0;
-                }
-                Disposition::Invalidated => return 0,
-                Disposition::Terminal => {}
-            }
             let context = hex_engine::AudioSourceContext {
                 project_generation: self.project_generation,
                 editor_revision: pending.source_revision,
@@ -397,7 +416,7 @@ impl EditorView {
                 && self.normalized_time_selection().as_ref() == Some(&pending.source)
             {
                 keyboard.recovery_attempted = true;
-                keyboard.receipt = Receipt::new(self.project_generation);
+                pending.receipt = Receipt::new(self.project_generation);
                 let request = Request::Edit(
                     Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
                         track: pending.source.tracks()[0],
@@ -421,9 +440,6 @@ impl EditorView {
             if event.error.is_none() {
                 repeats = keyboard.repeats.unwrap_or(0);
             }
-        } else if !event.request_complete || event.gesture_request || event.tuning_gesture_request {
-            self.interaction.pending_time_range_move = Some(pending);
-            return 0;
         }
         // The copy/move is admitted with no other pending edit. Its advanced
         // canonical revision witnesses the commit; a later recovery checkpoint
@@ -497,4 +513,27 @@ impl EditorView {
         gesture.copy_modifier = held;
         true
     }
+}
+
+fn time_range_track_span(
+    project: &hex_project::Project,
+    range: &hex_project::TimeRange,
+) -> Option<(usize, usize, bool)> {
+    let first = project
+        .tracks()
+        .iter()
+        .position(|track| Some(&track.id()) == range.tracks().first())?;
+    let last = project
+        .tracks()
+        .iter()
+        .position(|track| Some(&track.id()) == range.tracks().last())?;
+    if last < first {
+        return None;
+    }
+    let contiguous = last - first + 1 == range.tracks().len()
+        && project.tracks()[first..=last]
+            .iter()
+            .map(|track| track.id())
+            .eq(range.tracks().iter().copied());
+    Some((first, last, contiguous))
 }

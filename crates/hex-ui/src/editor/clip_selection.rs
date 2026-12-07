@@ -25,7 +25,14 @@ impl ClipSelection {
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
-    fn select(&mut self, project: &Project, track: TrackId, clip: ClipId, modifiers: Modifiers) {
+    fn select(
+        &mut self,
+        project: &Project,
+        track: TrackId,
+        clip: ClipId,
+        modifiers: Modifiers,
+        track_visible: impl Fn(TrackId) -> bool,
+    ) {
         let intent = hex_widgets::RectangleSelectionPolicy::Range.intent(modifiers);
         if let hex_widgets::RectangleSelection::Range { additive } = intent
             && let Some((anchor_track, anchor_clip)) = self.anchor
@@ -44,9 +51,14 @@ impl ClipSelection {
                     self.apply_members(members);
                     return;
                 }
-            } else if let Some(range_members) =
-                multi_track_clip_range(project, anchor_track, anchor_clip, track, clip)
-            {
+            } else if let Some(range_members) = multi_track_clip_range(
+                project,
+                anchor_track,
+                anchor_clip,
+                track,
+                clip,
+                track_visible,
+            ) {
                 let mut members = if additive {
                     self.members.clone()
                 } else {
@@ -154,13 +166,15 @@ fn clip_frame_span(
 }
 
 /// Select every clip (audio or MIDI) inside the 2D track × timeline bounding
-/// rectangle spanned by `(anchor_track, anchor_clip)` and `(target_track, target_clip)`.
+/// rectangle spanned by `(anchor_track, anchor_clip)` and `(target_track, target_clip)`,
+/// skipping tracks hidden by collapsed groups or active Arrangement filters.
 fn multi_track_clip_range(
     project: &Project,
     anchor_track: TrackId,
     anchor_clip: ClipId,
     target_track: TrackId,
     target_clip: ClipId,
+    track_visible: impl Fn(TrackId) -> bool,
 ) -> Option<Vec<ClipId>> {
     let tracks = project.tracks();
     let a_idx = tracks.iter().position(|t| t.id() == anchor_track)?;
@@ -171,6 +185,9 @@ fn multi_track_clip_range(
     let time_max = a_end.max(b_end);
     let mut selected = Vec::new();
     for track in &tracks[a_idx.min(b_idx)..=a_idx.max(b_idx)] {
+        if !track_visible(track.id()) {
+            continue;
+        }
         for c in track.clips() {
             let start = c.start();
             let end = start.saturating_add(c.duration());
@@ -374,7 +391,9 @@ impl EditorView {
         self.interaction.time_selection_project_scope = false;
         let mut next_focus = None;
         if let Some(state) = &self.state {
-            selection.select(&state.project, track, clip, modifiers);
+            selection.select(&state.project, track, clip, modifiers, |id| {
+                self.mode != super::EditorMode::Arrangement || self.arrangement_track_visible(id)
+            });
             if modifiers.shift
                 && (self.timeline_nav.arrangement_focus.projection.enabled
                     || self.timeline_nav.arrangement_focus.projection.filtering())
@@ -717,6 +736,169 @@ mod tests {
             let p = &view.state.as_ref().unwrap().project;
             assert!(!view.track_has_selected_clip(p.track(clips_track).unwrap()));
             assert!(!view.track_has_selected_clip(p.track(other_track).unwrap()));
+        });
+    }
+
+    #[gpui::test]
+    fn filtered_and_folded_hidden_tracks_excluded_from_multitrack_clip_and_time_selections(
+        cx: &mut TestAppContext,
+    ) {
+        let mut model = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let tag = hex_project::TrackTag::new("drums").unwrap();
+        let mut add_midi_track = |name: &str| {
+            let hex_project::Created::Track(id) = model
+                .execute(hex_project::Command::from(
+                    hex_project::MidiCommand::AddMidiTrack { name: name.into() },
+                ))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            let hex_project::Created::Clip(clip) = model
+                .execute(hex_project::Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track: id,
+                        start: hex_project::BeatTime::ZERO,
+                        length: hex_project::BeatTime::from_quarters(2).unwrap(),
+                    },
+                ))
+                .unwrap()
+            else {
+                panic!("clip")
+            };
+            (id, clip)
+        };
+        let (t0, clip0) = add_midi_track("top");
+        let (child, _clip_child) = add_midi_track("child");
+        let (t2, clip2) = add_midi_track("bottom");
+        let hex_project::Created::Track(group) = model
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
+                    name: "grp".into(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+        for track in [t0, t2] {
+            model
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::SetTrackTags {
+                        track,
+                        tags: vec![tag.clone()],
+                    },
+                ))
+                .unwrap();
+        }
+        let project = model.project().clone();
+        let (_, preview) = hex_engine::compile::project_with_midi_preview(
+            &project,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("midi preview");
+        let (handle, editor) =
+            super::super::clip_drag_ui_test::editor_window(cx, project, Arc::new(preview));
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(720.0)));
+        editor.update(&mut visual, |view, cx| {
+            view.mode = crate::editor::EditorMode::Arrangement;
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // 1. Fold group -> hides `child` between `t0` and `t2`.
+        editor.update(&mut visual, |view, cx| {
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .toggle_fold(group);
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        click(&mut visual, clip0, Modifiers::default());
+        click(
+            &mut visual,
+            clip2,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        assert_eq!(
+            editor.read_with(&visual, |view, _| {
+                view.selected_clip_ids()
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+            }),
+            BTreeSet::from([clip0, clip2]),
+            "Shift-click across a folded group must not select hidden child clips"
+        );
+        editor.update(&mut visual, |view, _| {
+            view.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+                anchor_track: Some(t0),
+                end_track: Some(t2),
+                anchor_frame: 0,
+                end_frame: 48_000,
+            });
+            view.interaction.time_selection_project_scope = false;
+            let range = view.normalized_time_selection().expect("filtered range");
+            assert_eq!(
+                range.tracks(),
+                &[t0, group, t2],
+                "time selection across folded group must exclude hidden child track"
+            );
+        });
+
+        // 2. Unfold group and apply tag filter -> hides both `group` and `child`.
+        editor.update(&mut visual, |view, cx| {
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .toggle_fold(group);
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .set_tag_filter(Some(tag.clone()));
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        click(&mut visual, clip0, Modifiers::default());
+        click(
+            &mut visual,
+            clip2,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        assert_eq!(
+            editor.read_with(&visual, |view, _| {
+                view.selected_clip_ids()
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+            }),
+            BTreeSet::from([clip0, clip2]),
+            "Shift-click under a tag filter must not select hidden tracks' clips"
+        );
+        editor.update(&mut visual, |view, _| {
+            view.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+                anchor_track: Some(t0),
+                end_track: Some(t2),
+                anchor_frame: 0,
+                end_frame: 48_000,
+            });
+            let range = view
+                .normalized_time_selection()
+                .expect("tag-filtered range");
+            assert_eq!(
+                range.tracks(),
+                &[t0, t2],
+                "time selection under tag filter must exclude hidden intermediate tracks"
+            );
         });
     }
 }

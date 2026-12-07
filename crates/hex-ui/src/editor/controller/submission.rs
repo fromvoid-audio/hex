@@ -54,7 +54,7 @@ pub(super) struct PendingKinds {
     gain_take: bool,
     device_automation: bool,
     time_copy: bool,
-    time_duplicate: bool,
+    time_range_move: bool,
     sample_drop: bool,
     browser_insertion: bool,
     project_rate: bool,
@@ -221,7 +221,7 @@ impl EditorView {
                 gain_take: self.pending_gain_take_matches(request),
                 device_automation: self.pending_device_automation_matches(request),
                 time_copy: self.pending_time_copy_matches(request),
-                time_duplicate: self.pending_time_duplicate_matches(request),
+                time_range_move: self.pending_time_range_move_matches(request),
                 sample_drop: self.pending_sample_drop_matches(request),
                 browser_insertion: self
                     .browser
@@ -294,8 +294,8 @@ impl EditorView {
         if kinds.time_copy {
             self.time_copy_submitted();
         }
-        if kinds.time_duplicate {
-            self.time_duplicate_submitted();
+        if kinds.time_range_move {
+            self.time_range_move_submitted();
         }
         if kinds.trim {
             self.trim_request_submitted();
@@ -497,8 +497,8 @@ impl EditorView {
         if kinds.time_copy {
             self.midi_editor.pending_created_note_selection = None;
         }
-        if kinds.time_duplicate {
-            visible |= self.refuse_time_duplicate(request);
+        if kinds.time_range_move {
+            visible |= self.refuse_time_range_move(request);
         }
         if kinds.trim {
             visible |= self.retire_pending_trim();

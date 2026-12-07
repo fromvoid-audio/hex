@@ -45,6 +45,7 @@ impl EditorView {
             state.project.tracks()[first..=last]
                 .iter()
                 .map(|track| track.id())
+                .filter(|id| self.arrangement_track_visible(*id))
                 .collect()
         };
         hex_project::TimeRange::new(

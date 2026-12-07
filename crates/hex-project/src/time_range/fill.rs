@@ -164,7 +164,7 @@ pub(crate) fn paste_into_with_policy(
     if clipboard.source_tracks.len() != clipboard.rows {
         return Err(Invalid("copied source track mapping is invalid"));
     }
-    target.validate(project)?;
+    target.validate_canonical_subset(project)?;
 
     let matched = match_target_tracks(&clipboard.source_tracks, target.tracks());
     if matched.is_empty() {

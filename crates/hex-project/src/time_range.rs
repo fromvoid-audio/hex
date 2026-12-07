@@ -54,29 +54,6 @@ impl TimeRange {
     pub fn duration(&self) -> u64 {
         self.end - self.start
     }
-    pub(crate) fn validate(&self, project: &Project) -> Result<usize, Invalid> {
-        let first = project
-            .tracks()
-            .iter()
-            .position(|track| Some(&track.id()) == self.tracks.first())
-            .ok_or(Invalid("time selection track no longer exists"))?;
-        let end = first
-            .checked_add(self.tracks.len())
-            .ok_or(Invalid("track range overflow"))?;
-        let rows = project
-            .tracks()
-            .get(first..end)
-            .ok_or(Invalid("time selection tracks no longer exist"))?;
-        if !rows
-            .iter()
-            .map(|track| track.id())
-            .eq(self.tracks.iter().copied())
-        {
-            return Err(Invalid("time selection track order changed"));
-        }
-        Ok(first)
-    }
-
     /// Validate that every track exists in `project` and appears in strictly
     /// ascending canonical order, allowing non-contiguous subsets (such as
     /// visible tracks under a section/tag filter or folded groups).
@@ -260,7 +237,7 @@ fn reserve<T>(items: &mut Vec<T>, count: usize) -> Result<(), Invalid> {
 impl Project {
     /// Capture selected audible fragments on a control worker, not the UI/audio thread.
     pub fn capture_time_range(&self, range: &TimeRange) -> Result<RangeClipboard, Invalid> {
-        let first = range.validate(self)?;
+        let indices = range.validate_canonical_subset(self)?;
         let automation =
             automation::capture_range_automation(self, range.tracks(), range.start, range.end)?;
         let mut result = RangeClipboard {
@@ -275,10 +252,8 @@ impl Project {
         };
         let mut expanded = 0_usize;
         let mut seen_assets = std::collections::HashSet::new();
-        for (row, track) in self.tracks()[first..first + range.tracks.len()]
-            .iter()
-            .enumerate()
-        {
+        for (row, &index) in indices.iter().enumerate() {
+            let track = &self.tracks()[index];
             for clip in track.clips() {
                 let clip_end = clip
                     .start()
@@ -451,7 +426,7 @@ pub(crate) fn clear_with_policy(
     range: &TimeRange,
     policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    range.validate_canonical_subset(project)?;
     clear_rows(project, &range.tracks, range.start, range.end, policy)?;
     Ok(Created::None)
 }
@@ -674,6 +649,25 @@ pub(crate) fn move_range(
     move_range_with_policy(project, range, track, frame, AutomationPolicy::Follow)
 }
 
+fn destination_rows_for_range_transfer(
+    project: &Project,
+    range: &TimeRange,
+    indices: &[usize],
+    clipboard: &RangeClipboard,
+    track: TrackId,
+) -> Result<Vec<TrackId>, Invalid> {
+    let contiguous = indices.windows(2).all(|pair| pair[1] == pair[0] + 1);
+    if contiguous {
+        adjacent_rows(project, clipboard, track, "paste")
+    } else if range.tracks.first() == Some(&track) {
+        Ok(range.tracks.clone())
+    } else {
+        Err(Invalid(
+            "vertical move of filtered multi-track selection requires contiguous tracks",
+        ))
+    }
+}
+
 pub(crate) fn move_range_with_policy(
     project: &mut Project,
     range: &TimeRange,
@@ -681,12 +675,12 @@ pub(crate) fn move_range_with_policy(
     frame: u64,
     policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    let indices = range.validate_canonical_subset(project)?;
     if range.tracks.first() == Some(&track) && range.start == frame {
         return Ok(Created::None);
     }
     let clipboard = project.capture_time_range(range)?;
-    let rows = adjacent_rows(project, &clipboard, track, "paste")?;
+    let rows = destination_rows_for_range_transfer(project, range, &indices, &clipboard, track)?;
     paste_rows_with_source(project, &clipboard, &rows, frame, Some(range), policy)
 }
 
@@ -706,12 +700,13 @@ pub(crate) fn copy_range_with_policy(
     frame: u64,
     policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    let indices = range.validate_canonical_subset(project)?;
     if range.tracks.first() == Some(&track) && range.start == frame {
         return Ok(Created::None);
     }
     let clipboard = project.capture_time_range(range)?;
-    paste_with_policy(project, &clipboard, track, frame, policy)
+    let rows = destination_rows_for_range_transfer(project, range, &indices, &clipboard, track)?;
+    paste_rows_with_policy(project, &clipboard, &rows, frame, policy)
 }
 
 /// Reuse canonical ripple insertion for a complete clip clipboard's projected span.
@@ -771,5 +766,88 @@ mod tests {
         let clip = editor.project().capture_time_range(&range).unwrap();
         assert_eq!(clip.duration(), 48_000);
         assert_eq!(clip.track_count(), 1);
+    }
+
+    #[test]
+    fn non_contiguous_canonical_subset_edits_leave_intermediate_track_untouched() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut tracks = Vec::new();
+        for name in ["t0", "t1", "t2"] {
+            let Created::Track(track) = editor
+                .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            editor
+                .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }))
+                .unwrap();
+            tracks.push(track);
+        }
+        let subset = TimeRange::new(vec![tracks[0], tracks[2]], 24_000, 72_000).unwrap();
+        let hidden_before = editor.project().track(tracks[1]).unwrap().clone();
+
+        // Horizontal CopyTimeRangeTo copies [t0, t2] to [t0, t2] without mutating t1.
+        editor
+            .execute(Command::from(crate::ClipCommand::CopyTimeRangeTo {
+                range: subset.clone(),
+                track: tracks[0],
+                frame: 144_000,
+            }))
+            .unwrap();
+        assert_eq!(editor.project().track(tracks[1]).unwrap(), &hidden_before);
+        assert!(
+            editor
+                .project()
+                .track(tracks[0])
+                .unwrap()
+                .midi_clips()
+                .len()
+                > 1
+        );
+        assert!(
+            editor
+                .project()
+                .track(tracks[2])
+                .unwrap()
+                .midi_clips()
+                .len()
+                > 1
+        );
+
+        // Vertical MoveTimeRange / CopyTimeRangeTo on a non-contiguous subset is rejected.
+        assert!(
+            editor
+                .execute(Command::from(crate::ClipCommand::MoveTimeRange {
+                    range: subset.clone(),
+                    track: tracks[1],
+                    frame: 144_000,
+                }))
+                .is_err()
+        );
+        assert_eq!(editor.project().track(tracks[1]).unwrap(), &hidden_before);
+
+        // DeleteTimeRange clears [t0, t2] without mutating t1.
+        editor
+            .execute(Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: subset.clone(),
+            }))
+            .unwrap();
+        assert_eq!(editor.project().track(tracks[1]).unwrap(), &hidden_before);
+        assert!(
+            editor
+                .project()
+                .track(tracks[0])
+                .unwrap()
+                .midi_clips()
+                .iter()
+                .all(|clip| clip.start() != BeatTime::from_quarters(1).unwrap())
+        );
     }
 }

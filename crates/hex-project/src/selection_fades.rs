@@ -185,7 +185,7 @@ fn crossfade(
 }
 
 pub(crate) fn arrangement(project: &mut Project, range: &TimeRange) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    range.validate_canonical_subset(project)?;
     let mut candidate = project.clone();
     let mut count = 0;
     for id in range.tracks() {
