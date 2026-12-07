@@ -81,7 +81,15 @@ fn ensure<'a>(view: &'a mut EditorView, cx: &mut Context<EditorView>) -> &'a mut
         }
     })
 }
-pub(super) fn open(view: &mut EditorView, window: &mut Window, cx: &mut Context<EditorView>) {
+pub(in crate::editor) fn open(
+    view: &mut EditorView,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    if view.has_strict_blocking_modal() {
+        return;
+    }
+    view.close_non_strict_overlays(window, cx);
     let modal_scope = view
         .device_panel
         .owner

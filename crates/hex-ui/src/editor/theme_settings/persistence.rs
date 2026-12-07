@@ -274,6 +274,37 @@ impl EditorView {
         false
     }
 
+    fn settings_numeric_controls(
+        &self,
+    ) -> impl Iterator<Item = &gpui::Entity<hex_widgets::NumericControl>> {
+        self.settings
+            .theme
+            .numeric_controls()
+            .chain(self.settings.project_target_gain.numeric_control())
+            .chain(self.settings.track_defaults.numeric_control())
+            .chain(self.settings.waveform_threshold.numeric_control())
+            .chain(self.settings.silence_removal.numeric_controls())
+    }
+
+    pub(in super::super) fn has_active_settings_numeric_control(&self, cx: &gpui::App) -> bool {
+        self.settings_numeric_controls().any(|control| {
+            let state = control.read(cx);
+            state.is_editing() || state.is_interacting()
+        })
+    }
+
+    fn cancel_active_settings_numeric_controls(&self, cx: &mut gpui::App) {
+        for control in self.settings_numeric_controls() {
+            let active = {
+                let state = control.read(cx);
+                state.is_editing() || state.is_interacting()
+            };
+            if active {
+                control.update(cx, |control, cx| control.cancel(cx));
+            }
+        }
+    }
+
     pub(in super::super) fn cancel_theme_settings(
         &mut self,
         window: &mut Window,
@@ -283,6 +314,7 @@ impl EditorView {
             return;
         }
         self.settings.project_rate.clear_draft();
+        self.cancel_active_settings_numeric_controls(cx);
         self.cancel_project_target_gain_preview(cx);
         if self.settings.theme.saving {
             self.settings.theme.error = Some("theme save in progress".into());

@@ -1274,7 +1274,7 @@ fn cached_child_deferred_popup_keeps_clicks_after_outer_modal_reprepaints(
                     .modal_mouse()
                     .id("outer-modal-host")
                     .size_full()
-                    .child(format!("tick-{}", self.tick))
+                    .child(crate::theme::text(format!("tick-{}", self.tick)))
                     .child(AnyView::from(self.child.clone()).cached(style)),
             )
         }

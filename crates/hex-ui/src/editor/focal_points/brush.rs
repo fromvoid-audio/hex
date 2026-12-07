@@ -111,6 +111,7 @@ pub(super) struct FocalBrushStroke {
     viewport: Viewport,
     snap: SnapGrid,
     source: Arc<ViewState>,
+    visible_tracks: Vec<TrackId>,
     // None owns held pointer input; Some owns immutable released display only.
     receipt: Option<Receipt>,
     submitted: Option<SubmittedBrushCommand>,
@@ -131,16 +132,15 @@ impl FocalBrushStroke {
     }
 }
 
-fn tracks_between(project: &Project, anchor: TrackId, end: TrackId) -> Vec<TrackId> {
-    let tracks = project.tracks();
-    let Some(a) = tracks.iter().position(|t| t.id() == anchor) else {
+fn tracks_between(visible_tracks: &[TrackId], anchor: TrackId, end: TrackId) -> Vec<TrackId> {
+    let Some(a) = visible_tracks.iter().position(|&id| id == anchor) else {
         return Vec::new();
     };
-    let Some(b) = tracks.iter().position(|t| t.id() == end) else {
+    let Some(b) = visible_tracks.iter().position(|&id| id == end) else {
         return vec![anchor];
     };
     let (first, last) = if a <= b { (a, b) } else { (b, a) };
-    tracks[first..=last].iter().map(|t| t.id()).collect()
+    visible_tracks[first..=last].to_vec()
 }
 
 fn mark_target_matches_type(
@@ -202,7 +202,11 @@ fn resolve_brush_preview(stroke: &FocalBrushStroke) -> Option<BrushPreview> {
         });
     }
 
-    let tracks = tracks_between(project, stroke.anchor_track, stroke.end_track);
+    let tracks = tracks_between(
+        &stroke.visible_tracks,
+        stroke.anchor_track,
+        stroke.end_track,
+    );
     if tracks.is_empty() {
         return None;
     }
@@ -282,6 +286,7 @@ impl EditorView {
                     && stroke.viewport == self.visible_viewport(state.timeline_frames)
                     && stroke.snap == self.timeline_nav.snap_grid
                     && state.project.track(stroke.anchor_track).is_some()
+                    && self.arrangement_track_visible(stroke.anchor_track)
             })
     }
 
@@ -344,6 +349,13 @@ impl EditorView {
         };
         let hit_range = self.hit_test_focal_range(x, y);
         let (mark_type, accent, label) = self.active_brush_visual(theme);
+        let visible_tracks: Vec<TrackId> = state
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| self.arrangement_track_visible(t.id()))
+            .map(|t| t.id())
+            .collect();
 
         self.interaction.focal_delete.brush_stroke = Some(FocalBrushStroke {
             anchor_x: x,
@@ -365,6 +377,7 @@ impl EditorView {
             viewport,
             snap: self.timeline_nav.snap_grid,
             source: Arc::clone(state),
+            visible_tracks,
             receipt: None,
             submitted: None,
         });

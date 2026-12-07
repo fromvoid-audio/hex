@@ -58,6 +58,7 @@ pub(super) struct PendingKinds {
     sample_drop: bool,
     browser_insertion: bool,
     project_rate: bool,
+    project_target_gain: bool,
 }
 
 impl PendingKinds {
@@ -139,6 +140,9 @@ impl PendingKinds {
         }
         if self.browser_insertion {
             visit(PendingEditCategory::BrowserInsertions);
+        }
+        if self.project_target_gain {
+            visit(PendingEditCategory::ProjectTargetGain);
         }
     }
 }
@@ -225,6 +229,7 @@ impl EditorView {
                     .as_ref()
                     .is_some_and(|flight| flight.matches(request)),
                 project_rate: self.settings.project_rate.matches(request),
+                project_target_gain: self.settings.project_target_gain.matches(request),
             },
             import_intent: ImportIntent::capture(request),
         }
@@ -270,6 +275,11 @@ impl EditorView {
         if kinds.project_rate {
             self.settings
                 .project_rate
+                .submitted(self.worker_requests_pending);
+        }
+        if kinds.project_target_gain {
+            self.settings
+                .project_target_gain
                 .submitted(self.worker_requests_pending);
         }
         if kinds.sample_drop {
@@ -586,6 +596,9 @@ impl EditorView {
                     .refused("audio recovery did not complete".into());
             }
             visible = true;
+        }
+        if kinds.project_target_gain {
+            visible |= self.settings.project_target_gain.retire_pending();
         }
         visible
     }

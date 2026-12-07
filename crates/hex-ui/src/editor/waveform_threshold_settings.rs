@@ -47,6 +47,10 @@ impl State {
     pub(super) fn active_threshold_dbfs(&self) -> f32 {
         self.preview.unwrap_or(self.committed.threshold_dbfs())
     }
+
+    pub(super) fn numeric_control(&self) -> Option<&Entity<NumericControl>> {
+        self.binding.as_ref().map(|binding| &binding.control)
+    }
 }
 
 impl EditorView {

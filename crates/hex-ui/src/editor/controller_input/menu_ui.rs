@@ -21,7 +21,7 @@ impl EditorView {
         );
         cx.notify();
     }
-    pub(super) fn open_controller_input_menu(
+    pub(in crate::editor) fn open_controller_input_menu(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -30,6 +30,10 @@ impl EditorView {
             self.close_controller_input_menu(window, cx);
             return;
         }
+        if self.has_strict_blocking_modal() {
+            return;
+        }
+        self.close_non_strict_overlays(window, cx);
         self.invalidate_hardware_step();
         self.recording.controller_input.previous_focus = window.focused(cx);
         let focus = cx.focus_handle();

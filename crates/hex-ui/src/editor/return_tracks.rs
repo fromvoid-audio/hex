@@ -18,6 +18,10 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         if self.mode != super::EditorMode::Arrangement {
+            if self.session_grid.send_menu_track.take().is_some() {
+                super::device_panel::retire_removed_send_controls(self, cx);
+                cx.notify();
+            }
             return None;
         }
         let track_id = self.session_grid.send_menu_track?;

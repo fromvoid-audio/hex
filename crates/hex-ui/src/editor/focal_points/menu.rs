@@ -127,8 +127,7 @@ impl EditorView {
         if self.state.is_none() || self.has_strict_blocking_modal() {
             return;
         }
-        self.cancel_focal_transient();
-        self.interaction.context_menu = None;
+        self.close_non_strict_overlays(window, cx);
         let focus = cx.focus_handle();
         self.interaction.focal_delete.editor_modal = Some(MarkTypeEditorModal {
             focus: focus.clone(),

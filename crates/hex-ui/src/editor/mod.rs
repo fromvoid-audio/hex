@@ -666,6 +666,7 @@ pub(super) enum ActiveOverlayKind {
     SourceNaming,
     DeviceAddMenu,
     DeviceInsertConfirmation,
+    FocalBrushPicker,
     MarkTypeEditor,
     UpdatePreparing,
 }
@@ -678,7 +679,9 @@ impl EditorView {
             Some(ActiveOverlayKind::ContextMenu)
         } else if self.tracks.io.menu.is_some() {
             Some(ActiveOverlayKind::TrackIoMenu)
-        } else if self.session_grid.send_menu_track.is_some() {
+        } else if self.mode == EditorMode::Arrangement
+            && self.session_grid.send_menu_track.is_some()
+        {
             Some(ActiveOverlayKind::SendMenu)
         } else if self.controller_input_is_open() {
             Some(ActiveOverlayKind::ControllerInput)
@@ -705,6 +708,8 @@ impl EditorView {
             Some(ActiveOverlayKind::DeviceAddMenu)
         } else if self.device_panel.insert_confirmation.is_some() {
             Some(ActiveOverlayKind::DeviceInsertConfirmation)
+        } else if self.interaction.focal_delete.is_picker_open() {
+            Some(ActiveOverlayKind::FocalBrushPicker)
         } else if self.is_focal_mark_editor_open() {
             Some(ActiveOverlayKind::MarkTypeEditor)
         } else if self.update_preparing() {
@@ -765,7 +770,10 @@ impl EditorView {
         if self.controller_input_is_open() {
             self.close_controller_input_menu(window, cx);
         }
-        self.session_grid.send_menu_track = None;
+        self.cancel_focal_transient();
+        if self.session_grid.send_menu_track.take().is_some() {
+            device_panel::retire_removed_send_controls(self, cx);
+        }
         self.tracks.io.menu = None;
     }
 
