@@ -245,16 +245,17 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
               break;
             }
           }
-          session.host.phase.store(PersistentHost::activating);
+          PhaseGuard activate_phase(session.host.phase, PersistentHost::activating,
+                                    PersistentHost::inactive);
           bool activated =
               session.plugin->activate(session.plugin, double(rate), min_f, max_f);
           if (!activated) {
-            session.host.phase.store(PersistentHost::inactive);
+            activate_phase.commit(PersistentHost::inactive);
             write_error(expected_gen, op_gen, opcode, ERR_ACTIVATE_FAILED, false,
                         "plugin->activate returned false");
             break;
           }
-          session.host.phase.store(PersistentHost::active);
+          activate_phase.commit(PersistentHost::active);
           session.active = true;
           session.sample_rate = rate;
           session.min_frames = min_f;

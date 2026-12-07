@@ -109,10 +109,11 @@ struct AudioWorker {
     job.out_events.clear();
     try {
       if (job.kind == AudioJob::Start) {
-        job.host->phase.store(PersistentHost::starting);
+        PhaseGuard start_phase(job.host->phase, PersistentHost::starting,
+                               PersistentHost::active);
         bool started = job.plugin->start_processing(job.plugin);
-        job.host->phase.store(started ? PersistentHost::processing
-                                      : PersistentHost::active);
+        start_phase.commit(started ? PersistentHost::processing
+                                   : PersistentHost::active);
         if (!started) {
           job.error = "plugin start_processing returned false";
           return;
@@ -121,9 +122,10 @@ struct AudioWorker {
         return;
       }
       if (job.kind == AudioJob::Stop) {
-        job.host->phase.store(PersistentHost::stopping);
+        PhaseGuard stop_phase(job.host->phase, PersistentHost::stopping,
+                              PersistentHost::active);
         job.plugin->stop_processing(job.plugin);
-        job.host->phase.store(PersistentHost::active);
+        stop_phase.commit(PersistentHost::active);
         job.ok = true;
         return;
       }
@@ -199,9 +201,10 @@ struct AudioWorker {
             job.error = "plugin returned SLEEP while non-quiet or non-zero tail";
             return;
           }
-          job.host->phase.store(PersistentHost::stopping);
+          PhaseGuard sleep_stop_phase(job.host->phase, PersistentHost::stopping,
+                                      PersistentHost::active);
           job.plugin->stop_processing(job.plugin);
-          job.host->phase.store(PersistentHost::active);
+          sleep_stop_phase.commit(PersistentHost::active);
           job.entered_sleep = true;
         }
         if (job.allow_midi_outputs) {

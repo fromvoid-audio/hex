@@ -244,6 +244,7 @@ impl PersistentClapSession {
             } => {
                 if faulted {
                     self.phase = SessionPhase::Faulted;
+                    self.clear_gui_state();
                 }
                 Err(PersistentError::HelperRefused {
                     code,

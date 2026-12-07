@@ -101,9 +101,11 @@ int main(int argc, char** argv) {
                     "unknown opcode");
       }
     } catch (const std::exception& e) {
-      write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, session.faulted, e.what());
+      session.faulted = true;
+      write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, true, e.what());
     } catch (...) {
-      write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, session.faulted,
+      session.faulted = true;
+      write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, true,
                   "plugin threw non-standard exception");
     }
   }

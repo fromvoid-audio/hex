@@ -344,6 +344,29 @@ struct PersistentHost {
   }
 };
 
+// Restores PersistentHost::phase if a plugin callback throws across a
+// transitional phase boundary.
+struct PhaseGuard {
+  std::atomic<PersistentHost::Phase>& phase;
+  PersistentHost::Phase rollback;
+  bool active = true;
+
+  PhaseGuard(std::atomic<PersistentHost::Phase>& target, PersistentHost::Phase enter,
+             PersistentHost::Phase on_unwind)
+      : phase(target), rollback(on_unwind) {
+    phase.store(enter);
+  }
+  PhaseGuard(const PhaseGuard&) = delete;
+  PhaseGuard& operator=(const PhaseGuard&) = delete;
+  void commit(PersistentHost::Phase next) {
+    phase.store(next);
+    active = false;
+  }
+  ~PhaseGuard() {
+    if (active) phase.store(rollback);
+  }
+};
+
 struct ParamDesc {
   uint32_t id = 0;
   uint32_t flags = 0;
