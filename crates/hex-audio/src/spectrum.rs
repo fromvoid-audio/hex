@@ -4,8 +4,10 @@
 //! The analysis is multi-resolution. A full-rate [`FFT_SIZE`] stage resolves
 //! the mids and highs with a short window; a [`BASS_FFT_SIZE`] stage, fed by a
 //! rate-dependent cascade of 2:1 decimators ([`SpectrumWindow`]), resolves the
-//! bass with a longer window. Display points blend the stages across a
-//! crossover chosen from the sample rate.
+//! bass with a longer window. Display points align the bass stage's local band
+//! energy to the shorter full-rate window during transients and crossfade in dB
+//! across a sample-rate-derived crossover, avoiding splits during attacks and
+//! decays.
 //!
 //! Each display point reports a sine-calibrated level in dBFS:
 //! - a fractional-octave power average of the Hann power spectrum, integrated
@@ -47,8 +49,21 @@ const MAX_SAMPLE_RATE_HZ: u32 = hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE;
 const MIN_BASS_RATE_HZ: u32 = 4_000;
 const SLOPE_PIVOT_HZ: f64 = 1_000.0;
 /// Bass weight is 1 below `CROSSOVER_BINS` full-rate bins and 0 above twice
-/// that, blended log-linearly in between.
-const CROSSOVER_BINS: f64 = 32.0;
+/// that, blended with a smoothstep curve in dB in between.
+const CROSSOVER_BINS: f64 = 16.0;
+/// Half-width, in full-rate bins, for matching the decimated bass stage's
+/// transient envelope against the shorter full-rate window over the same band.
+const ALIGN_HALF_WIDTH_BINS: f64 = 5.0;
+/// Fade local transient alignment in above the lowest two full-rate bins so
+/// sub-bass tones whose negative-frequency Hann lobe reaches bin 0 keep exact
+/// phase-independent bass-stage calibration at every rate.
+const ALIGN_MIN_BINS: f64 = 2.0;
+const ALIGN_FULL_BINS: f64 = 3.5;
+/// Soft deadzone knee, in dB, for local bass-vs-high transient alignment.
+/// Suppresses steady-state random noise jitter around 0 dB while tracking real
+/// transient attacks and decays within ~3 dB of the shorter full-rate window.
+const ALIGN_DEADZONE_DB: f64 = 3.0;
+const MAX_ALIGN_DB: f64 = 40.0;
 /// Hann main lobe half-width plus one bin excluded around a peak candidate.
 const GUARD_BINS: usize = 3;
 /// Reference bins averaged on each side of the guard.
@@ -353,6 +368,19 @@ impl Stage {
         mean * self.noise_scale
     }
 
+    /// Total integrated one-sided Hann power across `[low_hz, high_hz]`.
+    /// By Parseval's theorem, steady-state signals yield identical totals in
+    /// the full-rate and decimated stages over the same frequency interval.
+    fn band_energy(&self, low_hz: f64, high_hz: f64) -> f64 {
+        let half = self.size as f64 / 2.0;
+        let low = (low_hz / self.resolution_hz).clamp(0.0, half);
+        let high = (high_hz / self.resolution_hz).clamp(0.0, half);
+        if high <= low {
+            return 0.0;
+        }
+        (self.integral(high) - self.integral(low)).max(0.0)
+    }
+
     /// Deposit a calibrated tone continuously between adjacent log-frequency
     /// display points. The containing band retains the calibrated peak; its
     /// neighbor rises toward the same level at their shared boundary. This is
@@ -443,6 +471,9 @@ fn hann_peak(left: f64, center: f64, right: f64) -> (f64, f64) {
 struct Point {
     center_hz: f64,
     bass_weight: f64,
+    align_weight: f64,
+    align_low_hz: f64,
+    align_high_hz: f64,
     slope_db: f32,
 }
 
@@ -495,6 +526,8 @@ impl SpectrumKernel {
         let bass = Stage::new(BASS_FFT_SIZE, bass_rate, &input_rates);
         let crossover_low = high.resolution_hz * CROSSOVER_BINS;
         let crossover_high = crossover_low * 2.0;
+        let nyquist = rate * 0.5;
+        let align_half_width_hz = high.resolution_hz * ALIGN_HALF_WIDTH_BINS;
         let slope = f64::from(settings.slope_db_per_octave);
         let points = Box::new(std::array::from_fn(|index| {
             let (low_hz, high_hz) = band_bounds(sample_rate_hz, index);
@@ -504,11 +537,20 @@ impl SpectrumKernel {
             } else if center_hz >= crossover_high {
                 0.0
             } else {
-                1.0 - (center_hz / crossover_low).log2()
+                1.0 - smoothstep((center_hz / crossover_low).log2())
             };
+            let align_weight = smoothstep(
+                (center_hz / high.resolution_hz - ALIGN_MIN_BINS)
+                    / (ALIGN_FULL_BINS - ALIGN_MIN_BINS),
+            );
+            let align_low_hz = (center_hz - align_half_width_hz).max(high.resolution_hz);
+            let align_high_hz = (align_low_hz + 2.0 * align_half_width_hz).min(nyquist);
             Point {
                 center_hz,
                 bass_weight,
+                align_weight,
+                align_low_hz,
+                align_high_hz,
                 slope_db: (slope * (center_hz / SLOPE_PIVOT_HZ).log2()) as f32,
             }
         }));
@@ -561,18 +603,31 @@ impl SpectrumKernel {
             let low = point.center_hz / self.smoothing_ratio;
             let high = point.center_hz * self.smoothing_ratio;
             let bass_weight = if bass_ready { point.bass_weight } else { 0.0 };
-            let mut power = 0.0;
-            if bass_weight < 1.0 {
-                let level = self.high.smoothed(low, high).max(self.high.tonal[index]);
-                power += (1.0 - bass_weight) * level;
+            let high_level = if bass_weight < 1.0 {
+                self.high.smoothed(low, high).max(self.high.tonal[index])
+            } else {
+                0.0
+            };
+            let bass_db = if bass_weight > 0.0 {
+                let raw = self.bass.smoothed(low, high).max(self.bass.tonal[index]);
+                self.aligned_bass_db(point, index, low, high, raw)
+            } else {
+                None
+            };
+            let high_active = bass_weight < 1.0 && high_level > SILENT_POWER;
+            if !high_active && bass_db.is_none() {
+                continue;
             }
-            if bass_weight > 0.0 {
-                let level = self.bass.smoothed(low, high).max(self.bass.tonal[index]);
-                power += bass_weight * level;
-            }
-            if power > SILENT_POWER {
-                bins_dbfs[index] = ((10.0 * power.log10()) as f32 + point.slope_db).max(FLOOR_DBFS);
-            }
+            let high_db = power_to_db(high_level);
+            let bass_db = bass_db.unwrap_or(f64::from(FLOOR_DBFS));
+            let db = if bass_weight <= 0.0 {
+                high_db
+            } else if bass_weight >= 1.0 {
+                bass_db
+            } else {
+                bass_weight * bass_db + (1.0 - bass_weight) * high_db
+            };
+            bins_dbfs[index] = (db as f32 + point.slope_db).max(FLOOR_DBFS);
         }
         Ok(SpectrumFrame {
             sample_rate_hz: self.sample_rate_hz,
@@ -581,10 +636,67 @@ impl SpectrumKernel {
         })
     }
 
+    /// Match the longer decimated bass window's local band energy to the newer
+    /// full-rate window over the same frequency span so transients attack and
+    /// decay together across the crossover without adding steady-state jitter
+    /// or losing bass frequency resolution. Returns `None` when silent.
+    fn aligned_bass_db(
+        &self,
+        point: &Point,
+        index: usize,
+        low: f64,
+        high: f64,
+        bass_level: f64,
+    ) -> Option<f64> {
+        if point.align_weight <= 0.0 {
+            return (bass_level > SILENT_POWER).then(|| power_to_db(bass_level));
+        }
+        let high_energy = self
+            .high
+            .band_energy(point.align_low_hz, point.align_high_hz);
+        let bass_energy = self
+            .bass
+            .band_energy(point.align_low_hz, point.align_high_hz);
+        if bass_energy <= SILENT_POWER || bass_level <= SILENT_POWER {
+            if high_energy > SILENT_POWER {
+                let fallback = self.high.smoothed(low, high).max(self.high.tonal[index]);
+                if fallback > SILENT_POWER {
+                    let fallback_db = power_to_db(fallback);
+                    return Some(
+                        point.align_weight * fallback_db
+                            + (1.0 - point.align_weight) * f64::from(FLOOR_DBFS),
+                    );
+                }
+            }
+            return None;
+        }
+        let bass_db = power_to_db(bass_level);
+        let diff_db =
+            (power_to_db(high_energy) - power_to_db(bass_energy)).clamp(-120.0, MAX_ALIGN_DB);
+        let adjustment_db = (diff_db - ALIGN_DEADZONE_DB * (diff_db / ALIGN_DEADZONE_DB).tanh())
+            * point.align_weight;
+        let adjusted = (bass_db + adjustment_db).max(f64::from(FLOOR_DBFS));
+        (adjusted > f64::from(FLOOR_DBFS)).then_some(adjusted)
+    }
+
     /// Clear transform workspaces after a caller-observed stream gap.
     pub fn reset(&mut self) {
         self.high.reset();
         self.bass.reset();
+    }
+}
+
+#[inline]
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn power_to_db(power: f64) -> f64 {
+    if power > SILENT_POWER {
+        (10.0 * power.log10()).max(f64::from(FLOOR_DBFS))
+    } else {
+        f64::from(FLOOR_DBFS)
     }
 }
 

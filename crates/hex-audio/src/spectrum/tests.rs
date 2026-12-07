@@ -478,3 +478,105 @@ fn ballistics_and_peak_hold_are_independent_of_the_update_rate() {
         "peak then falls slowly"
     );
 }
+
+#[test]
+fn transient_decay_and_onset_have_no_cliff_or_split_across_crossover() {
+    let noise = pink_noise(1 << 16);
+    for rate in [44_100, 48_000, 96_000, 192_000] {
+        let hop_frames = (rate / 60) as usize;
+        let silence = vec![[0.0f32; 2]; hop_frames];
+        let step = Duration::from_secs_f64(hop_frames as f64 / f64::from(rate));
+        let mut window = SpectrumWindow::new(rate).unwrap();
+        let mut kernel = SpectrumKernel::new(rate).unwrap();
+        let mut ballistics = SpectrumBallistics::default();
+
+        // Prime with steady pink noise so both full-rate and bass stages are filled.
+        window.push(&noise[..FILL_FRAMES]).unwrap();
+        let mut steady = kernel.analyze(&window).unwrap();
+        ballistics.apply(&mut steady, Duration::ZERO);
+
+        let crossover_low = kernel.high.resolution_hz * CROSSOVER_BINS;
+        let crossover_high = crossover_low * 2.0;
+        let below_hz = (crossover_low * 0.65).max(60.0);
+        let above_hz = (crossover_high * 1.5).min(maximum_frequency(rate) * 0.8);
+        let below_idx = point_index(rate, below_hz).unwrap();
+        let above_idx = point_index(rate, above_hz).unwrap();
+
+        let mut worst_crossover_step = 0.0f32;
+        let mut worst_step_hz = 0.0f32;
+        let mut worst_decay_drift = 0.0f32;
+
+        for _hop in 1..=30 {
+            window.push(&silence).unwrap();
+            let mut frame = kernel.analyze(&window).unwrap();
+            ballistics.apply(&mut frame, step);
+            let drop = |idx: usize| frame.bins_dbfs[idx] - steady.bins_dbfs[idx];
+            for i in 0..SPECTRUM_BANDS - 1 {
+                let hz = f64::from(band_center_hz(rate, i).unwrap());
+                if (crossover_low * 0.75..=crossover_high * 1.25).contains(&hz) {
+                    let step_diff = (drop(i) - drop(i + 1)).abs();
+                    if step_diff > worst_crossover_step {
+                        worst_crossover_step = step_diff;
+                        worst_step_hz = hz as f32;
+                    }
+                }
+            }
+            worst_decay_drift = worst_decay_drift.max((drop(below_idx) - drop(above_idx)).abs());
+        }
+        assert!(
+            worst_crossover_step < 5.0,
+            "{rate} hz decay cliff: {worst_crossover_step:.2} db at {worst_step_hz:.1} hz"
+        );
+        assert!(
+            worst_decay_drift < 8.0,
+            "{rate} hz decay split {below_hz:.0} hz vs {above_hz:.0} hz by {worst_decay_drift:.2} db"
+        );
+
+        // Abrupt onset from silence: compare against a deterministic broadband
+        // comb so random noise speckle does not mask any crossover lag split.
+        let comb_len = hop_frames * 24;
+        let comb: Vec<[f32; 2]> = {
+            let mut buf = vec![[0.0f32; 2]; comb_len];
+            for band in (0..SPECTRUM_BANDS).step_by(3) {
+                let hz = f64::from(band_center_hz(rate, band).unwrap());
+                if (40.0..=8_000.0).contains(&hz) {
+                    let amp = (40.0 / hz).sqrt() * 0.05;
+                    let phase0 = band as f64 * 1.618_033_988_75;
+                    for (n, sample) in buf.iter_mut().enumerate() {
+                        let v = ((std::f64::consts::TAU * hz * n as f64 / f64::from(rate) + phase0)
+                            .sin()
+                            * amp) as f32;
+                        sample[0] += v;
+                        sample[1] += v;
+                    }
+                }
+            }
+            buf
+        };
+        let mut onset_window = SpectrumWindow::new(rate).unwrap();
+        onset_window.push(&vec![[0.0f32; 2]; FILL_FRAMES]).unwrap();
+        let mut onset_ballistics = SpectrumBallistics::default();
+        let mut silent = kernel.analyze(&onset_window).unwrap();
+        onset_ballistics.apply(&mut silent, Duration::ZERO);
+
+        let mut comb_steady_win = SpectrumWindow::new(rate).unwrap();
+        comb_steady_win.push(&comb).unwrap();
+        let comb_steady = kernel.analyze(&comb_steady_win).unwrap();
+
+        let mut worst_onset_drift = 0.0f32;
+        for (hop, chunk) in comb.chunks_exact(hop_frames).take(24).enumerate() {
+            onset_window.push(chunk).unwrap();
+            let mut frame = kernel.analyze(&onset_window).unwrap();
+            onset_ballistics.apply(&mut frame, step);
+            if hop >= 3 {
+                let low_rise = frame.bins_dbfs[below_idx] - comb_steady.bins_dbfs[below_idx];
+                let high_rise = frame.bins_dbfs[above_idx] - comb_steady.bins_dbfs[above_idx];
+                worst_onset_drift = worst_onset_drift.max((low_rise - high_rise).abs());
+            }
+        }
+        assert!(
+            worst_onset_drift < 6.0,
+            "{rate} hz onset split {below_hz:.0} hz vs {above_hz:.0} hz by {worst_onset_drift:.2} db"
+        );
+    }
+}
