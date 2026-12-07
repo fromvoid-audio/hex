@@ -105,6 +105,12 @@ impl Project {
                     RoutingOwner::Return(send.return_track()),
                 ));
             }
+            for &(return_id, _) in track.send_lanes() {
+                edges.insert((
+                    RoutingOwner::Track(track.id()),
+                    RoutingOwner::Return(return_id),
+                ));
+            }
         }
         for bus in self.return_tracks() {
             edges.insert((RoutingOwner::Return(bus.id()), RoutingOwner::Main));

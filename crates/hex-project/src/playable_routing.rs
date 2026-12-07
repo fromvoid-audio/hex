@@ -565,6 +565,12 @@ impl Project {
                     RoutingOwner::Return(send.return_track()),
                 ));
             }
+            for &(return_id, _) in track.send_lanes() {
+                audio.insert((
+                    RoutingOwner::Track(track.id()),
+                    RoutingOwner::Return(return_id),
+                ));
+            }
         }
         for feed in &self.routing {
             audio.insert((

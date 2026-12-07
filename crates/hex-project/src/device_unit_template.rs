@@ -231,15 +231,10 @@ impl Project {
     where
         F: FnMut(AssetId) -> Option<OriginalSourceFacts>,
     {
-        let class = if self
-            .native_sources()
-            .iter()
-            .any(|source| source.instrument().id() == root)
-        {
-            DeviceUnitClass::Instrument
-        } else {
-            DeviceUnitClass::Effect
-        };
+        let class = self
+            .device_location(root)
+            .ok_or(Invalid("device no longer exists"))?
+            .class;
         let mut ids = Vec::new();
         let mut nodes = Vec::new();
         let mut assets = Vec::new();

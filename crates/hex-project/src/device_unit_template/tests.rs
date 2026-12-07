@@ -336,3 +336,34 @@ fn portable_capture_preserves_authored_vst3_bytes_but_drops_process_local_approv
     assert!(!verifier.approves_processing(captured));
     assert!(verifier.approves_processing(authored));
 }
+
+#[test]
+fn portable_capture_classifies_midi_processor_as_midi_processor() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "midi".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let midi_state =
+        NativeDeviceState::new(DeviceTypeId::from_static("hex.arpeggiator"), 1, vec![1, 2])
+            .unwrap();
+    let Created::Device(midi_proc) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+            track,
+            state: midi_state,
+        }))
+        .unwrap()
+    else {
+        panic!("midi processor");
+    };
+    let unit = editor
+        .project()
+        .capture_portable_device_unit(midi_proc)
+        .unwrap();
+    assert_eq!(unit.class(), DeviceUnitClass::MidiProcessor);
+    assert_eq!(unit.nodes().len(), 1);
+}
