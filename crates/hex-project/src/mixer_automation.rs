@@ -203,6 +203,12 @@ impl Project {
                     Err(index) => {
                         if !lane.is_empty() {
                             owner.send_lanes.insert(index, (return_id, lane));
+                            if let Err(err) = self.validate_playable_routes() {
+                                if let Ok(owner) = self.track_mut(track) {
+                                    owner.send_lanes.remove(index);
+                                }
+                                return Err(err);
+                            }
                         }
                     }
                 }
@@ -464,6 +470,112 @@ mod tests {
                 .unwrap()
                 .send_lanes()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn automated_send_lanes_participate_in_routing_cycle_validation() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "t1".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "r1".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("return");
+        };
+
+        let send_points = vec![MixerAutomationPoint {
+            beat: q(0),
+            value: 0.5,
+            outgoing: AutomationInterpolation::Linear,
+        }];
+
+        // 1. Return R -> Track T audio feed already exists: adding an automated
+        //    Send(R) lane on T must be refused as a routing cycle.
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+                source: crate::RoutingOwner::Return(ret),
+                destination: track,
+                gain: 1.0,
+            }))
+            .unwrap();
+        let cycle = editor.execute(Command::from(
+            crate::AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Send(ret),
+                points: send_points.clone(),
+            },
+        ));
+        assert!(
+            cycle.is_err(),
+            "adding a Send(R) automation lane when Return R -> Track T exists must fail"
+        );
+        assert!(
+            editor
+                .project()
+                .track(track)
+                .unwrap()
+                .send_lane(ret)
+                .is_none()
+        );
+
+        // 2. Undo Return R -> Track T, add Send(R) automation lane (with static send 0.0),
+        //    then attempting Return R -> Track T must also be refused as a routing cycle.
+        assert!(editor.undo());
+        editor
+            .execute(Command::from(
+                crate::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Send(ret),
+                    points: send_points,
+                },
+            ))
+            .unwrap();
+        assert!(
+            editor
+                .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+                    source: crate::RoutingOwner::Return(ret),
+                    destination: track,
+                    gain: 1.0,
+                }))
+                .is_err(),
+            "routing Return R -> Track T when Send(R) automation lane exists must fail"
+        );
+        // `validate_routing_proposal` must also see the automated send edge.
+        let Created::ReturnTrack(ret_b) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "r2".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("return b");
+        };
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+                source: crate::RoutingOwner::Return(ret_b),
+                destination: track,
+                gain: 1.0,
+            }))
+            .unwrap();
+        assert!(
+            editor
+                .project()
+                .validate_routing_proposal(&[crate::RoutingEdge {
+                    source: crate::RoutingOwner::Return(ret),
+                    target: crate::RoutingOwner::Return(ret_b),
+                    signal: crate::RoutingSignal::Audio { channels: 2 },
+                }])
+                .is_err(),
+            "validate_routing_proposal must reject Return R -> Return B -> Track T -> Send(R) cycle"
         );
     }
 }

@@ -421,6 +421,7 @@ pub(crate) fn paste_section(
                 }
             }
         }
+        device.automation.sort_by_key(|lane| lane.target);
         device
             .automation
             .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
@@ -672,4 +673,131 @@ fn splice_pasted_touches(
     }
     touch::validate(&spans)?;
     Ok(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        Command, Created, DeviceAutomationTarget, DeviceCommand, Editor, ElementColor, Project,
+        SectionCommand, TrackCommand,
+    };
+    use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterId};
+    use std::sync::Arc;
+
+    #[test]
+    fn paste_section_sorts_restored_device_automation_lanes_by_target() {
+        let q = |beats: u64| BeatTime::from_quarters(beats).unwrap();
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "fx".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let state =
+            NativeDeviceState::new(DeviceTypeId::from_static("hex.gain"), 1, vec![0; 4]).unwrap();
+        let Created::Device(device) = editor
+            .execute(Command::from(DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("device");
+        };
+        let Created::ArrangementSection(section_a) = editor
+            .execute(Command::from(SectionCommand::AddArrangementSection {
+                name: "a".into(),
+                color: ElementColor::Amber,
+                start: q(0),
+                end: q(4),
+            }))
+            .unwrap()
+        else {
+            panic!("section a");
+        };
+        let p1 = ParameterId::from_static(1);
+        let p2 = ParameterId::from_static(2);
+        let t1 = DeviceAutomationTarget::Parameter(p1);
+        let t2 = DeviceAutomationTarget::Parameter(p2);
+        // Lane t1 exists only in [0, 4); lane t2 exists only in [4, 8).
+        editor
+            .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p1,
+                points: vec![AutomationPoint {
+                    beat: q(1),
+                    value: AutomationValue::new(0.25).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p2,
+                points: vec![AutomationPoint {
+                    beat: q(6),
+                    value: AutomationValue::new(0.75).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            }))
+            .unwrap();
+
+        let clipboard = Arc::new(
+            editor
+                .project()
+                .capture_arrangement_section(section_a)
+                .unwrap(),
+        );
+        // Delete section [0, 4) and clear t1 completely while leaving t2 intact.
+        editor
+            .execute(Command::from(SectionCommand::DeleteArrangementSection(
+                section_a,
+            )))
+            .unwrap();
+        editor
+            .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p1,
+                points: Vec::new(),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .device(device)
+                .unwrap()
+                .automation()
+                .iter()
+                .map(|l| l.target)
+                .collect::<Vec<_>>(),
+            vec![t2]
+        );
+
+        // Pasting the section back restores t1 < t2 and must sort device.automation.
+        editor
+            .execute(Command::from(SectionCommand::PasteArrangementSection {
+                clipboard,
+                at: q(0),
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            }))
+            .unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .device(device)
+                .unwrap()
+                .automation()
+                .iter()
+                .map(|l| l.target)
+                .collect::<Vec<_>>(),
+            vec![t1, t2]
+        );
+    }
 }

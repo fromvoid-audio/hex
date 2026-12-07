@@ -65,9 +65,11 @@ pub(super) fn command_validation_scope(
             _ => CommandValidationScope::Full,
         },
         Command::Automation(c) => match c.as_ref() {
-            AutomationCommand::SetTrackMixerAutomation { track, .. } => {
-                CommandValidationScope::TrackMixerAutomation(*track)
-            }
+            AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: crate::MixerLaneTarget::Balance | crate::MixerLaneTarget::Mute,
+                ..
+            } => CommandValidationScope::TrackMixerAutomation(*track),
             _ => CommandValidationScope::Full,
         },
         Command::Midi(c) => match c.as_ref() {
