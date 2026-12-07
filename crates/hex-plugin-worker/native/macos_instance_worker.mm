@@ -277,6 +277,7 @@ int main(int argc, char** argv) {
             std::_Exit(sent ? 0 : ProtocolFailure);
         }
         try { if (editor.close()) closing = instance.close_for_retirement(normal_stop && !failure); } catch (...) {}
+        instance.set_main_wake(nullptr, nullptr);
     }
     @autoreleasepool {
         bool unloaded = false;
@@ -289,6 +290,9 @@ int main(int argc, char** argv) {
         const bool terminal_sent = config && send_retirement(channel, *config, blocks, frames, failure, closed, unloaded);
         ::close(channel);
         if (process_only) std::_Exit(terminal_sent ? 0 : ProtocolFailure);
+        if (module.native_attempted && (closing != CloseResult::Closed || !unloaded)) {
+            std::_Exit(static_cast<int>(failure ? failure : ProtocolFailure));
+        }
         return failure == 0 && normal_stop && closed && unloaded ? 0 : static_cast<int>(failure ? failure : ProtocolFailure);
     }
 }

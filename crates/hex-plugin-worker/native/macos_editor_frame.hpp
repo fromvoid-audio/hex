@@ -281,11 +281,9 @@ public:
         if(!extent(*rect,size)) return kInvalidArgument;
         if(NSEqualSizes(size,[[window contentView] bounds].size)) return kResultOk;
         const auto accepted_frame=[window frame];
-        resizing=true;
+        ResizeGuard guard(resizing);
         [window setContentSize:size];
-        const auto result=notify_size(*rect,accepted_frame);
-        resizing=false;
-        return result;
+        return notify_size(*rect,accepted_frame);
     }
     NSSize constrain_window_resize(NSSize proposed) {
         if(resizing) return proposed;
@@ -293,9 +291,11 @@ public:
         const auto content=[window contentRectForFrameRect:NSMakeRect(0,0,proposed.width,proposed.height)];
         ViewRect rect{};
         if(!view || !content_rectangle(content.size,rect)) return previous;
-        resizing=true;
-        const auto result=view->checkSizeConstraint(&rect);
-        resizing=false;
+        tresult result=kResultFalse;
+        {
+            ResizeGuard guard(resizing);
+            result=view->checkSizeConstraint(&rect);
+        }
         NSSize size{};
         if(result!=kResultOk || !extent(rect,size)) return previous;
         return [window frameRectForContentRect:NSMakeRect(0,0,size.width,size.height)].size;
@@ -308,10 +308,9 @@ public:
         auto rollback=[window frameRectForContentRect:NSMakeRect(0,0,accepted_size.width,accepted_size.height)];
         rollback.origin=NSMakePoint(NSMinX(current),NSMaxY(current)-NSHeight(rollback));
         ViewRect rect{};
-        resizing=true;
+        ResizeGuard guard(resizing);
         if(content_rectangle(size,rect)) notify_size(rect,rollback);
         else [window setFrame:rollback display:NO];
-        resizing=false;
     }
     NSSize current_accepted_size() const { return accepted_size; }
     // Offer a previously accepted content size to a freshly attached resizable
@@ -321,9 +320,11 @@ public:
         if(view->canResize()!=kResultOk) return;
         ViewRect target{};
         if(!content_rectangle(desired,target)) return;
-        resizing=true;
-        const auto constrained=view->checkSizeConstraint(&target);
-        resizing=false;
+        tresult constrained=kResultFalse;
+        {
+            ResizeGuard guard(resizing);
+            constrained=view->checkSizeConstraint(&target);
+        }
         NSSize resolved{};
         if(constrained==kResultOk) {
             if(!extent(target,resolved)) return;
@@ -334,12 +335,18 @@ public:
         }
         if(NSEqualSizes(resolved,accepted_size)) return;
         const auto rollback=[window frame];
-        resizing=true;
+        ResizeGuard guard(resizing);
         [window setContentSize:resolved];
         notify_size(target,rollback);
-        resizing=false;
     }
 private:
+    struct ResizeGuard {
+        bool& active;
+        explicit ResizeGuard(bool& flag):active(flag) { active=true; }
+        ~ResizeGuard() { active=false; }
+        ResizeGuard(const ResizeGuard&)=delete;
+        ResizeGuard& operator=(const ResizeGuard&)=delete;
+    };
     static int16 text_control_key(unichar character) {
         switch(character) {
         case '\t': return KEY_TAB;

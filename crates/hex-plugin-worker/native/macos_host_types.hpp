@@ -189,6 +189,7 @@ enum HostRefusal : uint32 { WrongThread=1, UnknownRestart=2, GraphControlRequire
 // locking, allocation, or logging; the main lane replays staged events in FIFO
 // order through the ordinary main-thread admission rules.
 inline constexpr size_t HOST_OFF_THREAD_CALLBACK_COUNT=256;
+inline constexpr size_t HOST_OFF_THREAD_END_RESERVE=64;
 struct OffThreadCallback {
     ParamValue value=0;
     ParamID id=0;
@@ -197,13 +198,15 @@ struct OffThreadCallback {
 struct OffThreadCallbackQueue {
     static_assert((HOST_OFF_THREAD_CALLBACK_COUNT&(HOST_OFF_THREAD_CALLBACK_COUNT-1))==0,
         "off-thread callback queue capacity must be a power of two");
+    static_assert(HOST_OFF_THREAD_END_RESERVE<HOST_OFF_THREAD_CALLBACK_COUNT,
+        "reserved end capacity must stay strictly smaller than queue capacity");
     struct Slot {
         std::atomic<uint64> turn{0};
         OffThreadCallback event{};
     };
     std::array<Slot,HOST_OFF_THREAD_CALLBACK_COUNT> slots{};
     std::atomic<uint64> write_pos{0};
-    uint64 read_pos=0;
+    std::atomic<uint64> read_pos{0};
     std::atomic<uint32> pending_edits{0};
     std::atomic<uint32> overflow_restarts{0};
     std::atomic<uint32> seen_kinds{0};
@@ -215,13 +218,19 @@ struct OffThreadCallbackQueue {
     }
     bool push(const OffThreadCallback& event) {
         constexpr uint64 mask=HOST_OFF_THREAD_CALLBACK_COUNT-1;
+        const bool is_terminal=(event.kind==End || event.kind==GroupEnd);
+        const uint64 max_occupancy=is_terminal
+            ? HOST_OFF_THREAD_CALLBACK_COUNT
+            : (HOST_OFF_THREAD_CALLBACK_COUNT-HOST_OFF_THREAD_END_RESERVE);
         uint64 pos=write_pos.load(std::memory_order_relaxed);
-        for(int attempt=0;attempt<8;++attempt) {
+        for(;;) {
+            const uint64 r=read_pos.load(std::memory_order_acquire);
+            if(pos>=r && (pos-r)>=max_occupancy) return false;
             auto& slot=slots[pos&mask];
             const uint64 turn=slot.turn.load(std::memory_order_acquire);
             const int64 diff=static_cast<int64>(turn)-static_cast<int64>(pos);
             if(diff==0) {
-                if(write_pos.compare_exchange_weak(
+                if(write_pos.compare_exchange_strong(
                         pos,pos+1,std::memory_order_relaxed,std::memory_order_relaxed)) {
                     slot.event=event;
                     if(event.kind!=Restart)
@@ -235,16 +244,16 @@ struct OffThreadCallbackQueue {
                 pos=write_pos.load(std::memory_order_relaxed);
             }
         }
-        return false;
     }
     bool pop(OffThreadCallback& out) {
         constexpr uint64 mask=HOST_OFF_THREAD_CALLBACK_COUNT-1;
-        auto& slot=slots[read_pos&mask];
+        const uint64 r=read_pos.load(std::memory_order_relaxed);
+        auto& slot=slots[r&mask];
         const uint64 turn=slot.turn.load(std::memory_order_acquire);
-        if(turn!=read_pos+1) return false;
+        if(turn!=r+1) return false;
         out=slot.event;
-        slot.turn.store(read_pos+HOST_OFF_THREAD_CALLBACK_COUNT,std::memory_order_release);
-        ++read_pos;
+        slot.turn.store(r+HOST_OFF_THREAD_CALLBACK_COUNT,std::memory_order_release);
+        read_pos.store(r+1,std::memory_order_release);
         return true;
     }
     void complete_popped_edit(uint32 kind) {
