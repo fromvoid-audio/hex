@@ -535,3 +535,135 @@ fn transport_creation_vectors_preserve_track_and_clip_commands(cx: &mut TestAppC
         tracks
     );
 }
+
+#[gpui::test]
+fn project_tempo_commit_holds_pending_preview_across_delayed_ack_and_retires_on_refusal_and_disconnect(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::pending_edit_custody::PendingEditCategory;
+    cx.update(bind_editor_keys);
+    let project = hex_project::Project::new(48_000).unwrap();
+    let (handle, editor) = clip_drag_ui_test::editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+
+    // Commit 142 BPM without pumping worker ACK yet.
+    begin(&mut visual);
+    visual.simulate_input("142");
+    visual.simulate_keystrokes("enter");
+    // Completed repaints while worker ACK is still delayed: must hold 142 BPM without release flicker.
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.state()
+                .unwrap()
+                .project
+                .tempo_map()
+                .tempo_at(hex_project::BeatTime::ZERO)
+                .micro_bpm(),
+            120_000_000,
+            "canonical tempo has not yet ACKed"
+        );
+        let control = &view
+            .surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
+            .as_ref()
+            .expect("tempo control")
+            .entity;
+        assert!(
+            (control.read(cx).value() - 142.0).abs() < 1e-6,
+            "released tempo control must hold 142 BPM across delayed-ACK repaints, got {}",
+            control.read(cx).value()
+        );
+        assert!(view.pending_edits.pending_project_tempo.is_some());
+        assert!(
+            view.pending_edits
+                .is_registered(PendingEditCategory::ProjectTempo)
+        );
+    });
+
+    // Deliver worker ACK: canonical installs 142 BPM and pending custody retires cleanly.
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.state()
+                .unwrap()
+                .project
+                .tempo_map()
+                .tempo_at(hex_project::BeatTime::ZERO)
+                .micro_bpm(),
+            142_000_000
+        );
+        assert!(view.pending_edits.pending_project_tempo.is_none());
+        let control = &view
+            .surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
+            .as_ref()
+            .expect("tempo control")
+            .entity;
+        assert!((control.read(cx).value() - 142.0).abs() < 1e-6);
+    });
+
+    // Disconnect clears pending tempo receipt custody and restores canonical 142 BPM.
+    begin(&mut visual);
+    visual.simulate_input("155");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.pending_edits.pending_project_tempo.is_some());
+        assert!(view.retire_all_pending_edits_on_disconnect());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(view.pending_edits.pending_project_tempo.is_none());
+        let control = &view
+            .surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
+            .as_ref()
+            .expect("tempo control")
+            .entity;
+        assert!((control.read(cx).value() - 142.0).abs() < 1e-6);
+    });
+
+    // Drain the in-flight 155 BPM worker reply, then verify early enqueue refusal retires pending tempo back to 155 BPM.
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    begin(&mut visual);
+    visual.simulate_input("98");
+    editor.update(&mut visual, |view, _| {
+        view.persistence.pending_open_path = Some(std::path::PathBuf::from("/tmp/next.hex"));
+    });
+    visual.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.persistence.pending_open_path = None;
+        view.cancel_project_open();
+        view.error = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert!(view.pending_edits.pending_project_tempo.is_none());
+        let control = &view
+            .surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
+            .as_ref()
+            .expect("tempo control")
+            .entity;
+        assert!((control.read(cx).value() - 155.0).abs() < 1e-6);
+    });
+}

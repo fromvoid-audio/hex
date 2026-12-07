@@ -37,6 +37,7 @@ impl EditorView {
         } = post;
         if event.project_replaced {
             self.settings.project_target_gain.clear_all();
+            self.pending_edits.pending_project_tempo = None;
             self.session_grid.send_menu_track = None;
             self.recording.capture_midi.reset();
             self.recording.capture_automation.reset();

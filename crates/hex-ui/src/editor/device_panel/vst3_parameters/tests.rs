@@ -1521,6 +1521,22 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
     visual.run_until_parked();
     let depth = Box::leak(format!("map-vst3-row-depth-{}-0--30%", device.value()).into_boxed_str());
     assert!(visual.debug_bounds(depth).is_some());
+    // Releasing a non-left mouse button during left-button target drag must not prematurely commit.
+    visual.simulate_mouse_up(down, MouseButton::Right, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.device_panel
+                .modulation_target_drag
+                .is_active_for_test(),
+            "right mouse-up must not prematurely end left-button modulation target drag"
+        );
+        assert!(
+            view.device_panel
+                .modulation_target_drag
+                .pending_bank_for_test()
+                .is_none()
+        );
+    });
     visual.simulate_mouse_up(down, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |view, _| {
         let bank = view

@@ -239,7 +239,7 @@ fn group_snapshot(
         .map_err(|_| "eq group move is limited to 32 nodes")
 }
 
-pub(super) fn group_event(
+pub(in crate::editor::device_panel) fn group_event(
     view: &mut EditorView,
     cx: &Context<EditorView>,
     device: DeviceId,
@@ -299,11 +299,13 @@ pub(super) fn group_event(
         }
         return;
     }
-    let Some(mut plan) = view
-        .device_panel
-        .eq_panels
-        .get_mut(&device)
-        .and_then(|panel| panel.group_drag.take())
+    let Some((plan_key, plan_grabbed)) =
+        view.device_panel.eq_panels.get(&device).and_then(|panel| {
+            panel
+                .group_drag
+                .as_ref()
+                .map(|plan| (plan.key, plan.grabbed))
+        })
     else {
         return;
     };
@@ -312,14 +314,28 @@ pub(super) fn group_event(
         .gesture
         .snapshot()
         .is_some_and(|snapshot| {
-            snapshot.key == plan.key
+            snapshot.key == plan_key
                 && snapshot.key.generation == view.project_generation
                 && snapshot.target == GestureTarget::DeviceParameterSnapshot { device }
         })
         && !view.device_panel.gesture.has_pending_terminal();
-    if !owned || node.id != plan.grabbed {
+    if !owned {
+        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+            panel.group_drag = None;
+        }
         return;
     }
+    if node.id != plan_grabbed {
+        return;
+    }
+    let Some(mut plan) = view
+        .device_panel
+        .eq_panels
+        .get_mut(&device)
+        .and_then(|panel| panel.group_drag.take())
+    else {
+        return;
+    };
     let delta = [
         event.position[0] - plan.origin[0],
         event.position[1] - plan.origin[1],
@@ -366,9 +382,9 @@ pub(super) fn group_event(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct SlopeScroll {
+pub(in crate::editor::device_panel) struct SlopeScroll {
     pub(super) key: GestureKey,
-    pub(super) stream: u64,
+    pub(in crate::editor::device_panel) stream: u64,
     pub(super) node: NodeId,
     pub(super) parameter: ParameterId,
     pub(super) value: u32,
@@ -420,7 +436,7 @@ pub(super) fn scroll_event(
     cx.notify();
 }
 
-pub(super) fn scroll_event_core(
+pub(in crate::editor::device_panel) fn scroll_event_core(
     view: &mut EditorView,
     device: DeviceId,
     generation: u64,
@@ -431,6 +447,16 @@ pub(super) fn scroll_event_core(
         return;
     }
     if event.phase == Phase::Begin {
+        // Never wipe an active, non-terminal slope scroll on a nested Begin.
+        if let Some(active) = view
+            .device_panel
+            .eq_panels
+            .get(&device)
+            .and_then(|panel| panel.slope_scroll)
+            && live_gesture_matches(view, active.key)
+        {
+            return;
+        }
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
             panel.slope_scroll = None;
         }

@@ -24,7 +24,7 @@ use hex_widgets::{
 };
 
 mod axes;
-mod gestures;
+pub(super) mod gestures;
 mod group_move;
 mod state_edit;
 use group_move::{frequency_from_x, q_from_y};
@@ -78,12 +78,12 @@ pub(super) struct Panel {
     collapse: Option<NodeId>,
     /// A stationary Command-press on an existing node deletes it on release.
     command_delete: Option<NodeId>,
-    group_drag: Option<gestures::GroupDrag>,
+    pub(in crate::editor::device_panel) group_drag: Option<gestures::GroupDrag>,
     armed: bool,
     show_input: bool,
     focus_subscription: Option<Subscription>,
     pair_drag: Option<gestures::PairDrag>,
-    slope_scroll: Option<gestures::SlopeScroll>,
+    pub(in crate::editor::device_panel) slope_scroll: Option<gestures::SlopeScroll>,
     scroll_queue: scroll_queue::Queue,
     scroll_blur_subscription: Option<Subscription>,
     bank: u8,

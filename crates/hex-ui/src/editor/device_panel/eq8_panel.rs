@@ -1,6 +1,6 @@
 //! Compact eight-band equalizer panel backed by registered descriptors and DSP response data.
 mod graph;
-mod group;
+pub(super) mod group;
 mod selection;
 
 use super::{
@@ -54,7 +54,7 @@ pub(super) struct GraphControl {
     pub(super) entity: Entity<ResponseGraph>,
     _subscription: Subscription,
     _marquee_subscription: Subscription,
-    group_drag: Option<group::Drag>,
+    pub(in crate::editor::device_panel) group_drag: Option<group::Drag>,
     owner: hex_engine::ProcessorChainOwner,
     type_id: hex_lattice_contract::DeviceTypeId,
 }

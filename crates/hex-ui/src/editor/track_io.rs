@@ -1091,4 +1091,117 @@ mod tests {
             assert!(view.interaction.time_selection_gesture.is_none());
         });
     }
+
+    #[gpui::test]
+    fn track_io_and_send_menus_block_workspace_shortcuts_and_dismiss_on_escape(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(super::super::bind_editor_keys);
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("lead");
+        };
+        editor
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "reverb".into(),
+            }))
+            .unwrap();
+        let ret = editor.project().return_tracks()[0].id();
+        let (handle, entity) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            editor.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1100.0), px(700.0)));
+        visual.run_until_parked();
+
+        entity.update(&mut visual, |view, cx| {
+            view.selected_track = Some(track);
+            cx.notify();
+        });
+        visual.update(|window, cx| entity.read_with(cx, |view, _| view.focus.focus(window)));
+        visual.run_until_parked();
+
+        // 1. Open TrackIoMenu: workspace shortcuts ('t', RemoveTrack) must not bleed through; Escape dismisses.
+        let out_bounds = visual
+            .debug_bounds(Box::leak(
+                format!("track-output-picker-{}", track.value()).into_boxed_str(),
+            ))
+            .expect("output picker bounds");
+        visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("t");
+        visual.update(|window, cx| window.dispatch_action(Box::new(super::super::RemoveTrack), cx));
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(view.tracks.io.menu.is_some());
+            assert!(view.test_probes.last_enqueued_edit.is_none());
+            assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 1);
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.tracks.io.menu.is_none(),
+                "Escape must dismiss open TrackIoMenu"
+            );
+        });
+
+        // 2. Open SendMenu: workspace shortcuts ('t', RemoveTrack) blocked; Escape dismisses even with idle send slider focused.
+        entity.update(&mut visual, |view, cx| {
+            view.session_grid.send_menu_track = Some(track);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("t");
+        visual.update(|window, cx| window.dispatch_action(Box::new(super::super::RemoveTrack), cx));
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert_eq!(view.session_grid.send_menu_track, Some(track));
+            assert!(view.test_probes.last_enqueued_edit.is_none());
+            assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 1);
+        });
+        // Click the send slider inside SendMenu (entering text edit), press Escape once to
+        // cancel text edit (keeping SendMenu open), then press Escape again while idle to dismiss SendMenu.
+        let send_slider = visual
+            .debug_bounds(Box::leak(
+                format!("return-send-{}-{}-slider", track.value(), ret.value()).into_boxed_str(),
+            ))
+            .expect("return send slider bounds");
+        visual.simulate_mouse_down(
+            send_slider.center(),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_up(
+            send_slider.center(),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.session_grid.send_menu_track,
+                Some(track),
+                "first Escape cancels active send text edit without dismissing SendMenu"
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(
+                view.session_grid.send_menu_track.is_none(),
+                "Escape on an idle send NumericControl must dismiss SendMenu"
+            );
+        });
+    }
 }

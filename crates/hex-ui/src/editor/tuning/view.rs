@@ -288,18 +288,22 @@ impl EditorView {
                             cx.notify();
                         })),
                     )
-                    .child(button(active_theme, "undo", false).on_click(cx.listener(
-                        |view, _, _, cx| {
-                            view.enqueue(Request::Undo);
-                            cx.notify();
-                        },
-                    )))
-                    .child(button(active_theme, "redo", false).on_click(cx.listener(
-                        |view, _, _, cx| {
-                            view.enqueue(Request::Redo);
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        button(active_theme, "undo", false)
+                            .debug_selector(|| "tuning-undo".into())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.history_action(Request::Undo, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button(active_theme, "redo", false)
+                            .debug_selector(|| "tuning-redo".into())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.history_action(Request::Redo, cx);
+                                cx.notify();
+                            })),
+                    )
                     .child(div().flex_1())
                     .child(button(active_theme, "close", false).on_click(
                         cx.listener(|view, _, window, cx| view.close_tuning(window, cx)),

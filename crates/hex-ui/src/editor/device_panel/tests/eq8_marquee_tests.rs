@@ -353,3 +353,107 @@ fn eq8_group_drag_cancel_and_blank_selection_never_remove_fixed_device(cx: &mut 
         );
     });
 }
+
+#[gpui::test]
+fn eq8_group_drag_survives_nested_begin_and_mismatched_node_events(cx: &mut TestAppContext) {
+    let (handle, editor, track, device) = window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (_, points) = geometry(&editor, cx, device);
+    marquee(&mut visual, points);
+    let before = editor.read_with(cx, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices()[0]
+            .state()
+            .clone()
+    });
+    let (_, points) = geometry(&editor, cx, device);
+    let from = points[0];
+    let to = point(from.x + px(15.0), from.y - px(12.0));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+
+    // Feed a nested Begin AND a mismatched node_id Change/Commit while the live group drag is active.
+    editor.update(&mut visual, |view, cx| {
+        let active_mask = mask(view, device);
+        let grabbed_node = view
+            .device_panel
+            .eq8_graphs
+            .get(&device)
+            .and_then(|c| c.group_drag.as_ref().map(|d| d.node))
+            .expect("active eq8 group drag");
+        let other_node = if grabbed_node == 1 { 2 } else { 1 };
+        let nested_begin = hex_widgets::ResponseGraphEvent {
+            phase: hex_widgets::ResponseGraphPhase::Begin,
+            node_id: other_node,
+            position: [0.5, 0.5],
+            modifiers: Modifiers::default(),
+        };
+        crate::editor::device_panel::eq8_panel::group::event(
+            view,
+            device,
+            active_mask,
+            nested_begin,
+            cx,
+        );
+        assert!(
+            view.device_panel
+                .eq8_graphs
+                .get(&device)
+                .is_some_and(|c| c.group_drag.is_some()),
+            "nested Begin must not wipe active EQ8 group drag"
+        );
+
+        let mismatched_change = hex_widgets::ResponseGraphEvent {
+            phase: hex_widgets::ResponseGraphPhase::Change,
+            node_id: other_node,
+            position: [0.6, 0.6],
+            modifiers: Modifiers::default(),
+        };
+        crate::editor::device_panel::eq8_panel::group::event(
+            view,
+            device,
+            active_mask,
+            mismatched_change,
+            cx,
+        );
+        assert!(
+            view.device_panel
+                .eq8_graphs
+                .get(&device)
+                .is_some_and(|c| c.group_drag.is_some()),
+            "mismatched node_id event must not drop active EQ8 group drag"
+        );
+    });
+
+    // Releasing the real drag must still commit cleanly and not leave an orphaned worker gesture.
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    idle(&editor, cx);
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| {
+        assert!(v.device_panel.gesture.snapshot().is_none());
+        assert!(
+            v.device_panel
+                .eq8_graphs
+                .get(&device)
+                .is_some_and(|c| c.group_drag.is_none())
+        );
+        assert_ne!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .devices()[0]
+                .state(),
+            &before
+        );
+    });
+}

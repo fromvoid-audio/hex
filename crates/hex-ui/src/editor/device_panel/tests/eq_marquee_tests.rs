@@ -302,3 +302,147 @@ fn eq_curve_hover_preview_and_plain_grab_creates_node_without_command(cx: &mut T
         settled(view) && read(view, device) == before
     });
 }
+
+#[gpui::test]
+fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut TestAppContext) {
+    let (handle, editor, _root, device, before) = three_nodes(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let plain = Modifiers::default();
+
+    // 1. Marquee select 2 nodes and start an EQ group drag.
+    marquee(&mut visual, device, [0.5, 0.7], [0.25, 0.3], plain);
+    let selected_group = editor.read_with(&visual, |view, _| {
+        eq_panel::selection_for_test(view, device).1
+    });
+    assert_eq!(selected_group.len(), 2);
+    let first_node = before
+        .nodes
+        .iter()
+        .find(|n| n.id == selected_group[0])
+        .copied()
+        .unwrap();
+    let other_node = before
+        .nodes
+        .iter()
+        .find(|n| n.id != selected_group[0])
+        .copied()
+        .unwrap();
+
+    editor.update(&mut visual, |view, cx| {
+        let begin = hex_widgets::ResponseGraphEvent {
+            phase: hex_widgets::ResponseGraphPhase::Begin,
+            node_id: first_node.id.value(),
+            position: [0.35, 0.5],
+            modifiers: plain,
+        };
+        eq_panel::gestures::group_event(view, cx, device, first_node, &selected_group, begin);
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.group_drag.is_some())
+        );
+
+        // Mismatched node event must NOT drop the active group drag.
+        let mismatched = hex_widgets::ResponseGraphEvent {
+            phase: hex_widgets::ResponseGraphPhase::Change,
+            node_id: other_node.id.value(),
+            position: [0.5, 0.5],
+            modifiers: plain,
+        };
+        eq_panel::gestures::group_event(view, cx, device, other_node, &selected_group, mismatched);
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.group_drag.is_some()),
+            "mismatched node event must not drop active EQ group drag"
+        );
+
+        // Real Commit on grabbed node must still finish cleanly.
+        let commit = hex_widgets::ResponseGraphEvent {
+            phase: hex_widgets::ResponseGraphPhase::Commit,
+            node_id: first_node.id.value(),
+            position: [0.45, 0.6],
+            modifiers: plain,
+        };
+        eq_panel::gestures::group_event(view, cx, device, first_node, &selected_group, commit);
+    });
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) != before
+    });
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.gesture.snapshot().is_none());
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.group_drag.is_none())
+        );
+    });
+
+    // 2. Create a LowCut node at the left edge and verify nested Begin does not wipe active slope_scroll.
+    let low_cut_pt = plot(&mut visual, device, 0.04, 0.5);
+    eq_double_click(&mut visual, low_cut_pt);
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && read(view, device)
+                .nodes
+                .iter()
+                .any(|n| n.kind == hex_devices::eq::NodeKind::LowCut)
+    });
+    let cut = editor.read_with(&visual, |view, _| {
+        read(view, device)
+            .nodes
+            .into_iter()
+            .find(|n| n.kind == hex_devices::eq::NodeKind::LowCut)
+            .expect("low cut node")
+    });
+    editor.update(&mut visual, |view, _| {
+        let generation = view.project_generation;
+        let begin = hex_widgets::ResponseGraphScrollEvent {
+            phase: hex_widgets::ResponseGraphScrollPhase::Begin,
+            gesture_id: 1,
+            node_id: cut.id.value(),
+            steps: 0,
+        };
+        eq_panel::gestures::scroll_event_core(view, device, generation, begin);
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.slope_scroll.is_some())
+        );
+        let nested = hex_widgets::ResponseGraphScrollEvent {
+            phase: hex_widgets::ResponseGraphScrollPhase::Begin,
+            gesture_id: 2,
+            node_id: cut.id.value(),
+            steps: 0,
+        };
+        eq_panel::gestures::scroll_event_core(view, device, generation, nested);
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.slope_scroll.is_some_and(|s| s.stream == 1)),
+            "nested Begin must not wipe active slope_scroll"
+        );
+        let commit = hex_widgets::ResponseGraphScrollEvent {
+            phase: hex_widgets::ResponseGraphScrollPhase::Commit,
+            gesture_id: 1,
+            node_id: cut.id.value(),
+            steps: 1,
+        };
+        eq_panel::gestures::scroll_event_core(view, device, generation, commit);
+    });
+    pump_until(&editor, cx, settled);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.gesture.snapshot().is_none());
+        assert!(
+            view.device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.slope_scroll.is_none())
+        );
+    });
+}

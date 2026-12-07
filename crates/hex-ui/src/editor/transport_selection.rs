@@ -477,7 +477,7 @@ impl EditorView {
     }
 
     pub(super) fn remove_track(&mut self, cx: &mut Context<Self>) {
-        if !device_panel::finalize_controls(self, cx) {
+        if self.selection_delete_blocked() || !device_panel::finalize_controls(self, cx) {
             return;
         }
         if let (Some(track), Some(state)) = (self.selected_track, self.state.as_ref())

@@ -107,6 +107,11 @@ impl State {
         self.pending.as_ref().map(|pending| &pending.bank)
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor::device_panel) fn is_active_for_test(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     fn displayed_depth(&self, view: &EditorView, target: Target) -> Option<f32> {
         self.gesture
             .as_ref()
@@ -207,7 +212,9 @@ fn begin(
         MouseButton::Left,
         CURSOR,
         move |input, window, cx| {
-            let released = input.downcast_ref::<MouseUpEvent>();
+            let released = input
+                .downcast_ref::<MouseUpEvent>()
+                .filter(|event| event.button == MouseButton::Left);
             let position = input
                 .downcast_ref::<MouseMoveEvent>()
                 .map(|event| event.position)
