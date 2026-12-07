@@ -454,6 +454,14 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return BTreeMap::new();
         };
+        if !state
+            .project
+            .tracks()
+            .iter()
+            .any(|track| !track.focal_ranges().is_empty())
+        {
+            return BTreeMap::new();
+        }
         let Some(frame) = self.focal_reference_frame() else {
             return BTreeMap::new();
         };
@@ -464,6 +472,7 @@ impl EditorView {
             .project
             .tracks()
             .iter()
+            .filter(|track| !track.focal_ranges().is_empty())
             .filter_map(|track| {
                 let mark_type = track.focal_mark_at(beat)?;
                 Some((

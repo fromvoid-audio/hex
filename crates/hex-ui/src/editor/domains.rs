@@ -428,6 +428,8 @@ pub(in crate::editor) struct TimelineCacheState {
         RefCell<super::arrangement_clip_index::ArrangementClipIndex>,
     pub(in crate::editor) clip_title_cache: Rc<RefCell<super::clip_title_cache::ClipTitleCache>>,
     pub(in crate::editor) group_overview_cache: RefCell<super::group_overview::Cache>,
+    pub(in crate::editor) group_mute_index:
+        Option<(u64, u64, super::group_output_mute::GroupMuteAncestorIndex)>,
     pub(in crate::editor) overview_waveform_cache: Rc<RefCell<super::overview_waveform::Cache>>,
     pub(in crate::editor) waveform_geometry_cache: Rc<waveform_geometry::WaveformViewCache>,
     pub(in crate::editor) waveform_detail_cache:
@@ -459,6 +461,7 @@ impl TimelineCacheState {
             arrangement_clip_index: RefCell::new(Default::default()),
             clip_title_cache: Rc::new(RefCell::new(Default::default())),
             group_overview_cache: RefCell::default(),
+            group_mute_index: None,
             overview_waveform_cache: Rc::new(RefCell::new(
                 super::overview_waveform::Cache::default(),
             )),

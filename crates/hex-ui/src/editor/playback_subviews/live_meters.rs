@@ -126,10 +126,34 @@ impl LiveMetersView {
         self.palette = palette;
         self.target_db = target_db;
         self.main = main;
-        self.tracks.clear();
-        self.tracks.extend(meters.iter_track_readings());
-        self.returns.clear();
-        self.returns.extend(meters.iter_return_readings());
+        // Update track/return readings in place to avoid freeing/rebuilding
+        // BTreeMap nodes at 60 Hz during steady-state playback.
+        let mut tracks_all_present = self.tracks.len() == meters.track_count();
+        for (id, reading) in meters.iter_track_readings() {
+            if let Some(slot) = self.tracks.get_mut(&id) {
+                *slot = reading;
+            } else {
+                self.tracks.insert(id, reading);
+                tracks_all_present = false;
+            }
+        }
+        if !tracks_all_present || self.tracks.len() != meters.track_count() {
+            self.tracks.clear();
+            self.tracks.extend(meters.iter_track_readings());
+        }
+        let mut returns_all_present = self.returns.len() == meters.return_count();
+        for (id, reading) in meters.iter_return_readings() {
+            if let Some(slot) = self.returns.get_mut(&id) {
+                *slot = reading;
+            } else {
+                self.returns.insert(id, reading);
+                returns_all_present = false;
+            }
+        }
+        if !returns_all_present || self.returns.len() != meters.return_count() {
+            self.returns.clear();
+            self.returns.extend(meters.iter_return_readings());
+        }
         // Retain latches for live tracks/returns/main and update edge-triggered clips.
         let live_tracks = &self.tracks;
         let live_returns = &self.returns;
@@ -166,11 +190,10 @@ impl Render for LiveMetersView {
         {
             self.render_count = self.render_count.saturating_add(1);
         }
-        let (meter_slots, peak_slots): (Vec<MeterSlot>, Vec<PeakReadoutSlot>) =
-            match self.slots.try_borrow() {
-                Ok(slots) => (slots.meters.clone(), slots.peak_readouts.clone()),
-                Err(_) => return div().absolute().inset_0(),
-            };
+        let slots_rc = std::rc::Rc::clone(&self.slots);
+        let Ok(slots) = slots_rc.try_borrow() else {
+            return div().absolute().inset_0();
+        };
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::track_meter_style(active_theme);
         let colors = theme::meter_colors(active_theme);
@@ -184,9 +207,9 @@ impl Render for LiveMetersView {
         let unity_fraction = hex_ui_model::track_meter_scale::UNITY_FRACTION;
         let headroom_fraction = hex_ui_model::track_meter_scale::fraction(10_f32.powf(3.0 / 20.0));
 
-        let mut entries = Vec::with_capacity(meter_slots.len());
+        let mut entries = Vec::with_capacity(slots.meters.len());
         let mut latched_caps: Vec<(MeterLatchKey, usize, Bounds<Pixels>)> = Vec::new();
-        for slot in meter_slots {
+        for slot in &slots.meters {
             let clip = slot.clip_mask;
             let bounds = slot.bounds;
             if bounds.bottom() <= clip.top()
@@ -539,7 +562,7 @@ impl Render for LiveMetersView {
             );
         }
         let control_style = theme::control_style(active_theme);
-        for (index, slot) in peak_slots.into_iter().enumerate() {
+        for (index, slot) in slots.peak_readouts.iter().enumerate() {
             let visible = slot.bounds.intersect(&slot.clip_mask);
             if visible.is_empty() {
                 continue;

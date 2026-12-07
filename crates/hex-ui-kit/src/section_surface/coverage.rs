@@ -27,15 +27,17 @@ impl SectionCoverage {
         let lower_left = rects
             .lower_left
             .and_then(|bounds| PhysicalRect::clipped(bounds.scale(scale), mask));
-        self.0
-            .borrow_mut()
-            .push(SectionInterior { upper, lower_left });
+        if let Ok(mut interiors) = self.0.try_borrow_mut() {
+            interiors.push(SectionInterior { upper, lower_left });
+        }
     }
 
     // The Main canvas and section wrapper share their enclosing lane's
     // opacity. The wrapper and the fill canvas apply no opacity of their own.
     pub fn for_paint(&self, window: &Window) -> Option<SectionCoverageRead<'_>> {
-        let interiors = self.0.borrow();
+        let Ok(interiors) = self.0.try_borrow() else {
+            return None;
+        };
         if interiors.is_empty()
             || !window.is_paint_fully_opaque()
             || !interiors.is_sorted_by(|a, b| a.upper.left <= b.upper.left)
@@ -108,5 +110,58 @@ impl PhysicalRect {
             && self.right - mark.right >= 1.0
             && mark.top - self.top >= 1.0
             && self.bottom - mark.bottom >= 1.0
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests {
+    use super::*;
+    use gpui::{
+        Context, IntoElement, Render, Styled, TestAppContext, VisualTestContext, canvas, point, px,
+        size,
+    };
+
+    #[gpui::test]
+    fn reentrant_borrows_do_not_panic_in_record_or_for_paint(cx: &mut TestAppContext) {
+        let coverage = SectionCoverage::default();
+        let probe = coverage.clone();
+        let checked = Rc::new(std::cell::Cell::new(false));
+        let checked_out = checked.clone();
+        struct ProbeView {
+            coverage: SectionCoverage,
+            checked: Rc<std::cell::Cell<bool>>,
+        }
+        impl Render for ProbeView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let coverage = self.coverage.clone();
+                let checked = self.checked.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let rects = SectionFillRects {
+                            upper: Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(20.0))),
+                            lower_left: None,
+                            cut: 0.0,
+                        };
+                        let held_ref = coverage.0.borrow();
+                        coverage.record(rects, window);
+                        drop(held_ref);
+                        assert!(coverage.0.borrow().is_empty());
+
+                        let _held_mut = coverage.0.borrow_mut();
+                        assert!(coverage.for_paint(window).is_none());
+                        checked.set(true);
+                    },
+                )
+                .size_full()
+            }
+        }
+        let handle = cx.add_window(|_, _| ProbeView {
+            coverage: probe,
+            checked,
+        });
+        let visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        assert!(checked_out.get());
     }
 }
