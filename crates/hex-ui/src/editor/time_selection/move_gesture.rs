@@ -226,9 +226,20 @@ impl EditorView {
             (source_first, source_last)
         };
         let Some(rows) = state.project.tracks().get(first_index..=last_index) else {
+            gesture.preview = None;
             self.interaction.time_range_move_gesture = Some(gesture);
             return true;
         };
+        if !self.interaction.time_selection_project_scope
+            && source_contiguous
+            && !rows
+                .iter()
+                .all(|track| self.arrangement_track_visible(track.id()))
+        {
+            gesture.preview = None;
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        }
         let viewport = self.visible_viewport(state.timeline_frames);
         let Some(pointer_frame) =
             super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
@@ -326,8 +337,24 @@ impl EditorView {
             let Some(rows) = state.project.tracks().get(first..=last) else {
                 return true;
             };
+            if !self.interaction.time_selection_project_scope
+                && !rows
+                    .iter()
+                    .all(|track| self.arrangement_track_visible(track.id()))
+            {
+                return true;
+            }
             rows.iter().map(|track| track.id()).collect()
         } else {
+            if !self.interaction.time_selection_project_scope
+                && !gesture
+                    .range
+                    .tracks()
+                    .iter()
+                    .all(|id| self.arrangement_track_visible(*id))
+            {
+                return true;
+            }
             gesture.range.tracks().to_vec()
         };
         let Ok(destination) =
