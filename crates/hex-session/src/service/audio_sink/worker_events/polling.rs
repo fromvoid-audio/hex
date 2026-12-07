@@ -367,7 +367,11 @@ impl WorkerEvents {
             if self
                 .audio
                 .as_ref()
-                .is_some_and(|audio| audio.plugin_state_restore_ready().is_some())
+                .and_then(|audio| audio.plugin_state_restore_ready())
+                .is_some_and(|restore_context| {
+                    !(device_gesture_active || tuning_gesture_active)
+                        || restore_context.project_generation != context.project_generation
+                })
             {
                 return Some(QueuedRequest::continuation(
                     Request::ContinuePluginStateRestore,

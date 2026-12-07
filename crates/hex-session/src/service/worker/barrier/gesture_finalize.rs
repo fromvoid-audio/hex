@@ -210,6 +210,28 @@ impl WorkerLoop {
             } if *expected_generation != project_generation || *expected_revision != revision => {
                 Some("midi take refused · project changed; take retained".into())
             }
+            Request::TuningLibrary {
+                project_generation: expected_generation,
+                revision: expected_revision,
+                operation,
+                ..
+            } if *expected_generation != project_generation || *expected_revision != revision => {
+                match operation {
+                    crate::tuning_gesture::TuningLibraryOperation::Save { .. }
+                    | crate::tuning_gesture::TuningLibraryOperation::Export { .. } => {
+                        Some("tuning save or export belongs to a changed project revision".into())
+                    }
+                    crate::tuning_gesture::TuningLibraryOperation::Load { .. } => {
+                        Some("tuning load belongs to a changed project revision".into())
+                    }
+                    crate::tuning_gesture::TuningLibraryOperation::Import { .. } => {
+                        Some("tuning import belongs to a changed project revision".into())
+                    }
+                    crate::tuning_gesture::TuningLibraryOperation::List
+                    | crate::tuning_gesture::TuningLibraryOperation::Rename { .. }
+                    | crate::tuning_gesture::TuningLibraryOperation::Duplicate { .. } => None,
+                }
+            }
             _ => None,
         });
         if barrier_failure.is_none() {

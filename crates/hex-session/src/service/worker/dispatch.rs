@@ -206,8 +206,26 @@ impl WorkerLoop {
                 failure: None,
             });
         }
+        // A same-request gesture barrier may have committed an active device or
+        // tuning gesture after `gesture_finalize` validated `save_correlation`.
+        // Reconcile its revision across that serialized barrier commit while
+        // keeping recording-barrier correlations exact.
+        let effective_save_correlation = save_correlation.map(|identity| {
+            if recording_barrier_completion.is_none() {
+                SaveCorrelation {
+                    revision: reconcile_barrier_revision(
+                        identity.revision,
+                        exec.meta.revision_before_request,
+                        revision,
+                    ),
+                    ..identity
+                }
+            } else {
+                identity
+            }
+        });
         let pre_dispatch_refusal = if !recording_barrier::save_matches(
-            save_correlation,
+            effective_save_correlation,
             recording_barrier_completion,
             hex_engine::AudioSourceContext {
                 project_generation,

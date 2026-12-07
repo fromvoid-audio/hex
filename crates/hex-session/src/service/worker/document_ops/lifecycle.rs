@@ -21,7 +21,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
         }
 
         Request::ChangeProjectSampleRate { .. } | Request::Undo | Request::Redo
-            if ctx.meta.rate_transition.is_some() =>
+            if match &request {
+                Request::ChangeProjectSampleRate { .. } => ctx.meta.rate_transition.is_some(),
+                Request::Undo => {
+                    project_rate::history_needs_replacement(&ctx.worker.doc.session, false)
+                }
+                Request::Redo => {
+                    project_rate::history_needs_replacement(&ctx.worker.doc.session, true)
+                }
+                _ => false,
+            } =>
         {
             let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                 ctx.worker.media.compiled.as_ref().map(|(_, p)| {
@@ -33,7 +42,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             );
-            if let Some(transition) = ctx.meta.rate_transition.take() {
+            let transition = match &request {
+                Request::ChangeProjectSampleRate { .. } => ctx.meta.rate_transition.take(),
+                Request::Undo => Some(project_rate::Transition::History { redo: false }),
+                Request::Redo => Some(project_rate::Transition::History { redo: true }),
+                _ => None,
+            };
+            if let Some(transition) = transition {
                 let cancellation = RequestCancellation::new(
                     Arc::clone(&ctx.worker.doc.session.shutdown),
                     Arc::clone(&ctx.worker.doc.document_intent),

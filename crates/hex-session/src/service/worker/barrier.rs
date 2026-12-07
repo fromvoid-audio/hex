@@ -65,6 +65,7 @@ impl WorkerLoop {
             devices:
                 CoreDeviceState {
                     device_gesture,
+                    tuning_gesture,
                     pending_sampler_parameter,
                     pending_plugin_effect,
                     ..
@@ -80,8 +81,11 @@ impl WorkerLoop {
         let revision = *revision;
         let project_generation = *project_generation;
         let mut queued = queued;
-        let replacing_project =
-            queued.request.is_project_open() || is_rate_replacement(&queued.request, session);
+        let gesture_will_commit =
+            device_gesture.snapshot().is_some() || tuning_gesture.snapshot().is_some();
+        let replacing_project = queued.request.is_project_open()
+            || (!(matches!(&queued.request, Request::Undo | Request::Redo) && gesture_will_commit)
+                && is_rate_replacement(&queued.request, session));
         if replacing_project {
             if !plugin_recording.close_safe() {
                 queued.recording_barrier = Some(recording_barrier::Completion::Failed(
@@ -153,6 +157,8 @@ impl WorkerLoop {
         // returns this worker to its loop (see `stopped_arrangement`, #4544).
         let fence_recovery = if events.resident_publication_enabled()
             && (session.uses_ordinary_worker_publication() || resident_snapshot.is_some())
+            && !gesture_will_commit
+            && pending_sampler_parameter.is_none()
         {
             match &queued.request {
                 Request::EditArrangementSection {
@@ -342,7 +348,7 @@ impl WorkerLoop {
             Request::ChangeProjectSampleRate { choice, .. } => {
                 Some(project_rate::Transition::Apply(*choice))
             }
-            Request::Undo | Request::Redo => {
+            Request::Undo | Request::Redo if !gesture_will_commit => {
                 let redo = matches!(&request, Request::Redo);
                 project_rate::history_needs_replacement(session, redo)
                     .then_some(project_rate::Transition::History { redo })
