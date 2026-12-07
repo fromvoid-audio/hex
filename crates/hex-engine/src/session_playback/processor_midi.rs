@@ -118,7 +118,8 @@ impl ProcessorMidiState {
     }
 
     pub(super) fn has_pending_releases(&self) -> bool {
-        self.flush_releases && self.router.total_held_notes() > 0
+        (self.flush_releases && self.router.total_held_notes() > 0)
+            || self.router.has_pending_events()
     }
 
     #[inline]
@@ -310,9 +311,6 @@ impl CollectingForeign<'_> {
         &mut self,
         node: ForeignProcessorNode<'_>,
     ) -> Result<(), DeviceContractError> {
-        if node.bypassed {
-            return Ok(());
-        }
         let ProcessorChainOwner::Track(track_id) = node.owner else {
             return Ok(());
         };
@@ -321,6 +319,10 @@ impl CollectingForeign<'_> {
             device_id: node.device_id,
         };
         if !self.router.has_enabled_source(source) {
+            return Ok(());
+        }
+        if node.bypassed {
+            let _ = self.router.flush_source_releases_to_pending_bounded(source);
             return Ok(());
         }
         match self

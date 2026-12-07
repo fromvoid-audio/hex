@@ -505,6 +505,29 @@ impl ProcessorMidiRouter {
         remaining
     }
 
+    /// Flush up to `MAX_FOREIGN_OUTPUT_NOTES` held notes per enabled route
+    /// originating from `source` into `slot.pending` as synthetic Note-Offs at
+    /// sample 0 (for dynamic `HostBypass` of a MIDI-emitting source processor).
+    /// Returns `true` if any route still has held notes remaining.
+    pub fn flush_source_releases_to_pending_bounded(
+        &mut self,
+        source: ProcessorMidiSource,
+    ) -> bool {
+        let mut remaining = false;
+        for slot in &mut self.slots {
+            if slot.route.enabled && slot.route.source == source {
+                remaining |= slot.flush_releases_to_pending_bounded();
+            }
+        }
+        remaining
+    }
+
+    /// True if any route has staged events in `slot.pending` awaiting delivery
+    /// during the current block.
+    pub fn has_pending_events(&self) -> bool {
+        self.slots.iter().any(|slot| !slot.pending.is_empty())
+    }
+
     /// True if at least one prepared route is enabled.
     pub fn has_enabled_routes(&self) -> bool {
         self.slots.iter().any(|slot| slot.route.enabled)

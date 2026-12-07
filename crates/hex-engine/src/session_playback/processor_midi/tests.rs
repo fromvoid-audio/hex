@@ -1029,3 +1029,166 @@ fn routed_midi_keeps_unrelated_tracks_resident_source_eligible_with_bit_identica
         "unrelated resident audio tracks must remain eligible for resident-source batching"
     );
 }
+
+#[test]
+fn has_pending_releases_stays_true_after_begin_block_drains_held_into_pending() {
+    let source = ProcessorMidiSource {
+        track_id: 1,
+        device_id: 10,
+    };
+    let table = ProcessorMidiRouteTable::default()
+        .with_route(source, 2, true)
+        .unwrap();
+    let mut state = ProcessorMidiState {
+        router: ProcessorMidiRouter::prepare(&table),
+        owner_order: Vec::new(),
+        owner_waves: Vec::new(),
+        delivered: ForeignOutputEvents::new(),
+        delivered_tokens: [0; MAX_FOREIGN_OUTPUT_NOTES],
+        flush_releases: false,
+        scratch_flush_releases: false,
+        enabled_sources: [0; BITSET_WORDS],
+        enabled_destinations: [0; BITSET_WORDS],
+    };
+
+    let mut foreign = RoutingForeignEndpoint::default();
+    foreign.schedule_output(
+        source.device_id,
+        0,
+        ForeignNote {
+            frame: 0,
+            channel: 0,
+            pitch: 60,
+            kind: ForeignNoteKind::On,
+            value: 100,
+            note_id: NonZeroU32::new(1),
+            is_live: false,
+        },
+    );
+    let config = vst3_state();
+    let prepared = PreparedForeignProcessor::new(8, 0, 8)
+        .unwrap()
+        .with_instrument_profile();
+    let node = ForeignProcessorNode {
+        owner: ProcessorChainOwner::Track(source.track_id),
+        device_id: source.device_id,
+        device_type: TEST_VST3,
+        sample_rate: 48_000,
+        configuration: &config,
+        prepared,
+        automation: None,
+        bypassed: false,
+        input_gain: 1.0,
+        output_gain: 1.0,
+    };
+    let mut frames = [[0.0_f32; 2]; 8];
+    foreign.process_segment(node, 0, &mut frames, None).unwrap();
+
+    state.router.begin_block();
+    state
+        .router
+        .collect_from_foreign(source, node, &mut foreign, 8)
+        .unwrap();
+    assert_eq!(state.router.total_held_notes(), 1);
+
+    state.request_release_flush();
+    assert!(state.has_pending_releases());
+
+    // `begin_block` drains `slot.held` into `slot.pending` (`total_held_notes -> 0`).
+    // `has_pending_releases` must still return true so `main_tails_only` does not
+    // skip track rendering and discard the synthetic Note-Off.
+    state.begin_block();
+    assert_eq!(state.router.total_held_notes(), 0);
+    assert!(state.has_pending_releases());
+
+    let count = state.deliver_for_track(2).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(state.delivered.as_slice()[0].pitch, 60);
+    assert_eq!(state.delivered.as_slice()[0].kind, ForeignNoteKind::Off);
+}
+
+#[test]
+fn collect_after_segment_flushes_held_notes_when_source_enters_dynamic_host_bypass() {
+    let source = ProcessorMidiSource {
+        track_id: 1,
+        device_id: 10,
+    };
+    let table = ProcessorMidiRouteTable::default()
+        .with_route(source, 2, true)
+        .unwrap();
+    let mut state = ProcessorMidiState {
+        router: ProcessorMidiRouter::prepare(&table),
+        owner_order: Vec::new(),
+        owner_waves: Vec::new(),
+        delivered: ForeignOutputEvents::new(),
+        delivered_tokens: [0; MAX_FOREIGN_OUTPUT_NOTES],
+        flush_releases: false,
+        scratch_flush_releases: false,
+        enabled_sources: [0; BITSET_WORDS],
+        enabled_destinations: [0; BITSET_WORDS],
+    };
+
+    let mut foreign = RoutingForeignEndpoint::default();
+    foreign.schedule_output(
+        source.device_id,
+        0,
+        ForeignNote {
+            frame: 0,
+            channel: 0,
+            pitch: 64,
+            kind: ForeignNoteKind::On,
+            value: 96,
+            note_id: NonZeroU32::new(2),
+            is_live: false,
+        },
+    );
+    let config = vst3_state();
+    let prepared = PreparedForeignProcessor::new(8, 0, 8)
+        .unwrap()
+        .with_instrument_profile();
+    let active_node = ForeignProcessorNode {
+        owner: ProcessorChainOwner::Track(source.track_id),
+        device_id: source.device_id,
+        device_type: TEST_VST3,
+        sample_rate: 48_000,
+        configuration: &config,
+        prepared,
+        automation: None,
+        bypassed: false,
+        input_gain: 1.0,
+        output_gain: 1.0,
+    };
+    let mut frames = [[0.0_f32; 2]; 8];
+    foreign
+        .process_segment(active_node, 0, &mut frames, None)
+        .unwrap();
+
+    state.router.begin_block();
+    state
+        .router
+        .collect_from_foreign(source, active_node, &mut foreign, 8)
+        .unwrap();
+    assert_eq!(state.router.total_held_notes(), 1);
+
+    // Next block: source dynamically enters `HostBypass` (`bypassed: true`).
+    state.router.begin_block();
+    let mut routing_error = None;
+    let mut collector = CollectingForeign {
+        inner: &mut foreign,
+        router: &mut state.router,
+        block_frames: 8,
+        routing_error: &mut routing_error,
+    };
+    let bypassed_node = ForeignProcessorNode {
+        bypassed: true,
+        ..active_node
+    };
+    collector.collect_after_segment(bypassed_node).unwrap();
+    assert!(routing_error.is_none());
+    assert_eq!(state.router.total_held_notes(), 0);
+
+    let count = state.deliver_for_track(2).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(state.delivered.as_slice()[0].pitch, 64);
+    assert_eq!(state.delivered.as_slice()[0].kind, ForeignNoteKind::Off);
+}
