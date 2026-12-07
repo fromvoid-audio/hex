@@ -261,6 +261,7 @@ impl SessionPlayback {
                 let no_loop_fade =
                     !loop_fade.is_some_and(|fade| fade.intersects(track_ctx_arr, BLOCK_FRAMES));
                 let track_ctx = RouteBlockContext {
+                    playing: true,
                     performance_frame: track_ctx_perf,
                     arrangement_frame: track_ctx_arr,
                     loop_pass,
@@ -583,6 +584,7 @@ impl SessionPlayback {
                 let main_slot = &mut pending_main_in[step & 1];
                 main_slot.fill([0.0; 2]);
                 let track_ctx = RouteBlockContext {
+                    playing: true,
                     performance_frame: track_ctx_perf,
                     arrangement_frame: track_ctx_arr,
                     loop_pass,

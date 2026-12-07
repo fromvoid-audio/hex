@@ -151,6 +151,8 @@ pub struct TransportStamp {
 pub(crate) struct StampStreak {
     /// Consecutive `transport_is_running` stamps at the newest end.
     pub(crate) running_streak: u32,
+    /// Consecutive non-running (`!transport_is_running`) stamps at the newest end.
+    pub(crate) stopped_streak: u32,
     /// Consecutive stamps sharing `last_tempo` (clamped to ring capacity).
     pub(crate) constant_tempo_streak: u32,
     pub(crate) last_tempo: Option<u32>,
@@ -170,6 +172,7 @@ impl StampStreak {
     fn push_one(&mut self, stamp: &TransportStamp, cap: u32) {
         if stamp.transport_is_running {
             self.running_streak = self.running_streak.saturating_add(1);
+            self.stopped_streak = 0;
             let contiguous = self.contiguous_running_streak > 0
                 && self.last_arr_frame.checked_add(1) == Some(stamp.arrangement_frame)
                 && self.last_perf_frame.checked_add(1) == Some(stamp.performance_frame);
@@ -182,6 +185,7 @@ impl StampStreak {
             self.last_perf_frame = stamp.performance_frame;
         } else {
             self.running_streak = 0;
+            self.stopped_streak = self.stopped_streak.saturating_add(1);
             self.contiguous_running_streak = 0;
         }
         if let Some(tempo) = stamp.tempo_micro_bpm {
@@ -219,8 +223,10 @@ impl StampStreak {
     ) {
         if summary.transport_is_running {
             self.running_streak = self.running_streak.saturating_add(count);
+            self.stopped_streak = 0;
         } else {
             self.running_streak = 0;
+            self.stopped_streak = self.stopped_streak.saturating_add(count);
         }
         if summary.contiguous_running {
             let continues = self.contiguous_running_streak > 0
@@ -277,6 +283,7 @@ impl StampStreak {
         let last_frame = run.start_frame + (run.len - 1) as u64;
         if run.transport_is_running {
             self.running_streak = self.running_streak.saturating_add(count);
+            self.stopped_streak = 0;
             let continues = self.contiguous_running_streak > 0
                 && self.last_arr_frame.checked_add(1) == Some(first_frame)
                 && self.last_perf_frame.checked_add(1) == Some(first_frame);
@@ -291,6 +298,7 @@ impl StampStreak {
             self.last_perf_frame = last_frame;
         } else {
             self.running_streak = 0;
+            self.stopped_streak = self.stopped_streak.saturating_add(count);
             self.contiguous_running_streak = 0;
         }
         let continues_tempo = self.last_tempo == Some(run.tempo_micro_bpm);
@@ -472,6 +480,10 @@ impl CompensationRuntime {
 
     pub(crate) const fn running_stamp_streak(&self) -> u32 {
         self.stamp_streak().running_streak
+    }
+
+    pub(crate) const fn stopped_stamp_streak(&self) -> u32 {
+        self.stamp_streak().stopped_streak
     }
 
     pub fn begin_transaction(&mut self) -> Result<(), CompensationError> {

@@ -67,11 +67,18 @@ impl SessionPlayback {
                 .get(index)
                 .and_then(Option::as_ref)
                 .is_some();
+            let has_source_owner = !ctx.playing
+                && self
+                    .mutable_instruments
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|runtime| runtime.is_source_owner());
             let has_source_effects = self.source_effects.has_chain(index);
-            let has_analytic_source = has_instrument
-                || has_midi_source
-                || self.revision.source_routing().is_shared(index)
-                || !matches!(route.owner, RouteOwner::Arrangement);
+            let has_analytic_source = ctx.playing
+                && (has_instrument
+                    || has_midi_source
+                    || self.revision.source_routing().is_shared(index)
+                    || !matches!(route.owner, RouteOwner::Arrangement));
             // Release entries are sorted by track, tail group and voice order.
             // The graph visits tracks in topological rather than index order.
             let first_release = self
@@ -90,7 +97,8 @@ impl SessionPlayback {
                 || ctx.source_input_receiver == Some(index)
                 || !releases.is_empty()
                 || has_analytic_source
-                || has_mutable_instrument
+                || (ctx.playing && has_mutable_instrument)
+                || has_source_owner
                 || has_foreign_instrument
                 || has_source_effects;
 
@@ -100,64 +108,85 @@ impl SessionPlayback {
                 } else {
                     &mut scratch.audio[..count]
                 };
-                let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
-                    && route.audio_release.is_none()
-                    && self
-                        .aux_routers
-                        .browser_audition
-                        .voices
-                        .for_track(&route)
-                        .is_empty()
-                    && !ctx
-                        .loop_fade
-                        .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
-                    && self.revision.arrangement().tracks()[index]
-                        .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
-                if !direct_overwrite {
-                    audio.fill([0.0; 2]);
-                    render_route_source_chunk(
-                        RouteSourceContext {
-                            revision: &self.revision,
-                            midi: crate::session_inventory::EffectiveSessionMidi::new(
-                                self.revision.session(),
-                                self.midi_admission.as_ref(),
+                if ctx.playing {
+                    let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
+                        && route.audio_release.is_none()
+                        && self
+                            .aux_routers
+                            .browser_audition
+                            .voices
+                            .for_track(&route)
+                            .is_empty()
+                        && !ctx
+                            .loop_fade
+                            .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
+                        && self.revision.arrangement().tracks()[index]
+                            .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
+                    if !direct_overwrite {
+                        audio.fill([0.0; 2]);
+                        render_route_source_chunk(
+                            RouteSourceContext {
+                                revision: &self.revision,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                route,
+                                historical_floor,
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.clocks.interactive_onset_floor)
+                                    .flatten(),
+                                suppressions: &self.scratch.suppressions,
+                                continuations: &self.analytic_state.analytic_continuations,
+                                index,
+                                raw: true,
+                                loop_fade: ctx.loop_fade,
+                                timing: &ctx.timing,
+                                table: self.revision.session().sine_table(),
+                            },
+                            &mut self.spans,
+                            ctx.performance_frame,
+                            ctx.arrangement_frame,
+                            audio,
+                            pages.as_deref_mut(),
+                            SourceStage::audio(
+                                self.aux_routers.browser_audition.voices.for_track(&route),
                             ),
-                            route,
-                            historical_floor,
-                            interactive_onset_floor: (ctx.loop_pass == 0)
-                                .then_some(self.clocks.interactive_onset_floor)
-                                .flatten(),
-                            suppressions: &self.scratch.suppressions,
-                            continuations: &self.analytic_state.analytic_continuations,
-                            index,
-                            raw: true,
-                            loop_fade: ctx.loop_fade,
-                            timing: &ctx.timing,
-                            table: self.revision.session().sine_table(),
-                        },
-                        &mut self.spans,
-                        ctx.performance_frame,
-                        ctx.arrangement_frame,
-                        audio,
-                        pages.as_deref_mut(),
-                        SourceStage::audio(
-                            self.aux_routers.browser_audition.voices.for_track(&route),
-                        ),
-                    )?;
+                        )?;
+                    }
+                } else {
+                    audio.fill([0.0; 2]);
                 }
             }
 
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
                 let audio = &mut scratch.audio[..count];
-                for (i, (dst, src)) in audio
-                    .iter_mut()
-                    .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
-                    .enumerate()
-                {
-                    if self.track_monitors_live_audio(index, ctx.arrangement_frame + i as u64, true)
+                if ctx.playing {
+                    for (i, (dst, src)) in audio
+                        .iter_mut()
+                        .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
+                        .enumerate()
                     {
-                        dst[0] += src[0];
-                        dst[1] += src[1];
+                        if self.track_monitors_live_audio(
+                            index,
+                            ctx.arrangement_frame + i as u64,
+                            true,
+                        ) {
+                            dst[0] += src[0];
+                            dst[1] += src[1];
+                        }
+                    }
+                } else {
+                    let track = &self.revision.arrangement().tracks()[index];
+                    if Self::track_monitors_live_audio_for(
+                        track,
+                        route.owner,
+                        ctx.arrangement_frame,
+                        false,
+                    ) {
+                        audio.copy_from_slice(
+                            &input.frames[ctx.frame_offset..ctx.frame_offset + count],
+                        );
                     }
                 }
             }
@@ -200,23 +229,119 @@ impl SessionPlayback {
             }
 
             if ctx.source_input_receiver == Some(index) {
-                let authored = self.authored_source_voices(index)?;
-                source_live::render_source_live_input(
-                    source_live::SourceLiveInput {
-                        revision: &self.revision,
-                        keyboard: self.live_input.computer_keyboard.as_deref_mut(),
-                        source: self.mutable_instruments[index].as_mut(),
-                        onsets: &mut self.analytic_state.mutable_onsets,
-                        events: &mut self.analytic_state.mutable_events,
-                        authored,
+                if ctx.playing {
+                    let authored = self.authored_source_voices(index)?;
+                    source_live::render_source_live_input(
+                        source_live::SourceLiveInput {
+                            revision: &self.revision,
+                            keyboard: self.live_input.computer_keyboard.as_deref_mut(),
+                            source: self.mutable_instruments[index].as_mut(),
+                            onsets: &mut self.analytic_state.mutable_onsets,
+                            events: &mut self.analytic_state.mutable_events,
+                            authored,
+                            performance: ctx.performance_frame,
+                            timing: &ctx.timing,
+                            playing: true,
+                            parameter_values: None,
+                            pending: self.route_state.pending_shared_live,
+                        },
+                        generator,
+                    )?;
+                } else {
+                    let parameter_context = instrument_automation::SourceAutomation::new(
+                        &self.revision,
+                        index,
+                        instrument_automation::Origin {
+                            arrangement: Some(ctx.arrangement_frame),
+                            performance: ctx.performance_frame,
+                            pass: ctx.loop_pass,
+                            running: false,
+                        },
+                        generator.len(),
+                    )?;
+                    let parameter_block = parameter_context.block();
+                    source_live::render_source_live_input(
+                        source_live::SourceLiveInput {
+                            revision: &self.revision,
+                            keyboard: self.live_input.computer_keyboard.as_deref_mut(),
+                            source: self.mutable_instruments[index].as_mut(),
+                            onsets: &mut self.analytic_state.mutable_onsets,
+                            events: &mut self.analytic_state.mutable_events,
+                            authored: 0,
+                            performance: ctx.performance_frame,
+                            timing: &ctx.timing,
+                            playing: false,
+                            parameter_values: parameter_block.as_ref().map(|values| {
+                                values as &dyn hex_lattice::NativeParameterAutomation
+                            }),
+                            pending: None,
+                        },
+                        generator,
+                    )?;
+                }
+            } else if has_source_owner
+                && let Some(runtime) = self.mutable_instruments[index]
+                    .as_mut()
+                    .filter(|runtime| runtime.is_source_owner())
+            {
+                self.analytic_state.mutable_onsets.clear();
+                let source_clock = runtime
+                    .source_monitor_clock(
+                        ctx.timing
+                            .frame_to_beat(ctx.performance_frame)
+                            .map_err(|_| SessionPlaybackError::TempoConversion)?
+                            .raw(),
+                        ctx.timing
+                            .tempo_micro_bpm_at_frame(ctx.performance_frame)
+                            .ok_or(SessionPlaybackError::TempoConversion)?,
+                        ctx.timing.sample_rate(),
+                    )
+                    .map_err(|error| error.render_error())?;
+                let parameter_context = instrument_automation::SourceAutomation::new(
+                    &self.revision,
+                    index,
+                    instrument_automation::Origin {
+                        arrangement: Some(ctx.arrangement_frame),
                         performance: ctx.performance_frame,
-                        timing: &ctx.timing,
-                        playing: true,
-                        parameter_values: None,
-                        pending: self.route_state.pending_shared_live,
+                        pass: ctx.loop_pass,
+                        running: false,
                     },
-                    generator,
+                    generator.len(),
                 )?;
+                let parameter_block = parameter_context.block();
+                let static_bypassed =
+                    self.revision.arrangement().tracks()[index].instrument_bypassed;
+                let instrument_bypass = parameter_block.as_ref().map(|block| {
+                    crate::mutable_instrument::InstrumentBypassInput {
+                        block,
+                        offset: 0,
+                        static_bypassed,
+                    }
+                });
+                runtime
+                    .process_source_segment(
+                        ctx.performance_frame,
+                        generator,
+                        &mut self.analytic_state.mutable_onsets,
+                        &mut self.analytic_state.mutable_events,
+                        crate::mutable_instrument::SegmentHostInputs {
+                            clock: Some(&source_clock),
+                            arrangement_clock: parameter_context.arrangement_clock(),
+                            automation: parameter_block
+                                .as_ref()
+                                .filter(|values| {
+                                    !hex_lattice::NativeParameterAutomation::parameter_ids(*values)
+                                        .is_empty()
+                                })
+                                .map(|values| {
+                                    values as &dyn hex_lattice::NativeParameterAutomation
+                                }),
+                            instrument_bypass,
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                    .map_err(|error| error.render_error())?;
             }
 
             let is_pm_dest = self
@@ -248,7 +373,7 @@ impl SessionPlayback {
                 }
             }
 
-            if has_mutable_instrument {
+            if ctx.playing && has_mutable_instrument {
                 render_mutable_instrument_chunk(
                     MutableInstrumentChunkContext {
                         revision: &self.revision,
@@ -310,7 +435,7 @@ impl SessionPlayback {
                 .filter(|_| keyboard_track)
             {
                 let clock = keyboard
-                    .musical_clock(&ctx.timing, ctx.performance_frame, true)
+                    .musical_clock(&ctx.timing, ctx.performance_frame, ctx.playing)
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 keyboard
                     .render(generator, Some(&clock))
@@ -389,16 +514,25 @@ impl SessionPlayback {
                         } else {
                             base_foreign
                         };
+                    let frame_perf = if ctx.playing {
+                        ctx.performance_frame + i as u64
+                    } else {
+                        ctx.performance_frame
+                    };
+                    let frame_arr = if ctx.playing {
+                        ctx.arrangement_frame + i as u64
+                    } else {
+                        ctx.arrangement_frame
+                    };
                     let frame_res = self.foreign_arrangement.render_frame(
                         index,
                         track,
                         foreign_arrangement::FrameContext {
-                            performance: ctx.performance_frame + i as u64,
-                            arrangement: ctx.arrangement_frame + i as u64,
+                            performance: frame_perf,
+                            arrangement: frame_arr,
                             loop_pass: ctx.loop_pass,
-                            playing: true,
-                            chase: self.clocks.interactive_start_frame
-                                == Some(ctx.performance_frame + i as u64),
+                            playing: ctx.playing,
+                            chase: self.clocks.interactive_start_frame == Some(frame_perf),
                             interactive_onset_floor: (ctx.loop_pass == 0)
                                 .then_some(self.clocks.interactive_onset_floor)
                                 .flatten(),

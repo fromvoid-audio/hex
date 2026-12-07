@@ -96,7 +96,7 @@ impl SessionPlayback {
         }
     }
 
-    pub(super) fn with_render_scratch_and_scalar<T>(
+    pub(in super::super) fn with_render_scratch_and_scalar<T>(
         &mut self,
         f: impl FnOnce(
             &mut Self,

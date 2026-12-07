@@ -140,6 +140,12 @@ impl SessionPlayback {
                         if (!is_pure && !is_hybrid)
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
+                            || (!ctx.playing
+                                && self
+                                    .mutable_instruments
+                                    .get(index)
+                                    .and_then(Option::as_ref)
+                                    .is_some_and(|runtime| runtime.is_source_owner()))
                             || self
                                 .aux_routers
                                 .processor_midi_router
@@ -369,172 +375,192 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
         let route = self.scratch.routes[index];
-        let (has_instrument, has_midi_source) = {
-            let track = &self.revision.arrangement().tracks()[index];
-            (
-                track.instrument.is_some(),
-                track.midi_source_index.is_some(),
-            )
-        };
-        let has_mutable_instrument = self
-            .mutable_instruments
-            .get(index)
-            .and_then(Option::as_ref)
-            .is_some();
-        let has_analytic_source = has_instrument
-            || has_midi_source
-            || self.revision.source_routing().is_shared(index)
-            || !matches!(route.owner, RouteOwner::Arrangement);
-        let first_release = self
-            .scratch
-            .releases
-            .partition_point(|entry| entry.location.track_index() < index);
-        let release_end = first_release
-            + self.scratch.releases[first_release..]
-                .partition_point(|entry| entry.location.track_index() == index);
-        let has_generator =
-            first_release < release_end || has_analytic_source || has_mutable_instrument;
+        let has_generator = if ctx.playing {
+            let (has_instrument, has_midi_source) = {
+                let track = &self.revision.arrangement().tracks()[index];
+                (
+                    track.instrument.is_some(),
+                    track.midi_source_index.is_some(),
+                )
+            };
+            let has_mutable_instrument = self
+                .mutable_instruments
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some();
+            let has_analytic_source = has_instrument
+                || has_midi_source
+                || self.revision.source_routing().is_shared(index)
+                || !matches!(route.owner, RouteOwner::Arrangement);
+            let first_release = self
+                .scratch
+                .releases
+                .partition_point(|entry| entry.location.track_index() < index);
+            let release_end = first_release
+                + self.scratch.releases[first_release..]
+                    .partition_point(|entry| entry.location.track_index() == index);
+            let has_generator =
+                first_release < release_end || has_analytic_source || has_mutable_instrument;
 
-        let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
-            && route.audio_release.is_none()
-            && self
-                .aux_routers
-                .browser_audition
-                .voices
-                .for_track(&route)
-                .is_empty()
-            && !ctx
-                .loop_fade
-                .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
-            && self.revision.arrangement().tracks()[index]
-                .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
-        if !direct_overwrite {
-            audio.fill([0.0; 2]);
-            render_route_source_chunk(
-                RouteSourceContext {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    route,
-                    historical_floor: self.historical_floor_for(index),
-                    interactive_onset_floor: (ctx.loop_pass == 0)
-                        .then_some(self.clocks.interactive_onset_floor)
-                        .flatten(),
-                    suppressions: &self.scratch.suppressions,
-                    continuations: &self.analytic_state.analytic_continuations,
-                    index,
-                    raw: true,
-                    loop_fade: ctx.loop_fade,
-                    timing: &ctx.timing,
-                    table: self.revision.session().sine_table(),
-                },
-                &mut self.spans,
-                ctx.performance_frame,
-                ctx.arrangement_frame,
-                audio,
-                pages,
-                SourceStage::audio(self.aux_routers.browser_audition.voices.for_track(&route)),
-            )?;
-        }
-        if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
-            for (i, (dst, src)) in audio
-                .iter_mut()
-                .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
-                .enumerate()
-            {
-                if self.track_monitors_live_audio(index, ctx.arrangement_frame + i as u64, true) {
-                    dst[0] += src[0];
-                    dst[1] += src[1];
+            let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
+                && route.audio_release.is_none()
+                && self
+                    .aux_routers
+                    .browser_audition
+                    .voices
+                    .for_track(&route)
+                    .is_empty()
+                && !ctx
+                    .loop_fade
+                    .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
+                && self.revision.arrangement().tracks()[index]
+                    .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
+            if !direct_overwrite {
+                audio.fill([0.0; 2]);
+                render_route_source_chunk(
+                    RouteSourceContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        route,
+                        historical_floor: self.historical_floor_for(index),
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.clocks.interactive_onset_floor)
+                            .flatten(),
+                        suppressions: &self.scratch.suppressions,
+                        continuations: &self.analytic_state.analytic_continuations,
+                        index,
+                        raw: true,
+                        loop_fade: ctx.loop_fade,
+                        timing: &ctx.timing,
+                        table: self.revision.session().sine_table(),
+                    },
+                    &mut self.spans,
+                    ctx.performance_frame,
+                    ctx.arrangement_frame,
+                    audio,
+                    pages,
+                    SourceStage::audio(self.aux_routers.browser_audition.voices.for_track(&route)),
+                )?;
+            }
+            if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
+                for (i, (dst, src)) in audio
+                    .iter_mut()
+                    .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
+                    .enumerate()
+                {
+                    if self.track_monitors_live_audio(index, ctx.arrangement_frame + i as u64, true)
+                    {
+                        dst[0] += src[0];
+                        dst[1] += src[1];
+                    }
                 }
             }
-        }
-        if has_generator {
-            generator.fill([0.0; 2]);
-        }
-        if has_analytic_source {
-            render_source_instrument_chunk(
-                RouteSourceContext {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    route: effective_midi_route(&self.revision, &self.scratch.routes, index)?,
-                    historical_floor: self.historical_floor_for(index),
-                    interactive_onset_floor: (ctx.loop_pass == 0)
-                        .then_some(self.clocks.interactive_onset_floor)
-                        .flatten(),
-                    suppressions: &self.scratch.suppressions,
-                    continuations: &self.analytic_state.analytic_continuations,
-                    index,
-                    raw: true,
-                    loop_fade: None,
-                    timing: &ctx.timing,
-                    table: self.revision.session().sine_table(),
-                },
-                shared_source::SharedSourceRoutes {
-                    routes: &self.scratch.routes,
-                    historical_floor: self.clocks.historical_floor,
-                    route_floors: &self.clocks.route_historical_floors,
-                },
-                &mut self.spans,
-                ctx.performance_frame,
-                ctx.arrangement_frame,
-                generator,
-            )?;
-        }
-        if has_mutable_instrument {
-            render_mutable_instrument_chunk(
-                MutableInstrumentChunkContext {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    sources: inputs.sources,
-                    routes: &self.scratch.routes,
-                    runtimes: &mut self.mutable_instruments,
-                    onsets: &mut self.analytic_state.mutable_onsets,
-                    suppressions: &self.scratch.suppressions,
-                    events: &mut self.analytic_state.mutable_events,
-                    spans: &mut self.spans,
-                    performance_frame: ctx.performance_frame,
-                    arrangement_frame: ctx.arrangement_frame,
-                    arrangement_loop_pass: ctx.loop_pass,
-                    transient: None,
-                    chase_at_start: self.clocks.interactive_start_frame
-                        == Some(ctx.performance_frame),
-                    interactive_onset_floor: (ctx.loop_pass == 0)
-                        .then_some(self.clocks.interactive_onset_floor)
-                        .flatten(),
-                    pending_shared_chase: self.route_state.pending_shared_chase,
-                    loop_region: if self.handoff_policy.linear_arrangement_export {
-                        None
-                    } else {
-                        ctx.region.filter(|region| region.enabled())
+            if has_generator {
+                generator.fill([0.0; 2]);
+            }
+            if has_analytic_source {
+                render_source_instrument_chunk(
+                    RouteSourceContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        route: effective_midi_route(&self.revision, &self.scratch.routes, index)?,
+                        historical_floor: self.historical_floor_for(index),
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.clocks.interactive_onset_floor)
+                            .flatten(),
+                        suppressions: &self.scratch.suppressions,
+                        continuations: &self.analytic_state.analytic_continuations,
+                        index,
+                        raw: true,
+                        loop_fade: None,
+                        timing: &ctx.timing,
+                        table: self.revision.session().sine_table(),
                     },
-                    timing: &ctx.timing,
-                },
-                index,
-                generator,
-                None,
-            )?;
-        }
-        for release in &self.scratch.releases[first_release..release_end] {
-            let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
-            let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
-            render_release_raw(
-                release,
-                self.revision.arrangement().shared_contexts(),
-                &self.analytic_state.retained_contexts,
-                &self.analytic_state.analytic_continuations,
-                ctx.performance_frame,
-                true,
-                &mut generator[..frames],
-            )?;
-        }
+                    shared_source::SharedSourceRoutes {
+                        routes: &self.scratch.routes,
+                        historical_floor: self.clocks.historical_floor,
+                        route_floors: &self.clocks.route_historical_floors,
+                    },
+                    &mut self.spans,
+                    ctx.performance_frame,
+                    ctx.arrangement_frame,
+                    generator,
+                )?;
+            }
+            if has_mutable_instrument {
+                render_mutable_instrument_chunk(
+                    MutableInstrumentChunkContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        sources: inputs.sources,
+                        routes: &self.scratch.routes,
+                        runtimes: &mut self.mutable_instruments,
+                        onsets: &mut self.analytic_state.mutable_onsets,
+                        suppressions: &self.scratch.suppressions,
+                        events: &mut self.analytic_state.mutable_events,
+                        spans: &mut self.spans,
+                        performance_frame: ctx.performance_frame,
+                        arrangement_frame: ctx.arrangement_frame,
+                        arrangement_loop_pass: ctx.loop_pass,
+                        transient: None,
+                        chase_at_start: self.clocks.interactive_start_frame
+                            == Some(ctx.performance_frame),
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.clocks.interactive_onset_floor)
+                            .flatten(),
+                        pending_shared_chase: self.route_state.pending_shared_chase,
+                        loop_region: if self.handoff_policy.linear_arrangement_export {
+                            None
+                        } else {
+                            ctx.region.filter(|region| region.enabled())
+                        },
+                        timing: &ctx.timing,
+                    },
+                    index,
+                    generator,
+                    None,
+                )?;
+            }
+            for release in &self.scratch.releases[first_release..release_end] {
+                let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
+                let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
+                render_release_raw(
+                    release,
+                    self.revision.arrangement().shared_contexts(),
+                    &self.analytic_state.retained_contexts,
+                    &self.analytic_state.analytic_continuations,
+                    ctx.performance_frame,
+                    true,
+                    &mut generator[..frames],
+                )?;
+            }
+            has_generator
+        } else {
+            let track = &self.revision.arrangement().tracks()[index];
+            if let Some(input) = inputs.live_audio.filter(|input| {
+                input.track == route.id
+                    && Self::track_monitors_live_audio_for(
+                        track,
+                        route.owner,
+                        ctx.arrangement_frame,
+                        false,
+                    )
+            }) {
+                audio.copy_from_slice(&input.frames[ctx.frame_offset..ctx.frame_offset + count]);
+            } else {
+                audio.fill([0.0; 2]);
+            }
+            false
+        };
         let compensation = self
             .compensation
             .as_mut()

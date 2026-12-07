@@ -252,8 +252,11 @@ impl SessionPlayback {
         } else {
             self.render_keyboard_monitor(
                 output,
-                &mut observer,
-                &mut capture,
+                &mut RenderSinks {
+                    observer: &mut observer,
+                    capture: &mut capture,
+                    wave: &mut wave,
+                },
                 sources,
                 foreign,
                 live_audio,

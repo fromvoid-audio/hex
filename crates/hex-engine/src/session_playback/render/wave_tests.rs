@@ -1793,6 +1793,7 @@ impl hex_lattice::NativeDeviceDefinition for TestHybridForeignEffect {
 struct ScaleForeignProcessors {
     fail_on_call: Option<usize>,
     calls: usize,
+    max_segment_len: usize,
 }
 
 impl ScaleForeignProcessors {
@@ -1800,6 +1801,7 @@ impl ScaleForeignProcessors {
         Self {
             fail_on_call: None,
             calls: 0,
+            max_segment_len: 0,
         }
     }
 }
@@ -1813,6 +1815,7 @@ impl hex_lattice::foreign::ForeignProcessors for ScaleForeignProcessors {
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         self.calls += 1;
+        self.max_segment_len = self.max_segment_len.max(frames.len());
         if self.fail_on_call == Some(self.calls) {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
@@ -2170,6 +2173,7 @@ fn hybrid_wave_preserves_all_chains_when_foreign_stage_fails() {
     let mut failing_foreign = ScaleForeignProcessors {
         fail_on_call: Some(2),
         calls: 0,
+        max_segment_len: 0,
     };
     let mut exec = CountingWaveExecutor::new(4);
     let mut out = vec![[0.0; 2]; 256];
@@ -2196,4 +2200,153 @@ fn hybrid_wave_preserves_all_chains_when_foreign_stage_fails() {
     for (index, chain) in playback.device_chains.iter().enumerate() {
         assert_eq!(chain.len(), 2, "track {index} chain must remain intact");
     }
+}
+
+#[test]
+fn stopped_compensated_monitor_batches_blocks_and_matches_scalar_bit_exact() {
+    let mut f = fixture(&[&[] as &[u32]; 4], 1024);
+    fill_distinct_media(&mut f, 1024);
+    let tracks = f.tracks.clone();
+    let filter =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.filter")).unwrap();
+    let delay =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
+    let vst3 = || {
+        hex_lattice_contract::NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.vst3"),
+            1,
+            vec![19],
+        )
+        .unwrap()
+    };
+    for &track in &tracks {
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: filter(),
+            }))
+            .unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: vst3(),
+            }))
+            .unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: delay(),
+            }))
+            .unwrap();
+    }
+    // Enable live input monitoring on track 0 so stopped monitor carries live signal.
+    f.editor
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track: tracks[0],
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
+        .unwrap();
+
+    let revision = prepare_hybrid_registry_revision(&f, 32);
+    let mut batched = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+
+    // Feed 128-frame live input blocks while stopped (never started playing).
+    let live_frames: Vec<Frame> = (0..128)
+        .map(|i| {
+            let t = i as f32 * 0.11;
+            [t.sin() * 0.3, t.cos() * 0.25]
+        })
+        .collect();
+    let live_audio = Some(LiveTrackAudio {
+        track: tracks[0],
+        frames: &live_frames,
+    });
+
+    let mut batched_foreign = ScaleForeignProcessors::new();
+    let mut scalar_foreign = ScaleForeignProcessors::new();
+    let mut exec = CountingWaveExecutor::new(4);
+
+    // Block 0 warms up the stopped stamp streak past the 96-frame PDC horizon;
+    // blocks 1 and 2 must run as full 128-frame batched monitor blocks with parallel waves.
+    for block in 0..3 {
+        if block == 1 {
+            batched_foreign.calls = 0;
+            batched_foreign.max_segment_len = 0;
+        }
+        let mut batched_out = vec![[0.0; 2]; 128];
+        batched
+            .render_internal_borrowed::<dyn MediaPages>(
+                &mut batched_out,
+                None,
+                super::dispatch::RenderHost {
+                    observer: None,
+                    capture: None,
+                    foreign: &mut batched_foreign,
+                    wave: Some(&mut exec),
+                },
+                RenderBlockInputs {
+                    sources: None,
+                    live_audio,
+                    pending_monitor_pcm: false,
+                },
+            )
+            .unwrap();
+
+        // Render the exact same 128 frames one sample at a time on `scalar` to force
+        // the per-frame `render_compensated_route_frame` kernel for every frame.
+        let mut scalar_out = vec![[0.0; 2]; 128];
+        for frame_idx in 0..128 {
+            let single_live = Some(LiveTrackAudio {
+                track: tracks[0],
+                frames: &live_frames[frame_idx..frame_idx + 1],
+            });
+            scalar
+                .render_internal_borrowed::<dyn MediaPages>(
+                    &mut scalar_out[frame_idx..frame_idx + 1],
+                    None,
+                    super::dispatch::RenderHost {
+                        observer: None,
+                        capture: None,
+                        foreign: &mut scalar_foreign,
+                        wave: None,
+                    },
+                    RenderBlockInputs {
+                        sources: None,
+                        live_audio: single_live,
+                        pending_monitor_pcm: false,
+                    },
+                )
+                .unwrap();
+        }
+
+        for (i, (a, b)) in batched_out.iter().zip(&scalar_out).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "stopped compensated monitor diverged at block {block} frame {i}"
+            );
+        }
+    }
+
+    assert_eq!(
+        batched_foreign.max_segment_len, 128,
+        "steady-state stopped monitor must batch full 128-frame segments"
+    );
+    // 2 steady-state blocks * 4 tracks * 1 VST3 stage = 8 calls (not 2 * 4 * 128 = 1024!).
+    assert_eq!(
+        batched_foreign.calls, 8,
+        "expected 1 foreign segment call per track per steady-state block"
+    );
+    assert!(
+        exec.waves_started >= 4,
+        "steady-state stopped monitor must execute hybrid native runs in parallel waves"
+    );
+    assert_eq!(exec.waves_started, exec.waves_finished);
+    assert_eq!(exec.tasks_pushed, exec.tasks_reclaimed);
 }
