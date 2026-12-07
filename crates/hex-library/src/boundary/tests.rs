@@ -432,3 +432,89 @@ fn failed_persistence_and_invalid_commands_preserve_prior_state_without_data_los
         Err(LibraryBoundaryError::UnknownTag(_))
     ));
 }
+
+#[test]
+fn create_tag_promotes_adhoc_parent_and_merge_tag_maps_depth_and_limit_errors() {
+    let root = temp_dir("adhoc-parent-and-merge-errors");
+    let sample = root.join("kick.wav");
+
+    // 1. An ad-hoc tag present only in tag_counts is advertised by from_catalog and must
+    //    succeed as a parent for CreateTag (promoting it into tag_taxonomy).
+    let mut catalog = SampleCatalog::default();
+    catalog.add_tag(&sample, "drums").unwrap();
+    let mut adapter = CatalogLibraryAdapter::from_catalog(catalog, &[], None);
+    let drums_id = adapter.tag_id_for_name("drums").unwrap();
+    let created = adapter
+        .execute(LibraryCommandEnvelope {
+            expected_revision: adapter.revision(),
+            command: LibraryCommand::CreateTag {
+                name: "kick".into(),
+                parent: Some(drums_id),
+            },
+        })
+        .unwrap();
+    assert!(created.changed);
+    assert_eq!(
+        adapter.catalog().tag_taxonomy().get("drums"),
+        Some(&None),
+        "ad-hoc parent must be promoted into tag_taxonomy"
+    );
+    assert_eq!(
+        adapter.catalog().tag_taxonomy().get("kick"),
+        Some(&Some("drums".into()))
+    );
+
+    // 2. MergeTag pushing children past MAX_TAXONOMY_DEPTH returns DepthLimitExceeded.
+    let mut depth_cat = SampleCatalog::default();
+    let mut prev: Option<String> = None;
+    for i in 0..=MAX_TAXONOMY_DEPTH {
+        let name = format!("t{i}");
+        depth_cat.define_tag(&name, prev.as_deref()).unwrap();
+        prev = Some(name);
+    }
+    depth_cat.define_tag("src_root", None).unwrap();
+    depth_cat.define_tag("src_child", Some("src_root")).unwrap();
+    let mut depth_adapter = CatalogLibraryAdapter::from_catalog(depth_cat, &[], None);
+    let src_root = depth_adapter.tag_id_for_name("src_root").unwrap();
+    let deepest = depth_adapter
+        .tag_id_for_name(&format!("t{MAX_TAXONOMY_DEPTH}"))
+        .unwrap();
+    let depth_err = depth_adapter
+        .execute(LibraryCommandEnvelope {
+            expected_revision: depth_adapter.revision(),
+            command: LibraryCommand::MergeTag {
+                source: src_root,
+                target: deepest,
+            },
+        })
+        .unwrap_err();
+    assert!(
+        matches!(depth_err, LibraryBoundaryError::DepthLimitExceeded),
+        "expected DepthLimitExceeded, got {depth_err:?}"
+    );
+
+    // 3. MergeTag exceeding MAX_TAXONOMY_TAGS (merging two ad-hoc tags at full taxonomy)
+    //    returns LimitReached instead of InvalidLabel.
+    let mut full_cat = SampleCatalog::default();
+    for i in 0..MAX_TAXONOMY_TAGS {
+        full_cat.define_tag(&format!("tax-{i}"), None).unwrap();
+    }
+    full_cat.add_tag(&sample, "flat-a").unwrap();
+    full_cat.add_tag(&sample, "flat-b").unwrap();
+    let mut full_adapter = CatalogLibraryAdapter::from_catalog(full_cat, &[], None);
+    let flat_a = full_adapter.tag_id_for_name("flat-a").unwrap();
+    let flat_b = full_adapter.tag_id_for_name("flat-b").unwrap();
+    let limit_err = full_adapter
+        .execute(LibraryCommandEnvelope {
+            expected_revision: full_adapter.revision(),
+            command: LibraryCommand::MergeTag {
+                source: flat_a,
+                target: flat_b,
+            },
+        })
+        .unwrap_err();
+    assert!(
+        matches!(limit_err, LibraryBoundaryError::LimitReached(_)),
+        "expected LimitReached, got {limit_err:?}"
+    );
+}
