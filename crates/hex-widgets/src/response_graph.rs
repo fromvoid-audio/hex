@@ -27,6 +27,7 @@ pub fn bind_response_graph_keys(cx: &mut App) {
 
 mod axes;
 mod creation_hint;
+mod curve_creation;
 mod input;
 mod model;
 mod paint;
@@ -81,6 +82,9 @@ pub struct ResponseGraph {
     marquee: Option<MarqueePress>,
     creation_hint_resolver: Option<fn([f32; 2]) -> ResponseGraphCreationHint>,
     creation_hover: Option<creation_hint::Hover>,
+    curve_creation_enabled: bool,
+    curve_hover_pointer: Option<Point<Pixels>>,
+    curve_hover: Option<[f32; 2]>,
     circular_nodes: bool,
     node_hover_pointer: Option<Point<Pixels>>,
     hovered_node: Option<u32>,

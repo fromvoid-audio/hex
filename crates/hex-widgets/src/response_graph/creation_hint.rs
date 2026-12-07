@@ -105,7 +105,8 @@ impl ResponseGraph {
         let (position, Hit::Blank { inside_plot: true }) = self.pointer_hit(pointer)? else {
             return None;
         };
-        let hint = resolver(position);
+        let hint_position = self.resolve_curve_hover(pointer).unwrap_or(position);
+        let hint = resolver(hint_position);
         hint.valid().then_some(Hover { pointer, hint })
     }
 

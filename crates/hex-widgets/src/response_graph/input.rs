@@ -8,7 +8,9 @@ impl ResponseGraph {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let had_curve_hover = self.curve_hover.is_some();
         self.clear_creation_hint(cx);
+        self.clear_curve_hover(cx);
         if event.button != MouseButton::Left
             || self.drag.is_some()
             || self.press.is_some()
@@ -38,6 +40,30 @@ impl ResponseGraph {
                     }
                     MarqueeStart::Disabled | MarqueeStart::Shift => event.click_count == 1,
                 };
+            if !create
+                && had_curve_hover
+                && self.marquee_start == MarqueeStart::Blank
+                && event.click_count == 1
+                && event.modifiers == Modifiers::default()
+                && let Some(curve_position) = self.resolve_curve_hover(event.position)
+            {
+                if !self.capture_pointer(window, cx) {
+                    return;
+                }
+                self.press = Some(Press {
+                    node_id: 0,
+                    pointer_origin: position,
+                    node_origin: curve_position,
+                    modifiers: event.modifiers,
+                    relative_option_y: false,
+                    policy: None,
+                    deferred_curve_create: true,
+                });
+                self.focus.focus(window);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             let marquee = match self.marquee_start {
                 MarqueeStart::Disabled => false,
                 MarqueeStart::Shift => {
@@ -62,6 +88,7 @@ impl ResponseGraph {
                         modifiers: event.modifiers,
                         relative_option_y: false,
                         policy: None,
+                        deferred_curve_create: false,
                     });
                     self.focus.focus(window);
                 }
@@ -104,6 +131,7 @@ impl ResponseGraph {
             modifiers: event.modifiers,
             relative_option_y,
             policy,
+            deferred_curve_create: false,
         });
         self.focus.focus(window);
         cx.emit(ResponseGraphEvent {
@@ -317,6 +345,7 @@ impl ResponseGraph {
                 .is_none_or(|plot| !plot.contains(&event.position))
         {
             self.clear_creation_hint(cx);
+            self.clear_curve_hover(cx);
         }
         if self.cancel_unfocused_creation(window, cx) {
             return true;
@@ -364,6 +393,16 @@ impl ResponseGraph {
             if press.policy.is_some_and(|policy| !policy.editable) {
                 return false;
             }
+            if press.deferred_curve_create
+                && (!self.editable
+                    || !self.creation_enabled
+                    || !self.creation_drag_enabled
+                    || !self.curve_creation_enabled)
+            {
+                self.press = None;
+                cx.notify();
+                return true;
+            }
             self.press = None;
             self.drag = Some(Drag {
                 node_id: press.node_id,
@@ -373,6 +412,14 @@ impl ResponseGraph {
                 relative_option_y: press.relative_option_y,
                 policy: press.policy,
             });
+            if press.deferred_curve_create {
+                cx.emit(ResponseGraphEvent {
+                    phase: ResponseGraphPhase::Create,
+                    node_id: 0,
+                    position: press.node_origin,
+                    modifiers: press.modifiers,
+                });
+            }
             cx.emit(ResponseGraphEvent {
                 phase: ResponseGraphPhase::Begin,
                 node_id: press.node_id,
@@ -413,6 +460,20 @@ impl ResponseGraph {
             let Some(press) = self.press.take() else {
                 return false;
             };
+            if press.deferred_curve_create {
+                if self.marquee_start == MarqueeStart::Blank
+                    && self.model.nodes.iter().any(|node| node.selected)
+                {
+                    cx.emit(ResponseGraphMarqueeEvent {
+                        phase: ResponseGraphMarqueePhase::Commit,
+                        selected: Vec::new(),
+                        modifiers: press.modifiers,
+                    });
+                }
+                self.refresh_curve_hover_at(event.position, cx);
+                cx.notify();
+                return true;
+            }
             let inside = point_inside_graph(self.bounds, event.position);
             let (phase, _) = pointer_end_phases(false, inside);
             cx.emit(ResponseGraphEvent {
@@ -529,8 +590,11 @@ impl ResponseGraph {
             }
             return;
         }
-        if event.keystroke.key == "escape" && self.creation_hover.is_some() {
+        if event.keystroke.key == "escape"
+            && (self.creation_hover.is_some() || self.curve_hover.is_some())
+        {
             self.clear_creation_hint(cx);
+            self.clear_curve_hover(cx);
         }
         if event.keystroke.key == "escape"
             && (self.drag.is_some()
