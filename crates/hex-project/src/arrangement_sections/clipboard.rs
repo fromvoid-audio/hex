@@ -77,6 +77,11 @@ impl SectionClipboard {
         self.length
     }
 
+    /// True when any captured track in this section carries at least one MIDI clip.
+    pub fn contains_midi(&self) -> bool {
+        self.tracks.iter().any(|track| !track.midi.is_empty())
+    }
+
     pub fn preview_paste(
         &self,
         project: &Project,

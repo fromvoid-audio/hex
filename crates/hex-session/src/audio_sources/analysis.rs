@@ -156,10 +156,12 @@ impl VerifiedAudioFile {
                     rate,
                     conversion: law,
                 };
-                source.playback_cache =
+                if let Some(cache) =
                     PlaybackCache::reopen_local(&dir.join("prepared-v1"), key, &mut cancel)
-                        .map(|cache| (identity, cache));
-                source.playback_cache_restored = source.playback_cache.is_some();
+                {
+                    let _ = source.playback_cache.set((identity, cache));
+                }
+                source.playback_cache_restored = source.playback_cache.get().is_some();
             }
         }
         // The optional playback cache can stop for cancellation or an ordinary
@@ -178,7 +180,8 @@ impl VerifiedAudioFile {
         if !wav_path(self.path()) {
             return None;
         }
-        if self.analysis_restored && (self.playback_cache.is_none() || self.playback_cache_restored)
+        if self.analysis_restored
+            && (self.playback_cache.get().is_none() || self.playback_cache_restored)
         {
             return (!cancel()).then_some(());
         }
@@ -194,7 +197,7 @@ impl VerifiedAudioFile {
         }
         #[cfg(target_os = "macos")]
         if !self.playback_cache_restored
-            && let Some((_, cache)) = &self.playback_cache
+            && let Some((_, cache)) = self.playback_cache.get()
         {
             let _ = cache.retain_local(&dir.join("prepared-v1"), &mut cancel);
         }

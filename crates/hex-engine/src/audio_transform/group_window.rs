@@ -250,6 +250,58 @@ pub fn asset_clips_use_bounded_source_windows(
     true
 }
 
+/// Precompute in a single `O(clips)` pass the set of assets whose arrangement
+/// clips do *not* fit within bounded playback-rate windows (`<= MAX_AUDIO_DOMAIN_FRAMES`
+/// total). For any asset present in `project.assets()`,
+/// `!assets_with_unbounded_source_windows(project).contains(&asset)` is equivalent
+/// to [`asset_clips_use_bounded_source_windows`].
+pub fn assets_with_unbounded_source_windows(
+    project: &CanonicalProject,
+) -> std::collections::BTreeSet<hex_project::AssetId> {
+    let mut unbounded = std::collections::BTreeSet::new();
+    let mut totals: BTreeMap<hex_project::AssetId, u64> = BTreeMap::new();
+    let mut charge =
+        |asset: hex_project::AssetId, clip: &hex_project::Clip, tempo: &hex_project::TempoMap| {
+            if unbounded.contains(&asset) {
+                return;
+            }
+            let Some(media) = project.asset(asset) else {
+                unbounded.insert(asset);
+                return;
+            };
+            let Ok(window) = group_leaf_source_window(clip, tempo, media.playback_frames()) else {
+                unbounded.insert(asset);
+                return;
+            };
+            if let Some((start, end)) = window {
+                let len = end - start;
+                let total = totals.entry(asset).or_insert(0);
+                match total
+                    .checked_add(len)
+                    .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+                {
+                    Some(next) => *total = next,
+                    None => {
+                        unbounded.insert(asset);
+                    }
+                }
+            }
+        };
+    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        if clip.has_retained_audio_roots() {
+            for root in clip.retained_audio_roots() {
+                if root.clip.has_retained_audio_roots() {
+                    continue;
+                }
+                charge(root.clip.asset(), &root.clip, &root.tempo);
+            }
+        } else if AudioTransformPreparation::clip_requires_resident_source(clip) {
+            charge(clip.asset(), clip, project.tempo_map());
+        }
+    }
+    unbounded
+}
+
 struct WindowScopeGuard<'a> {
     slot: &'a RefCell<Option<Arc<GroupWindowMap>>>,
     previous: Option<Arc<GroupWindowMap>>,

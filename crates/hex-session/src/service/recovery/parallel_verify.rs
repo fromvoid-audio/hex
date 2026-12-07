@@ -97,8 +97,8 @@ pub(super) fn verify_assets_in_parallel<'a>(
         return Vec::new();
     }
     let separate_volume = items
-        .first()
-        .is_some_and(|item| crate::audio_sources::separate_volume(&item.path));
+        .iter()
+        .any(|item| crate::audio_sources::separate_volume(&item.path));
     let available_cpus = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(1);

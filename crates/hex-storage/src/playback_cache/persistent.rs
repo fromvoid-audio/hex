@@ -308,7 +308,7 @@ impl PlaybackCache {
             && cached.stamp == current_stamp
             && let Some(projected_used) = cached.used.checked_add(size)
             && projected_used <= cap
-            && cached.count + 1 < ENTRIES
+            && cached.count < ENTRIES
         {
             inventory_after_eviction = Some((projected_used, cached.count + 1));
         }

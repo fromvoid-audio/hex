@@ -150,8 +150,10 @@ impl Sender {
         self
     }
     pub(super) fn cancel_pending_bounces(&self) {
-        for control in self.pending_bounces.borrow_mut().drain(..) {
-            control.cancel();
+        if let Ok(mut bounces) = self.pending_bounces.try_borrow_mut() {
+            for control in bounces.drain(..) {
+                control.cancel();
+            }
         }
     }
     pub(super) fn with_wake_signal(mut self, worker_wake_signal: Arc<WakeSignal>) -> Self {
@@ -242,13 +244,17 @@ impl Sender {
                     self.open_progress.record_submitted(token);
                 }
                 if let Some(control) = bounce_control {
-                    let mut bounces = self.pending_bounces.borrow_mut();
+                    if let Ok(mut bounces) = self.pending_bounces.try_borrow_mut() {
+                        bounces.retain(|existing| !existing.is_finished());
+                        bounces.push(control);
+                    }
+                } else if self
+                    .pending_bounces
+                    .try_borrow()
+                    .is_ok_and(|bounces| !bounces.is_empty())
+                    && let Ok(mut bounces) = self.pending_bounces.try_borrow_mut()
+                {
                     bounces.retain(|existing| !existing.is_finished());
-                    bounces.push(control);
-                } else if !self.pending_bounces.borrow().is_empty() {
-                    self.pending_bounces
-                        .borrow_mut()
-                        .retain(|existing| !existing.is_finished());
                 }
                 if let Some(next) = next {
                     // Cancellation linearizes here, after successful queue

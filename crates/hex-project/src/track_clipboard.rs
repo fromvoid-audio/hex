@@ -29,6 +29,20 @@ pub struct TrackClipboard {
     external_sidechains: Vec<crate::SidechainRoute>,
 }
 
+impl TrackClipboard {
+    /// True when any captured track carries an instrument or MIDI clip, or any
+    /// captured Session cell carries a MIDI clip.
+    pub fn contains_instruments_or_midi(&self) -> bool {
+        self.tracks
+            .iter()
+            .any(|track| track.instrument().is_some() || !track.midi_clips().is_empty())
+            || self
+                .cells
+                .iter()
+                .any(|cell| matches!(cell.content(), SessionCellContent::Midi(_)))
+    }
+}
+
 impl Project {
     pub fn capture_tracks(
         &self,

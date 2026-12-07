@@ -333,6 +333,7 @@ impl Session {
             self.ensure_clip_sources_available(project, clip)?;
         }
 
+        let mut media_bank = None;
         let mut plans = Vec::new();
         plans
             .try_reserve_exact(ordered_clips.len())
@@ -341,8 +342,14 @@ impl Session {
             if cancelled() {
                 return Err(SessionError::Invalid("remove silence cancelled"));
             }
-            let keep =
-                self.scan_clip_keep_ranges(project, clip, time_range, config, &mut cancelled)?;
+            let keep = self.scan_clip_keep_ranges(
+                project,
+                clip,
+                time_range,
+                config,
+                &mut media_bank,
+                &mut cancelled,
+            )?;
             plans.push(ClipSilencePlan {
                 clip: clip.id(),
                 keep,
@@ -402,6 +409,7 @@ impl Session {
         clip: &Clip,
         time_range: Option<(u64, u64)>,
         config: SilenceScanConfig,
+        media_bank: &mut Option<crate::MediaBank>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<Vec<(u64, u64)>, SessionError> {
         let clip_start = clip.start();
@@ -462,7 +470,15 @@ impl Session {
                 cancelled,
             )?;
         } else {
-            self.scan_edited_clip_via_engine(project, clip, local_range, &mut scanner, cancelled)?;
+            let media = media_bank.get_or_insert_with(|| self.media_bank());
+            self.scan_edited_clip_via_engine(
+                project,
+                clip,
+                local_range,
+                media,
+                &mut scanner,
+                cancelled,
+            )?;
         }
 
         let scanned = scanner.finish(scan_start)?;
@@ -474,11 +490,11 @@ impl Session {
         project: &Project,
         clip: &Clip,
         local: std::ops::Range<u64>,
+        media: &crate::MediaBank,
         scanner: &mut SilenceScanner,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
         let isolated = isolated_single_clip_project(project, clip)?;
-        let media = self.media_bank();
         let prepared = if media.verified.is_empty() {
             hex_engine::PreparedRevision::prepare_with_audio_transforms(
                 &isolated,
@@ -909,7 +925,7 @@ fn scan_plain_reversed_verified_clip(
 }
 
 fn isolated_single_clip_project(project: &Project, clip: &Clip) -> Result<Project, SessionError> {
-    let track_id = project
+    let track = project
         .tracks()
         .iter()
         .find(|track| {
@@ -918,64 +934,108 @@ fn isolated_single_clip_project(project: &Project, clip: &Clip) -> Result<Projec
                 .iter()
                 .any(|candidate| candidate.id() == clip.id())
         })
-        .map(|track| track.id().value())
         .ok_or(SessionError::Invalid(
             "selected arrangement audio clip no longer exists",
         ))?;
 
-    let mut snapshot = project.snapshot_for_bounce();
-    snapshot.native_sources.clear();
-    snapshot.retained_source_paths.clear();
-    snapshot.track_focal_ranges.clear();
-    snapshot.mark_types.clear();
-    snapshot.loop_region = None;
-    snapshot.target_gain_db = None;
-    snapshot.track_io.clear();
-    snapshot.device_output_routes.clear();
-    snapshot.sidechains.clear();
-    snapshot.track_midi_processors.clear();
-    snapshot.frozen_tracks.clear();
-    snapshot.return_tracks.clear();
-    snapshot.return_feeds.clear();
-    snapshot.main_devices.clear();
-    snapshot.mixer_automation.clear();
-    snapshot.audio_feeds.clear();
-    snapshot.midi_routes.clear();
-    snapshot.master_gain = 1.0;
+    let referenced: BTreeSet<hex_project::AssetId> = clip.referenced_assets().collect();
+    let mut assets = Vec::new();
+    assets
+        .try_reserve_exact(referenced.len())
+        .map_err(|_| SessionError::Allocation)?;
+    for asset_id in referenced {
+        let asset = project.asset(asset_id).ok_or(SessionError::Invalid(
+            "cannot remove silence · audio source missing",
+        ))?;
+        assets.push(hex_project::AssetSnapshot {
+            original_source: asset.original_source(),
+            id: asset.id().value(),
+            path: asset.path().to_path_buf(),
+            source_sample_rate: asset.source_sample_rate(),
+            source_frames: asset.source_frames(),
+            playback_frames: asset.playback_frames(),
+            conversion_version: asset.conversion_version(),
+        });
+    }
 
-    snapshot.tracks.retain(|track| track.id == track_id);
-    let track = snapshot
-        .tracks
-        .first_mut()
-        .ok_or(SessionError::Invalid("audio clip track missing"))?;
-    let mut clips = std::mem::take(track.audio_clips_mut().map_err(SessionError::Project)?);
-    clips.retain_mut(|candidate| {
-        if candidate.id == clip.id().value() {
-            candidate.active = true;
-            true
-        } else {
-            false
-        }
-    });
-    track.parent_group = None;
-    track.content = TrackContentSnapshot::Hybrid {
-        audio_clips: clips,
-        midi_clips: Vec::new(),
+    let clip_snapshot = hex_project::ClipSnapshot {
+        active: true,
+        name: clip.name().to_owned(),
+        flavor: clip.flavor(),
+        id: clip.id().value(),
+        asset: clip.asset().value(),
+        start: clip.start(),
+        duration: clip.duration(),
+        source_offset: clip.source_offset(),
+        source_length: clip.source_length(),
+        looping: clip.looping(),
+        source_phase: clip.source_phase(),
+        edit: clip.audio_edit().cloned(),
+        fade: clip.fade(),
+        gain: clip.gain(),
     };
-    track.group_output_mutes.clear();
-    track.devices.clear();
-    track.instrument = None;
-    track.instrument_position = None;
-    track.gain = 1.0;
-    track.balance = 0.0;
-    track.muted = false;
-    track.soloed = false;
-    track.gain_envelope.clear();
-    track.gain_touch_spans.clear();
-    track.sends.clear();
+    let track_snapshot = hex_project::TrackSnapshot {
+        group_output_mutes: Vec::new(),
+        tags: Vec::new(),
+        kind: track.kind(),
+        parent_group: None,
+        color: track.color(),
+        gain_envelope: Vec::new(),
+        gain_touch_spans: Vec::new(),
+        gain_touch_epoch: 0,
+        id: track.id().value(),
+        name: track.name().to_owned(),
+        gain: 1.0,
+        balance: 0.0,
+        muted: false,
+        soloed: false,
+        devices: Vec::new(),
+        instrument: None,
+        instrument_position: None,
+        content: TrackContentSnapshot::Hybrid {
+            audio_clips: vec![clip_snapshot],
+            midi_clips: Vec::new(),
+        },
+        sends: Vec::new(),
+    };
 
-    snapshot.retain_clip_aliases_after_projection();
-    snapshot.retain_automatic_track_names_after_projection();
+    let snapshot = hex_project::Snapshot {
+        aliases: hex_project::ClipAliasesSnapshot::default(),
+        native_sources: Vec::new(),
+        arrangement_sections: Vec::new(),
+        auto_first_section: hex_project::AutoFirstSectionSnapshot::Manual,
+        arrangement_locators: Vec::new(),
+        tuning: project.tuning(),
+        return_feeds: Vec::new(),
+        automatic_track_names: Vec::new(),
+        retained_source_paths: Vec::new(),
+        mixer_automation: Vec::new(),
+        frozen_tracks: Vec::new(),
+        track_io: Vec::new(),
+        scene_follow_actions: Vec::new(),
+        track_midi_processors: Vec::new(),
+        device_chain_out_sections: Vec::new(),
+        mark_types: Vec::new(),
+        track_focal_ranges: Vec::new(),
+        audio_feeds: Vec::new(),
+        midi_routes: Vec::new(),
+        sidechains: Vec::new(),
+        device_output_routes: Vec::new(),
+        import_provenance: None,
+        sample_rate: project.sample_rate(),
+        sample_rate_mode: project.sample_rate_mode(),
+        next_id: project.next_identity(),
+        assets,
+        tracks: vec![track_snapshot],
+        return_tracks: Vec::new(),
+        session: hex_project::SessionSnapshot::default(),
+        loop_region: None,
+        master_gain: 1.0,
+        target_gain_db: None,
+        main_devices: Vec::new(),
+        tempo_points: project.tempo_map().points().to_vec(),
+        meter_points: project.meter_map().points().to_vec(),
+    };
     Project::from_snapshot(snapshot).map_err(SessionError::from)
 }
 
