@@ -79,7 +79,10 @@ pub(super) struct Fence {
 /// edits never change. A served request is still checked against its own
 /// captured revision, which the parked edit has not advanced yet, so it runs
 /// against exactly the state its sender observed.
-pub(super) fn served_during_lease(request: &Request) -> bool {
+pub(super) fn served_during_lease(request: &Request, gesture_active: bool) -> bool {
+    if gesture_active && request.finalizes_parameter_gesture() {
+        return false;
+    }
     matches!(
         request,
         Request::SaveDevicePreset { .. } | Request::SaveDeviceDefault { .. }
@@ -182,6 +185,7 @@ impl Fence {
         &mut self,
         mut sink: Option<&mut dyn WorkerAudioSink>,
         shutdown: bool,
+        gesture_active: bool,
         intent_changed: impl Fn(&QueuedRequest) -> bool,
         fifo: impl FnOnce() -> Option<QueuedRequest>,
     ) -> Option<QueuedRequest> {
@@ -198,7 +202,7 @@ impl Fence {
             if self.held.is_none() {
                 // Serve unrelated work; hold the first other request.
                 let queued = fifo()?;
-                if served_during_lease(&queued.request) {
+                if served_during_lease(&queued.request, gesture_active) {
                     return Some(queued);
                 }
                 self.held = Some(queued);
@@ -518,13 +522,14 @@ mod tests {
         };
         *begun = Instant::now() + Duration::from_secs(3600);
         let served = fence
-            .next(Some(&mut sink), false, |_| false, || Some(query()))
+            .next(Some(&mut sink), false, false, |_| false, || Some(query()))
             .unwrap();
         assert!(matches!(served.request, Request::SaveDevicePreset { .. }));
         assert!(
             fence
                 .next(
                     Some(&mut sink),
+                    false,
                     false,
                     |_| false,
                     || Some(queued(Request::Redo, 0))
@@ -536,6 +541,7 @@ mod tests {
             .next(
                 Some(&mut sink),
                 false,
+                false,
                 |_| false,
                 || panic!("held request blocks fifo"),
             )
@@ -545,7 +551,13 @@ mod tests {
         fence.finish_request(Some(&mut sink));
         assert!(matches!(
             fence
-                .next(Some(&mut sink), false, |_| false, || panic!("fifo"))
+                .next(
+                    Some(&mut sink),
+                    false,
+                    false,
+                    |_| false,
+                    || panic!("fifo")
+                )
                 .unwrap()
                 .request,
             Request::Redo
@@ -565,6 +577,7 @@ mod tests {
         let expired = fence
             .next(
                 Some(&mut sink),
+                false,
                 false,
                 |_| false,
                 || panic!("expired before fifo"),
@@ -595,6 +608,7 @@ mod tests {
                 .next(
                     Some(&mut sink),
                     false,
+                    false,
                     |_| false,
                     || Some(queued(Request::Redo, 1))
                 )
@@ -605,6 +619,7 @@ mod tests {
         let parked = fence
             .next(
                 Some(&mut sink),
+                false,
                 false,
                 |parked| parked.document_intent != 2,
                 || panic!("held request blocks the fifo"),
@@ -628,10 +643,88 @@ mod tests {
         fence.finish_request(Some(&mut sink));
         // The held request runs next, before any newer FIFO request.
         let held = fence
-            .next(Some(&mut sink), false, |_| false, || panic!("fifo"))
+            .next(
+                Some(&mut sink),
+                false,
+                false,
+                |_| false,
+                || panic!("fifo"),
+            )
             .expect("held request");
         assert!(matches!(held.request, Request::Redo));
         assert!(!fence.active());
+    }
+
+    #[test]
+    fn served_during_lease_defers_gesture_finalizing_presets_when_gesture_active() {
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let hex_project::Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "synth".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let hex_project::Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Effect,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("device")
+        };
+        let save_preset = || {
+            queued(
+                Request::SaveDevicePreset {
+                    owner: preset::Owner {
+                        project_generation: 0,
+                        revision: 0,
+                        device,
+                        class: hex_engine::NativeDeviceClass::Effect,
+                        type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    },
+                    path: "unused".into(),
+                },
+                0,
+            )
+        };
+        assert!(served_during_lease(&save_preset().request, false));
+        assert!(
+            !served_during_lease(&save_preset().request, true),
+            "SaveDevicePreset must not bypass a parked stopped-arrangement lease while a gesture is active"
+        );
+
+        let mut sink = SilentCallback::default();
+        let mut fence = Fence::default();
+        assert!(
+            fence
+                .defer(Some(&mut sink), queued(Request::Undo, 0), CONTEXT, false)
+                .is_none()
+        );
+        let Some(State::Pending { begun, .. }) = &mut fence.state else {
+            panic!("pending")
+        };
+        *begun = Instant::now() + Duration::from_secs(3600);
+        // While a gesture is active, SaveDevicePreset is held instead of served underneath the lease.
+        assert!(
+            fence
+                .next(
+                    Some(&mut sink),
+                    false,
+                    true,
+                    |_| false,
+                    || Some(save_preset())
+                )
+                .is_none()
+        );
+        assert!(fence.held.is_some());
     }
 
     #[test]

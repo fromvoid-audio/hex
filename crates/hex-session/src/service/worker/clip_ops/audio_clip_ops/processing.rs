@@ -13,9 +13,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 || expected_revision != ctx.worker.doc.revision
             {
                 ctx.outcome.error = Some("gain recording arm refused · project changed".into());
-            } else if ctx.worker.devices.device_gesture.snapshot().is_some() {
+            } else if ctx.worker.devices.device_gesture.snapshot().is_some()
+                || ctx.worker.devices.tuning_gesture.snapshot().is_some()
+            {
                 ctx.outcome.error =
-                    Some("gain recording arm refused · device edit is still applying".into());
+                    Some("gain recording arm refused · active gesture is still applying".into());
             } else if ctx.worker.io.events.resident_publication_enabled()
                 && (ctx.worker.doc.session.uses_ordinary_worker_publication()
                     || ctx.worker.media.resident_snapshot.is_some())

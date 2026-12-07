@@ -106,6 +106,7 @@ fn active(scope: DeviceAutomationTakeScope, source: DeviceAutomationSource) -> S
             editor_start_error: None,
             interrupted: false,
             sealing: false,
+            restore_requested: false,
             outcome: None,
             deadline: None,
         }),
@@ -1635,4 +1636,44 @@ fn grouped_editor_writer_failure_retains_late_restorations_until_explicit_keep()
         )
         .is_err()
     );
+}
+
+#[test]
+fn failed_writer_ready_waits_for_ended_or_deadline_after_single_restore() {
+    let (_files, _session, scope, source) = fixture();
+    let mut state = active(scope, source);
+    let key = gesture(scope).key;
+    let commit = GestureRequest::CommitPlugin {
+        key,
+        sequence: 2,
+        value: PluginParameterValue::new(0.5).unwrap(),
+    };
+    state.defer(commit, false);
+    {
+        let active = state.active.as_mut().unwrap();
+        active.outcome = Some(Err("disk full".into()));
+        active.ended = false;
+        active.restore_requested = false;
+        active.deadline = Some(Instant::now() + Duration::from_secs(30));
+    }
+    // Before Restore has been requested, ready() fires once so Preparation::before
+    // can issue the single PluginGesturePreparation::Restore command.
+    assert!(state.ready().is_some());
+
+    // Once Restore has been requested and SDK restoration has not ended yet
+    // (before deadline), ready() must return None instead of busy-spinning.
+    state.active.as_mut().unwrap().restore_requested = true;
+    assert!(
+        state.ready().is_none(),
+        "ready() must wait for active.ended or deadline instead of busy-spinning"
+    );
+
+    // Arrival of SDK restoration (`ended = true`) wakes ready() immediately.
+    state.active.as_mut().unwrap().ended = true;
+    assert!(state.ready().is_some());
+
+    // Expiration of deadline also wakes ready() even if ended is still false.
+    state.active.as_mut().unwrap().ended = false;
+    state.active.as_mut().unwrap().deadline = Some(Instant::now() - Duration::from_millis(1));
+    assert!(state.ready().is_some());
 }

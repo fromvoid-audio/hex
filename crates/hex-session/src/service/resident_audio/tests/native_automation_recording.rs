@@ -742,3 +742,193 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
         .unwrap();
     assert!(!lane.touch.is_empty());
 }
+
+#[test]
+fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and_record_tracks() {
+    use crate::midi_recording::{MidiTakeBinding, RecordedMidiNote};
+    use crate::tuning_gesture::{TuningGestureKey, TuningGestureRequest};
+
+    let scratch = Scratch::new();
+    let observed = Arc::new(Observed::default());
+    let runtime = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        1024,
+        Some(scratch.0.join("recovery.hex-journal")),
+        Box::new(OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: 2 * runtime,
+                max_construction_peak_bytes: 3 * runtime,
+            },
+            max_scan_frames: 1024,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    receive();
+    let submit = |request| {
+        service.submit(request).unwrap();
+        receive()
+    };
+
+    let added = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "synth".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    )));
+    let track = added.state.project.tracks()[0].id();
+    let utility =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let with_dev = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: utility,
+        },
+    )));
+    let device = with_dev.state.project.track(track).unwrap().devices()[0].id();
+    let with_clip = submit(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        },
+    )));
+    let clip = with_clip.state.project.tracks()[0].midi_clips()[0].id();
+    let rev = with_clip.state.revision;
+    let binding = Arc::new(MidiTakeBinding::capture(&with_clip.state.project, track, clip).unwrap());
+
+    // 1. Begin a tuning gesture; ArmGainRecording, ArmNativeParameterRecording,
+    //    ReloadPlugin, and SetAutomationRecordTracks must all respect the active
+    //    tuning gesture without mutating automation_record_tracks.
+    let modified_tuning = hex_tuning::ProjectTuning::new(
+        true,
+        hex_tuning::Scale::equal(19),
+        with_clip.state.project.tuning().audition(),
+    )
+    .unwrap();
+    let key = TuningGestureKey {
+        generation: 0,
+        token: 1,
+    };
+    let began = submit(Request::TuningGesture(TuningGestureRequest::Begin { key }));
+    assert!(began.error.is_none(), "{:?}", began.error);
+    let changed = submit(Request::TuningGesture(TuningGestureRequest::Change {
+        key,
+        sequence: 1,
+        tuning: modified_tuning,
+    }));
+    assert!(changed.error.is_none(), "{:?}", changed.error);
+
+    let gain_arm = submit(Request::ArmGainRecording {
+        project_generation: 0,
+        revision: rev,
+        track,
+    });
+    assert!(gain_arm.error.is_some());
+
+    let auto_arm = submit(Request::ArmNativeParameterRecording {
+        project_generation: 0,
+        revision: rev,
+        target: Some((
+            device,
+            DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1)),
+        )),
+    });
+    assert!(auto_arm.error.is_some());
+
+    let reload = submit(Request::ReloadPlugin {
+        project_generation: 0,
+        device,
+    });
+    assert!(reload.error.is_some());
+
+    // SetAutomationRecordTracks during active gesture must NOT mutate session state
+    // (so retrying after the gesture ends publishes cleanly instead of no-oping).
+    let pub_before = observed.publications.lock().unwrap().len();
+    let _ignored_during_gesture = submit(Request::SetAutomationRecordTracks {
+        project_generation: 0,
+        revision: rev,
+        tracks: vec![track],
+    });
+    assert_eq!(observed.publications.lock().unwrap().len(), pub_before);
+
+    // 2. Stale CommitMidiTake must preflight-fail WITHOUT committing the active tuning gesture.
+    let notes: Arc<[RecordedMidiNote]> = Arc::from([RecordedMidiNote {
+        start_frame: 0,
+        end_frame: 24_000,
+        pitch: 60,
+        channel: 0,
+        velocity: 100,
+    }]);
+    let stale_midi = submit(Request::CommitMidiTake {
+        request_id: 101,
+        project_generation: 0,
+        revision: rev.saturating_sub(1),
+        binding: Arc::clone(&binding),
+        notes: Arc::clone(&notes),
+        expressions: Arc::from([]),
+        author_order: None,
+        stop_frame: 48_000,
+    });
+    assert!(stale_midi.error.is_some());
+    assert_eq!(
+        stale_midi.state.revision, rev,
+        "stale CommitMidiTake must not commit the active tuning gesture"
+    );
+
+    // 3. Valid CommitMidiTake at `rev` commits the active tuning gesture via barrier
+    //    (advancing revision to rev + 1), reconciles barrier revision, and commits the MIDI take!
+    let valid_midi = submit(Request::CommitMidiTake {
+        request_id: 102,
+        project_generation: 0,
+        revision: rev,
+        binding,
+        notes,
+        expressions: Arc::from([]),
+        author_order: None,
+        stop_frame: 48_000,
+    });
+    assert!(valid_midi.error.is_none(), "{:?}", valid_midi.error);
+    assert_eq!(valid_midi.state.revision, rev + 2);
+    assert_eq!(valid_midi.state.project.tuning().scale().count(), 19);
+    assert_eq!(
+        valid_midi
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()[0]
+            .notes()
+            .len(),
+        1
+    );
+
+    // 4. Retrying SetAutomationRecordTracks after gesture finalized actually publishes!
+    let pub_after_commit = observed.publications.lock().unwrap().len();
+    let armed_after = submit(Request::SetAutomationRecordTracks {
+        project_generation: 0,
+        revision: valid_midi.state.revision,
+        tracks: vec![track],
+    });
+    assert!(armed_after.error.is_none(), "{:?}", armed_after.error);
+    assert!(
+        observed.publications.lock().unwrap().len() > pub_after_commit,
+        "retrying SetAutomationRecordTracks after active gesture must publish, not no-op"
+    );
+}

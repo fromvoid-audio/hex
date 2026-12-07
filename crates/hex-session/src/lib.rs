@@ -400,6 +400,10 @@ impl Session {
         self.editor.project()
     }
 
+    pub(crate) fn automation_record_tracks(&self) -> &[hex_project::TrackId] {
+        &self.automation_record_tracks
+    }
+
     pub(crate) fn set_automation_record_tracks(
         &mut self,
         mut tracks: Vec<hex_project::TrackId>,

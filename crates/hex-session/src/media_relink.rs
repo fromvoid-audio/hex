@@ -226,6 +226,7 @@ impl Session {
         let sine_table = self.sine_table();
         let native = &self.native_assets;
         let transforms = &self.audio_transforms;
+        let automation_record_tracks = &self.automation_record_tracks;
         let waveforms = &candidate_waveforms;
         let legacy = self
             .media
@@ -251,6 +252,7 @@ impl Session {
                         transforms,
                         waveforms,
                         legacy: &legacy,
+                        automation_record_tracks,
                         limits,
                         max_frames,
                         shutdown,

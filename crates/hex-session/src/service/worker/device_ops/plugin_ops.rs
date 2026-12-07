@@ -8,9 +8,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             project_generation: target_generation,
             device,
         } => {
-            if ctx.worker.devices.device_gesture.snapshot().is_some() {
+            if ctx.worker.devices.device_gesture.snapshot().is_some()
+                || ctx.worker.devices.tuning_gesture.snapshot().is_some()
+            {
                 ctx.outcome.error =
-                    Some("finish the device gesture before reloading a vst3 plugin".into());
+                    Some("finish the active gesture before reloading a vst3 plugin".into());
             } else if target_generation != ctx.worker.doc.project_generation
                 || !ctx
                     .worker
