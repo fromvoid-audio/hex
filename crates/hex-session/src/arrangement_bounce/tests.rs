@@ -3315,6 +3315,115 @@ fn in_place_and_new_track_bounce_render_with_unrelated_routing_and_custom_output
     );
 }
 
+#[test]
+fn isolated_bounce_prunes_device_output_routes_to_dropped_tracks_and_returns() {
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported {
+        track: src_track,
+        clip: src_clip,
+        ..
+    } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "multi-out".into(),
+            path: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 256,
+        }))
+        .unwrap()
+    else {
+        panic!("src track")
+    };
+    let Created::Track(aux_track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "aux".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("aux track")
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "reverb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.test.fx"),
+        1,
+        vec![],
+    )
+    .unwrap();
+    let Created::Device(dev) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: src_track,
+            before: None,
+            state: fx,
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    for (bus_index, dest) in [
+        (1, hex_project::DeviceOutputDestination::Track(aux_track)),
+        (2, hex_project::DeviceOutputDestination::Return(ret)),
+        (3, hex_project::DeviceOutputDestination::Main),
+    ] {
+        editor
+            .execute(Command::from(
+                hex_project::RoutingCommand::SetDeviceOutputRoute {
+                    device: dev,
+                    bus_index,
+                    destination: Some(dest),
+                },
+            ))
+            .unwrap();
+    }
+
+    // Isolating src_track alone drops aux_track and return tracks, retaining only Main.
+    let single_target = BounceTarget::Clips(vec![src_clip]);
+    let single_item = editor
+        .project()
+        .plan_arrangement_bounce(&single_target, false)
+        .unwrap()
+        .remove(0);
+    let single_iso = isolated(editor.project(), &single_target, &single_item, false)
+        .expect("single-track isolation must prune routes to unincluded tracks and returns");
+    assert_eq!(single_iso.device_output_routes().len(), 1);
+    assert_eq!(
+        single_iso.device_output_routes()[0].destination,
+        hex_project::DeviceOutputDestination::Main
+    );
+
+    // Merged isolation including both src_track and aux_track keeps Track(aux_track) and Main,
+    // while pruning Return(ret) because return tracks are stripped from isolated bounce snapshots.
+    let merged_target = BounceTarget::MergedRange {
+        range: hex_project::TimeRange::new(vec![src_track, aux_track], 0, 256).unwrap(),
+        expand_groups: false,
+    };
+    let merged_item = editor
+        .project()
+        .plan_arrangement_bounce(&merged_target, false)
+        .unwrap()
+        .remove(0);
+    let merged_iso = isolated(editor.project(), &merged_target, &merged_item, false)
+        .expect("merged isolation must keep internal track routes and prune returns");
+    assert_eq!(merged_iso.device_output_routes().len(), 2);
+    assert!(
+        merged_iso
+            .device_output_routes()
+            .iter()
+            .any(|r| { r.destination == hex_project::DeviceOutputDestination::Track(aux_track) })
+    );
+    assert!(
+        merged_iso
+            .device_output_routes()
+            .iter()
+            .any(|r| { r.destination == hex_project::DeviceOutputDestination::Main })
+    );
+}
+
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
 #[path = "tests/parallel.rs"]

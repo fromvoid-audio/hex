@@ -2847,3 +2847,197 @@ fn new_track_bounce_enforces_project_wide_gain_point_limit() {
         .unwrap();
     assert!(Project::from_snapshot(editor.project().snapshot()).is_ok());
 }
+
+#[test]
+fn bounce_drop_with_release_tail_preserves_clips_past_dropped_span() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported {
+        track: src_track,
+        clip: src_clip,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "src.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("source import")
+    };
+    let Created::Imported {
+        track: dst_track,
+        clip: neighbor,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "dest".into(),
+            path: "neighbor.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("neighbor import")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::MoveClip {
+            clip: neighbor,
+            track: dst_track,
+            start: 100,
+        }))
+        .unwrap();
+
+    // Drop the bounced clip (visible span 100, rendered tail 250) onto dst_track at frame 0,
+    // immediately ahead of `neighbor` at [100, 200).
+    let Created::Clips { first: dropped, .. } = editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Clips(vec![src_clip]),
+            in_place: false,
+            adoption: BounceAdoption::Drop(BounceDrop {
+                anchor: src_clip,
+                track: dst_track,
+                position: crate::ClipGroupPosition::Audio(0),
+            }),
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: src_track,
+                start: 0,
+                frames: 250,
+                path: "bounced-with-tail.wav".into(),
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("expected dropped clip")
+    };
+
+    let dst = editor.project().track(dst_track).unwrap();
+    let dropped_clip = editor.project().clip(dropped).unwrap();
+    let neighbor_clip = editor.project().clip(neighbor).unwrap();
+    assert_eq!((dropped_clip.start(), dropped_clip.duration()), (0, 100));
+    assert_eq!(dropped_clip.source_length(), 100);
+    assert_eq!(
+        editor
+            .project()
+            .asset(dropped_clip.asset())
+            .unwrap()
+            .playback_frames(),
+        250,
+        "rendered tail must remain in the registered asset for edge extension"
+    );
+    assert_eq!(
+        (neighbor_clip.start(), neighbor_clip.duration()),
+        (100, 100),
+        "neighbor clip past the visible dropped span must remain intact"
+    );
+    assert_eq!(dst.clips().len(), 2);
+}
+
+#[test]
+fn bounce_planning_validates_incoming_and_inplace_outgoing_device_output_routes() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported {
+        track: track_a,
+        clip: clip_a,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "a".into(),
+            path: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("track a")
+    };
+    let Created::Imported {
+        track: track_b,
+        clip: clip_b,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "b".into(),
+            path: "b.wav".into(),
+            sample_rate: 48_000,
+            frames: 100,
+        }))
+        .unwrap()
+    else {
+        panic!("track b")
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.test.fx"),
+        1,
+        vec![],
+    )
+    .unwrap();
+    let Created::Device(dev_a) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: fx,
+        }))
+        .unwrap()
+    else {
+        panic!("device a")
+    };
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
+            device: dev_a,
+            bus_index: 1,
+            destination: Some(crate::DeviceOutputDestination::Track(track_b)),
+        }))
+        .unwrap();
+
+    // Bouncing the receiving track (clips, range, or whole-track) must be refused.
+    for (target, in_place) in [
+        (BounceTarget::Clips(vec![clip_b]), false),
+        (
+            BounceTarget::Range(TimeRange::new(vec![track_b], 0, 100).unwrap()),
+            false,
+        ),
+        (BounceTarget::Track(track_b), true),
+    ] {
+        assert_eq!(
+            editor
+                .project()
+                .plan_arrangement_bounce(&target, in_place)
+                .unwrap_err()
+                .0,
+            "bounce does not support external audio or midi routing"
+        );
+    }
+
+    // In-place whole-track bounce of the source track removes devices and must be refused.
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(track_a), true)
+            .unwrap_err()
+            .0,
+        "bounce does not support external audio or midi routing"
+    );
+
+    // Non-in-place clip bounce of the source track keeps the live route intact and succeeds.
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Clips(vec![clip_a]), false)
+            .is_ok()
+    );
+
+    // Merged bounce containing BOTH source and destination tracks keeps the route internal.
+    let both = BounceTarget::MergedRange {
+        range: TimeRange::new(vec![track_a, track_b], 0, 100).unwrap(),
+        expand_groups: false,
+    };
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&both, false)
+            .is_ok()
+    );
+}

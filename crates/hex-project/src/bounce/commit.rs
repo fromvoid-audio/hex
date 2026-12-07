@@ -221,32 +221,44 @@ pub(super) fn commit_planned(
             project.tracks.insert(index, owner);
             (id, file.start)
         };
-        // No overwrite: a release tail intersecting unselected material refuses the
-        // entire private candidate instead of erasing or truncating either source.
-        let Created::Imported { clip, .. } =
-            project.apply(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
-                track: destination,
-                start,
-                path: file.path,
-                source_sample_rate: project.sample_rate(),
-                source_frames: file.frames,
-                playback_frames: file.frames,
-                conversion_version: crate::IDENTITY_CONVERSION,
-            }))?
+        // Place directly at the intended visible duration so a non-in-place clip
+        // bounce with a release tail (`file.frames > span`) never overwrites
+        // clips past `start + span`, while the full rendered tail stays in the
+        // registered asset for later right-edge extension.
+        let visible_frames = if !in_place && matches!(target, BounceTarget::Clips(_)) {
+            span
+        } else {
+            file.frames
+        };
+        project
+            .track(destination)
+            .ok_or(Invalid("track no longer exists"))?;
+        crate::conversion::validate_conversion_metadata(
+            file.frames,
+            project.sample_rate(),
+            file.frames,
+            project.sample_rate(),
+            crate::IDENTITY_CONVERSION,
+        )?;
+        let asset = project.add_prepared_asset(
+            file.path,
+            project.sample_rate(),
+            file.frames,
+            file.frames,
+            crate::IDENTITY_CONVERSION,
+        )?;
+        let Created::Clip(clip) = project.apply(Command::from(crate::ClipCommand::PlaceClip {
+            track: destination,
+            asset,
+            start,
+            duration: visible_frames,
+            source_offset: 0,
+            source_length: visible_frames,
+            looping: false,
+        }))?
         else {
             return Err(Invalid("bounce output was not adopted"));
         };
-        // A new-track clip bounce keeps the selected span; the rendered release
-        // tail stays in the file beyond the view end, revealed by extending it.
-        if !in_place && matches!(target, BounceTarget::Clips(_)) && file.frames > span {
-            project.apply(Command::from(crate::ClipCommand::TrimClip {
-                clip,
-                start,
-                duration: span,
-                source_offset: 0,
-                source_length: span,
-            }))?;
-        }
         first.get_or_insert(clip);
         last = Some(clip);
     }

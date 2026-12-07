@@ -23,9 +23,20 @@ pub(super) fn has_selected_ancestor(
 }
 
 impl Project {
+    fn device_owner_track(&self, device: crate::DeviceId) -> Option<TrackId> {
+        self.tracks.iter().find_map(|track| {
+            track
+                .devices()
+                .iter()
+                .chain(track.instrument().iter().copied())
+                .any(|candidate| candidate.id() == device)
+                .then_some(track.id())
+        })
+    }
+
     /// Reject tracks that receive external audio or MIDI routing, since bounce
-    /// isolates the planned tracks without external feeds, MIDI routes, or
-    /// other tracks' exclusive outputs.
+    /// isolates the planned tracks without external feeds, MIDI routes,
+    /// auxiliary device output buses, or other tracks' exclusive outputs.
     fn validate_bounce_incoming_routing(
         &self,
         includes: impl Fn(TrackId) -> bool,
@@ -43,6 +54,12 @@ impl Project {
                     track.output_destination(),
                     crate::TrackOutputDestination::Track(destination) if includes(destination)
                 )
+            })
+            || self.device_output_routes.iter().any(|route| {
+                matches!(
+                    route.destination,
+                    crate::DeviceOutputDestination::Track(destination) if includes(destination)
+                ) && !self.device_owner_track(route.device).is_some_and(&includes)
             });
         if has_incoming {
             return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
@@ -224,9 +241,18 @@ impl Project {
             ));
         }
         self.validate_bounce_incoming_routing(|candidate| candidate == id)?;
-        // In-place whole-track bounce replaces MIDI clips with audio, which
-        // would silence any downstream track receiving MIDI from this track.
-        if self.midi_routes.iter().any(|route| route.source() == id) {
+        // In-place whole-track bounce replaces MIDI clips with audio and removes
+        // devices/instruments, which would drop outgoing MIDI or auxiliary device
+        // output bus routes.
+        if self.midi_routes.iter().any(|route| route.source() == id)
+            || self.device_output_routes.iter().any(|route| {
+                track
+                    .devices()
+                    .iter()
+                    .chain(track.instrument().iter().copied())
+                    .any(|device| device.id() == route.device)
+            })
+        {
             return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
         }
         // Removing a frozen receiver would re-enable the live peer input
