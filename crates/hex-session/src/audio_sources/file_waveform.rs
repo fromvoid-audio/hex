@@ -323,7 +323,7 @@ impl VerifiedAudioFile {
 }
 
 #[cfg(unix)]
-pub(super) fn separate_volume(path: &Path) -> bool {
+pub(crate) fn separate_volume(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (
         std::fs::metadata(path),
@@ -334,6 +334,6 @@ pub(super) fn separate_volume(path: &Path) -> bool {
     }
 }
 #[cfg(not(unix))]
-pub(super) fn separate_volume(path: &Path) -> bool {
+pub(crate) fn separate_volume(path: &Path) -> bool {
     path.components().next() != std::env::temp_dir().components().next()
 }

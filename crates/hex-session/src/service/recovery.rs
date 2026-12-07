@@ -5,6 +5,7 @@ mod checkpoint;
 mod checkpoint_worker;
 mod gate;
 mod open;
+mod parallel_verify;
 mod save_image;
 mod slots;
 #[cfg(test)]

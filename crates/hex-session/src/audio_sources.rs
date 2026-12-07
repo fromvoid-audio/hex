@@ -11,6 +11,7 @@
 mod analysis;
 mod detail_window;
 mod file_waveform;
+pub(crate) use file_waveform::separate_volume;
 mod verified_file;
 pub use detail_window::{
     MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, WaveformDetailBinding, WaveformDetailIdentity,
