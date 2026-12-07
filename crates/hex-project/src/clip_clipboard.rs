@@ -334,7 +334,7 @@ pub(crate) fn paste_into(
             return Err(Invalid("copied media no longer matches the project"));
         }
     }
-    target.validate(project)?;
+    target.validate_canonical_subset(project)?;
 
     let matched = crate::time_range::match_target_tracks(&clipboard.tracks, target.tracks());
     if matched.is_empty() {

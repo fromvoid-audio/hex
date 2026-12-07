@@ -587,7 +587,7 @@ pub(crate) fn time_range(
     range: &crate::TimeRange,
     create_if_empty: bool,
 ) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    range.validate_canonical_subset(project)?;
     let left = project.tempo_map().frame_to_beat(range.start())?;
     let right = project.tempo_map().frame_to_beat(range.end())?;
     let mut candidate = project.clone();

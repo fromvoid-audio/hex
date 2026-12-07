@@ -92,6 +92,7 @@ pub(super) struct TimeRangeMoveDisplay<'a> {
 
 #[derive(Debug)]
 pub(super) struct PendingTimeRangeMove {
+    pub(super) receipt: Receipt,
     pub source: hex_project::TimeRange,
     pub range: hex_project::TimeRange,
     pub project_scope: bool,
@@ -105,7 +106,6 @@ pub(super) struct PendingTimeRangeMove {
 
 #[derive(Debug)]
 pub(super) struct KeyboardTimeCopy {
-    receipt: Receipt,
     recovery_attempted: bool,
     /// Cancellation drops future repeats while retaining the released copy.
     repeats: Option<u8>,

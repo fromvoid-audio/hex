@@ -486,8 +486,11 @@ fn moving_an_ordinary_selection_across_all_tracks_does_not_promote_project_scope
             pulse_color: 0,
             pulse_started: std::time::Instant::now(),
         });
+        let mut receipt = super::pending_edit::Receipt::new(view.project_generation);
+        assert!(receipt.submitted(1));
         view.interaction.pending_time_range_move =
             Some(super::time_selection::PendingTimeRangeMove {
+                receipt,
                 source: range.clone(),
                 range,
                 project_scope: false,
@@ -530,8 +533,11 @@ fn moving_a_main_selection_preserves_project_scope_explicitly(cx: &mut TestAppCo
             pulse_color: 0,
             pulse_started: std::time::Instant::now(),
         });
+        let mut receipt = super::pending_edit::Receipt::new(view.project_generation);
+        assert!(receipt.submitted(1));
         view.interaction.pending_time_range_move =
             Some(super::time_selection::PendingTimeRangeMove {
+                receipt,
                 source: range.clone(),
                 range,
                 project_scope: true,

@@ -21,7 +21,7 @@ impl Project {
                 crate::ClipCommand::GroupTimeRange(range)
                 | crate::ClipCommand::GroupTimeRangeOrCreate(range),
             ) => {
-                range.validate(self)?;
+                range.validate_canonical_subset(self)?;
                 let ids = self
                     .tracks()
                     .iter()
@@ -128,7 +128,7 @@ pub(crate) fn plan(
         );
     }
     if let Some(range) = range {
-        range.validate(project)?;
+        range.validate_canonical_subset(project)?;
         if range.tracks() != [owner.id()] {
             return Err(Invalid(
                 "rendered audio grouping supports one selected track",

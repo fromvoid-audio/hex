@@ -23,6 +23,7 @@ impl EditorView {
         let mut receipt = Receipt::new(self.project_generation);
         assert!(receipt.submitted(1));
         self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+            receipt,
             source,
             range,
             project_scope: self.interaction.time_selection_project_scope,
@@ -32,7 +33,6 @@ impl EditorView {
             selection_intent_epoch: self.interaction.selection_intent_epoch.unwrap(),
             copy_modifier: true,
             keyboard: Some(KeyboardTimeCopy {
-                receipt,
                 recovery_attempted: false,
                 repeats: Some(0),
             }),
@@ -146,6 +146,7 @@ impl EditorView {
             return;
         };
         self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+            receipt: Receipt::new(self.project_generation),
             selection_intent_epoch,
             source: range,
             range: destination,
@@ -155,7 +156,6 @@ impl EditorView {
             source_revision: revision,
             copy_modifier: true,
             keyboard: Some(KeyboardTimeCopy {
-                receipt: Receipt::new(self.project_generation),
                 recovery_attempted: false,
                 repeats: Some(repeats),
             }),
@@ -195,23 +195,58 @@ impl EditorView {
         }
     }
 
+    fn pending_time_range_matches_request(
+        pending: &PendingTimeRangeMove,
+        request: &Request,
+    ) -> bool {
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        match (pending.copy_modifier, command.unwrap_locked().as_clip()) {
+            (
+                true,
+                Some(hex_project::ClipCommand::CopyTimeRangeTo {
+                    range,
+                    track,
+                    frame,
+                }),
+            )
+            | (
+                false,
+                Some(hex_project::ClipCommand::MoveTimeRange {
+                    range,
+                    track,
+                    frame,
+                }),
+            ) => {
+                *range == pending.source
+                    && pending.range.tracks().first() == Some(track)
+                    && pending.range.start() == *frame
+            }
+            _ => false,
+        }
+    }
+
+    pub(in super::super) fn pending_time_range_move_matches(&self, request: &Request) -> bool {
+        self.interaction
+            .pending_time_range_move
+            .iter()
+            .chain(self.interaction.ahead_time_range_move.iter())
+            .any(|pending| {
+                pending.receipt.is_queued()
+                    && Self::pending_time_range_matches_request(pending, request)
+            })
+    }
+
     pub(in super::super) fn pending_time_duplicate_matches(&self, request: &Request) -> bool {
         self.interaction
             .pending_time_range_move
             .iter()
             .chain(self.interaction.ahead_time_range_move.iter())
             .any(|pending| {
-                pending
-                    .keyboard
-                    .as_ref()
-                    .is_some_and(|keyboard| keyboard.receipt.is_queued())
-                    && matches!(
-                        request,
-                        Request::Edit(command)
-                            if matches!((command.unwrap_locked()).as_clip(), Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, frame }) if *range == pending.source
-                                        && pending.range.tracks().first() == Some(track)
-                                        && pending.range.start() == *frame)
-                    )
+                pending.keyboard.is_some()
+                    && pending.receipt.is_queued()
+                    && Self::pending_time_range_matches_request(pending, request)
             })
     }
 
@@ -239,17 +274,15 @@ impl EditorView {
         }
     }
 
-    pub(in super::super) fn time_duplicate_submitted(&mut self) {
+    pub(in super::super) fn time_range_move_submitted(&mut self) {
         for pending in self
             .interaction
             .pending_time_range_move
             .iter_mut()
             .chain(self.interaction.ahead_time_range_move.iter_mut())
         {
-            if let Some(keyboard) = &mut pending.keyboard
-                && keyboard.receipt.is_queued()
-            {
-                keyboard.receipt.submitted(self.worker_requests_pending);
+            if pending.receipt.is_queued() {
+                pending.receipt.submitted(self.worker_requests_pending);
                 break;
             }
         }
@@ -278,10 +311,7 @@ impl EditorView {
             .chain(self.interaction.ahead_time_range_move.iter())
             .find(|candidate| {
                 candidate.copy_modifier
-                    && candidate
-                        .keyboard
-                        .as_ref()
-                        .is_none_or(|keyboard| !keyboard.receipt.is_queued())
+                    && !candidate.receipt.is_queued()
                     && candidate.source_revision == observation.previous_revision
             });
         let Some(matching) = matching else {
@@ -366,6 +396,7 @@ impl EditorView {
         })
         .with_locked_automation(self.tracks.automation_view.locked);
         self.interaction.ahead_time_range_move = Some(PendingTimeRangeMove {
+            receipt: Receipt::new(self.project_generation),
             source,
             range,
             project_scope: pending.project_scope,
@@ -375,7 +406,6 @@ impl EditorView {
             selection_intent_epoch: pending.selection_intent_epoch,
             copy_modifier: true,
             keyboard: Some(KeyboardTimeCopy {
-                receipt: Receipt::new(self.project_generation),
                 recovery_attempted: false,
                 repeats: Some(remaining),
             }),
@@ -422,13 +452,8 @@ impl EditorView {
     }
 
     pub(in super::super) fn complete_time_duplicate_pair(&mut self, event: &Event) -> u8 {
-        if let Some(keyboard) = self
-            .interaction
-            .ahead_time_range_move
-            .as_mut()
-            .and_then(|pending| pending.keyboard.as_mut())
-        {
-            let disposition = keyboard.receipt.observe(
+        if let Some(ahead) = self.interaction.ahead_time_range_move.as_mut() {
+            let disposition = ahead.receipt.observe(
                 self.project_generation,
                 event.project_replaced,
                 event.request_complete && !event.plugin_parameter_observation,
@@ -452,20 +477,12 @@ impl EditorView {
         repeats
     }
 
-    pub(in super::super) fn refuse_time_duplicate(&mut self, request: &Request) -> bool {
-        let matches_ahead =
-            self.interaction
-                .ahead_time_range_move
-                .as_ref()
-                .is_some_and(|pending| {
-                    matches!(
-                        request,
-                        Request::Edit(command)
-                            if matches!((command.unwrap_locked()).as_clip(), Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, frame }) if *range == pending.source
-                                        && pending.range.tracks().first() == Some(track)
-                                        && pending.range.start() == *frame)
-                    )
-                });
+    pub(in super::super) fn refuse_time_range_move(&mut self, request: &Request) -> bool {
+        let matches_ahead = self
+            .interaction
+            .ahead_time_range_move
+            .as_ref()
+            .is_some_and(|pending| Self::pending_time_range_matches_request(pending, request));
         if matches_ahead {
             self.interaction.ahead_time_range_move.take().is_some()
         } else {

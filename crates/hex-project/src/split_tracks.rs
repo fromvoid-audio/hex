@@ -17,7 +17,7 @@ pub(crate) fn apply(
 }
 
 pub(crate) fn apply_range(project: &mut Project, range: &TimeRange) -> Result<Created, Invalid> {
-    range.validate(project)?;
+    range.validate_canonical_subset(project)?;
     apply_at_frames(project, range.tracks(), &[range.end(), range.start()])?;
     Ok(Created::None)
 }

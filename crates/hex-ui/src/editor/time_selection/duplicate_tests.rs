@@ -257,3 +257,130 @@ fn command_d_refuses_overflow_and_pending_time_edits(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn pointer_time_range_move_uses_receipt_across_earlier_ack_repaints_and_refusal(
+    cx: &mut TestAppContext,
+) {
+    let (project, audio, _, _clip) = crate::editor::clip_drag_ui_test::audio_project();
+    let (handle, editor) =
+        crate::editor::clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let source = hex_project::TimeRange::new(vec![audio], 0, 48_000).unwrap();
+    let destination = hex_project::TimeRange::new(vec![audio], 48_000, 96_000).unwrap();
+
+    // Simulate a pointer MoveTimeRange admitted behind an earlier in-flight request.
+    let (source_revision, state_arc) = editor.update(&mut visual, |view, cx| {
+        let state = view.state.as_ref().unwrap().clone();
+        let source_revision = state.revision;
+        view.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(audio),
+            end_track: Some(audio),
+            anchor_frame: source.start(),
+            end_frame: source.end(),
+        });
+        view.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor {
+            track: Some(audio),
+            frame: source.start(),
+            generation: view.project_generation,
+            pulse_color: 0,
+            pulse_started: std::time::Instant::now(),
+        });
+        // Seed one earlier in-flight request before finishing the pointer move.
+        let mut receipt = crate::editor::pending_edit::Receipt::new(view.project_generation);
+        assert!(receipt.submitted(2));
+        view.worker_requests_pending = 2;
+        view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+            receipt,
+            source: source.clone(),
+            range: destination.clone(),
+            project_scope: false,
+            destination_first_index: 0,
+            destination_last_index: 0,
+            source_revision,
+            selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
+            copy_modifier: false,
+            keyboard: None,
+        });
+        cx.notify();
+        (source_revision, state)
+    });
+    visual.run_until_parked();
+
+    // First completion belongs to the earlier unrelated request (same revision):
+    // must NOT drop pending_time_range_move or flicker across completed repaints.
+    let mut earlier_event =
+        crate::editor::arrangement_main_track_ui_test::completed_event(&state_arc);
+    earlier_event.state = std::sync::Arc::clone(&state_arc);
+    editor.update(&mut visual, |view, cx| {
+        view.move_time_selection_complete(&earlier_event);
+        assert!(
+            view.interaction.pending_time_range_move.is_some(),
+            "earlier unrelated completion must not retire pointer pending_time_range_move"
+        );
+        assert_eq!(view.normalized_time_selection().as_ref(), Some(&source));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.interaction.pending_time_range_move.is_some(),
+            "pointer move preview must survive repaints until its own terminal arrives"
+        );
+    });
+
+    // Second completion is the pointer move's own terminal: retires preview and
+    // advances selection to destination in one receive.
+    let move_terminal = crate::editor::arrangement_main_track_ui_test::completed_event(&state_arc);
+    editor.update(&mut visual, |view, cx| {
+        view.move_time_selection_complete(&move_terminal);
+        assert!(view.interaction.pending_time_range_move.is_none());
+        assert_eq!(
+            view.normalized_time_selection().as_ref(),
+            Some(&destination),
+            "terminal must advance selection to destination in one receive"
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Submission refusal must retire queued pointer MoveTimeRange and CopyTimeRangeTo custodies.
+    for copy_modifier in [false, true] {
+        editor.update(&mut visual, |view, _| {
+            let cmd = if copy_modifier {
+                hex_project::Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+                    range: source.clone(),
+                    track: audio,
+                    frame: destination.start(),
+                })
+            } else {
+                hex_project::Command::from(hex_project::ClipCommand::MoveTimeRange {
+                    range: source.clone(),
+                    track: audio,
+                    frame: destination.start(),
+                })
+            };
+            let request = hex_session::service::Request::Edit(cmd);
+            view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+                receipt: crate::editor::pending_edit::Receipt::new(view.project_generation),
+                source: source.clone(),
+                range: destination.clone(),
+                project_scope: false,
+                destination_first_index: 0,
+                destination_last_index: 0,
+                source_revision,
+                selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
+                copy_modifier,
+                keyboard: None,
+            });
+            assert!(view.pending_time_range_move_matches(&request));
+            assert!(view.retire_unsubmitted_request(&request, Some("refused")));
+            assert!(
+                view.interaction.pending_time_range_move.is_none(),
+                "submission refusal must clear pointer pending_time_range_move (copy={copy_modifier})"
+            );
+        });
+    }
+}

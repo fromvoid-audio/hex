@@ -1278,7 +1278,10 @@ fn refused_worker_copy_preserves_source_selection(cx: &mut TestAppContext) {
                 frame: u64::MAX,
             }
         ))));
+        let mut receipt = crate::editor::pending_edit::Receipt::new(view.project_generation);
+        assert!(receipt.submitted(view.worker_requests_pending));
         view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+            receipt,
             source: source.clone(),
             range: hex_project::TimeRange::new(
                 tracks[..1].to_vec(),
