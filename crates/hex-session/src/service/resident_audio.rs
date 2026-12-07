@@ -137,7 +137,6 @@ pub(super) struct ResidentWorkerContext<'a> {
 }
 
 /// Document-opening parameters bundled for resident media preparation.
-#[derive(Clone, Copy)]
 pub(super) struct OpenDocumentSpec<'a> {
     pub(super) history_capacity: usize,
     pub(super) source: &'a ProjectSource,
@@ -145,6 +144,7 @@ pub(super) struct OpenDocumentSpec<'a> {
     pub(super) mode: DocumentAudioMode,
     pub(super) reservation: Option<SourcePlanReservation>,
     pub(super) progress: Option<&'a open_progress::ProjectOpenGuard>,
+    pub(super) deferred_cache: Option<&'a mut Vec<worker::cache_warmer::DeferredCacheTask>>,
 }
 
 /// Build an export-only graph from captured live plug-in state and private

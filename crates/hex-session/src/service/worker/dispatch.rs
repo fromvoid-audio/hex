@@ -73,6 +73,7 @@ impl WorkerLoop {
                     mut export_lane,
                     mut native_automation_take,
                     mut plugin_recording,
+                    mut cache_warmer,
                     recording_barrier,
                     pending_export_events,
                 },
@@ -337,6 +338,7 @@ impl WorkerLoop {
                         export_lane,
                         native_automation_take,
                         plugin_recording,
+                        cache_warmer,
                         open_progress: &open_progress,
                         adopted_device_draft: &adopted_device_draft,
                     },
@@ -505,6 +507,7 @@ impl WorkerLoop {
             export_lane = ctx.worker.io.export_lane;
             native_automation_take = ctx.worker.io.native_automation_take;
             plugin_recording = ctx.worker.io.plugin_recording;
+            cache_warmer = ctx.worker.io.cache_warmer;
             exec.outcome = ctx.outcome;
             dispatch_flow = flow;
         }
@@ -576,6 +579,7 @@ impl WorkerLoop {
                     export_lane,
                     native_automation_take,
                     plugin_recording,
+                    cache_warmer,
                     recording_barrier,
                     pending_export_events,
                 },

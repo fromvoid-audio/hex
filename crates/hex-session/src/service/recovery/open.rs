@@ -75,6 +75,8 @@ pub(in crate::service) struct OpenSourceOptions<'a> {
     pub(in crate::service) admission: sampler_export::Admission<'a>,
     pub(in crate::service) force_file_backed: bool,
     pub(in crate::service) progress: Option<&'a open_progress::ProjectOpenGuard>,
+    pub(in crate::service) deferred_cache:
+        Option<&'a mut Vec<worker::cache_warmer::DeferredCacheTask>>,
 }
 
 #[cfg(test)]
@@ -103,6 +105,7 @@ pub(in crate::service) fn open_source_with_limits(
             admission,
             force_file_backed: false,
             progress: None,
+            deferred_cache: None,
         },
     )
 }
@@ -161,6 +164,7 @@ pub(in crate::service) fn prepare_project(
             admission,
             force_file_backed: false,
             progress: None,
+            deferred_cache: None,
         },
     )
 }
@@ -180,7 +184,9 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         admission,
         force_file_backed,
         progress,
+        mut deferred_cache,
     } = options;
+    let defer_cache_work = deferred_cache.is_some();
     let is_cancelled = || {
         progress.map_or_else(
             || current.shutdown.load(Ordering::Acquire),
@@ -295,11 +301,18 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             }
             let path = asset_media_path(project_dir, asset);
             let source = candidate
-                .verify_asset_with_progress(path, asset, None, &is_cancelled, |_, done, total| {
-                    if let Some(guard) = progress {
-                        guard.set_file_progress(index, done, total);
-                    }
-                })
+                .verify_asset_with_progress(
+                    path,
+                    asset,
+                    None,
+                    defer_cache_work,
+                    &is_cancelled,
+                    |_, done, total| {
+                        if let Some(guard) = progress {
+                            guard.set_file_progress(index, done, total);
+                        }
+                    },
+                )
                 .map_err(|e| {
                     if is_cancelled() {
                         open_progress::PROJECT_OPEN_CANCELLED.to_owned()
@@ -309,6 +322,13 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 })?;
             if !source.matches_asset(asset, project.sample_rate()) {
                 return Err("verified media differs from project metadata".into());
+            }
+            if let Some(queue) = deferred_cache.as_deref_mut()
+                && source.needs_analysis_publish()
+            {
+                queue.push(worker::cache_warmer::DeferredCacheTask::PublishAnalysis(
+                    source.clone(),
+                ));
             }
             candidate.verified_sources.insert(asset.id(), source);
             if let Some(guard) = progress {
@@ -370,10 +390,12 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             && (!asset_requires_resident_processing(&project, asset.id())
                 || keep_file_backed_with_windows)
         {
+            let dense = candidate.verified_sources.len() >= 48;
             match candidate.verify_asset_with_progress(
                 media_path.clone(),
                 asset,
                 current.verified_sources.get(&asset.id()),
+                defer_cache_work,
                 &is_cancelled,
                 |_, done, total| {
                     if let Some(guard) = progress {
@@ -384,6 +406,20 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 Ok(file) => {
                     if !file.matches_asset(asset, project.sample_rate()) {
                         return Err("verified media differs from project metadata".into());
+                    }
+                    if let Some(queue) = deferred_cache.as_deref_mut() {
+                        if file.needs_background_playback_cache(dense) {
+                            queue.push(
+                                worker::cache_warmer::DeferredCacheTask::WarmPlaybackCache {
+                                    source: file.clone(),
+                                    dense,
+                                },
+                            );
+                        } else if file.needs_analysis_publish() {
+                            queue.push(worker::cache_warmer::DeferredCacheTask::PublishAnalysis(
+                                file.clone(),
+                            ));
+                        }
                     }
                     candidate.verified_sources.insert(asset.id(), file);
                     if let Some(guard) = progress {

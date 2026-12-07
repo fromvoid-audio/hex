@@ -56,6 +56,7 @@ impl WorkerLoop {
                     plugin_recording,
                     recording_barrier,
                     pending_export_events,
+                    cache_warmer: _,
                 },
         } = core;
         let revision = *revision;

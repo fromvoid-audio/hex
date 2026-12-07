@@ -36,6 +36,7 @@ impl WorkerLoop {
             None,
         );
         let worker_diagnostics = events.diagnostics();
+        let cache_warmer = cache_warmer::CacheWarmer::new(Arc::clone(&session.shutdown));
         Self {
             events,
             requests,
@@ -94,6 +95,7 @@ impl WorkerLoop {
                     export_lane,
                     native_automation_take: native_automation_recording::Lane::default(),
                     plugin_recording: plugin_recording::State::default(),
+                    cache_warmer,
                     recording_barrier: recording_barrier::State::default(),
                     pending_export_events: PendingExportEvents::default(),
                 },

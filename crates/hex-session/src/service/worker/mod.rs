@@ -1,6 +1,7 @@
 //! Control worker loop, shared dispatch context, view-state builders and domain routing.
 mod barrier;
 mod bootstrap;
+pub(in crate::service) mod cache_warmer;
 mod clip_ops;
 mod device_ops;
 mod dispatch;
@@ -117,6 +118,7 @@ pub(super) struct WorkerIoState<'a> {
     pub(super) export_lane: ExportLane,
     pub(super) native_automation_take: native_automation_recording::Lane,
     pub(super) plugin_recording: plugin_recording::State,
+    pub(super) cache_warmer: cache_warmer::CacheWarmer,
     pub(super) open_progress: &'a Arc<open_progress::ProjectOpenTracker>,
     pub(super) adopted_device_draft:
         &'a Option<(PathBuf, native_automation_recording::TakePublication)>,
@@ -387,6 +389,7 @@ struct CoreLaneState {
     export_lane: ExportLane,
     native_automation_take: native_automation_recording::Lane,
     plugin_recording: plugin_recording::State,
+    cache_warmer: cache_warmer::CacheWarmer,
     recording_barrier: recording_barrier::State,
     pending_export_events: PendingExportEvents,
 }

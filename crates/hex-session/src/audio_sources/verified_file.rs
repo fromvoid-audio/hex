@@ -10,6 +10,7 @@ use super::*;
 pub struct VerifiedAudioFile {
     pub(super) analysis_identity: Option<hex_media::SourceFileIdentity>,
     pub(super) analysis_restored: bool,
+    pub(super) playback_cache_restored: bool,
     pub(super) facts: Arc<VerifiedAudioFileFacts>,
     // Derived display cache is deliberately excluded from complete file-fact
     // equality. It cannot refresh a fingerprint or confer source authority.
@@ -212,6 +213,7 @@ impl VerifiedAudioFile {
         Ok(Self {
             analysis_identity: identity,
             analysis_restored: false,
+            playback_cache_restored: false,
             facts: Arc::new(VerifiedAudioFileFacts {
                 path,
                 manifest: reader.manifest().clone(),
@@ -274,6 +276,22 @@ impl VerifiedAudioFile {
 
     pub(crate) fn was_analysis_restored(&self) -> bool {
         self.analysis_restored
+    }
+
+    /// True when `.hex-analysis` sidecar or a freshly built `PlaybackCache`
+    /// still needs to be persisted on disk.
+    pub(crate) fn needs_analysis_publish(&self) -> bool {
+        !self.analysis_restored || (self.playback_cache.is_some() && !self.playback_cache_restored)
+    }
+
+    /// True when `.hex-analysis` restored the verified manifest and waveform,
+    /// `prepared-v1` missed, and playback would benefit from warming a local cache.
+    pub(crate) fn needs_background_playback_cache(&self, dense: bool) -> bool {
+        self.analysis_restored
+            && self.playback_cache.is_none()
+            && (dense
+                || self.source_rate() != self.project_rate()
+                || file_waveform::separate_volume(self.path()))
     }
 
     pub fn source_rate(&self) -> u32 {

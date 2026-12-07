@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::NewWithAudioMode { mode, reservation } => {
+            ctx.worker.io.cache_warmer.cancel_active();
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
             let open_guard = match ctx
                 .worker
@@ -109,6 +110,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         request @ (Request::Open(_)
         | Request::OpenWith { .. }
         | Request::OpenWithAudioMode { .. }) => {
+            ctx.worker.io.cache_warmer.cancel_active();
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
             let open_guard = match ctx
                 .worker
@@ -153,17 +155,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             );
-            let open_spec = resident_audio::OpenDocumentSpec {
-                history_capacity: ctx.worker.doc.history_capacity,
-                source: &source,
-                relinks: &relinks,
-                mode,
-                reservation,
-                progress: Some(&open_guard),
-            };
+            let mut deferred_cache = Vec::new();
             let candidate = resident_audio::open_document(
                 &ctx.worker.doc.session,
-                open_spec,
+                resident_audio::OpenDocumentSpec {
+                    history_capacity: ctx.worker.doc.history_capacity,
+                    source: &source,
+                    relinks: &relinks,
+                    mode,
+                    reservation,
+                    progress: Some(&open_guard),
+                    deferred_cache: Some(&mut deferred_cache),
+                },
                 resident_audio::ResidentWorkerContext {
                     events: &mut ctx.worker.io.events,
                     admission,
@@ -196,10 +199,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             ) =>
                     {
                         drop(candidate);
+                        deferred_cache.clear();
                         let (candidate, base, document, dirty) =
                             resident_audio::open_document_with_file_backing(
                                 &ctx.worker.doc.session,
-                                open_spec,
+                                resident_audio::OpenDocumentSpec {
+                                    history_capacity: ctx.worker.doc.history_capacity,
+                                    source: &source,
+                                    relinks: &relinks,
+                                    mode,
+                                    reservation,
+                                    progress: Some(&open_guard),
+                                    deferred_cache: Some(&mut deferred_cache),
+                                },
                                 resident_audio::ResidentWorkerContext {
                                     events: &mut ctx.worker.io.events,
                                     admission,
@@ -247,6 +259,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         }
                         .into(),
                     );
+                    ctx.worker.io.cache_warmer.replace_batch(deferred_cache);
                 }
                 Err(reason) => {
                     ctx.outcome.error = Some(
