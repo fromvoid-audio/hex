@@ -29,7 +29,7 @@ impl HardwareLoopbackCallback {
 
         let mut sent_to_hardware = false;
         if self.status == HardwareRouteStatus::Active && frames > 0 {
-            if let Ok(mut send_block) = self.free_send.pop() {
+            if let Some(mut send_block) = self.pop_free_send_block() {
                 send_block.generation = self.generation;
                 send_block.sequence = self.next_sequence;
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -48,7 +48,7 @@ impl HardwareLoopbackCallback {
                         self.shared.blocks_sent.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(PushError::Full(block)) => {
-                        let _ = self.retire_to_control.push(block);
+                        self.stash_free_send_block(block);
                         self.shared.send_overruns.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -94,9 +94,7 @@ impl HardwareLoopbackCallback {
                     out_left[i] = sanitize_finite(dry_l * dry_mix + wet[0] * wet_mix);
                     out_right[i] = sanitize_finite(dry_r * dry_mix + wet[1] * wet_mix);
                 }
-                if let Err(PushError::Full(block)) = self.free_return.push(return_block) {
-                    let _ = self.retire_to_control.push(block);
-                }
+                self.recycle_return_block_or_defer(return_block);
             } else {
                 self.shared.return_underruns.fetch_add(1, Ordering::Relaxed);
                 if self.wet_signal_engaged {
@@ -249,7 +247,7 @@ impl HardwareLoopbackCallback {
 
         let mut sent_to_hardware = false;
         if self.status == HardwareRouteStatus::Active {
-            let mut maybe_send_block = self.free_send.pop().ok();
+            let mut maybe_send_block = self.pop_free_send_block();
             if let Some(send_block) = maybe_send_block.as_mut() {
                 send_block.generation = self.generation;
                 send_block.sequence = self.next_sequence;
@@ -302,7 +300,7 @@ impl HardwareLoopbackCallback {
                                 self.apply_dropped_midi_tracking(msg);
                             }
                         }
-                        let _ = self.retire_to_control.push(block);
+                        self.stash_free_send_block(block);
                         self.shared.send_overruns.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -345,9 +343,7 @@ impl HardwareLoopbackCallback {
                     out_left[i] = sanitize_finite(wet[0]);
                     out_right[i] = sanitize_finite(wet[1]);
                 }
-                if let Err(PushError::Full(block)) = self.free_return.push(return_block) {
-                    let _ = self.retire_to_control.push(block);
-                }
+                self.recycle_return_block_or_defer(return_block);
             } else {
                 self.shared.return_underruns.fetch_add(1, Ordering::Relaxed);
                 if self.wet_signal_engaged {
@@ -401,6 +397,7 @@ impl HardwareLoopbackCallback {
         send_frames: &[[f32; 2]],
         return_out: &mut [[f32; 2]],
     ) -> HardwareBlockOutcome {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let frames = send_frames
             .len()
             .min(return_out.len())
@@ -414,7 +411,7 @@ impl HardwareLoopbackCallback {
             && self.mode == HardwareRouteMode::ExternalAudioEffect
             && frames > 0
         {
-            if let Ok(mut send_block) = self.free_send.pop() {
+            if let Some(mut send_block) = self.pop_free_send_block() {
                 send_block.generation = self.generation;
                 send_block.sequence = self.next_sequence;
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -431,7 +428,7 @@ impl HardwareLoopbackCallback {
                         self.shared.blocks_sent.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(PushError::Full(block)) => {
-                        let _ = self.retire_to_control.push(block);
+                        self.stash_free_send_block(block);
                         self.shared.send_overruns.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -467,9 +464,7 @@ impl HardwareLoopbackCallback {
                     }
                     *out = self.apply_fade_in(raw);
                 }
-                if let Err(PushError::Full(block)) = self.free_return.push(return_block) {
-                    let _ = self.retire_to_control.push(block);
-                }
+                self.recycle_return_block_or_defer(return_block);
             } else {
                 self.shared.return_underruns.fetch_add(1, Ordering::Relaxed);
                 if self.wet_signal_engaged {

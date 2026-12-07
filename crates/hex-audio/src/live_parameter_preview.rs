@@ -27,6 +27,7 @@ use std::sync::{Arc, atomic::Ordering::Acquire};
 pub const COMMAND_CAPACITY: usize = 32;
 pub const RECEIPT_CAPACITY: usize = 64;
 pub const MAX_COMMANDS_PER_BLOCK: usize = COMMAND_CAPACITY;
+const PENDING_TERMINAL_CAPACITY: usize = COMMAND_CAPACITY;
 
 /// Source-fenced identity for one interactive live-preview gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,9 @@ pub(crate) struct Callback {
     commands: Consumer<Command>,
     receipts: Producer<Receipt>,
     active: Option<Target>,
+    pending_terminals: [Option<Receipt>; PENDING_TERMINAL_CAPACITY],
+    pending_terminal_head: usize,
+    pending_terminal_len: usize,
 }
 
 pub(crate) fn channel() -> (Control, Box<Callback>) {
@@ -125,6 +129,9 @@ pub(crate) fn channel() -> (Control, Box<Callback>) {
             commands: incoming,
             receipts: returning,
             active: None,
+            pending_terminals: [None; PENDING_TERMINAL_CAPACITY],
+            pending_terminal_head: 0,
+            pending_terminal_len: 0,
         }),
     )
 }
@@ -268,8 +275,58 @@ impl Control {
 }
 
 impl Callback {
+    fn flush_pending_terminals(&mut self) {
+        while self.pending_terminal_len > 0 {
+            let Some(receipt) = self.pending_terminals[self.pending_terminal_head] else {
+                self.pending_terminal_head =
+                    (self.pending_terminal_head + 1) % PENDING_TERMINAL_CAPACITY;
+                self.pending_terminal_len -= 1;
+                continue;
+            };
+            if self.receipts.push(receipt).is_err() {
+                break;
+            }
+            self.pending_terminals[self.pending_terminal_head] = None;
+            self.pending_terminal_head =
+                (self.pending_terminal_head + 1) % PENDING_TERMINAL_CAPACITY;
+            self.pending_terminal_len -= 1;
+        }
+    }
+
+    fn enqueue_pending_terminal(&mut self, receipt: Receipt) {
+        if self.pending_terminal_len > 0 {
+            let last_idx = (self.pending_terminal_head + self.pending_terminal_len - 1)
+                % PENDING_TERMINAL_CAPACITY;
+            if self.pending_terminals[last_idx] == Some(receipt) {
+                return;
+            }
+        }
+        if self.pending_terminal_len < PENDING_TERMINAL_CAPACITY {
+            let tail = (self.pending_terminal_head + self.pending_terminal_len)
+                % PENDING_TERMINAL_CAPACITY;
+            self.pending_terminals[tail] = Some(receipt);
+            self.pending_terminal_len += 1;
+        } else {
+            // Bounded ring is saturated with older terminals; advance head to retain
+            // the newest terminal without blocking or allocating on callback.
+            self.pending_terminals[self.pending_terminal_head] = Some(receipt);
+            self.pending_terminal_head =
+                (self.pending_terminal_head + 1) % PENDING_TERMINAL_CAPACITY;
+        }
+    }
+
     fn emit(&mut self, receipt: Receipt) {
-        let _ = self.receipts.push(receipt);
+        self.flush_pending_terminals();
+        let is_terminal = matches!(receipt, Receipt::Cleared { .. } | Receipt::Rejected { .. });
+        if is_terminal {
+            if self.pending_terminal_len > 0 || self.receipts.push(receipt).is_err() {
+                self.enqueue_pending_terminal(receipt);
+            }
+        } else if self.pending_terminal_len == 0 && self.receipts.slots() > 1 {
+            // Reserve at least one slot for terminal `Cleared`/`Rejected` receipts and
+            // never reorder non-terminal `Applied` progress ahead of queued terminals.
+            let _ = self.receipts.push(receipt);
+        }
     }
 
     /// Drain up to `MAX_COMMANDS_PER_BLOCK` commands, coalescing redundant `Set`
@@ -278,6 +335,7 @@ impl Callback {
         &mut self,
         mut validate: impl FnMut(Target) -> Result<(), RejectReason>,
     ) -> Action {
+        self.flush_pending_terminals();
         let mut action = Action::None;
         let mut drained = 0usize;
         let mut last_terminal: Option<Receipt> = None;
@@ -355,6 +413,7 @@ impl Callback {
     }
 
     pub(crate) fn invalidate(&mut self, reason: RejectReason) {
+        self.flush_pending_terminals();
         let mut last_terminal: Option<Receipt> = None;
         if let Some(active) = self.active.take() {
             let receipt = Receipt::Rejected {
@@ -905,6 +964,52 @@ mod tests {
             control.live_parameter_preview.active_target(),
             None,
             "newest target at tail of full 32-command burst must not be stranded by receipt overflow"
+        );
+    }
+
+    #[test]
+    fn terminal_cleared_and_rejected_receipts_survive_saturated_applied_receipt_ring() {
+        let (mut control, mut cb) = channel();
+        let source = AppliedAudioSource {
+            context: AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 1,
+            },
+            audio_revision: 1,
+            output_identity: 1,
+        };
+        let t1 = Target {
+            source,
+            gesture_serial: 1,
+        };
+        let t2 = Target {
+            source,
+            gesture_serial: 2,
+        };
+        // Flood more than RECEIPT_CAPACITY non-terminal Applied receipts without draining control.
+        for seq in 1..=(RECEIPT_CAPACITY as u64 + 16) {
+            cb.record_applied(t1, seq);
+        }
+        // Emit terminal Cleared and Rejected receipts while the ring is full.
+        cb.emit(Receipt::Cleared { target: t1 });
+        cb.reject_active(t2, RejectReason::SourceChanged);
+
+        let mut drained = Vec::new();
+        control.drain_receipts(|r| drained.push(r));
+        // Flush any deferred terminals on the next callback quantum after control drains.
+        let _ = cb.prepare(|_| Ok(()));
+        control.drain_receipts(|r| drained.push(r));
+
+        assert!(
+            drained.contains(&Receipt::Cleared { target: t1 }),
+            "terminal Cleared receipt must never be lost when receipt ring is saturated"
+        );
+        assert!(
+            drained.contains(&Receipt::Rejected {
+                target: t2,
+                reason: RejectReason::SourceChanged,
+            }),
+            "terminal Rejected receipt must never be lost when receipt ring is saturated"
         );
     }
 }

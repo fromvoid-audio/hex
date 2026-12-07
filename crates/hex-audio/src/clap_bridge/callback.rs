@@ -210,7 +210,7 @@ impl ClapBridgeCallback {
         }
 
         // Phase 1: Receive any expected worker output for the previous quantum.
-        let (status, stale_discarded) = self.receive_expected_output(
+        let (mut status, mut stale_discarded) = self.receive_expected_output(
             frames,
             buffers.out_left,
             buffers.out_right,
@@ -218,17 +218,40 @@ impl ClapBridgeCallback {
             false,
         );
 
+        // Opportunistically drain already-completed worker slots whenever the output
+        // FIFO and event FIFO have headroom so shrinking block sizes never starve
+        // `free_slots` while completed frames wait in `from_worker`.
+        if !self.active.faulted {
+            let (extra_stale, fault) = self.drain_ready_worker_slots_into_fifo();
+            stale_discarded += extra_stale;
+            if let Some(fault_status) = fault {
+                self.active.clear_output_fifo();
+                self.engage_declick();
+                self.fade_in_on_next_valid = true;
+                self.write_silence_with_declick(buffers.out_left, buffers.out_right);
+                buffers.out_events.clear();
+                return self.make_outcome(frames, fault_status, stale_discarded, 0);
+            }
+        }
+
         // Phase 2: Submit the current block to the off-callback worker (if still healthy).
         if !self.active.faulted {
-            let _ = self.active.drain_ledger.record_block(false, frames as u32);
-            self.submit_audio_block(
+            if self.submit_audio_block(
                 frames,
                 buffers.in_left,
                 buffers.in_right,
                 buffers.in_events,
                 false,
-            );
-            self.active.sample_position = self.active.sample_position.saturating_add(frames as u64);
+            ) {
+                let _ = self.active.drain_ledger.record_block(false, frames as u32);
+                self.active.sample_position =
+                    self.active.sample_position.saturating_add(frames as u64);
+            } else {
+                self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                if status == ClapResponseStatus::Ok {
+                    status = ClapResponseStatus::Underrun;
+                }
+            }
         }
 
         let output_event_count = buffers.out_events.len();
@@ -269,23 +292,42 @@ impl ClapBridgeCallback {
             return self.make_outcome(frames, self.active.last_fault_status, stale, 0);
         }
 
-        let (mut status, stale_discarded) =
+        let (mut status, mut stale_discarded) =
             self.receive_expected_output(frames, out_left, out_right, out_events, true);
+
+        if !self.active.faulted {
+            let (extra_stale, fault) = self.drain_ready_worker_slots_into_fifo();
+            stale_discarded += extra_stale;
+            if let Some(fault_status) = fault {
+                self.active.clear_output_fifo();
+                self.engage_declick();
+                self.fade_in_on_next_valid = true;
+                self.write_silence_with_declick(out_left, out_right);
+                out_events.clear();
+                return self.make_outcome(frames, fault_status, stale_discarded, 0);
+            }
+        }
 
         if !self.active.faulted {
             match self.active.drain_ledger.record_block(true, frames as u32) {
                 Ok(()) => {
                     self.active.draining_tail = true;
                     let silence = [0.0f32; CLAP_MAX_BLOCK_FRAMES];
-                    self.submit_audio_block(
+                    if self.submit_audio_block(
                         frames,
                         &silence[..frames],
                         &silence[..frames],
                         &[],
                         true,
-                    );
-                    self.active.sample_position =
-                        self.active.sample_position.saturating_add(frames as u64);
+                    ) {
+                        self.active.sample_position =
+                            self.active.sample_position.saturating_add(frames as u64);
+                    } else {
+                        self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                        if status == ClapResponseStatus::Ok {
+                            status = ClapResponseStatus::Underrun;
+                        }
+                    }
                 }
                 Err(ClapSessionError::DrainCeilingExceeded) => {
                     self.active.draining_tail = true;
@@ -421,17 +463,25 @@ impl ClapBridgeCallback {
                             return (ClapResponseStatus::Crashed, stale_discarded);
                         }
                         let status = slot.response.status;
-                        self.active.push_output_fifo(
+                        let pushed = self.active.push_output_fifo(
                             &slot.response.left[..n],
                             &slot.response.right[..n],
                             &slot.response.events,
                             status,
                         );
+                        self.active.push_free_slot(slot);
+                        if !pushed {
+                            self.active.clear_output_fifo();
+                            self.active.record_fault(ClapResponseStatus::Crashed);
+                            self.engage_declick();
+                            self.fade_in_on_next_valid = true;
+                            self.write_silence_with_declick(out_left, out_right);
+                            return (ClapResponseStatus::Crashed, stale_discarded);
+                        }
                         self.active
                             .shared
                             .blocks_completed
                             .fetch_add(1, Ordering::Relaxed);
-                        self.active.push_free_slot(slot);
                         matched = true;
                         break;
                     }
@@ -585,6 +635,137 @@ impl ClapBridgeCallback {
         self.active.pop_output_fifo_events(count, out_events);
     }
 
+    /// Non-blocking opportunistic drain of already-completed worker slots into
+    /// `out_fifo` whenever both PCM and output-event headroom allow.
+    fn drain_ready_worker_slots_into_fifo(&mut self) -> (usize, Option<ClapResponseStatus>) {
+        let mut stale_discarded = 0usize;
+        for _ in 0..self.active.slot_capacity {
+            let Ok(peeked) = self.active.from_worker.peek() else {
+                break;
+            };
+            let gen_mismatch = peeked.response.generation != self.active.generation;
+            let control_only = !gen_mismatch && peeked.response.frame_count == 0;
+            if gen_mismatch {
+                let Ok(slot) = self.active.from_worker.pop() else {
+                    break;
+                };
+                stale_discarded += 1;
+                self.active
+                    .shared
+                    .stale_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+                self.active.route_stale_slot(slot);
+                continue;
+            }
+            if control_only {
+                let Ok(slot) = self.active.from_worker.pop() else {
+                    break;
+                };
+                let status = slot.response.status;
+                self.active.push_free_slot(slot);
+                if matches!(
+                    status,
+                    ClapResponseStatus::Timeout | ClapResponseStatus::Crashed
+                ) {
+                    self.active.record_fault(status);
+                    return (stale_discarded, Some(status));
+                }
+                continue;
+            }
+            let Some(expected) = self.active.submitted.peek() else {
+                break;
+            };
+            if peeked.response.sequence < expected.sequence {
+                let Ok(slot) = self.active.from_worker.pop() else {
+                    break;
+                };
+                stale_discarded += 1;
+                self.active
+                    .shared
+                    .stale_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+                self.active.route_stale_slot(slot);
+                continue;
+            }
+            if matches!(
+                peeked.response.status,
+                ClapResponseStatus::Ok | ClapResponseStatus::TailDrain
+            ) && peeked.response.sequence == expected.sequence
+                && peeked.response.sample_position == expected.sample_position
+                && peeked.response.frame_count == expected.frame_count
+                && (peeked.response.frame_count > self.active.out_fifo_frame_headroom()
+                    || peeked.response.events.len() > self.active.out_fifo_event_headroom())
+            {
+                // Keep the completed slot in `from_worker` until `out_fifo` drains enough
+                // PCM/event headroom so neither frames nor events are dropped.
+                break;
+            }
+            let Ok(slot) = self.active.from_worker.pop() else {
+                break;
+            };
+            let _ = self.active.submitted.pop();
+            if slot.response.sequence > expected.sequence
+                || slot.response.sample_position != expected.sample_position
+                || slot.response.frame_count != expected.frame_count
+                || slot.response.frame_count > self.active.config.max_block_frames
+            {
+                self.active.push_free_slot(slot);
+                self.active.record_fault(ClapResponseStatus::Crashed);
+                return (stale_discarded, Some(ClapResponseStatus::Crashed));
+            }
+            match slot.response.status {
+                ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
+                    let n = slot.response.frame_count;
+                    let valid_pcm = slot.response.left[..n]
+                        .iter()
+                        .chain(slot.response.right[..n].iter())
+                        .all(|sample| sample.is_finite());
+                    let valid_events = validate_output_events(&slot.response.events, n);
+                    if !valid_pcm || !valid_events {
+                        self.active.push_free_slot(slot);
+                        self.active.record_fault(ClapResponseStatus::Crashed);
+                        return (stale_discarded, Some(ClapResponseStatus::Crashed));
+                    }
+                    let status = slot.response.status;
+                    let pushed = self.active.push_output_fifo(
+                        &slot.response.left[..n],
+                        &slot.response.right[..n],
+                        &slot.response.events,
+                        status,
+                    );
+                    self.active.push_free_slot(slot);
+                    if !pushed {
+                        self.active.record_fault(ClapResponseStatus::Crashed);
+                        return (stale_discarded, Some(ClapResponseStatus::Crashed));
+                    }
+                    self.active
+                        .shared
+                        .blocks_completed
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
+                    let fault_status = slot.response.status;
+                    self.active.push_free_slot(slot);
+                    self.active.record_fault(fault_status);
+                    return (stale_discarded, Some(fault_status));
+                }
+                ClapResponseStatus::StaleGeneration => {
+                    stale_discarded += 1;
+                    self.active
+                        .shared
+                        .stale_dropped
+                        .fetch_add(1, Ordering::Relaxed);
+                    self.active.route_stale_slot(slot);
+                }
+                ClapResponseStatus::Underrun => {
+                    self.active.push_free_slot(slot);
+                    break;
+                }
+            }
+        }
+        (stale_discarded, None)
+    }
+
     fn submit_audio_block(
         &mut self,
         frames: usize,
@@ -592,12 +773,12 @@ impl ClapBridgeCallback {
         in_right: &[f32],
         in_events: &[ClapInputEvent],
         drain: bool,
-    ) {
-        if self.active.to_worker.is_full() {
-            return;
+    ) -> bool {
+        if self.active.to_worker.is_full() || self.active.submitted.is_full() {
+            return false;
         }
         let Some(mut slot) = self.active.pop_free_slot() else {
-            return;
+            return false;
         };
         let sequence = self.active.next_sequence;
         let transport_event = self
@@ -632,12 +813,14 @@ impl ClapBridgeCallback {
                     .blocks_submitted
                     .fetch_add(1, Ordering::Relaxed);
                 self.active.shared.signal_work_on_callback();
+                true
             }
             Err(PushError::Full(slot)) => {
                 if transport_event.is_discontinuity() {
                     self.active.pending_discontinuity = Some(transport_event);
                 }
                 self.active.push_free_slot(slot);
+                false
             }
         }
     }

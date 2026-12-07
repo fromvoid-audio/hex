@@ -201,6 +201,16 @@ impl HardwareLoopbackControl {
         while let Ok(block) = retired_callback.inner.free_send.pop() {
             count_and_drop(block);
         }
+        for slot in &mut retired_callback.inner.local_free_send {
+            if let Some(block) = slot.take() {
+                count_and_drop(block);
+            }
+        }
+        for slot in &mut retired_callback.inner.deferred_return {
+            if let Some(block) = slot.take() {
+                count_and_drop(block);
+            }
+        }
         while let Ok(block) = retired_device.inner.to_hardware.pop() {
             count_and_drop(block);
         }
