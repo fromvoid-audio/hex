@@ -724,6 +724,16 @@ impl EditorView {
         self.active_overlay_kind().is_some()
     }
 
+    /// Single source of truth for whether any active recording (audio, MIDI,
+    /// track gain, or native automation) blocks destructive edits, document
+    /// replacement, update-save, or device A/B comparison.
+    pub(in crate::editor) fn any_recording_blocks_edits(&self) -> bool {
+        self.recording.audio.blocks_edits()
+            || self.midi_editor.recorder.blocks_edits()
+            || self.recording.gain.blocks_edits()
+            || self.recording.native_automation.has_deferred_or_busy()
+    }
+
     /// Hard modals that must be resolved before global workspace/panel actions
     /// may open sibling panels, toggle the browser, or steal focus.
     pub(super) fn has_strict_blocking_modal(&self) -> bool {

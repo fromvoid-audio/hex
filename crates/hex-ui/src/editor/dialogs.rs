@@ -195,7 +195,7 @@ impl EditorView {
             || self.persistence.close_prompt_open
             || self.persistence.saving_project
             || self.persistence.save_dialog_open
-            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || self.any_recording_blocks_edits()
         {
             self.error =
                 Some("finish the current project action before opening another project".into());
@@ -253,7 +253,7 @@ impl EditorView {
             || self.persistence.close_prompt_open
             || self.persistence.saving_project
             || self.persistence.save_dialog_open
-            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || self.any_recording_blocks_edits()
         {
             return;
         }
@@ -341,6 +341,18 @@ impl EditorView {
     pub(in crate::editor) fn cancel_project_open(&mut self) -> bool {
         if !self.persistence.opening_project || self.settings.missing_media.is_some() {
             return false;
+        }
+        let queued_before = self.pending_requests.len();
+        self.pending_requests
+            .retain(|request| !request.is_project_open());
+        if self.pending_requests.len() < queued_before {
+            self.persistence.opening_project = false;
+            self.persistence.open_progress = None;
+            self.persistence.pending_open_path = None;
+            self.persistence.pending_open_mode = None;
+            self.persistence.requested_audio_mode = None;
+            self.status = "project open cancelled".into();
+            return true;
         }
         if self.service.cancel_project_open() {
             self.status = "cancelling project open".into();

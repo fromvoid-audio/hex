@@ -144,7 +144,7 @@ impl EditorView {
             || self.persistence.close_prompt_open
             || self.persistence.saving_project
             || self.persistence.save_dialog_open
-            || self.recording.gain.blocks_edits()
+            || self.any_recording_blocks_edits()
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
         {
