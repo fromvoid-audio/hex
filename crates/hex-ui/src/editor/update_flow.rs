@@ -213,8 +213,7 @@ impl EditorView {
         if self.worker_requests_pending != 0
             || !self.pending_requests.is_empty()
             || self.device_gesture_pending()
-            || self.recording.gain.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
+            || self.any_recording_blocks_edits()
             || self.persistence.export_pending
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
@@ -459,10 +458,8 @@ impl EditorView {
                     .automation_close_preflight
                     .blocks_update_approval()
                 && !window.is_pointer_dragging()
-                && !view.recording.gain.blocks_edits()
-                && !view.recording.native_automation.busy()
-                && !view.recording.take_recovery.unresolved()
-                && !view.midi_editor.recorder.blocks_edits();
+                && !view.any_recording_blocks_edits()
+                && !view.recording.take_recovery.unresolved();
             let same_document = view.project_generation == generation
                 && view
                     .state

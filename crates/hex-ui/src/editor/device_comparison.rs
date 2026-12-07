@@ -223,11 +223,8 @@ impl EditorView {
             return false;
         };
         if is_text_input_focused(self, window, cx)
-            || device_panel::picker_is_open(self)
+            || self.active_overlay_kind().is_some()
             || self.has_strict_blocking_modal()
-            || self.settings.issue_report.is_open()
-            || self.settings.theme.open
-            || self.settings.tuning.open
         {
             return false;
         }
@@ -261,7 +258,7 @@ impl EditorView {
             || self.device_panel.preset_dialog_open
             || self.settings.theme.open
             || self.settings.tuning.open
-            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || self.any_recording_blocks_edits()
     }
 
     fn comparison_ready(

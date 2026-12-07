@@ -1450,3 +1450,62 @@ fn one_new_aborts_when_an_admitted_edit_is_refused_before_confirmation(cx: &mut 
     );
     assert_document_unchanged(&editor, cx, &before);
 }
+
+#[gpui::test]
+fn audio_recording_blocks_document_actions_overlay_blocks_ab_and_cancel_drains_queued_open(
+    cx: &mut TestAppContext,
+) {
+    let directory = Directory::new();
+    let (handle, editor) = directory.window(cx);
+    add_track(&editor, cx);
+    let track = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+
+    // 1. Active audio recording blocks open picker, choose_project, and new_project via unified guard.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.recording.audio.set_test_blocks_edits(track, true);
+            assert!(view.any_recording_blocks_edits());
+            assert!(view.start_open_picker().is_none());
+            view.choose_project(
+                std::path::PathBuf::from("/tmp/blocked.hex"),
+                hex_session::DocumentAudioMode::Resident,
+            );
+            assert!(view.persistence.pending_open_path.is_none());
+            view.new_project(hex_session::DocumentAudioMode::Resident, window, cx);
+            assert!(!view.persistence.project_open.busy());
+            view.recording.audio.set_test_blocks_edits(track, false);
+            assert!(!view.any_recording_blocks_edits());
+        });
+    });
+
+    // 2. cancel_project_open cancels a queued Request::Open sitting in pending_requests.
+    editor.update(cx, |view, _| {
+        view.persistence.opening_project = true;
+        view.persistence.requested_audio_mode = Some(hex_session::DocumentAudioMode::Resident);
+        view.pending_requests
+            .push_back(hex_session::service::Request::Open(
+                std::path::PathBuf::from("/tmp/queued.hex"),
+            ));
+        assert!(view.cancel_project_open());
+        assert!(!view.persistence.opening_project);
+        assert!(view.persistence.requested_audio_mode.is_none());
+        assert!(view.pending_requests.is_empty());
+    });
+
+    // 3. Active overlay tracked by active_overlay_kind blocks capture-phase A/B comparison keys.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_changelog(window, cx);
+            assert!(view.active_overlay_kind().is_some());
+            let key_event = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(",").unwrap(),
+                is_held: false,
+            };
+            assert!(!view.handle_device_comparison_key_down(&key_event, window, cx));
+            view.close_changelog(window, cx);
+        });
+    });
+}
