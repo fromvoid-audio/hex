@@ -145,8 +145,20 @@ impl FrameModulation {
             note.region = region;
             let region_len = region.end.saturating_sub(region.start).max(1);
             if let Some((base_ls, base_le)) = base.loop_offsets {
-                let mut ls = base_ls.min(region_len.saturating_sub(1));
-                let mut loop_len = base_le.saturating_sub(base_ls).max(1);
+                // `base.loop_offsets` is stored in reverse-playback coordinates when
+                // `base.reverse` is set; convert back to forward region coordinates
+                // before applying loop_start/loop_length modulation, then re-mirror.
+                let base_region_len = base.region.end.saturating_sub(base.region.start).max(1);
+                let (fwd_base_ls, fwd_base_le) = if base.reverse {
+                    (
+                        base_region_len.saturating_sub(base_le),
+                        base_region_len.saturating_sub(base_ls),
+                    )
+                } else {
+                    (base_ls, base_le)
+                };
+                let mut ls = fwd_base_ls.min(region_len.saturating_sub(1));
+                let mut loop_len = fwd_base_le.saturating_sub(fwd_base_ls).max(1);
                 if let Some(s) = loop_start {
                     ls = ((f64::from(s).clamp(0.0, 1.0) * region_len as f64).round() as usize)
                         .min(region_len.saturating_sub(1));
@@ -159,8 +171,13 @@ impl FrameModulation {
                 let le = ls.saturating_add(loop_len).min(region_len);
                 let ls = ls.min(le.saturating_sub(1));
                 let le = le.max(ls.saturating_add(1));
-                note.loop_offsets = Some((ls, le));
-                note.loop_crossfade = base.loop_crossfade.min((le - ls).min(ls));
+                let (out_ls, out_le) = if base.reverse {
+                    (region_len.saturating_sub(le), region_len.saturating_sub(ls))
+                } else {
+                    (ls, le)
+                };
+                note.loop_offsets = Some((out_ls, out_le));
+                note.loop_crossfade = base.loop_crossfade.min((out_le - out_ls).min(out_ls));
             }
         }
         if let Some(prepared_env) = self.envelope {
@@ -197,13 +214,20 @@ impl SamplerRuntime {
         }
     }
 
-    pub(super) fn voice_retired(cursor: &ActiveVoice, note: &VoiceCoefficients) -> bool {
+    pub(super) fn voice_retired(
+        cursor: &ActiveVoice,
+        note: &VoiceCoefficients,
+        max_release_tail: u64,
+    ) -> bool {
         let source_ended = note.loop_offsets.is_none()
             && cursor.position >= (note.region.end - note.region.start) as u128 * ONE;
-        let release_ended = note.gate == GateMode::Gate
-            && cursor
-                .gate
-                .is_some_and(|gate| cursor.age.saturating_sub(gate) >= note.release_frames());
+        let release_ended = cursor.gate.is_some_and(|gate| {
+            let limit = match note.gate {
+                GateMode::Gate => note.release_frames(),
+                GateMode::Trigger => max_release_tail,
+            };
+            cursor.age.saturating_sub(gate) >= limit
+        });
         source_ended || release_ended
     }
 
@@ -214,6 +238,7 @@ impl SamplerRuntime {
         fm: &FrameModulation,
     ) {
         let fade = self.prepared.steal_fade_frames();
+        let max_tail = self.prepared.tail;
         for entry in active.iter_mut() {
             let Some(voice) = *entry else { continue };
             let Some(base_note) = self.prepared.note_coefficients(voice.pitch) else {
@@ -221,7 +246,7 @@ impl SamplerRuntime {
                 continue;
             };
             let note = fm.apply_to(&base_note, voice.gain, base_note.channel_gain);
-            if Self::voice_retired(&voice, &note) {
+            if Self::voice_retired(&voice, &note, max_tail) {
                 *entry = None;
             }
         }
@@ -232,7 +257,7 @@ impl SamplerRuntime {
                 continue;
             };
             let note = fm.apply_to(&base_note, item.voice.gain, base_note.channel_gain);
-            if Self::voice_retired(&item.voice, &note)
+            if Self::voice_retired(&item.voice, &note, max_tail)
                 || item.voice.age.saturating_sub(item.start) >= fade
             {
                 *entry = None;
@@ -346,6 +371,7 @@ impl SamplerRuntime {
         fm: &FrameModulation,
         fade: u64,
     ) {
+        let max_tail = self.prepared.tail;
         for entry in active.iter_mut() {
             let Some(mut cursor) = *entry else { continue };
             let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
@@ -353,14 +379,14 @@ impl SamplerRuntime {
                 continue;
             };
             let note = fm.apply_to(&base_note, cursor.gain, base_note.channel_gain);
-            if Self::voice_retired(&cursor, &note) {
+            if Self::voice_retired(&cursor, &note, max_tail) {
                 *entry = None;
                 continue;
             }
             cursor.age = cursor.age.saturating_add(1);
             let step = midi.effective_step(note.step, cursor.pitch_offset_cents);
             cursor.position = cursor.position.saturating_add(u128::from(step));
-            *entry = (!Self::voice_retired(&cursor, &note)).then_some(cursor);
+            *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
         }
         for entry in fading.iter_mut() {
             let Some(mut item) = *entry else { continue };
@@ -369,7 +395,7 @@ impl SamplerRuntime {
                 continue;
             };
             let note = fm.apply_to(&base_note, item.voice.gain, base_note.channel_gain);
-            if Self::voice_retired(&item.voice, &note)
+            if Self::voice_retired(&item.voice, &note, max_tail)
                 || item.voice.age.saturating_sub(item.start) >= fade
             {
                 *entry = None;
@@ -378,7 +404,7 @@ impl SamplerRuntime {
             item.voice.age = item.voice.age.saturating_add(1);
             let step = midi.effective_step(note.step, item.voice.pitch_offset_cents);
             item.voice.position = item.voice.position.saturating_add(u128::from(step));
-            *entry = (!Self::voice_retired(&item.voice, &note)
+            *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                 && item.voice.age.saturating_sub(item.start) < fade)
                 .then_some(item);
         }
@@ -441,6 +467,7 @@ impl SamplerRuntime {
                     );
                     next += 1;
                 }
+                let max_tail = self.prepared.tail;
                 for entry in &mut active {
                     let Some(mut cursor) = *entry else { continue };
                     let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
@@ -452,7 +479,7 @@ impl SamplerRuntime {
                         base_note.channel_gain[1] * cursor.gain,
                     ];
                     let note = fm.apply_to(&base_note, cursor.gain, base_gain);
-                    if Self::voice_retired(&cursor, &note) {
+                    if Self::voice_retired(&cursor, &note, max_tail) {
                         *entry = None;
                         continue;
                     }
@@ -461,7 +488,7 @@ impl SamplerRuntime {
                     cursor.age = cursor.age.saturating_add(1);
                     let step = midi.effective_step(note.step, cursor.pitch_offset_cents);
                     cursor.position = cursor.position.saturating_add(u128::from(step));
-                    *entry = (!Self::voice_retired(&cursor, &note)).then_some(cursor);
+                    *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
                 }
                 for entry in &mut fading {
                     let Some(mut item) = *entry else { continue };
@@ -474,7 +501,7 @@ impl SamplerRuntime {
                         base_note.channel_gain[1] * item.voice.gain,
                     ];
                     let note = fm.apply_to(&base_note, item.voice.gain, base_gain);
-                    if Self::voice_retired(&item.voice, &note)
+                    if Self::voice_retired(&item.voice, &note, max_tail)
                         || item.voice.age.saturating_sub(item.start) >= fade_u64
                     {
                         *entry = None;
@@ -492,7 +519,7 @@ impl SamplerRuntime {
                     item.voice.age = item.voice.age.saturating_add(1);
                     let step = midi.effective_step(note.step, item.voice.pitch_offset_cents);
                     item.voice.position = item.voice.position.saturating_add(u128::from(step));
-                    *entry = (!Self::voice_retired(&item.voice, &note)
+                    *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                         && item.voice.age.saturating_sub(item.start) < fade_u64)
                         .then_some(item);
                 }

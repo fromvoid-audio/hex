@@ -232,6 +232,9 @@ impl NativeDeviceMetadata for SamplerDefinition {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<Option<ParameterSemantics>, Error> {
+        if super::state::is_empty_state(state) {
+            return Ok(None);
+        }
         super::state::SamplerState::from_native(state)?;
         Ok(parameter_semantics(parameter))
     }
@@ -840,5 +843,15 @@ mod tests {
         let low_sustain = render_with(SUSTAIN, 0.25);
         let full_sustain = render_with(SUSTAIN, 1.0);
         assert_ne!(low_sustain, full_sustain);
+    }
+
+    #[test]
+    fn empty_sampler_parameter_semantics_returns_none() {
+        let empty = DEFINITION.default_state().unwrap();
+        assert!(super::super::state::is_empty_state(&empty));
+        assert_eq!(
+            DEFINITION.parameter_semantics_for_state(&empty, GAIN),
+            Ok(None)
+        );
     }
 }
