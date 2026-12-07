@@ -704,9 +704,6 @@ impl MutableInstrumentRuntime for Runtime {
                 if voice.id == 0 {
                     continue;
                 }
-                if let Some(gate_age) = voice.gate {
-                    voice.release_start_amp = hold_amplitude(self.config.envelope, gate_age);
-                }
                 if let Some(key) = self.config.keys[usize::from(voice.pitch)] {
                     voice.retarget_steps(key, self.channel_pitch_bend);
                 }

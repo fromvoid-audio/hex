@@ -760,6 +760,50 @@ mod tests {
             .unwrap()
             .validate_state(&ext_migrated.slot_state)
             .unwrap();
+
+        // High-range LFO takes precedence over sync and uses 100x scaling (matching DSP).
+        let mut high_sync = OPERATOR_METADATA
+            .patch_parameter(&state, parameter::LFO_SYNC, ParameterValue::Bool(true))
+            .unwrap();
+        high_sync = OPERATOR_METADATA
+            .patch_parameter(&high_sync, parameter::LFO_RANGE, ParameterValue::Choice(1))
+            .unwrap();
+        high_sync = OPERATOR_METADATA
+            .patch_parameter(&high_sync, parameter::LFO_RATE, ParameterValue::Float(12.0))
+            .unwrap();
+        let high_migrated =
+            migrate_lfo_to_shared_slot(&OperatorSettings::from_state(&high_sync).unwrap()).unwrap();
+        assert!(high_migrated.exact_slot_parity);
+        let decoded_high = crate::modulation::lfo::Settings::decode(&high_migrated.slot_state)
+            .expect("valid high-range shared lfo");
+        assert_eq!(
+            decoded_high.rate,
+            crate::modulation::lfo::Rate::Hertz(1_200.0)
+        );
+
+        // Above the minimum-rate 0.45 * MIN_DEVICE_SAMPLE_RATE bound (3600 Hz),
+        // migration clamps to 3600 Hz and reports exact_slot_parity = false.
+        let high_clamped = OPERATOR_METADATA
+            .patch_parameter(&high_sync, parameter::LFO_RATE, ParameterValue::Float(50.0))
+            .unwrap();
+        let clamped_migrated =
+            migrate_lfo_to_shared_slot(&OperatorSettings::from_state(&high_clamped).unwrap())
+                .unwrap();
+        assert!(!clamped_migrated.exact_slot_parity);
+        let decoded_clamped =
+            crate::modulation::lfo::Settings::decode(&clamped_migrated.slot_state).unwrap();
+        assert_eq!(
+            decoded_clamped.rate,
+            crate::modulation::lfo::Rate::Hertz(3_600.0)
+        );
+        decoded_clamped
+            .prepare(
+                hex_lattice::ModulationSourceId::new(1).unwrap(),
+                hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE,
+                120.0,
+                300.0,
+            )
+            .expect("clamped high-range shared lfo must prepare at minimum device rate");
     }
 
     #[test]

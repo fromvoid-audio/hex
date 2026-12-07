@@ -303,16 +303,19 @@ pub fn migrate_lfo_to_shared_slot(
         3 => (shared_lfo::Waveform::Square, true),
         _ => (shared_lfo::Waveform::Sine, false),
     };
-    let rate = if settings.lfo.sync() || settings.lfo_ext.is_sync() {
-        shared_lfo::Rate::BeatsPerCycle(settings.lfo.beats())
+    // Match Operator's DSP precedence (`non_uniform.rs`): `is_high()` overrides
+    // `sync()` and multiplies the rate by 100.0 (clamped at 0.45 * sample_rate).
+    // Bound migrated Hertz by the minimum device rate ceiling so every encoded
+    // shared LFO state prepares cleanly at all supported sample rates.
+    let max_safe_hz = 0.45 * f64::from(hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE);
+    let (rate, rate_clamped) = if settings.lfo_ext.is_high() {
+        let hz = (settings.lfo.rate() * 100.0).max(0.01);
+        let clamped = hz > max_safe_hz;
+        (shared_lfo::Rate::Hertz(hz.min(max_safe_hz)), clamped)
+    } else if settings.lfo.sync() || settings.lfo_ext.is_sync() {
+        (shared_lfo::Rate::BeatsPerCycle(settings.lfo.beats()), false)
     } else {
-        let hz = settings.lfo.rate()
-            * if settings.lfo_ext.is_high() {
-                10.0
-            } else {
-                1.0
-            };
-        shared_lfo::Rate::Hertz(hz.max(0.01))
+        (shared_lfo::Rate::Hertz(settings.lfo.rate().max(0.01)), false)
     };
     let slot_state = shared_lfo::Settings {
         rate,
@@ -328,6 +331,11 @@ pub fn migrate_lfo_to_shared_slot(
         (
             false,
             "extended operator lfo waveform (sample-and-hold, saw down or noise) remains evaluated per voice in vector",
+        )
+    } else if rate_clamped {
+        (
+            false,
+            "high-range operator lfo frequency exceeds the minimum-rate shared lfo bound and remains evaluated per voice in vector",
         )
     } else if has_per_voice_extras {
         (

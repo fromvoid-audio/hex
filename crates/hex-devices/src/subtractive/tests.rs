@@ -774,3 +774,69 @@ fn subtractive_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_
         assert!((mixed[i][1] - (seed[1] + solo[i][1])).abs() < 1e-6);
     }
 }
+
+#[test]
+fn retarget_preserves_latched_release_start_amp_when_envelope_changes_mid_release() {
+    let rate = 48_000_u32;
+    let tuning = TuningTable::default();
+    let mut initial = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    initial = patch(&initial, parameter::ATTACK, ParameterValue::Float(0.0));
+    initial = patch(&initial, parameter::DECAY, ParameterValue::Float(0.0));
+    initial = patch(&initial, parameter::SUSTAIN, ParameterValue::Float(1.0));
+    initial = patch(&initial, parameter::RELEASE, ParameterValue::Float(0.02));
+
+    let mut oracle = prepare_pair(&initial, rate, &tuning);
+    let mut active = prepare_pair(&initial, rate, &tuning);
+
+    // Hold for 64 frames, then release at frame 64 and render 128 frames into release.
+    let note_on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let note_off = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }];
+    let mut scratch = vec![[0.0_f32; 2]; 64];
+    run_block(&mut oracle, &note_on, &mut scratch).unwrap();
+    run_block(&mut active, &note_on, &mut scratch).unwrap();
+    let mut pre_retarget = vec![[0.0_f32; 2]; 128];
+    run_block(&mut oracle, &note_off, &mut pre_retarget).unwrap();
+    run_block(&mut active, &note_off, &mut pre_retarget).unwrap();
+
+    // Retarget mid-release to sustain = 0.0 (same release time). An already-releasing
+    // voice must keep its latched release_start_amp instead of collapsing to 0.0.
+    let zero_sustain = patch(&initial, parameter::SUSTAIN, ParameterValue::Float(0.0));
+    let ctx = DevicePreparationContext {
+        sample_rate: rate,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let target_factory = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&zero_sustain, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let InstrumentHistoryRetargetPreparation::Prepared(proof) =
+        target_factory.prepare_history_retarget_target().unwrap()
+    else {
+        panic!("expected prepared retarget proof");
+    };
+    let mut retargeted =
+        NativeInstrumentRuntimePair::new(target_factory.as_ref(), limits(rate)).unwrap();
+    assert!(retargeted.can_retarget_from(&active, proof.as_ref()));
+    retargeted.retarget_from(&active, proof.as_ref()).unwrap();
+
+    let mut expected_tail = vec![[0.0_f32; 2]; 256];
+    let mut actual_tail = vec![[0.0_f32; 2]; 256];
+    run_block(&mut oracle, &[], &mut expected_tail).unwrap();
+    run_block(&mut retargeted, &[], &mut actual_tail).unwrap();
+    assert!(expected_tail.iter().flatten().any(|&s| s.abs() > 1e-3));
+    assert_eq!(
+        actual_tail, expected_tail,
+        "already-releasing voice must keep its latched release_start_amp across ADSR retarget"
+    );
+}
