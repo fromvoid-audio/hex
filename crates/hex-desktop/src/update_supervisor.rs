@@ -10,9 +10,7 @@ use self::prepare::{
     cached_availability, last_result, prepare_with_stop, select_available_receipt,
 };
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
-use std::fs::OpenOptions;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::io::{BufRead, BufReader};

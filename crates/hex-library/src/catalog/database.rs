@@ -24,7 +24,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-#[cfg(unix)]
 mod codec;
 use codec::{
     BufferedSink, CatalogSink, CompareSink, CountingSink, encode_path, read_label, read_path,
