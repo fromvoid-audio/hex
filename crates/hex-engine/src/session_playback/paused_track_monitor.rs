@@ -227,6 +227,7 @@ impl PausedSourceMonitor {
         arrangement: &mut SessionPlayback,
         output: &mut [Frame],
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        mut project: Option<&mut super::capture::ProjectOutputTap<'_, '_>>,
         foreign: &mut dyn ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         if output.len() > super::MAX_OUTPUT_CAPTURE_FRAMES
@@ -242,8 +243,15 @@ impl PausedSourceMonitor {
         if output.is_empty() {
             return Ok(());
         }
+        let capture = project
+            .as_mut()
+            .map(|tap| &mut **tap as &mut dyn super::capture::CaptureSink);
         self.0
-            .render_resident(arrangement, output, observer, None, foreign)
+            .render_resident(arrangement, output, observer, capture, foreign)?;
+        if let Some(project) = project {
+            project.main(output);
+        }
+        Ok(())
     }
 }
 

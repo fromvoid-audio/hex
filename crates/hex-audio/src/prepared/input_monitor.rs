@@ -429,9 +429,13 @@ impl Callback {
         epoch: u64,
         playback: Option<&mut Playback>,
         output: &mut [Frame],
-        observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
+        taps: (
+            Option<&mut hex_engine::NodeSignalObserver<'_>>,
+            Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+        ),
         banks: Option<super::native_effects::PausedNoteBanks<'_>>,
     ) -> bool {
+        let (observer, mut project) = taps;
         if !self.source_matches(source) {
             return false;
         }
@@ -451,13 +455,23 @@ impl Callback {
         }
         let rendered =
             if let (Some(playback), Some(mut banks), Some(source)) = (playback, banks, source) {
-                banks.render((source, epoch), playback, monitor, output, observer)
+                banks.render(
+                    (source, epoch),
+                    playback,
+                    monitor,
+                    output,
+                    observer,
+                    project.as_deref_mut(),
+                )
             } else {
                 false
             };
         if rendered {
             self.state.store(MonitorStatus::Running as u8, Release);
         } else {
+            if let Some(tap) = project {
+                tap.observe(hex_engine::ProjectSignal::Unavailable, 0, &[]);
+            }
             output.fill([0.0; 2]);
             self.reject(MonitorStatus::Unsupported);
         }
@@ -498,6 +512,7 @@ impl Callback {
         epoch: u64,
         playback: Option<&Playback>,
         output: &mut [Frame],
+        mut project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))] native: Option<(
             &mut crate::candidate_custody::NativeEndpointBank,
             usize,
@@ -562,15 +577,18 @@ impl Callback {
         else {
             return false;
         };
-        let render_builtin = |monitor: &mut PausedTrackMonitor, output: &mut [Frame]| {
-            if releasing {
-                playback.drain_paused_track_monitor(monitor, output)
-            } else {
-                playback
-                    .render_with_paused_track_monitor(monitor, input, output)
-                    .map(|()| true)
-            }
-        };
+        let render_builtin =
+            |monitor: &mut PausedTrackMonitor,
+             output: &mut [Frame],
+             project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>| {
+                if releasing {
+                    playback.drain_paused_track_monitor_and_tap(monitor, output, project)
+                } else {
+                    playback
+                        .render_with_paused_track_monitor_and_tap(monitor, input, output, project)
+                        .map(|()| true)
+                }
+            };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let rendered = if *foreign {
             Self::render_foreign_paused(
@@ -579,13 +597,14 @@ impl Callback {
                 (native_source, epoch),
                 (!releasing).then_some(&*input),
                 output,
+                project.as_deref_mut(),
                 native,
             )
         } else {
-            render_builtin(monitor, output)
+            render_builtin(monitor, output, project.as_deref_mut())
         };
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        let rendered = render_builtin(monitor, output);
+        let rendered = render_builtin(monitor, output, project.as_deref_mut());
         match rendered {
             Ok(true) => self.state.store(
                 if graph_release {
@@ -597,6 +616,9 @@ impl Callback {
             ),
             Ok(false) => self.reject(MonitorStatus::Stopped),
             Err(_) => {
+                if let Some(tap) = project {
+                    tap.observe(hex_engine::ProjectSignal::Unavailable, 0, &[]);
+                }
                 self.reject(MonitorStatus::Unsupported);
                 return false;
             }
@@ -611,6 +633,7 @@ impl Callback {
         source: (AppliedAudioSource, u64),
         input: Option<&[Frame]>,
         output: &mut [Frame],
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
         native: Option<(&mut crate::candidate_custody::NativeEndpointBank, usize)>,
     ) -> Result<bool, hex_engine::Invalid> {
         let Some((bank, frames)) = native.filter(|(_, frames)| *frames == output.len()) else {
@@ -627,10 +650,12 @@ impl Callback {
             .map_err(|_| hex_engine::Invalid("paused native monitor callback refused"))?;
         let result = if let Some(input) = input {
             playback
-                .render_paused_track_monitor_with_foreign(monitor, input, output, bank)
+                .render_paused_track_monitor_with_foreign_and_tap(
+                    monitor, input, output, project, bank,
+                )
                 .map(|()| true)
         } else {
-            playback.drain_paused_track_monitor_with_foreign(monitor, output, bank)
+            playback.drain_paused_track_monitor_with_foreign_and_tap(monitor, output, project, bank)
         };
         if result.is_err() || !bank.transports_are_live() {
             bank.reject_rendering();

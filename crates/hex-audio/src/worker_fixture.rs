@@ -79,6 +79,7 @@ impl HeadlessBackend {
                 },
             ));
             callback.finish_sample_recording(result.is_ok());
+            callback.finish_rolling_recorder(result.is_ok());
         });
         result
     }

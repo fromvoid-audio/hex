@@ -31,8 +31,25 @@ impl Playback {
         input: &[Frame],
         output: &mut [Frame],
     ) -> Result<(), Invalid> {
+        self.render_with_paused_track_monitor_and_tap(monitor, input, output, None)
+    }
+
+    /// Render a separately prepared paused monitor with an optional project output tap.
+    pub fn render_with_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut crate::session_playback::PausedTrackMonitor,
+        input: &[Frame],
+        output: &mut [Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+    ) -> Result<(), Invalid> {
         monitor
-            .render(self.paused_monitor_runtime(output)?, input, output)
+            .render_with_foreign(
+                self.paused_monitor_runtime(output)?,
+                input,
+                output,
+                project,
+                &mut hex_lattice::foreign::RefuseForeign,
+            )
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
@@ -54,8 +71,23 @@ impl Playback {
         monitor: &mut crate::session_playback::PausedTrackMonitor,
         output: &mut [Frame],
     ) -> Result<bool, Invalid> {
+        self.drain_paused_track_monitor_and_tap(monitor, output, None)
+    }
+
+    /// Advance only the paused monitor's retained audio with an optional project output tap.
+    pub fn drain_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut crate::session_playback::PausedTrackMonitor,
+        output: &mut [Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+    ) -> Result<bool, Invalid> {
         monitor
-            .drain(self.paused_monitor_runtime(output)?, output)
+            .drain_with_foreign(
+                self.paused_monitor_runtime(output)?,
+                output,
+                project,
+                &mut hex_lattice::foreign::RefuseForeign,
+            )
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
@@ -80,8 +112,26 @@ impl Playback {
         output: &mut [Frame],
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
+        self.render_paused_track_monitor_with_foreign_and_tap(monitor, input, output, None, foreign)
+    }
+
+    /// Render the paused graph through foreign effect endpoints with an optional project tap.
+    pub fn render_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut crate::PausedTrackMonitor,
+        input: &[Frame],
+        output: &mut [Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), Invalid> {
         monitor
-            .render_with_foreign(self.paused_monitor_runtime(output)?, input, output, foreign)
+            .render_with_foreign(
+                self.paused_monitor_runtime(output)?,
+                input,
+                output,
+                project,
+                foreign,
+            )
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
@@ -98,10 +148,24 @@ impl Playback {
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
+        self.render_paused_source_monitor_with_foreign_and_tap(
+            monitor, output, observer, None, foreign,
+        )
+    }
+
+    /// Render loaned resident notes through the private downstream graph with an optional project tap.
+    pub fn render_paused_source_monitor_with_foreign_and_tap(
+        &mut self,
+        monitor: &mut crate::PausedSourceMonitor,
+        output: &mut [Frame],
+        observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), Invalid> {
         let settled = self.pending_transport_fade().is_none();
         let result = match self.runtime.session_mut() {
             Some(runtime) if settled => monitor
-                .render(runtime, output, observer, foreign)
+                .render(runtime, output, observer, project, foreign)
                 .map_err(|error| Invalid(error.diagnostic_message())),
             _ => Err(Invalid(
                 "paused source monitoring requires a settled session runtime",
@@ -142,8 +206,24 @@ impl Playback {
         output: &mut [Frame],
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<bool, Invalid> {
+        self.drain_paused_track_monitor_with_foreign_and_tap(monitor, output, None, foreign)
+    }
+
+    /// Continue the same monitor callback with zero input and an optional project tap.
+    pub fn drain_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut crate::PausedTrackMonitor,
+        output: &mut [Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<bool, Invalid> {
         monitor
-            .drain_with_foreign(self.paused_monitor_runtime(output)?, output, foreign)
+            .drain_with_foreign(
+                self.paused_monitor_runtime(output)?,
+                output,
+                project,
+                foreign,
+            )
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 

@@ -44,6 +44,7 @@ impl<'a> PausedNoteBanks<'a> {
         monitor: &mut hex_engine::PausedSourceMonitor,
         output: &mut [Frame],
         observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
     ) -> bool {
         if self.frames != output.len()
             || !self
@@ -54,7 +55,9 @@ impl<'a> PausedNoteBanks<'a> {
             return false;
         }
         if playback
-            .render_paused_source_monitor_with_foreign(monitor, output, observer, self)
+            .render_paused_source_monitor_with_foreign_and_tap(
+                monitor, output, observer, project, self,
+            )
             .is_err()
             || !self.private.transports_are_live()
         {

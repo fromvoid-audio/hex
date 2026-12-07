@@ -117,6 +117,10 @@ impl Callback {
                 crate::live_parameter_preview::RejectReason::OutputFault,
             );
         }
+        // Service retirement even when a device fault prevents normal rendering.
+        self.capture
+            .rolling_recorder_mut()
+            .begin(0, None, self.transport.rate());
         let through = entry.max(user_stop.saturating_sub(1));
         let cut = CommandCut {
             stop_through: Some(through),

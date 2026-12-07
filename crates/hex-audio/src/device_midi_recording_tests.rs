@@ -1716,6 +1716,124 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
 }
 
 #[test]
+fn rolling_recorder_withholds_unconfirmed_blocks_on_host_refusal_and_retires_across_device_fault() {
+    use crate::rolling_recorder::{RollingHistory, RollingSource};
+    use std::sync::atomic::Ordering::Release;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(4).unwrap(),
+            pitch: 64,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    let prepared = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let graph = Playback::try_from_prepared_with_session(prepared).unwrap();
+    control
+        .publish_with_admission_and_source_on_control(
+            graph,
+            prepared::PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation: 9,
+                editor_revision: 1,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+
+    let mut reader = control
+        .rolling_recorder
+        .start(9, RollingSource::Main)
+        .unwrap();
+    let mut history = RollingHistory::new(48_000, 2).unwrap();
+
+    // First block is confirmed by the host boundary.
+    let mut good_block = [[0.0_f32; 2]; 64];
+    assert!(deliver(&mut callback, &mut good_block, 2));
+    assert!(good_block.iter().flatten().any(|s| *s != 0.0));
+    history.drain(&mut reader);
+    assert_eq!(history.snapshot().frames.as_slice(), &good_block[..]);
+    assert_eq!(reader.dropped_blocks(), 0);
+
+    // Second block renders non-silent audio, then fails host conversion
+    // (`valid_channels == 0`). `finish_host_chunk` rejects the block and the
+    // rolling recorder must NOT publish those unconfirmed frames.
+    let mut refused_block = [[0.0_f32; 2]; 64];
+    assert!(!deliver(&mut callback, &mut refused_block, 0));
+    history.drain(&mut reader);
+    assert_eq!(
+        history.snapshot().frames.as_slice(),
+        &good_block[..],
+        "host-refused block must never leak into rolling history"
+    );
+    assert_eq!(reader.dropped_blocks(), 1);
+
+    // Stop the rolling recorder while device_fault is latched and verify that
+    // the faulted callback path services retirement at zero allocations.
+    control.rolling_recorder.stop();
+    control.status.device_fault.store(true, Release);
+    counted(|| {
+        callback.begin_block();
+        callback.fence_device_fault();
+    });
+    control.rolling_recorder.reclaim();
+    assert!(
+        !control.rolling_recorder.is_active(),
+        "rolling recorder must retire cleanly across device_fault callbacks"
+    );
+    assert!(reader.is_disconnected());
+}
+
+#[test]
 fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_callback_allocations()
 {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();

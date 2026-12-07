@@ -136,6 +136,11 @@ impl Callback {
             {
                 self.fence_device_fault();
             }
+            // Service retirement even when fenced or closing so control can
+            // reclaim a stopped rolling session across device_fault callbacks.
+            self.capture
+                .rolling_recorder_mut()
+                .begin(0, None, self.transport.rate());
             if !output.is_empty() {
                 self.prepare_live_parameter_preview_quantum();
             }
@@ -243,8 +248,9 @@ impl Callback {
             && !self.native_effects_revoked();
         if valid_output && self.capture.rolling_recorder().wants_main() {
             self.capture.rolling_recorder_mut().observe_main(output);
+        } else if !valid_output {
+            self.capture.rolling_recorder_mut().discard_stage();
         }
-        self.capture.rolling_recorder_mut().finish(valid_output);
         self.report_sampler_keyboard_rejection();
         if !self.transport.status().closing.load(Acquire) {
             self.capture.sample_preview_mut().mix(output);

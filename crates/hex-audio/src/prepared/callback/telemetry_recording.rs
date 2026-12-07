@@ -137,6 +137,16 @@ impl Callback {
         }
         self.capture.sample_recording_mut().finish(output_valid);
     }
+
+    /// Finalize the rolling audio recorder only after host conversion and
+    /// native-effect / output-transport acceptance confirm the final block.
+    pub(crate) fn finish_rolling_recorder(&mut self, output_valid: bool) {
+        let valid = output_valid
+            && !self.transport.status().closing.load(Acquire)
+            && !self.transport.status().render_fault.load(Acquire)
+            && !self.native_effects_revoked();
+        self.capture.rolling_recorder_mut().finish(valid);
+    }
     pub(in crate::prepared) fn finish_eq_spectrum(
         &mut self,
         captured_start: Instant,
