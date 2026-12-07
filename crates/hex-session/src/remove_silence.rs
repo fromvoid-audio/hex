@@ -515,18 +515,131 @@ impl Session {
         buffer.resize(SCAN_CHUNK_FRAMES, [0.0; 2]);
 
         let mut remaining = local.end.saturating_sub(local.start);
-        while remaining > 0 {
-            if cancelled() {
-                return Err(SessionError::Invalid("remove silence cancelled"));
+        if playback.contains_streamed_sources() {
+            let mut pages = VerifiedScanPages::new(&self.verified_sources, cancelled)?;
+            while remaining > 0 {
+                if pages.is_cancelled() {
+                    return Err(SessionError::Invalid("remove silence cancelled"));
+                }
+                let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
+                    .map_err(|_| SessionError::Invalid("silence scan block overflow"))?;
+                renderer.render_with_pages(&mut buffer[..take], &mut pages)?;
+                if let Some(error) = pages.take_error() {
+                    return Err(error);
+                }
+                scanner.observe(&buffer[..take])?;
+                remaining -= take as u64;
             }
-            let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
-                .map_err(|_| SessionError::Invalid("silence scan block overflow"))?;
-            renderer.render(&mut buffer[..take])?;
-            scanner.observe(&buffer[..take])?;
-            remaining -= take as u64;
+        } else {
+            while remaining > 0 {
+                if cancelled() {
+                    return Err(SessionError::Invalid("remove silence cancelled"));
+                }
+                let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
+                    .map_err(|_| SessionError::Invalid("silence scan block overflow"))?;
+                renderer.render(&mut buffer[..take])?;
+                scanner.observe(&buffer[..take])?;
+                remaining -= take as u64;
+            }
         }
         Ok(())
     }
+}
+
+/// Control-side `MediaPages` adapter for offline silence scanning of
+/// `VerifiedStreaming` clips whose non-resident edits take the engine path.
+struct VerifiedScanPages<'a, F> {
+    files: &'a std::collections::BTreeMap<hex_project::AssetId, VerifiedAudioFile>,
+    cancelled: &'a mut F,
+    cached_key: Option<(hex_engine::StreamSourceKey, u64)>,
+    page_buf: Vec<[f32; 2]>,
+    error: Option<SessionError>,
+}
+
+impl<'a, F: FnMut() -> bool> VerifiedScanPages<'a, F> {
+    fn new(
+        files: &'a std::collections::BTreeMap<hex_project::AssetId, VerifiedAudioFile>,
+        cancelled: &'a mut F,
+    ) -> Result<Self, SessionError> {
+        let mut page_buf = Vec::new();
+        page_buf
+            .try_reserve_exact(hex_engine::STREAM_PAGE_FRAMES)
+            .map_err(|_| SessionError::Allocation)?;
+        Ok(Self {
+            files,
+            cancelled,
+            cached_key: None,
+            page_buf,
+            error: None,
+        })
+    }
+
+    fn is_cancelled(&mut self) -> bool {
+        (self.cancelled)()
+    }
+
+    fn take_error(&mut self) -> Option<SessionError> {
+        self.error.take()
+    }
+}
+
+impl<F: FnMut() -> bool> hex_engine::MediaPages for VerifiedScanPages<'_, F> {
+    fn page(
+        &mut self,
+        key: hex_engine::StreamSourceKey,
+        page_index: u64,
+    ) -> Option<hex_engine::BorrowedMediaPage<'_>> {
+        if self.error.is_some() {
+            return None;
+        }
+        if self.cached_key == Some((key, page_index)) {
+            return Some(hex_engine::BorrowedMediaPage {
+                page_index,
+                frames: &self.page_buf,
+            });
+        }
+        if key != hex_engine::StreamSourceKey::new(key.generation(), key.asset()) {
+            self.error = Some(SessionError::Invalid(
+                "remove silence requires resident audio for streamed pitched or warped clips",
+            ));
+            return None;
+        }
+        let Some(file) = self.files.get(&key.asset()) else {
+            self.error = Some(SessionError::Invalid(
+                "verified streamed source unavailable for silence scan",
+            ));
+            return None;
+        };
+        let page_frames = hex_engine::STREAM_PAGE_FRAMES as u64;
+        let start = page_index.checked_mul(page_frames)?;
+        if start >= file.playback_frames() {
+            return None;
+        }
+        let end = start
+            .saturating_add(page_frames)
+            .min(file.playback_frames());
+        self.page_buf.clear();
+        let page_buf = &mut self.page_buf;
+        match file.for_each_playback_chunk(start, end, self.cancelled, &mut |chunk| {
+            page_buf.extend_from_slice(chunk);
+            Ok(())
+        }) {
+            Ok(()) => {
+                self.cached_key = Some((key, page_index));
+                Some(hex_engine::BorrowedMediaPage {
+                    page_index,
+                    frames: &self.page_buf,
+                })
+            }
+            Err(error) => {
+                self.cached_key = None;
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
+    fn request_page(&mut self, _key: hex_engine::StreamSourceKey, _page_index: u64) {}
 }
 
 /// Merge kept spans from `[scan_start, scan_end)` with any untouched clip
@@ -811,6 +924,12 @@ fn isolated_single_clip_project(project: &Project, clip: &Clip) -> Result<Projec
         ))?;
 
     let mut snapshot = project.snapshot_for_bounce();
+    snapshot.native_sources.clear();
+    snapshot.retained_source_paths.clear();
+    snapshot.track_focal_ranges.clear();
+    snapshot.mark_types.clear();
+    snapshot.loop_region = None;
+    snapshot.target_gain_db = None;
     snapshot.track_io.clear();
     snapshot.device_output_routes.clear();
     snapshot.sidechains.clear();
@@ -855,6 +974,8 @@ fn isolated_single_clip_project(project: &Project, clip: &Clip) -> Result<Projec
     track.gain_touch_spans.clear();
     track.sends.clear();
 
+    snapshot.retain_clip_aliases_after_projection();
+    snapshot.retain_automatic_track_names_after_projection();
     Project::from_snapshot(snapshot).map_err(SessionError::from)
 }
 
@@ -1424,5 +1545,169 @@ mod tests {
             .plan_remove_clip_silence(&[clip], None, bridged, || false)
             .unwrap();
         assert!(!summarize_plans(session.project(), &bridged_plans).changed());
+    }
+
+    #[test]
+    fn edited_clip_silence_scan_succeeds_in_multitrack_project_with_inventories() {
+        let rate = 48_000;
+        let mut session = Session::new(rate, 16, 4_000_000).unwrap();
+
+        let mut pcm = Vec::new();
+        pcm.extend(sine_frames(ms_frames(rate, 200), 0.5));
+        pcm.extend(vec![[0.0; 2]; ms_frames(rate, 300)]);
+        pcm.extend(sine_frames(ms_frames(rate, 200), 0.5));
+        let (created, _) = session
+            .import_prepared_revision(prepared_import("/tmp/edited-multi.wav", rate, pcm), None)
+            .unwrap();
+        let clip = imported_clip_id(created);
+
+        // Apply a clip fade envelope so scanning takes `scan_edited_clip_via_engine` ->
+        // `isolated_single_clip_project`.
+        let duration = session.project().clip(clip).unwrap().duration();
+        let envelope = hex_project::ClipFade::new(duration, 0, 480, 480)
+            .unwrap()
+            .with_shape(50, 100, 300, -250)
+            .unwrap();
+        session
+            .command(Command::from(ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: envelope,
+            }))
+            .unwrap();
+
+        // Populate multi-track inventories that Project::from_snapshot strictly validates:
+        // automatic track names, native instrument source, linked MIDI clip aliases, focal ranges,
+        // and a loop region.
+        let op_state = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        )
+        .unwrap();
+        let Created::Track(other_track) = session
+            .command(Command::from(
+                hex_project::TrackCommand::InsertDefaultTrackWithDevice {
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    device_name: "operator".into(),
+                    state: op_state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("default instrument track")
+        };
+        let Created::Clip(midi_clip) = session
+            .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track: other_track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi clip")
+        };
+        session
+            .command(Command::from(
+                hex_project::ClipCommand::DuplicateAliasClips(vec![midi_clip]),
+            ))
+            .unwrap();
+        session
+            .command(Command::from(
+                hex_project::TrackCommand::SeedDefaultMarkTypes,
+            ))
+            .unwrap();
+        let mark_type = session.project().mark_types()[0].id();
+        session
+            .command(Command::from(
+                hex_project::TrackCommand::ToggleTrackFocalRange {
+                    tracks: vec![other_track],
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(2).unwrap(),
+                    mark_type: hex_project::FocalMarkTarget::Existing(mark_type),
+                },
+            ))
+            .unwrap();
+        session
+            .command(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48_000,
+                enabled: true,
+            }))
+            .unwrap();
+
+        let plans = session
+            .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)
+            .expect("multi-track project inventories must not fail isolated silence scan");
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].keep.len(), 2);
+    }
+
+    #[test]
+    fn edited_verified_streaming_clip_scans_via_engine_with_media_pages() {
+        let dir = crate::test_temp::TempDir::new("remove-silence-streamed-edit");
+        let rate = 48_000_u32;
+        let mut samples = Vec::new();
+        samples.extend(vec![10_000_i16; ms_frames(rate, 200)]);
+        samples.extend(vec![0_i16; ms_frames(rate, 300)]);
+        samples.extend(vec![10_000_i16; ms_frames(rate, 200)]);
+        let wav_path = dir.path().join("streamed-edited.wav");
+        write_mono_wav(&wav_path, rate, &samples);
+
+        let reservation = crate::SourcePlanReservation {
+            reader: hex_media::VerifiedWavReaderLimits {
+                reader: hex_media::WavReaderLimits {
+                    max_file_bytes: 16 * 1024 * 1024,
+                    max_source_frames: 4_000_000,
+                    max_header_count: 64,
+                    max_window_frames: 4096,
+                },
+                max_manifest_bytes: 1024 * 1024,
+            },
+            max_retained_sources: 16,
+            max_path_bytes: 64 * 1024,
+            max_manifest_bytes: 4 * 1024 * 1024,
+        };
+        let mut session = Session::new_with_audio_mode(
+            rate,
+            16,
+            4_000_000,
+            crate::DocumentAudioMode::VerifiedStreaming,
+            Some(reservation),
+        )
+        .unwrap();
+        let verified = session.verify_import(wav_path).unwrap();
+        let (created, _) = session
+            .import_verified_revision(
+                verified,
+                crate::verified_import::VerifiedImportDestination::NewTrack {
+                    before: None,
+                    start: 0,
+                },
+                None,
+            )
+            .unwrap();
+        let clip = imported_clip_id(created);
+
+        // Frame-clock outer fade envelope is a non-resident AudioClipEdit, so playback stays
+        // streamed while Remove Silence routes through scan_edited_clip_via_engine.
+        let duration = session.project().clip(clip).unwrap().duration();
+        let envelope = hex_project::ClipFade::new(duration, 0, 480, 480)
+            .unwrap()
+            .with_shape(50, 100, 300, -250)
+            .unwrap();
+        session
+            .command(Command::from(ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: envelope,
+            }))
+            .unwrap();
+
+        let plans = session
+            .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)
+            .expect("verified streaming clip with non-resident edit must scan via MediaPages");
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].keep.len(), 2);
+        assert!((plans[0].keep[0].1 as i64 - ms_frames(rate, 240) as i64).abs() <= 16);
+        assert!((plans[0].keep[1].0 as i64 - ms_frames(rate, 490) as i64).abs() <= 16);
     }
 }
