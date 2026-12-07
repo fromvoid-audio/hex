@@ -21,7 +21,7 @@ pub fn bind_response_graph_keys(cx: &mut App) {
             RemoveNode,
             Some("hex_response_graph_remove && !hex_text_editing && !hex_text_input"),
         ),
-        gpui::KeyBinding::new("escape", CancelPointer, Some("hex_response_graph_remove")),
+        gpui::KeyBinding::new("escape", CancelPointer, Some("hex_response_graph")),
     ]);
 }
 

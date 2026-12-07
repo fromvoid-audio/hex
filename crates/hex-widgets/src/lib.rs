@@ -30,7 +30,9 @@ pub use action::{
     round_action_surface, toggle_action,
 };
 mod bar_editor;
-pub use bar_editor::{BarEditor, BarEditorEvent, BarEditorMode, BarEditorPhase};
+pub use bar_editor::{
+    BarEditor, BarEditorEvent, BarEditorMode, BarEditorPhase, bind_bar_editor_keys,
+};
 mod color_picker;
 mod curve;
 mod device_housing;

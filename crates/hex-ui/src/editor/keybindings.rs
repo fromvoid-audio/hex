@@ -15,6 +15,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     cpu_profiler::bind_keys(cx);
     issue_report::bind_keys(cx);
     hex_widgets::bind_response_graph_keys(cx);
+    hex_widgets::bind_bar_editor_keys(cx);
     device_panel::bind_operator_keys(cx);
     device_panel::bind_picker_keys(cx);
     device_panel::bind_source_picker_keys(cx);

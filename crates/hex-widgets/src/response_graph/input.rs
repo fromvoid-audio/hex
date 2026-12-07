@@ -525,8 +525,7 @@ impl ResponseGraph {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.backspace_removal
-            && self.focus.is_focused(window)
+        if self.focus.is_focused(window)
             && (self.drag.is_some()
                 || self.press.is_some()
                 || self.marquee.is_some()

@@ -37,6 +37,15 @@ impl gpui::Render for Selector {
                     ))
                 })
                 .track_focus(&self.focus)
+                .when(self.enabled, |row| row.key_context("hex_selector_dial"))
+                .on_action(cx.listener(|selector, _: &SelectorCancel, _, cx| {
+                    if selector.dial_press.take().is_some() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    } else {
+                        cx.propagate();
+                    }
+                }))
                 .on_key_down(cx.listener(Self::key_down))
                 .child(
                     div()

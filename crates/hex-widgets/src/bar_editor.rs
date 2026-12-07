@@ -11,6 +11,17 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, rgb,
 };
 
+gpui::actions!(hex_bar_editor, [CancelBarDrag]);
+
+/// Install Escape-cancel binding for active [`BarEditor`] pointer drags.
+pub fn bind_bar_editor_keys(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "escape",
+        CancelBarDrag,
+        Some("hex_bar_editor"),
+    )]);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarEditorPhase {
     Begin,
@@ -228,6 +239,16 @@ impl BarEditor {
         }
         true
     }
+    fn cancel_bar_drag(&mut self, _: &CancelBarDrag, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enabled && self.focus.is_focused(window) && self.drag.is_some() {
+            cx.stop_propagation();
+            self.cancel(cx);
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }
+
     fn pointer_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) -> bool {
         let Some(stroke) = self.drag else {
             return false;
@@ -280,6 +301,11 @@ impl gpui::Render for BarEditor {
             .w_full()
             .h_full()
             .track_focus(&self.focus)
+            .when(self.enabled, |element| {
+                element
+                    .key_context("hex_bar_editor")
+                    .on_action(cx.listener(Self::cancel_bar_drag))
+            })
             .when(!self.enabled, |element| element.opacity(0.5))
             .on_key_down(cx.listener(|editor, event: &gpui::KeyDownEvent, _, cx| {
                 if !editor.enabled {

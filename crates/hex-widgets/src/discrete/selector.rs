@@ -22,6 +22,7 @@ pub fn bind_selector_keys(cx: &mut App) {
         KeyBinding::new("enter", SelectorToggle, Some("hex_selector")),
         KeyBinding::new("space", SelectorToggle, Some("hex_selector")),
         KeyBinding::new("escape", SelectorCancel, Some("hex_selector_open")),
+        KeyBinding::new("escape", SelectorCancel, Some("hex_selector_dial")),
         KeyBinding::new("down", SelectorNext, Some("hex_selector_open")),
         KeyBinding::new("up", SelectorPrevious, Some("hex_selector_open")),
     ]);
