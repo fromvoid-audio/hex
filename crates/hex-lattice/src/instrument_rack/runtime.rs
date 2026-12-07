@@ -370,6 +370,7 @@ impl InstrumentRackRuntime {
             occurrence_id: 1,
         }; EV_CAP]; INSTRUMENT_RACK_BRANCH_COUNT];
         let mut branch_event_lens = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
+        let mut branch_ok = [false; INSTRUMENT_RACK_BRANCH_COUNT];
         let mut next_routed = [[RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
             INSTRUMENT_RACK_BRANCH_COUNT];
         let mut next_routed_lens = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
@@ -389,6 +390,7 @@ impl InstrumentRackRuntime {
                     &mut branch_events_buf[index],
                 ) {
                     branch_event_lens[index] = n;
+                    branch_ok[index] = true;
                 }
             }
         }
@@ -398,10 +400,12 @@ impl InstrumentRackRuntime {
             let Some(branch) = self.branches[index].as_mut() else {
                 continue;
             };
-            let rlen = next_routed_lens[index];
-            branch.routed_occurrences[..rlen].copy_from_slice(&next_routed[index][..rlen]);
-            branch.routed_len = rlen;
-            branch.attenuated_count = next_attenuated[index];
+            if branch_ok[index] {
+                let rlen = next_routed_lens[index];
+                branch.routed_occurrences[..rlen].copy_from_slice(&next_routed[index][..rlen]);
+                branch.routed_len = rlen;
+                branch.attenuated_count = next_attenuated[index];
+            }
             Self::run_branch(
                 branch,
                 &branch_events_buf[index][..branch_event_lens[index]],

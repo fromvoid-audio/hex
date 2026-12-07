@@ -79,7 +79,7 @@ impl NativeRuntimeChain {
         clock: Option<&dyn NativeInstrumentClock>,
         output_clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        Self::process_entry_with_foreign(
+        let _ = Self::process_entry_with_foreign(
             entry,
             frames,
             EntryProcessContext {
@@ -89,17 +89,19 @@ impl NativeRuntimeChain {
                 output_clock,
                 foreign: &mut RefuseForeign,
                 input: None,
+                output_gain_op: None,
                 batch: None,
                 external: None,
             },
-        )
+        )?;
+        Ok(())
     }
 
     pub(super) fn process_entry_with_foreign(
         entry: &mut RuntimeEntry,
         frames: &mut [StereoFrame],
         context: EntryProcessContext<'_>,
-    ) -> Result<(), DeviceContractError> {
+    ) -> Result<bool, DeviceContractError> {
         // Opt-in wall-time sampling only when metering is active on the applied
         // live playback owner and the profiler has enabled this device's meter.
         let work_timing = if entry.metering {
@@ -128,7 +130,7 @@ impl NativeRuntimeChain {
         entry: &mut RuntimeEntry,
         frames: &mut [StereoFrame],
         context: EntryProcessContext<'_>,
-    ) -> Result<(), DeviceContractError> {
+    ) -> Result<bool, DeviceContractError> {
         if !entry.automation.has_host_bypass() || frames.is_empty() {
             return Self::process_entry_with_foreign_run(entry, frames, context);
         }
@@ -146,6 +148,7 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            output_gain_op,
             batch,
             external,
         } = context;
@@ -159,6 +162,7 @@ impl NativeRuntimeChain {
         let is_foreign = matches!(entry.runtime, RuntimeOwnership::Foreign(_));
         let can_smooth = !is_foreign;
         let mut offset = 0usize;
+        let mut ran_unbypassed = false;
         while offset < frames.len() {
             let (run_bypassed, run_end) = {
                 let ext_window = external.filter(|window| {
@@ -233,22 +237,23 @@ impl NativeRuntimeChain {
                         .map(|c| c as &dyn NativeInstrumentClock),
                     foreign,
                     input,
+                    output_gain_op,
                     batch,
                     external,
                 },
             );
             entry.bypassed = saved_bypassed;
-            result?;
+            ran_unbypassed |= result?;
             offset = run_end;
         }
-        Ok(())
+        Ok(ran_unbypassed)
     }
 
     fn process_entry_with_foreign_run(
         entry: &mut RuntimeEntry,
         frames: &mut [StereoFrame],
         context: EntryProcessContext<'_>,
-    ) -> Result<(), DeviceContractError> {
+    ) -> Result<bool, DeviceContractError> {
         let EntryProcessContext {
             key,
             frame_offset,
@@ -256,9 +261,14 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            output_gain_op,
             batch,
             external,
         } = context;
+        let active_run = !frames.is_empty() && !entry.bypassed;
+        if active_run && let Some(operation) = output_gain_op {
+            host_output_gain_ramp::stage_transient(entry, operation)?;
+        }
         let aligned = entry.scratch_aligned_dry.is_some();
         let aligned_bypass = aligned
             && entry.bypassed
@@ -272,7 +282,7 @@ impl NativeRuntimeChain {
             {
                 history.advance_discard(frames);
             }
-            return Self::process_entry_with_foreign_inner(
+            Self::process_entry_with_foreign_inner(
                 entry,
                 frames,
                 EntryProcessContext {
@@ -282,10 +292,12 @@ impl NativeRuntimeChain {
                     output_clock,
                     foreign,
                     input,
+                    output_gain_op: None,
                     batch,
                     external,
                 },
-            );
+            )?;
+            return Ok(active_run);
         }
         let mut offset = 0;
         while (aligned_bypass || entry.scratch_bypass_ramp.is_active()) && offset < frames.len() {
@@ -328,6 +340,7 @@ impl NativeRuntimeChain {
                         .map(|c| c as &dyn NativeInstrumentClock),
                     foreign,
                     input,
+                    output_gain_op: None,
                     batch,
                     external,
                 },
@@ -351,7 +364,7 @@ impl NativeRuntimeChain {
             offset = end;
         }
         if offset == frames.len() {
-            return Ok(());
+            return Ok(active_run);
         }
         if !entry.powered_off(entry.scratch_bypass_ramp)
             && let Some(history) = &mut entry.scratch_aligned_dry
@@ -376,10 +389,12 @@ impl NativeRuntimeChain {
                     .map(|c| c as &dyn NativeInstrumentClock),
                 foreign,
                 input,
+                output_gain_op: None,
                 batch,
                 external,
             },
-        )
+        )?;
+        Ok(active_run)
     }
 
     pub(crate) fn process_entry_with_foreign_inner(
@@ -394,6 +409,7 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            output_gain_op: _,
             batch,
             external,
         } = context;

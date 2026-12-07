@@ -306,6 +306,7 @@ impl TailSplit {
                     output_clock: clock,
                     foreign: &mut RefuseForeign,
                     input: None,
+                    output_gain_op: None,
                     batch: None,
                     external: None,
                 },

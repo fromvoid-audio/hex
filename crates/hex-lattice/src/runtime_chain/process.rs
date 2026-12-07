@@ -327,7 +327,14 @@ impl NativeRuntimeChain {
                 }
                 target @ (hex_lattice_contract::DeviceAutomationTarget::HostInputGain
                 | hex_lattice_contract::DeviceAutomationTarget::HostOutputGain) => {
-                    if entry.bypassed {
+                    let bypassed_for_batch = match batch
+                        .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+                        .and_then(NativeTransientOperation::value)
+                    {
+                        Some(NativeTransientValue::HostBypass(bypassed)) => bypassed,
+                        _ => entry.bypassed && !entry.automation.has_host_bypass(),
+                    };
+                    if bypassed_for_batch {
                         return Err(DeviceContractError::UnsupportedProcessingClass);
                     }
                     if target == hex_lattice_contract::DeviceAutomationTarget::HostOutputGain
@@ -472,134 +479,130 @@ impl NativeRuntimeChain {
         let foreign: &mut dyn ForeignProcessors = foreign.unwrap_or(&mut refuse_foreign);
         let requested = transient.as_ref().map(|context| context.input);
         let mut applied = None;
-        let result =
-            (|| {
-                let entries = self
-                    .entries
-                    .get_mut(range)
-                    .ok_or(DeviceContractError::InvalidDescriptor)?;
-                if let Some(requested) = requested
-                    && entries
-                        .iter()
-                        .filter(|entry| {
-                            entry.owner == requested.identity.owner()
-                                && entry.device_id == requested.identity.device_id()
-                        })
-                        .take(2)
-                        .count()
-                        > 1
-                {
-                    return Err(DeviceContractError::InvalidDescriptor);
-                }
-                if let Some(batch) = transient_batch {
-                    batch.validate_structure()?;
-                    if entries
-                        .iter()
-                        .filter(|entry| {
-                            !entry.automation_frozen
-                                && entry.owner == batch.identity.owner()
-                                && entry.device_id == batch.identity.device_id()
-                        })
-                        .take(2)
-                        .count()
-                        > 1
-                    {
-                        return Err(DeviceContractError::InvalidDescriptor);
-                    }
-                }
-                if let Some(set) = external {
-                    for (index, entry) in entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, entry)| !entry.automation_frozen)
-                    {
-                        let identity = ProcessorInstanceIdentity {
-                            owner: entry.owner,
-                            device_id: entry.device_id,
-                        };
-                        if let Some(window) = set.window(identity)
-                            && (window.identity != identity
-                                || entries[..index].iter().any(|previous| {
-                                    !previous.automation_frozen
-                                        && previous.owner == entry.owner
-                                        && previous.device_id == entry.device_id
-                                }))
-                        {
-                            return Err(DeviceContractError::InvalidDescriptor);
-                        }
-                    }
-                }
-                for entry in entries {
-                    let input = requested
-                        .filter(|requested| {
-                            !entry.automation_frozen
-                                && entry.owner == requested.identity.owner()
-                                && entry.device_id == requested.identity.device_id()
-                        })
-                        .map(|requested| requested.operation);
-                    let batch = transient_batch.filter(|batch| {
+        let result = (|| {
+            let entries = self
+                .entries
+                .get_mut(range)
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            if let Some(requested) = requested
+                && entries
+                    .iter()
+                    .filter(|entry| {
+                        entry.owner == requested.identity.owner()
+                            && entry.device_id == requested.identity.device_id()
+                    })
+                    .take(2)
+                    .count()
+                    > 1
+            {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            if let Some(batch) = transient_batch {
+                batch.validate_structure()?;
+                if entries
+                    .iter()
+                    .filter(|entry| {
                         !entry.automation_frozen
                             && entry.owner == batch.identity.owner()
                             && entry.device_id == batch.identity.device_id()
-                    });
-                    if input.is_some() && batch.is_some() {
-                        return Err(DeviceContractError::InvalidDescriptor);
-                    }
-                    if let Some(operation) = input {
-                        if !entry
-                            .automation
-                            .supports_transient_input(operation.target())
-                        {
-                            return Err(DeviceContractError::InvalidDescriptor);
-                        }
-                        if let Some(value) = operation.value() {
-                            entry.automation.validate_input(value)?;
-                        }
-                        if let hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter) =
-                            operation.target()
-                            && (!entry.matrix.is_identity()
-                                || !entry.runtime.supports_parameter_automation(parameter))
-                        {
-                            return Err(DeviceContractError::UnsupportedProcessingClass);
-                        }
-                    }
-                    if let Some(batch) = batch {
-                        Self::validate_entry_transient_batch(entry, batch)?;
-                    }
-
-                    if !frames.is_empty() && !entry.bypassed {
-                        if let Some(operation) = input {
-                            host_output_gain_ramp::stage_transient(entry, operation)?;
-                        } else if let Some(operation) = batch.and_then(|batch| {
-                            batch.operation_for(
-                                hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
-                            )
-                        }) {
-                            host_output_gain_ramp::stage_transient(entry, operation)?;
-                        }
-                    }
-                    observer(
-                        entry.owner,
-                        entry.device_id,
-                        entry.device_type,
-                        NodeSignalPhase::Input,
-                        frame_offset,
-                        frames,
-                    );
+                    })
+                    .take(2)
+                    .count()
+                    > 1
+                {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+            }
+            if let Some(set) = external {
+                for (index, entry) in entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| !entry.automation_frozen)
+                {
                     let identity = ProcessorInstanceIdentity {
                         owner: entry.owner,
                         device_id: entry.device_id,
                     };
-                    let window = if entry.automation_frozen {
-                        None
-                    } else {
-                        external.and_then(|set| set.window(identity))
-                    };
-                    if window.is_some_and(|window| window.identity != identity) {
+                    if let Some(window) = set.window(identity)
+                        && (window.identity != identity
+                            || entries[..index].iter().any(|previous| {
+                                !previous.automation_frozen
+                                    && previous.owner == entry.owner
+                                    && previous.device_id == entry.device_id
+                            }))
+                    {
                         return Err(DeviceContractError::InvalidDescriptor);
                     }
-                    let started_powered_off =
-                        input.is_some() && entry.powered_off(entry.scratch_bypass_ramp);
+                }
+            }
+            for entry in entries {
+                let input = requested
+                    .filter(|requested| {
+                        !entry.automation_frozen
+                            && entry.owner == requested.identity.owner()
+                            && entry.device_id == requested.identity.device_id()
+                    })
+                    .map(|requested| requested.operation);
+                let batch = transient_batch.filter(|batch| {
+                    !entry.automation_frozen
+                        && entry.owner == batch.identity.owner()
+                        && entry.device_id == batch.identity.device_id()
+                });
+                if input.is_some() && batch.is_some() {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+                if let Some(operation) = input {
+                    if !entry
+                        .automation
+                        .supports_transient_input(operation.target())
+                    {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
+                    if let Some(value) = operation.value() {
+                        entry.automation.validate_input(value)?;
+                    }
+                    if let hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter) =
+                        operation.target()
+                        && (!entry.matrix.is_identity()
+                            || !entry.runtime.supports_parameter_automation(parameter))
+                    {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                }
+                if let Some(batch) = batch {
+                    Self::validate_entry_transient_batch(entry, batch)?;
+                }
+
+                let output_gain_op = input.or_else(|| {
+                    batch.and_then(|batch| {
+                        batch.operation_for(
+                            hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
+                        )
+                    })
+                });
+                observer(
+                    entry.owner,
+                    entry.device_id,
+                    entry.device_type,
+                    NodeSignalPhase::Input,
+                    frame_offset,
+                    frames,
+                );
+                let identity = ProcessorInstanceIdentity {
+                    owner: entry.owner,
+                    device_id: entry.device_id,
+                };
+                let window = if entry.automation_frozen {
+                    None
+                } else {
+                    external.and_then(|set| set.window(identity))
+                };
+                if window.is_some_and(|window| window.identity != identity) {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+                let started_powered_off =
+                    input.is_some() && entry.powered_off(entry.scratch_bypass_ramp);
+                let ran_unbypassed =
                     Self::process_entry_with_foreign(
                         entry,
                         frames,
@@ -612,41 +615,42 @@ impl NativeRuntimeChain {
                             input: input.and_then(NativeTransientOperation::value).filter(
                                 |value| !matches!(value, NativeTransientValue::HostOutputGain(_)),
                             ),
+                            output_gain_op,
                             batch,
                             external: window,
                         },
                     )?;
-                    if !frames.is_empty()
-                        && !started_powered_off
-                        && let Some(operation) = input
-                        && (!entry.bypassed
-                            || matches!(
-                                operation.target(),
-                                hex_lattice_contract::DeviceAutomationTarget::Parameter(_)
-                                    | hex_lattice_contract::DeviceAutomationTarget::HostBypass
-                            ))
-                    {
-                        applied = Some(NativeTransientApplication {
-                            identity: ProcessorInstanceIdentity {
-                                owner: entry.owner,
-                                device_id: entry.device_id,
-                            },
-                            operation,
-                            offset: frame_offset,
-                        });
-                    }
-
-                    observer(
-                        entry.owner,
-                        entry.device_id,
-                        entry.device_type,
-                        NodeSignalPhase::Output,
-                        frame_offset,
-                        frames,
-                    );
+                if !frames.is_empty()
+                    && !started_powered_off
+                    && let Some(operation) = input
+                    && (ran_unbypassed
+                        || matches!(
+                            operation.target(),
+                            hex_lattice_contract::DeviceAutomationTarget::Parameter(_)
+                                | hex_lattice_contract::DeviceAutomationTarget::HostBypass
+                        ))
+                {
+                    applied = Some(NativeTransientApplication {
+                        identity: ProcessorInstanceIdentity {
+                            owner: entry.owner,
+                            device_id: entry.device_id,
+                        },
+                        operation,
+                        offset: frame_offset,
+                    });
                 }
-                Ok(())
-            })();
+
+                observer(
+                    entry.owner,
+                    entry.device_id,
+                    entry.device_type,
+                    NodeSignalPhase::Output,
+                    frame_offset,
+                    frames,
+                );
+            }
+            Ok(())
+        })();
         if result.is_err() {
             foreign.reject_callback();
             if let Some(context) = &mut transient {
