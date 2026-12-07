@@ -136,6 +136,7 @@ pub(super) fn replace(
                             admission,
                             force_file_backed,
                             progress: None,
+                            deferred_cache: None,
                         },
                     )
                 },

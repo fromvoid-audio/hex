@@ -529,6 +529,7 @@ impl AudioBatchImport {
                     pending: &sources,
                     conversion: None,
                     previous: None,
+                    defer_cache_work: false,
                 },
                 || self.control.check_open().is_err(),
                 |phase, done, total| {

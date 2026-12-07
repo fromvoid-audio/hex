@@ -315,21 +315,28 @@ impl Session {
         self.verify_import_with_pending(path, &[], || false)
     }
     /// Verify a saved asset's file with cooperative cancellation and progress callbacks.
+    /// When `defer_cache_work` is `true`, analysis hits do not synchronously rebuild
+    /// a missing `prepared-v1` playback cache and disk persistence is deferred to the caller.
     pub(crate) fn verify_asset_with_progress(
         &self,
         path: PathBuf,
         asset: &hex_project::Asset,
         previous: Option<&VerifiedAudioFile>,
+        defer_cache_work: bool,
         canceled: impl FnMut() -> bool,
         progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
     ) -> Result<VerifiedAudioFile, SessionError> {
-        self.verify_with(
-            path,
-            &[],
-            Some(asset.conversion_version()),
-            previous,
+        self.verify_audio_with_peaks(
+            VerifyAudioRequest {
+                path,
+                pending: &[],
+                conversion: Some(asset.conversion_version()),
+                previous,
+                defer_cache_work,
+            },
             canceled,
             progress,
+            |_| {},
         )
     }
     pub(crate) fn verify_import_with_pending(
@@ -355,6 +362,7 @@ impl Session {
                 pending,
                 conversion,
                 previous,
+                defer_cache_work: false,
             },
             canceled,
             progress,
@@ -374,6 +382,7 @@ impl Session {
             pending,
             conversion,
             previous,
+            defer_cache_work,
         } = request;
         let limits = self.remaining_source_reservation(path.capacity(), pending)?;
         let rate = self.project().sample_rate();
@@ -413,7 +422,10 @@ impl Session {
                     |done, total| progress(AudioBatchPhase::Waveform, done, total),
                     &mut on_peaks,
                 )?;
-            } else if !reused && source.playback_cache().is_none() && source.was_analysis_restored()
+            } else if !defer_cache_work
+                && !reused
+                && source.playback_cache().is_none()
+                && source.was_analysis_restored()
             {
                 source.prepare_waveform_with_progress_and_peaks(
                     dense,
@@ -423,7 +435,7 @@ impl Session {
                 )?;
             }
         }
-        if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+        if !defer_cache_work && let Some(dir) = hex_storage::wav_analysis::cache_directory() {
             let _ = source.publish_analysis(&dir, || {
                 self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
             });
@@ -504,6 +516,7 @@ pub(crate) struct VerifyAudioRequest<'a> {
     pub(crate) pending: &'a [VerifiedAudioFile],
     pub(crate) conversion: Option<u32>,
     pub(crate) previous: Option<&'a VerifiedAudioFile>,
+    pub(crate) defer_cache_work: bool,
 }
 
 /// Complete inputs for [`Session::import_verified_batch_with`].

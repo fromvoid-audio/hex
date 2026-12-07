@@ -254,6 +254,7 @@ pub(in crate::service) fn open_document_with_file_backing(
         mode,
         reservation,
         progress,
+        deferred_cache,
     } = spec;
     let ResidentWorkerContext { events, admission } = worker;
     prepare_document_media(old, events, current, admission, |allowance, admission| {
@@ -270,6 +271,7 @@ pub(in crate::service) fn open_document_with_file_backing(
                 admission,
                 force_file_backed,
                 progress,
+                deferred_cache,
             },
         )
     })
