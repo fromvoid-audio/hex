@@ -48,9 +48,11 @@ impl Project {
     }
     /// Query the same half-open selected spans as `SetTimeRangeActive`. Track
     /// membership/order and MIDI frame-to-beat cuts are validated canonically.
-    /// None means no intersecting clips; Some(true) means at least one active
-    /// clip; Some(false) means every intersecting clip is inactive. Selection
-    /// does not change project state or enumerate repeated note occurrences.
+    /// None means no intersecting clips (and no overlapping group output mutes
+    /// in a mixed selection); Some(true) means at least one active clip or
+    /// unmuted group-only selection; Some(false) means every intersecting clip
+    /// or group output mute is inactive. Selection does not change project
+    /// state or enumerate repeated note occurrences.
     pub fn time_range_has_active_clips(&self, range: &TimeRange) -> Result<Option<bool>, Invalid> {
         let mut found = None;
         self.visit_range_activation(range, |_, active| {
@@ -108,9 +110,23 @@ impl Project {
         mut visit: impl FnMut(usize, bool),
     ) -> Result<(BeatTime, BeatTime), Invalid> {
         let indices = range.validate_canonical_subset(self)?;
+        let group_only =
+            !indices.is_empty() && indices.iter().all(|&index| self.tracks()[index].is_group());
         let (left, right) = activation_beats(self.tempo_map(), range)?;
         for index in indices {
             let track = &self.tracks()[index];
+            if track.is_group() {
+                let has_muted = track
+                    .group_output_mutes()
+                    .iter()
+                    .any(|mute| mute.start() < range.end() && range.start() < mute.end());
+                if has_muted {
+                    visit(index, false);
+                } else if group_only {
+                    visit(index, true);
+                }
+                continue;
+            }
             for clip in track.clips() {
                 let end = clip
                     .start()
@@ -215,6 +231,16 @@ pub(crate) fn set_range(
     let mut notes = crate::midi::note_count(&candidate);
     for (index, &changed) in changed[..project.tracks.len()].iter().enumerate() {
         if !changed {
+            continue;
+        }
+        if project.tracks[index].is_group() {
+            let group = project.tracks[index].id();
+            let interval = crate::GroupOutputMuteRange::new(range.start(), range.end())?;
+            if active {
+                candidate.remove_group_output_mute(group, interval)?;
+            } else {
+                candidate.add_group_output_mute(group, interval)?;
+            }
             continue;
         }
         let original = &project.tracks[index].content;

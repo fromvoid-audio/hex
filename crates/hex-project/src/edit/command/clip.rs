@@ -49,6 +49,10 @@ pub enum ClipCommand {
     },
     /// Split only intersected Arrangement clips at the selected frame edges and
     /// set the selected spans atomically, preserving both exterior fragments.
+    /// For group-only selections, toggles authored group output mute ranges
+    /// (`active: false` adds the range; `active: true` clears overlapping mutes).
+    /// In mixed track/group selections, `active: true` also clears overlapping
+    /// group output mutes while `active: false` deactivates ordinary clips only.
     SetTimeRangeActive {
         range: crate::TimeRange,
         active: bool,

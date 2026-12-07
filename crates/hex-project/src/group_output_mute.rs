@@ -78,6 +78,52 @@ impl Project {
         track.group_output_mutes = ranges.into();
         Ok(())
     }
+
+    /// Subtract one authored half-open interval from a group's output mutes.
+    /// Splits any straddling range into left and right remainders while keeping
+    /// the bounded, sorted, disjoint invariant. Returns `Ok(true)` when at least
+    /// one range changed.
+    pub fn remove_group_output_mute(
+        &mut self,
+        group: TrackId,
+        range: GroupOutputMuteRange,
+    ) -> Result<bool, Invalid> {
+        let track = self.track_mut(group)?;
+        if !track.is_group() {
+            return Err(Invalid("output mute ranges require a group"));
+        }
+        let current = track.group_output_mutes();
+        let first = current.partition_point(|old| old.end <= range.start);
+        let after = first + current[first..].partition_point(|old| old.start < range.end);
+        if first == after {
+            return Ok(false);
+        }
+        let left_tail = (current[first].start < range.start)
+            .then(|| GroupOutputMuteRange::new(current[first].start, range.start))
+            .transpose()?;
+        let right_tail = (current[after - 1].end > range.end)
+            .then(|| GroupOutputMuteRange::new(range.end, current[after - 1].end))
+            .transpose()?;
+        let inserted = usize::from(left_tail.is_some()) + usize::from(right_tail.is_some());
+        let len = current.len() - (after - first) + inserted;
+        if len > MAX_GROUP_OUTPUT_MUTE_RANGES {
+            return Err(Invalid("group output mute range limit reached"));
+        }
+        let mut ranges = Vec::new();
+        ranges
+            .try_reserve_exact(len)
+            .map_err(|_| Invalid("could not reserve group output mute ranges"))?;
+        ranges.extend_from_slice(&current[..first]);
+        if let Some(left) = left_tail {
+            ranges.push(left);
+        }
+        if let Some(right) = right_tail {
+            ranges.push(right);
+        }
+        ranges.extend_from_slice(&current[after..]);
+        track.group_output_mutes = ranges.into();
+        Ok(true)
+    }
 }
 
 pub(crate) fn snapshot_ranges(
@@ -229,5 +275,94 @@ mod tests {
                 &[range]
             );
         }
+    }
+
+    #[test]
+    fn remove_trims_splits_spans_and_enforces_capacity_atomically() {
+        let (mut project, group, child) = fixture();
+        for (start, end) in [(10, 40), (50, 70), (80, 100)] {
+            project
+                .add_group_output_mute(group, GroupOutputMuteRange::new(start, end).unwrap())
+                .unwrap();
+        }
+        // Disjoint removal is a no-op returning Ok(false).
+        assert_eq!(
+            project.remove_group_output_mute(group, GroupOutputMuteRange::new(40, 50).unwrap()),
+            Ok(false)
+        );
+        // Interior split of [10, 40) by [20, 30) -> [10, 20), [30, 40).
+        assert_eq!(
+            project.remove_group_output_mute(group, GroupOutputMuteRange::new(20, 30).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(
+            project.track(group).unwrap().group_output_mutes(),
+            &[
+                GroupOutputMuteRange::new(10, 20).unwrap(),
+                GroupOutputMuteRange::new(30, 40).unwrap(),
+                GroupOutputMuteRange::new(50, 70).unwrap(),
+                GroupOutputMuteRange::new(80, 100).unwrap(),
+            ]
+        );
+        // Multi-range trim/removal: [35, 90) trims [30, 40)->[30, 35), deletes [50, 70), trims [80, 100)->[90, 100).
+        assert_eq!(
+            project.remove_group_output_mute(group, GroupOutputMuteRange::new(35, 90).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(
+            project.track(group).unwrap().group_output_mutes(),
+            &[
+                GroupOutputMuteRange::new(10, 20).unwrap(),
+                GroupOutputMuteRange::new(30, 35).unwrap(),
+                GroupOutputMuteRange::new(90, 100).unwrap(),
+            ]
+        );
+        // Full clear across all remaining intervals.
+        assert_eq!(
+            project.remove_group_output_mute(group, GroupOutputMuteRange::new(0, 200).unwrap()),
+            Ok(true)
+        );
+        assert!(
+            project
+                .track(group)
+                .unwrap()
+                .group_output_mutes()
+                .is_empty()
+        );
+
+        // Refuses invalid owners without mutating.
+        let before = project.clone();
+        for owner in [child, TrackId(u64::MAX)] {
+            assert!(
+                project
+                    .remove_group_output_mute(owner, GroupOutputMuteRange::new(1, 2).unwrap())
+                    .is_err()
+            );
+            assert_eq!(project, before);
+        }
+
+        // Splitting at capacity refuses atomically without partial mutation.
+        for index in 0..MAX_GROUP_OUTPUT_MUTE_RANGES as u64 {
+            let start = 10 * index;
+            project
+                .add_group_output_mute(group, GroupOutputMuteRange::new(start, start + 6).unwrap())
+                .unwrap();
+        }
+        let full = project.clone();
+        assert!(
+            project
+                .remove_group_output_mute(group, GroupOutputMuteRange::new(2, 4).unwrap())
+                .is_err()
+        );
+        assert_eq!(project, full);
+        // Trimming an edge at capacity does not increase count and succeeds.
+        assert_eq!(
+            project.remove_group_output_mute(group, GroupOutputMuteRange::new(0, 2).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(
+            project.track(group).unwrap().group_output_mutes()[0],
+            GroupOutputMuteRange::new(2, 6).unwrap()
+        );
     }
 }

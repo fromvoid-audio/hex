@@ -289,10 +289,23 @@ pub(super) fn commit_planned(
             BounceTarget::MergedRange {
                 range,
                 expand_groups,
-            } => project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
-                range: project.merged_bounce_tracks(range, *expand_groups)?,
-                active: false,
-            }))?,
+            } => {
+                let expanded = project.merged_bounce_tracks(range, *expand_groups)?;
+                let ordinary: Vec<TrackId> = expanded
+                    .tracks()
+                    .iter()
+                    .copied()
+                    .filter(|&id| project.track(id).is_some_and(|track| !track.is_group()))
+                    .collect();
+                if ordinary.is_empty() {
+                    Created::None
+                } else {
+                    project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                        range: TimeRange::new(ordinary, expanded.start(), expanded.end())?,
+                        active: false,
+                    }))?
+                }
+            }
             BounceTarget::Track(_) | BounceTarget::Tracks(_) | BounceTarget::AudioGroup { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
