@@ -1426,11 +1426,27 @@ fn vectorized_shaper_antiderivative_8_matches_scalar_bitwise() {
         [0.5, 0.74, 0.75, 0.76, 1.25, 3.5, 18.0, 25.0],
         [-0.25, -0.1, -0.01, 0.0, 0.01, 0.1, 0.2, 0.25],
     ];
+    let custom_ws = Waveshaper::from_settings(
+        SaturatorSettings {
+            ws_drive: 0.75,
+            ws_curve: 0.6,
+            ws_depth: 0.5,
+            ws_lin: 0.3,
+            ws_damp: 0.4,
+            ws_period: 0.7,
+            ..SaturatorSettings::default()
+        },
+        WS_TAG_A,
+    );
     for batch in batches {
         for (i, &x) in batch.iter().enumerate() {
             assert_eq!(
                 AnalogClip.antiderivative_8(&batch)[i].to_bits(),
                 AnalogClip.antiderivative(x).to_bits()
+            );
+            assert_eq!(
+                SoftSine.antiderivative_8(&batch)[i].to_bits(),
+                SoftSine.antiderivative(x).to_bits()
             );
             assert_eq!(
                 MediumCurve.antiderivative_8(&batch)[i].to_bits(),
@@ -1441,8 +1457,16 @@ fn vectorized_shaper_antiderivative_8_matches_scalar_bitwise() {
                 HardCurve.antiderivative(x).to_bits()
             );
             assert_eq!(
+                SinoidFold.antiderivative_8(&batch)[i].to_bits(),
+                SinoidFold.antiderivative(x).to_bits()
+            );
+            assert_eq!(
                 BassShaper.antiderivative_8(&batch)[i].to_bits(),
                 BassShaper.antiderivative(x).to_bits()
+            );
+            assert_eq!(
+                custom_ws.antiderivative_8(&batch)[i].to_bits(),
+                custom_ws.antiderivative(x).to_bits()
             );
         }
     }
