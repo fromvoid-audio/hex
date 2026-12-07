@@ -55,7 +55,7 @@ impl ResponseGraph {
                     pointer_origin: position,
                     node_origin: curve_position,
                     modifiers: event.modifiers,
-                    relative_option_y: false,
+                    relative_command_y: false,
                     policy: None,
                     deferred_curve_create: true,
                 });
@@ -86,7 +86,7 @@ impl ResponseGraph {
                         pointer_origin: position,
                         node_origin: position,
                         modifiers: event.modifiers,
-                        relative_option_y: false,
+                        relative_command_y: false,
                         policy: None,
                         deferred_curve_create: false,
                     });
@@ -116,20 +116,20 @@ impl ResponseGraph {
         if !self.capture_pointer(window, cx) {
             return;
         }
-        let relative_option_y = event.modifiers.alt
-            && !event.modifiers.platform
+        let relative_command_y = event.modifiers.platform
+            && !event.modifiers.alt
             && !event.modifiers.control
-            && self.relative_option_y_nodes.contains(&node_id);
+            && self.relative_command_y_nodes.contains(&node_id);
         self.press = Some(Press {
             node_id,
-            pointer_origin: if relative_option_y {
+            pointer_origin: if relative_command_y {
                 self.unclamped_position(event.position).unwrap_or(position)
             } else {
                 position
             },
             node_origin,
             modifiers: event.modifiers,
-            relative_option_y,
+            relative_command_y,
             policy,
             deferred_curve_create: false,
         });
@@ -353,11 +353,11 @@ impl ResponseGraph {
         if self.marquee.is_some() {
             return self.marquee_move(event, cx);
         }
-        let relative_option_y = self.drag.map_or_else(
-            || self.press.is_some_and(|press| press.relative_option_y),
-            |drag| drag.relative_option_y,
+        let relative_command_y = self.drag.map_or_else(
+            || self.press.is_some_and(|press| press.relative_command_y),
+            |drag| drag.relative_command_y,
         );
-        let position = if relative_option_y {
+        let position = if relative_command_y {
             self.unclamped_position(event.position)
         } else {
             self.normalized_position(event.position)
@@ -409,7 +409,7 @@ impl ResponseGraph {
                 pointer_origin: press.pointer_origin,
                 node_origin: press.node_origin,
                 modifiers: press.modifiers,
-                relative_option_y: press.relative_option_y,
+                relative_command_y: press.relative_command_y,
                 policy: press.policy,
             });
             if press.deferred_curve_create {
@@ -485,7 +485,7 @@ impl ResponseGraph {
             cx.notify();
             return true;
         };
-        let normalized = if drag.relative_option_y {
+        let normalized = if drag.relative_command_y {
             self.unclamped_position(event.position)
         } else {
             self.normalized_position(event.position)
@@ -741,7 +741,7 @@ pub(super) fn drag_position(pointer: [f32; 2], drag: Drag, editable: bool) -> [f
         (drag.node_origin[0] + (pointer[0] - drag.pointer_origin[0]) * precision).clamp(0.0, 1.0),
         {
             let y = drag.node_origin[1] + (pointer[1] - drag.pointer_origin[1]) * precision;
-            if drag.relative_option_y {
+            if drag.relative_command_y {
                 y.clamp(-8.0, 8.0)
             } else {
                 y.clamp(0.0, 1.0)
@@ -749,7 +749,7 @@ pub(super) fn drag_position(pointer: [f32; 2], drag: Drag, editable: bool) -> [f
         },
     ];
     drag.policy.map_or(raw, |policy| {
-        policy.apply(raw, drag.node_origin, drag.relative_option_y)
+        policy.apply(raw, drag.node_origin, drag.relative_command_y)
     })
 }
 

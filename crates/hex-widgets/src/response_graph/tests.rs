@@ -59,7 +59,7 @@ fn graph_drag_threshold_uses_pointer_origin_and_fine_mode_preserves_origin() {
         pointer_origin: [0.5, 0.5],
         node_origin: [0.45, 0.55],
         modifiers: Modifiers::default(),
-        relative_option_y: false,
+        relative_command_y: false,
         policy: None,
     };
     let normal = drag_position([0.7, 0.4], drag, true);
@@ -82,21 +82,21 @@ fn graph_drag_threshold_uses_pointer_origin_and_fine_mode_preserves_origin() {
 }
 
 #[test]
-fn relative_option_y_is_explicit_bounded_and_keeps_shift_precision() {
+fn relative_command_y_is_explicit_bounded_and_keeps_shift_precision() {
     let ordinary = Drag {
         node_id: 3,
         pointer_origin: [0.5, 0.5],
         node_origin: [0.5, 0.0],
         modifiers: Modifiers {
-            alt: true,
+            platform: true,
             ..Default::default()
         },
-        relative_option_y: false,
+        relative_command_y: false,
         policy: None,
     };
     assert_eq!(drag_position([0.5, -0.5], ordinary, true), [0.5, 0.0]);
     let relative = Drag {
-        relative_option_y: true,
+        relative_command_y: true,
         ..ordinary
     };
     assert_eq!(drag_position([0.5, -0.5], relative, true), [0.5, -1.0]);
@@ -104,7 +104,7 @@ fn relative_option_y_is_explicit_bounded_and_keeps_shift_precision() {
     assert_eq!(drag_position([-20.0, 100.0], relative, true), [0.0, 8.0]);
     let fine = Drag {
         modifiers: Modifiers {
-            alt: true,
+            platform: true,
             shift: true,
             ..Default::default()
         },

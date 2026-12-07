@@ -46,8 +46,8 @@ pub fn apply_node_position(node: &mut Node, position: [f32; 2], rate: u32) {
     }
 }
 
-/// Bell option-drag maps pointer displacement relative to the original Q.
-pub fn option_q(initial: f32, displacement: f32) -> f32 {
+/// Bell Command-drag maps pointer displacement relative to the original Q.
+pub fn relative_q(initial: f32, displacement: f32) -> f32 {
     (initial * ((18.0_f32 / 0.1).ln() * displacement).exp()).clamp(0.1, 18.0)
 }
 
@@ -80,12 +80,12 @@ mod tests {
     }
 
     #[test]
-    fn option_displacement_keeps_initial_q_and_bounds_without_gain_coordinate_jump() {
+    fn relative_q_displacement_keeps_initial_q_and_bounds_without_gain_coordinate_jump() {
         for initial in [0.1, 0.707, 1.0, 18.0] {
-            assert_eq!(option_q(initial, 0.0), initial);
-            assert_eq!(option_q(initial, -2.0), 0.1);
-            assert_eq!(option_q(initial, 2.0), 18.0);
-            assert!(option_q(initial, 0.1) >= initial);
+            assert_eq!(relative_q(initial, 0.0), initial);
+            assert_eq!(relative_q(initial, -2.0), 0.1);
+            assert_eq!(relative_q(initial, 2.0), 18.0);
+            assert!(relative_q(initial, 0.1) >= initial);
         }
     }
 }

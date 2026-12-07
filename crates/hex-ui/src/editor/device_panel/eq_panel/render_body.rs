@@ -206,7 +206,7 @@ pub(in crate::editor::device_panel) fn render_body(
         },
     );
     let scroll_nodes = gestures::scroll_nodes(view, device, &displayed, cx);
-    let relative_option_y_nodes = displayed
+    let relative_command_y_nodes = displayed
         .nodes
         .iter()
         .filter(|node| node.kind == eq::NodeKind::Bell)
@@ -224,7 +224,7 @@ pub(in crate::editor::device_panel) fn render_body(
             let _ = graph.set_axes(Some(axes::frequency_axes(sample_rate)), cx);
             let _ = graph.set_analyzer_style(theme::device_analyzer_style(active_theme), cx);
             let _ = graph.set_scroll_nodes(scroll_nodes, cx);
-            let _ = graph.set_relative_option_y_nodes(relative_option_y_nodes, cx);
+            let _ = graph.set_relative_command_y_nodes(relative_command_y_nodes, cx);
             let _ = graph.set_model_with_node_policies(
                 model,
                 policies,

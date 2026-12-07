@@ -150,7 +150,9 @@ fn eq_fixture_exercises_shared_graph_create_drag_cancel_and_remove(cx: &mut Test
             .collect();
         assert!(freqs_after[0] > freqs_before[0] && freqs_after[1] > freqs_before[1]);
 
-        // Collapse group to single node via non-shift Select + Release, then remove it.
+        // Collapse group to single node via non-shift Select + Release, then verify
+        // Command-drag adjusts Q without moving frequency or gain while Option-drag
+        // moves frequency and gain without changing Q, and finally remove the node.
         handle_graph_event(
             fixture,
             event(
@@ -174,6 +176,88 @@ fn eq_fixture_exercises_shared_graph_create_drag_cancel_and_remove(cx: &mut Test
         )
         .unwrap();
         assert!(fixture.eq_local.as_ref().unwrap().group.is_empty());
+
+        let before_q_drag = fixture
+            .eq_local
+            .as_ref()
+            .unwrap()
+            .state
+            .nodes
+            .iter()
+            .find(|n| n.id.value() == ids[1])
+            .copied()
+            .unwrap();
+        handle_graph_event(
+            fixture,
+            event(
+                ResponseGraphPhase::Begin,
+                ids[1],
+                [0.35, 0.75],
+                Modifiers::command(),
+            ),
+            cx,
+        )
+        .unwrap();
+        handle_graph_event(
+            fixture,
+            event(
+                ResponseGraphPhase::Commit,
+                ids[1],
+                [0.55, 0.9],
+                Modifiers::command(),
+            ),
+            cx,
+        )
+        .unwrap();
+        let after_cmd_q = fixture
+            .eq_local
+            .as_ref()
+            .unwrap()
+            .state
+            .nodes
+            .iter()
+            .find(|n| n.id.value() == ids[1])
+            .copied()
+            .unwrap();
+        assert_eq!(after_cmd_q.frequency_hz, before_q_drag.frequency_hz);
+        assert_eq!(after_cmd_q.gain_db, before_q_drag.gain_db);
+        assert!(after_cmd_q.q > before_q_drag.q);
+
+        handle_graph_event(
+            fixture,
+            event(
+                ResponseGraphPhase::Begin,
+                ids[1],
+                [0.35, 0.75],
+                Modifiers::alt(),
+            ),
+            cx,
+        )
+        .unwrap();
+        handle_graph_event(
+            fixture,
+            event(
+                ResponseGraphPhase::Commit,
+                ids[1],
+                [0.55, 0.6],
+                Modifiers::alt(),
+            ),
+            cx,
+        )
+        .unwrap();
+        let after_opt_drag = fixture
+            .eq_local
+            .as_ref()
+            .unwrap()
+            .state
+            .nodes
+            .iter()
+            .find(|n| n.id.value() == ids[1])
+            .copied()
+            .unwrap();
+        assert_eq!(after_opt_drag.q, after_cmd_q.q);
+        assert_ne!(after_opt_drag.frequency_hz, after_cmd_q.frequency_hz);
+
         handle_graph_event(
             fixture,
             event(

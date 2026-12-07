@@ -58,6 +58,19 @@ pub(in crate::gallery) fn sync(fixture: &Fixture, disabled: bool, cx: &mut Conte
             .eq_local
             .as_ref()
             .is_some_and(|local| local.drag.is_none() && local.state.nodes.len() < eq::MAX_NODES);
+    let relative_command_y_nodes: Vec<u32> = fixture
+        .eq_local
+        .as_ref()
+        .map(|local| {
+            local
+                .state
+                .nodes
+                .iter()
+                .filter(|node| node.kind == eq::NodeKind::Bell)
+                .map(|node| node.id.value())
+                .collect()
+        })
+        .unwrap_or_default();
     let active_theme = theme::ActiveTheme::get(cx);
     fixture.graph.update(cx, |graph, cx| {
         if disabled {
@@ -67,6 +80,7 @@ pub(in crate::gallery) fn sync(fixture: &Fixture, disabled: bool, cx: &mut Conte
         graph.set_creation_enabled(!disabled);
         graph.set_creation_hint_resolver(show_hint.then_some(ui_node_geometry::creation_hint), cx);
         graph.set_blank_marquee_enabled(!disabled, cx);
+        let _ = graph.set_relative_command_y_nodes(relative_command_y_nodes, cx);
         let _ = graph.set_axes(Some(axes::frequency_axes(SAMPLE_RATE)), cx);
         let _ = graph.set_model(
             model,

@@ -17,7 +17,7 @@ pub(super) struct PairDrag {
 enum PairMode {
     Gain,
     Q,
-    OptionQ,
+    CommandQ,
 }
 
 fn live_gesture_matches(view: &EditorView, key: GestureKey) -> bool {
@@ -57,11 +57,11 @@ pub(super) fn paired_event(
             panel.pair_drag = None;
         }
         let mode = if node.kind == eq::NodeKind::Bell
-            && event.modifiers.alt
-            && !event.modifiers.platform
+            && event.modifiers.platform
+            && !event.modifiers.alt
             && !event.modifiers.control
         {
-            PairMode::OptionQ
+            PairMode::CommandQ
         } else if matches!(
             node.kind,
             eq::NodeKind::LowCut | eq::NodeKind::HighCut | eq::NodeKind::Notch
@@ -151,7 +151,7 @@ pub(super) fn paired_event(
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
     let values = ParameterPairValue {
-        first: ParameterValue::Float(if matches!(plan.mode, PairMode::OptionQ) {
+        first: ParameterValue::Float(if matches!(plan.mode, PairMode::CommandQ) {
             plan.node.frequency_hz
         } else {
             frequency_from_x(event.position[0], rate)
@@ -161,8 +161,8 @@ pub(super) fn paired_event(
             PairMode::Q => q_from_y(event.position[1]),
             // Use displacement from the pressed node, rather than mapping its
             // gain coordinate to an unrelated absolute Q at the drag threshold.
-            PairMode::OptionQ => {
-                group_move::option_q(plan.node.q, event.position[1] - plan.origin_y)
+            PairMode::CommandQ => {
+                group_move::relative_q(plan.node.q, event.position[1] - plan.origin_y)
             }
         }),
     };
@@ -179,7 +179,7 @@ pub(super) fn paired_event(
     } else {
         if let Some(target) = plan.touch.moved(
             event.position,
-            (!matches!(plan.mode, PairMode::OptionQ)).then_some(plan.first),
+            (!matches!(plan.mode, PairMode::CommandQ)).then_some(plan.first),
             plan.second,
         ) {
             view.remember_automation_parameter(device, target);
