@@ -514,6 +514,18 @@ impl Project {
         dag(&nodes, &midi)
     }
 
+    pub(crate) fn prune_invalid_midi_routes(&mut self) {
+        self.midi_routes.retain(|route| {
+            self.tracks
+                .iter()
+                .any(|t| t.id == route.source && !t.is_group())
+                && self
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == route.destination && t.instrument().is_some())
+        });
+    }
+
     pub(crate) fn playable_audio_edges(
         &self,
         skip_sidechain: Option<crate::DeviceId>,

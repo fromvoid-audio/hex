@@ -280,6 +280,32 @@ pub(crate) fn paste(
             }
             other => other,
         };
+        if !track.focal_ranges.is_empty() {
+            let filtered: Vec<_> = track
+                .focal_ranges
+                .iter()
+                .copied()
+                .filter(|range| {
+                    project
+                        .mark_types()
+                        .iter()
+                        .any(|mt| mt.id() == range.mark_type())
+                })
+                .collect();
+            if filtered.len() != track.focal_ranges.len() {
+                track.focal_ranges = filtered.into();
+            }
+        }
+        track.sends.retain(|send| {
+            project
+                .return_tracks()
+                .iter()
+                .any(|r| r.id() == send.return_track())
+        });
+        track
+            .send_lanes
+            .retain(|(id, _)| project.return_tracks().iter().any(|r| r.id() == *id));
+        track.retained_source_path = false;
         let mut device_ids = Vec::new();
         device_ids
             .try_reserve_exact(track.devices.len())

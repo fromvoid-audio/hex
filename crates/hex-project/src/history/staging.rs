@@ -128,6 +128,7 @@ impl Editor {
                 candidate.sync_auto_first_section()?;
                 candidate.prune_deleted_sidechains();
                 candidate.prune_deleted_device_output_routes();
+                candidate.prune_invalid_midi_routes();
                 if alias_changed {
                     candidate.validate_aliases()?;
                 }
@@ -221,6 +222,7 @@ impl Editor {
                 candidate.sync_auto_first_section()?;
                 candidate.prune_deleted_sidechains();
                 candidate.prune_deleted_device_output_routes();
+                candidate.prune_invalid_midi_routes();
                 if alias_changed {
                     candidate.validate_aliases()?;
                 }

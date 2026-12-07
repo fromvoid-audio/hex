@@ -337,6 +337,7 @@ pub(super) fn move_track_device(
         .take()
         .ok_or(Invalid("instrument slot is already empty"))?;
     project.tracks[source_index].instrument_position = None;
+    project.tracks[source_index].retained_source_path = false;
     let target = &mut project.tracks[target_index];
     let position = chain_effect_index_before(target, before)?;
     target.instrument = Some(binding);
