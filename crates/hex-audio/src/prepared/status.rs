@@ -1,38 +1,57 @@
 //! Atomic status mirror published by the prepared callback for control readers.
 use super::*;
 
+/// Zero-sized 128-byte cache-line barrier for Apple Silicon (`#[repr(C)]`).
+/// Separates read-mostly, control-written, and callback-written atomics onto
+/// disjoint L1/L2 cache lines without changing public field access paths.
+#[derive(Default)]
+#[repr(align(128))]
+pub(super) struct CacheLinePad;
+
+#[repr(C)]
 pub struct Status {
+    // --- Read-mostly configuration & independently structured mailboxes ---
     pub(super) interface_sample_rate: Option<u32>,
     pub(super) buffer_size_frames: Option<u32>,
-    pub(super) diagnostics_flags: AtomicU32,
-    pub(super) diagnostics_dropped: AtomicU64,
     pub(super) sampler_edit: sampler_edit::Fence,
     pub(super) sampler_keyboard: sampler_keyboard::Mailbox,
     pub(super) keyboard_activation: Arc<hex_live_input::KeyboardActivationClock>,
     pub(super) project_spectrum: crate::spectrum_worker::ProjectSelectionMailbox,
+    pub(super) applied_source: applied_source::AppliedSourceStatus,
+    pub(super) recording_source: applied_source::AppliedSourceStatus,
+    pub(super) render_fault_record: crate::render_fault::RenderFaultRecord,
+    pub(super) transport_observation: transport_observation::TransportObservationSlot,
+    pub(super) route_slots: Box<[AtomicRouteSlot]>,
+
+    // --- Control-written atomics (isolated on their own 128-byte cache lines) ---
+    pub(super) _pad_control: CacheLinePad,
+    pub(super) diagnostics_flags: AtomicU32,
     pub(super) pending_stop_marker: AtomicU64,
-    // Only the callback writes this: even when idle, odd while handling Stop.
-    pub(super) consumed_stop_generation: AtomicU64,
     pub(super) admitted_ticket: AtomicU64,
     pub(crate) closing: AtomicBool,
     pub(super) publication_pending: admission::PublicationAdmission,
     pub(super) preview_used: AtomicBool,
     pub(super) constructor_mode: AtomicBool,
-    pub(super) ordinary_owner_active: AtomicBool,
     pub(super) verified_streaming_mode: AtomicBool,
-    pub(super) applied_source: applied_source::AppliedSourceStatus,
-    pub(super) recording_source: applied_source::AppliedSourceStatus,
-    pub(super) ordinary_native_revision: AtomicU64,
-    pub midi_recording_fault: AtomicBool,
-    pub(super) route_transition_overflowed: AtomicBool,
-    pub(super) route_transition_dropped: AtomicU64,
     pub(super) split_endpoints: AtomicBool,
     pub(super) client_exposed: AtomicBool,
     pub(super) submitted_revision: AtomicU64,
     /// Latched for this output after a device error; recovery opens a new output.
     pub device_fault: AtomicBool,
+    pub(super) sampler_console: AtomicBool,
+    pub(super) native_parameter_revoked_gesture: AtomicU64,
+
+    // --- Callback-written hot atomics (isolated from control-written lines) ---
+    pub(super) _pad_callback: CacheLinePad,
+    // Only the callback writes this: even when idle, odd while handling Stop.
+    pub(super) consumed_stop_generation: AtomicU64,
+    pub(super) ordinary_owner_active: AtomicBool,
+    pub(super) ordinary_native_revision: AtomicU64,
+    pub midi_recording_fault: AtomicBool,
+    pub(super) route_transition_overflowed: AtomicBool,
+    pub(super) route_transition_dropped: AtomicU64,
     pub render_fault: AtomicBool,
-    pub(super) render_fault_record: crate::render_fault::RenderFaultRecord,
+    pub(super) diagnostics_dropped: AtomicU64,
     pub cpu_meter: crate::cpu_meter::CpuMeter,
     pub callback_max_ns: AtomicU64,
     pub deadline_misses: AtomicU64,
@@ -100,15 +119,12 @@ pub struct Status {
     pub(super) last_output_fault_epoch: AtomicU64,
     pub gain_recording_fault: AtomicBool,
     pub native_parameter_input_fault: AtomicBool,
-    pub(super) native_parameter_revoked_gesture: AtomicU64,
     pub gain_recording_ready: AtomicBool,
     pub playing: AtomicBool,
     /// Last callback-admitted interactive click state.
     pub metronome_enabled: AtomicBool,
     pub session_capability: AtomicU32,
-    pub(super) sampler_console: AtomicBool,
     pub shutdown_complete: AtomicBool,
-    pub(super) transport_observation: transport_observation::TransportObservationSlot,
     pub(super) route_sequence: AtomicU64,
     pub(super) route_revision: AtomicU64,
     pub(super) route_count: AtomicU32,
@@ -119,7 +135,7 @@ pub struct Status {
     pub(super) route_clock_cut_frame: AtomicU64,
     pub(super) route_clock_old_beat_raw: AtomicU64,
     pub(super) route_clock_new_beat_raw: AtomicU64,
-    pub(super) route_slots: Box<[AtomicRouteSlot]>,
+    pub(super) _pad_tail: CacheLinePad,
 }
 
 impl Default for Status {
@@ -391,6 +407,9 @@ impl Status {
             route_clock_old_beat_raw: AtomicU64::new(0),
             route_clock_new_beat_raw: AtomicU64::new(0),
             route_slots,
+            _pad_control: CacheLinePad,
+            _pad_callback: CacheLinePad,
+            _pad_tail: CacheLinePad,
         }
     }
 }
@@ -764,5 +783,47 @@ mod tests {
             status.take_latched_output_peaks(),
             ([0.0, 0.0], [false, false])
         );
+    }
+
+    #[test]
+    fn status_isolates_control_and_callback_atomics_on_distinct_128_byte_cache_lines() {
+        assert!(std::mem::align_of::<Status>() >= 128);
+        let control_start = std::mem::offset_of!(Status, _pad_control);
+        let callback_start = std::mem::offset_of!(Status, _pad_callback);
+        assert_eq!(control_start % 128, 0);
+        assert_eq!(callback_start % 128, 0);
+        assert!(callback_start > control_start);
+
+        let control_offsets = [
+            std::mem::offset_of!(Status, diagnostics_flags),
+            std::mem::offset_of!(Status, pending_stop_marker),
+            std::mem::offset_of!(Status, admitted_ticket),
+            std::mem::offset_of!(Status, closing),
+            std::mem::offset_of!(Status, publication_pending),
+            std::mem::offset_of!(Status, submitted_revision),
+            std::mem::offset_of!(Status, device_fault),
+        ];
+        let callback_offsets = [
+            std::mem::offset_of!(Status, consumed_stop_generation),
+            std::mem::offset_of!(Status, position),
+            std::mem::offset_of!(Status, audible_position),
+            std::mem::offset_of!(Status, performance_frame),
+            std::mem::offset_of!(Status, peak_left),
+            std::mem::offset_of!(Status, peak_right),
+            std::mem::offset_of!(Status, playing),
+            std::mem::offset_of!(Status, consumed_command),
+            std::mem::offset_of!(Status, applied_revision),
+        ];
+        for c in control_offsets {
+            assert!(c >= control_start && c < callback_start);
+            for cb in callback_offsets {
+                assert!(cb >= callback_start);
+                assert_ne!(
+                    c / 128,
+                    cb / 128,
+                    "control field at {c} shares 128B cache line with callback field at {cb}"
+                );
+            }
+        }
     }
 }

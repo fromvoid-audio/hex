@@ -530,20 +530,25 @@ impl WaveExecutor for AudioWorkerPool {
 
             if completed_tasks < pushed_tasks {
                 // At least one live worker is currently mid-DSP holding a track's
-                // `Box<WaveTaskSlot>`. Yield up to `live_worker_recovery_budget` so
+                // `Box<WaveTaskSlot>`. Spin with batched clock checks (no RT
+                // `sched_yield` syscalls) up to `live_worker_recovery_budget` so
                 // a transiently OS-preempted worker completes its single in-flight
                 // slot and returns its live `NativeRuntimeChain`, while preventing
                 // a genuinely hung worker from wedging the audio callback forever.
                 let recovery_start = Instant::now();
+                let mut recovery_spins = 0_u32;
                 let mut recovery_timed_out = false;
                 while completed_tasks < pushed_tasks
                     && self.any_pending_worker_alive(&worker_dispatched, &worker_done)
                 {
-                    if recovery_start.elapsed() >= self.live_worker_recovery_budget {
+                    if (recovery_spins & SPIN_CLOCK_CHECK_MASK) == 0
+                        && recovery_start.elapsed() >= self.live_worker_recovery_budget
+                    {
                         recovery_timed_out = true;
                         break;
                     }
-                    thread::yield_now();
+                    recovery_spins = recovery_spins.wrapping_add(1);
+                    std::hint::spin_loop();
                     self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
                     self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
                     self.poll_dispatched_replies(
