@@ -1,5 +1,5 @@
 diff --git a/src/host/coreaudio/macos/device.rs b/src/host/coreaudio/macos/device.rs
-index 94028d7..7209bcd 100644
+index 94028d7..25ccbf0 100644
 --- a/src/host/coreaudio/macos/device.rs
 +++ b/src/host/coreaudio/macos/device.rs
 @@ -1,11 +1,12 @@
@@ -76,7 +76,7 @@ index 94028d7..7209bcd 100644
  };
  
  /// Try to find a matching physical stream format on the device and apply it.
-@@ -363,6 +373,72 @@ pub struct Device {
+@@ -363,6 +373,101 @@ pub struct Device {
      pub(crate) is_default_output: bool,
  }
  
@@ -125,6 +125,7 @@ index 94028d7..7209bcd 100644
 +            system_registered: false,
 +            watched_device: None,
 +            device_props: [false; 2],
++            seen_wake: AtomicU64::new(super::ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
 +        };
 +        let mut seen = listener.generation();
 +        // Simulate repeated HAL notifications and teardowns with no blocked waiter.
@@ -144,12 +145,40 @@ index 94028d7..7209bcd 100644
 +            "leaked semaphore token caused immediate zero-wait return after {elapsed:?}"
 +        );
 +    }
++
++    #[test]
++    fn wake_waiters_before_wait_for_change_returns_promptly_without_mutating_seen() {
++        if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
++            let sem = super::super::WorkerSemaphore::new().expect("semaphore");
++            let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
++        }
++        let listener = super::OutputRouteListener {
++            token: 0,
++            system_registered: false,
++            watched_device: None,
++            device_props: [false; 2],
++            seen_wake: AtomicU64::new(super::ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
++        };
++        let initial_gen = super::ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
++        let mut seen = initial_gen;
++        // Simulate teardown calling `wake_waiters()` before the waiter enters
++        // `wait_for_change` (where draining tokens would previously swallow the wakeup).
++        super::OutputRouteListener::wake_waiters();
++        let started = std::time::Instant::now();
++        let changed = listener.wait_for_change(&mut seen, std::time::Duration::from_secs(5));
++        assert!(
++            started.elapsed() < std::time::Duration::from_millis(200),
++            "wait_for_change must not sleep after wake_waiters()"
++        );
++        assert!(!changed);
++        assert_eq!(seen, initial_gen);
++    }
 +}
 +
  impl Device {
      /// Construct a new device given its ID.
      /// Useful for constructing hidden devices.
-@@ -384,7 +460,7 @@ impl Device {
+@@ -384,7 +489,7 @@ impl Device {
          };
  
          let mut class_id: AudioClassID = 0;
@@ -158,7 +187,7 @@ index 94028d7..7209bcd 100644
  
          // SAFETY: AudioObjectGetPropertyData is documented to write an AudioClassID
          // for kAudioObjectPropertyClass. We check the status before using the value.
-@@ -394,7 +470,7 @@ impl Device {
+@@ -394,7 +499,7 @@ impl Device {
                  NonNull::from(&property_address),
                  0,
                  null(),
@@ -167,7 +196,7 @@ index 94028d7..7209bcd 100644
                  NonNull::from(&mut class_id).cast(),
              )
          };
-@@ -490,40 +566,32 @@ impl Device {
+@@ -490,40 +595,32 @@ impl Device {
                  NonNull::from(&mut data_size),
              );
              check_os_status(status)?;
@@ -221,7 +250,7 @@ index 94028d7..7209bcd 100644
              // TODO: macOS should support U8, I16, I32, F32 and F64. This should allow for using
              // I16 but just use F32 for now as it's the default anyway.
              let sample_format = SampleFormat::F32;
-@@ -707,6 +775,7 @@ impl Device {
+@@ -707,6 +804,7 @@ impl Device {
          E: FnMut(Error) + Send + 'static,
      {
          crate::validate_stream_config(&config)?;
@@ -229,7 +258,7 @@ index 94028d7..7209bcd 100644
  
          // Input is not automatically rerouted, so its buffer depth is constant and its timestamp monotonic.
  
-@@ -753,8 +822,7 @@ impl Device {
+@@ -753,8 +851,7 @@ impl Device {
              effective_device_id,
          )?;
  
@@ -239,7 +268,7 @@ index 94028d7..7209bcd 100644
  
          // Register the callback that is being called by coreaudio whenever it needs data to be
          // fed to the audio buffer.
-@@ -776,18 +844,13 @@ impl Device {
+@@ -776,18 +873,13 @@ impl Device {
              let len = data_byte_size as usize / bytes_per_channel;
              let data = Data::from_parts(data, len, sample_format);
  
@@ -261,7 +290,7 @@ index 94028d7..7209bcd 100644
              let timestamp = InputStreamTimestamp { callback, capture };
  
              let info = InputCallbackInfo { timestamp };
-@@ -801,8 +864,9 @@ impl Device {
+@@ -801,8 +893,9 @@ impl Device {
  
          let inner_arc = Arc::new(Mutex::new(StreamInner {
              playing: false,
@@ -272,7 +301,7 @@ index 94028d7..7209bcd 100644
              _loopback_device: loopback_aggregate,
          }));
          let weak_inner = Arc::downgrade(&inner_arc);
-@@ -816,42 +880,96 @@ impl Device {
+@@ -816,42 +909,96 @@ impl Device {
          Ok(stream)
      }
  
@@ -386,7 +415,7 @@ index 94028d7..7209bcd 100644
          };
          let mut audio_unit = audio_unit_from_device(self, mode)?;
  
-@@ -868,9 +986,28 @@ impl Device {
+@@ -868,9 +1015,28 @@ impl Device {
              element,
              self.audio_device_id,
          )?;
@@ -416,7 +445,7 @@ index 94028d7..7209bcd 100644
  
          // Register the callback that is being called by coreaudio whenever it needs data to be
          // fed to the audio buffer.
-@@ -878,11 +1015,22 @@ impl Device {
+@@ -878,11 +1044,22 @@ impl Device {
              setup_callback_vars(&audio_unit, config, sample_format, Scope::Output);
  
          // A DefaultOutput unit auto-reroutes to a new device without rebuilding the stream,
@@ -443,7 +472,7 @@ index 94028d7..7209bcd 100644
  
          type Args = render_callback::Args<data::Raw>;
          audio_unit.set_render_callback(move |args: Args| unsafe {
-@@ -903,21 +1051,15 @@ impl Device {
+@@ -903,21 +1080,15 @@ impl Device {
  
              let mut data = Data::from_parts(data, len, sample_format);
  
@@ -474,7 +503,7 @@ index 94028d7..7209bcd 100644
              let timestamp = OutputStreamTimestamp { callback, playback };
  
              let info = OutputCallbackInfo { timestamp };
-@@ -929,19 +1071,33 @@ impl Device {
+@@ -929,19 +1100,33 @@ impl Device {
          // Initialize here so CoreAudio allocates its internal buffers for the actual format.
          audio_unit.initialize()?;
  
@@ -511,7 +540,7 @@ index 94028d7..7209bcd 100644
              )?)
          } else {
              Box::new(DisconnectManager::new(
-@@ -952,10 +1108,1445 @@ impl Device {
+@@ -952,10 +1137,1463 @@ impl Device {
          };
          let stream = Stream::new(inner_arc, monitor);
          stream.signal_ready();
@@ -900,6 +929,7 @@ index 94028d7..7209bcd 100644
 +}
 +
 +static ROUTE_CHANGE_GENERATION: AtomicU64 = AtomicU64::new(0);
++static ROUTE_WAKE_GENERATION: AtomicU64 = AtomicU64::new(0);
 +static ROUTE_CHANGE_SEMAPHORE: OnceLock<super::WorkerSemaphore> = OnceLock::new();
 +static ROUTE_SEMAPHORE_PENDING: AtomicBool = AtomicBool::new(false);
 +static ROUTE_LISTENER_TOKEN: AtomicUsize = AtomicUsize::new(1);
@@ -955,6 +985,7 @@ index 94028d7..7209bcd 100644
 +    system_registered: bool,
 +    watched_device: Option<AudioDeviceID>,
 +    device_props: [bool; 2],
++    seen_wake: AtomicU64,
 +}
 +
 +impl OutputRouteListener {
@@ -991,6 +1022,7 @@ index 94028d7..7209bcd 100644
 +            system_registered: true,
 +            watched_device: None,
 +            device_props: [false; 2],
++            seen_wake: AtomicU64::new(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
 +        };
 +        listener.sync_default_device();
 +        Ok(listener)
@@ -1032,20 +1064,34 @@ index 94028d7..7209bcd 100644
 +    /// `wake_waiters()` is called, or `timeout` elapses. Returns `true` when
 +    /// `seen` advanced.
 +    pub fn wait_for_change(&self, seen: &mut u64, timeout: Duration) -> bool {
++        let wake_before = ROUTE_WAKE_GENERATION.load(Ordering::SeqCst);
 +        let current = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
 +        if current != *seen {
 +            *seen = current;
++            self.seen_wake.store(wake_before, Ordering::SeqCst);
 +            return true;
++        }
++        if self.seen_wake.swap(wake_before, Ordering::SeqCst) != wake_before {
++            return false;
 +        }
 +        if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
 +            drain_route_semaphore_tokens(sem);
 +            let recheck = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
 +            if recheck != *seen {
 +                *seen = recheck;
++                self.seen_wake
++                    .store(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst), Ordering::SeqCst);
 +                return true;
++            }
++            let wake_recheck = ROUTE_WAKE_GENERATION.load(Ordering::SeqCst);
++            if wake_recheck != wake_before {
++                self.seen_wake.store(wake_recheck, Ordering::SeqCst);
++                return false;
 +            }
 +            let _ = sem.wait_timeout(timeout);
 +            drain_route_semaphore_tokens(sem);
++            self.seen_wake
++                .store(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst), Ordering::SeqCst);
 +        }
 +        let after = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
 +        if after != *seen {
@@ -1058,6 +1104,7 @@ index 94028d7..7209bcd 100644
 +    /// Wake any control threads blocked in [`Self::wait_for_change`] (for
 +    /// example during watch teardown).
 +    pub fn wake_waiters() {
++        ROUTE_WAKE_GENERATION.fetch_add(1, Ordering::SeqCst);
 +        signal_route_waiters();
 +    }
 +
@@ -1957,7 +2004,7 @@ index 94028d7..7209bcd 100644
  impl PartialEq for Device {
      fn eq(&self, other: &Self) -> bool {
          self.audio_device_id == other.audio_device_id
-@@ -1089,3 +2680,82 @@ pub(crate) fn get_device_buffer_frame_size(
+@@ -1089,3 +2727,82 @@ pub(crate) fn get_device_buffer_frame_size(
      )?;
      Ok(frames as usize)
  }

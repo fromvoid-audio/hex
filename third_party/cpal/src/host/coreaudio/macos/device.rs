@@ -418,6 +418,7 @@ mod input_disconnect_regression {
             system_registered: false,
             watched_device: None,
             device_props: [false; 2],
+            seen_wake: AtomicU64::new(super::ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
         };
         let mut seen = listener.generation();
         // Simulate repeated HAL notifications and teardowns with no blocked waiter.
@@ -436,6 +437,34 @@ mod input_disconnect_regression {
             changed || elapsed >= std::time::Duration::from_millis(12),
             "leaked semaphore token caused immediate zero-wait return after {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn wake_waiters_before_wait_for_change_returns_promptly_without_mutating_seen() {
+        if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
+            let sem = super::super::WorkerSemaphore::new().expect("semaphore");
+            let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
+        }
+        let listener = super::OutputRouteListener {
+            token: 0,
+            system_registered: false,
+            watched_device: None,
+            device_props: [false; 2],
+            seen_wake: AtomicU64::new(super::ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
+        };
+        let initial_gen = super::ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
+        let mut seen = initial_gen;
+        // Simulate teardown calling `wake_waiters()` before the waiter enters
+        // `wait_for_change` (where draining tokens would previously swallow the wakeup).
+        super::OutputRouteListener::wake_waiters();
+        let started = std::time::Instant::now();
+        let changed = listener.wait_for_change(&mut seen, std::time::Duration::from_secs(5));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(200),
+            "wait_for_change must not sleep after wake_waiters()"
+        );
+        assert!(!changed);
+        assert_eq!(seen, initial_gen);
     }
 }
 
@@ -1493,6 +1522,7 @@ impl OutputTimingWatch {
 }
 
 static ROUTE_CHANGE_GENERATION: AtomicU64 = AtomicU64::new(0);
+static ROUTE_WAKE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static ROUTE_CHANGE_SEMAPHORE: OnceLock<super::WorkerSemaphore> = OnceLock::new();
 static ROUTE_SEMAPHORE_PENDING: AtomicBool = AtomicBool::new(false);
 static ROUTE_LISTENER_TOKEN: AtomicUsize = AtomicUsize::new(1);
@@ -1548,6 +1578,7 @@ pub struct OutputRouteListener {
     system_registered: bool,
     watched_device: Option<AudioDeviceID>,
     device_props: [bool; 2],
+    seen_wake: AtomicU64,
 }
 
 impl OutputRouteListener {
@@ -1584,6 +1615,7 @@ impl OutputRouteListener {
             system_registered: true,
             watched_device: None,
             device_props: [false; 2],
+            seen_wake: AtomicU64::new(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst)),
         };
         listener.sync_default_device();
         Ok(listener)
@@ -1625,20 +1657,34 @@ impl OutputRouteListener {
     /// `wake_waiters()` is called, or `timeout` elapses. Returns `true` when
     /// `seen` advanced.
     pub fn wait_for_change(&self, seen: &mut u64, timeout: Duration) -> bool {
+        let wake_before = ROUTE_WAKE_GENERATION.load(Ordering::SeqCst);
         let current = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
         if current != *seen {
             *seen = current;
+            self.seen_wake.store(wake_before, Ordering::SeqCst);
             return true;
+        }
+        if self.seen_wake.swap(wake_before, Ordering::SeqCst) != wake_before {
+            return false;
         }
         if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
             drain_route_semaphore_tokens(sem);
             let recheck = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
             if recheck != *seen {
                 *seen = recheck;
+                self.seen_wake
+                    .store(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst), Ordering::SeqCst);
                 return true;
+            }
+            let wake_recheck = ROUTE_WAKE_GENERATION.load(Ordering::SeqCst);
+            if wake_recheck != wake_before {
+                self.seen_wake.store(wake_recheck, Ordering::SeqCst);
+                return false;
             }
             let _ = sem.wait_timeout(timeout);
             drain_route_semaphore_tokens(sem);
+            self.seen_wake
+                .store(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst), Ordering::SeqCst);
         }
         let after = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
         if after != *seen {
@@ -1651,6 +1697,7 @@ impl OutputRouteListener {
     /// Wake any control threads blocked in [`Self::wait_for_change`] (for
     /// example during watch teardown).
     pub fn wake_waiters() {
+        ROUTE_WAKE_GENERATION.fetch_add(1, Ordering::SeqCst);
         signal_route_waiters();
     }
 
