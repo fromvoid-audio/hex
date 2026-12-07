@@ -974,3 +974,65 @@ fn set_time_range_active_toggles_and_splits_group_output_mutes_with_undo() {
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), unmuted_snapshot);
 }
+
+#[test]
+fn set_time_range_active_mutes_unmuted_tail_on_partially_muted_group_range() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(child) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "child".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("child track");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            name: "bus".into(),
+            tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("group track");
+    };
+
+    let first_half = TimeRange::new(vec![group], 0, 48_000).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: first_half,
+            active: false,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[crate::GroupOutputMuteRange::new(0, 48_000).unwrap()]
+    );
+
+    // Selecting [0, 96_000) partially overlaps the existing [0, 48_000) mute.
+    let wider = TimeRange::new(vec![group], 0, 96_000).unwrap();
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&wider),
+        Ok(Some(true))
+    );
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: wider.clone(),
+            active: false,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[crate::GroupOutputMuteRange::new(0, 96_000).unwrap()]
+    );
+    assert_eq!(
+        editor.project().time_range_has_active_clips(&wider),
+        Ok(Some(false))
+    );
+
+    // Undo restores the original [0, 48_000) mute cleanly.
+    assert!(editor.undo());
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[crate::GroupOutputMuteRange::new(0, 48_000).unwrap()]
+    );
+}

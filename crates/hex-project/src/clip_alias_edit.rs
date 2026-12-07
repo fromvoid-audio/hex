@@ -96,7 +96,9 @@ fn propagate_midi(
     let peer =
         |id: ClipId| id != write.clip && project.aliases.members.get(&id) == Some(&write.source);
     let update = |source: &mut Arc<crate::MidiSource>,
-                  volume: &mut crate::MidiClipVolume|
+                  volume: &mut crate::MidiClipVolume,
+                  playback_offset: &mut BeatTime,
+                  clip_length: Option<BeatTime>|
      -> Result<(), Invalid> {
         if source.content != *old && source.content != *next {
             return Err(Invalid("conflicting edits to one alias source"));
@@ -115,6 +117,13 @@ fn propagate_midi(
             *volume = volume.shifted(write.prefix, next.source_length)?;
         }
         if let Some(stretch) = write.stretch {
+            let scaled_offset = stretch.scale(*playback_offset)?;
+            if let Some(length) = clip_length {
+                scaled_offset
+                    .raw()
+                    .checked_add(length.raw())
+                    .ok_or(Invalid("midi stretched playback window overflow"))?;
+            }
             let source_start = stretch.scale(source.source_start)?;
             let loop_start = stretch.scale(source.loop_start)?;
             let loop_end = stretch.scale(source.loop_end)?;
@@ -143,6 +152,7 @@ fn propagate_midi(
             source.source_start = source_start;
             source.loop_start = loop_start;
             source.loop_end = loop_end;
+            *playback_offset = scaled_offset;
             *volume = scaled_volume;
         }
         source.content = Arc::clone(next);
@@ -152,7 +162,13 @@ fn propagate_midi(
         for index in 0..track.midi_clips().len() {
             if peer(track.midi_clips()[index].id) {
                 let clip = &mut track.content.midi_clips[index];
-                update(&mut clip.source, &mut clip.volume)?;
+                let length = clip.length;
+                update(
+                    &mut clip.source,
+                    &mut clip.volume,
+                    &mut clip.playback_offset,
+                    Some(length),
+                )?;
             }
         }
     }
@@ -161,7 +177,12 @@ fn propagate_midi(
             && peer(clip.id)
             && let crate::SessionCellContent::Midi(clip) = &mut project.session.cells[index].content
         {
-            update(&mut clip.source, &mut clip.volume)?;
+            update(
+                &mut clip.source,
+                &mut clip.volume,
+                &mut clip.playback_offset,
+                None,
+            )?;
         }
     }
     // Validate the complete aggregate once all peers have their new coordinates.
@@ -506,5 +527,81 @@ mod tests {
         });
         let tracked = Plan::capture(editor.project(), &mut note).unwrap();
         assert_eq!(tracked.writes.len(), 1);
+    }
+
+    #[test]
+    fn propagate_midi_stretch_scales_peer_alias_playback_offset() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(first) = editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let Created::Clips { first: peer, .. } = editor
+            .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+                vec![first],
+            )))
+            .unwrap()
+        else {
+            panic!("peer")
+        };
+        // Move peer out of the way of first's stretch window, then left-trim by 1 quarter
+        // so it carries a non-zero playback_offset.
+        editor
+            .execute(Command::from(crate::MidiCommand::MoveMidiClip {
+                clip: peer,
+                track,
+                start: BeatTime::from_quarters(12).unwrap(),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
+                clip: peer,
+                edge: crate::TrimEdge::Left,
+                beat: BeatTime::from_quarters(13).unwrap(),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().midi_clip(peer).unwrap().playback_offset(),
+            BeatTime::from_quarters(1).unwrap()
+        );
+
+        // Stretch the original clip to 2x length (4 -> 8 quarters).
+        editor
+            .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
+                clip: first,
+                edge: crate::TrimEdge::Right,
+                beat: BeatTime::from_quarters(8).unwrap(),
+            }))
+            .unwrap();
+        let stretched_peer = editor.project().midi_clip(peer).unwrap();
+        assert_eq!(
+            stretched_peer.playback_offset(),
+            BeatTime::from_quarters(2).unwrap()
+        );
+        assert_eq!(
+            stretched_peer.source_length(),
+            BeatTime::from_quarters(8).unwrap()
+        );
+        // Snapshot round-trip and Undo preserve invariants.
+        Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().midi_clip(peer).unwrap().playback_offset(),
+            BeatTime::from_quarters(1).unwrap()
+        );
     }
 }

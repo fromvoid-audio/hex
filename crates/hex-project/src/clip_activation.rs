@@ -120,9 +120,14 @@ impl Project {
                     .group_output_mutes()
                     .iter()
                     .any(|mute| mute.start() < range.end() && range.start() < mute.end());
+                let fully_muted = track
+                    .group_output_mutes()
+                    .iter()
+                    .any(|mute| mute.start() <= range.start() && range.end() <= mute.end());
                 if has_muted {
                     visit(index, false);
-                } else if group_only {
+                }
+                if group_only && !fully_muted {
                     visit(index, true);
                 }
                 continue;
