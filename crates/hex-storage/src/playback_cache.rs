@@ -21,8 +21,24 @@ use std::os::unix::fs::FileExt;
 #[cfg(target_os = "macos")]
 mod persistent;
 
+/// Configure the process-wide zero-copy playback-cache snapshot descriptor
+/// budget from the process's `RLIMIT_NOFILE` soft limit.
+pub fn configure_snapshot_fd_limit_for_nofile(nofile: Option<u64>) -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        persistent::configure_snapshot_fd_limit_for_nofile(nofile)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = nofile;
+        0
+    }
+}
+
 const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 64 * GIB;
+#[cfg(target_os = "macos")]
+const STANDALONE_CLONE_MIN_BYTES: u64 = 1024 * 1024;
 const WINDOW: usize = 4096;
 static RESERVED: AtomicU64 = AtomicU64::new(0);
 static UNWRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -150,20 +166,48 @@ impl PlaybackWriter {
             return None;
         }
         let unwritten = pool.reserve(size, available).ok()?;
-        let segment = match pool.current.upgrade() {
-            Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
-            _ => {
+        #[cfg(target_os = "macos")]
+        let standalone_slot = (size >= STANDALONE_CLONE_MIN_BYTES)
+            .then(|| persistent::SnapshotDescriptor::claim(persistent::snapshot_fd_limit()))
+            .flatten();
+        let segment = {
+            #[cfg(target_os = "macos")]
+            if let Some(slot) = standalone_slot {
                 let file = tempfile::tempfile().ok()?;
-                #[cfg(not(unix))]
-                let file = Mutex::new(file);
-                let s = Arc::new(Segment {
-                    #[cfg(target_os = "macos")]
-                    _snapshot: None,
+                Arc::new(Segment {
+                    _snapshot: Some(slot),
                     file,
                     reserved: AtomicU64::new(0),
-                });
-                pool.current = Arc::downgrade(&s);
-                s
+                })
+            } else {
+                match pool.current.upgrade() {
+                    Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
+                    _ => {
+                        let file = tempfile::tempfile().ok()?;
+                        let s = Arc::new(Segment {
+                            _snapshot: None,
+                            file,
+                            reserved: AtomicU64::new(0),
+                        });
+                        pool.current = Arc::downgrade(&s);
+                        s
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            match pool.current.upgrade() {
+                Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
+                _ => {
+                    let file = tempfile::tempfile().ok()?;
+                    #[cfg(not(unix))]
+                    let file = Mutex::new(file);
+                    let s = Arc::new(Segment {
+                        file,
+                        reserved: AtomicU64::new(0),
+                    });
+                    pool.current = Arc::downgrade(&s);
+                    s
+                }
             }
         };
         // Reopened private snapshots also draw on this budget without

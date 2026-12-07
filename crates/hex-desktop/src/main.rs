@@ -48,6 +48,7 @@ pub(crate) fn desktop_diagnostic_build_identity() -> &'static str {
 /// Exits 1 after any fatal startup failure, once its alert is dismissed.
 fn main() -> ExitCode {
     let nofile_limit = nofile_limit::raise_process_nofile_limit();
+    let _ = hex_ui::configure_playback_cache_for_nofile(nofile_limit.effective_soft_u64());
     hex_ui::install_build_identity(DESKTOP_BUILD_IDENTITY);
     if let Some(code) = screenshot_showcase::maybe_run() {
         return code;

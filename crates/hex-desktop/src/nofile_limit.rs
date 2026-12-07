@@ -49,6 +49,13 @@ pub(crate) struct NofileLimitReport {
 }
 
 impl NofileLimitReport {
+    pub(crate) fn effective_soft_u64(&self) -> Option<u64> {
+        match self.effective_soft? {
+            LimitValue::Finite(value) => Some(value),
+            LimitValue::Unlimited => Some(u64::MAX),
+        }
+    }
+
     /// Lowercase single-field diagnostic summary for the startup log line.
     pub(crate) fn summary(&self) -> String {
         match (self.effective_soft, self.hard) {

@@ -64,6 +64,12 @@ mod window_chrome;
 use gpui::{App, AppContext, Bounds, KeyBinding, WindowBounds, WindowOptions, px, size};
 use hex_audio::AudioOutput;
 
+/// Configure the process-wide zero-copy playback-cache snapshot descriptor
+/// budget from the host's effective `RLIMIT_NOFILE` soft limit.
+pub fn configure_playback_cache_for_nofile(nofile: Option<u64>) -> u64 {
+    hex_session::configure_playback_cache_for_nofile(nofile)
+}
+
 /// Open the editor with a worker-owned native audio backend.
 /// The host must install [`assets::HexAssets`] with `Application::with_assets`.
 pub fn open_editor_backend(cx: &mut App, backend: EditorBackend) -> Result<(), String> {
