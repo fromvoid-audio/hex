@@ -496,3 +496,71 @@ fn stale_deleted_cyclic_saturated_routes_disconnect_history_and_persistence_pres
         Err(MultiOutputRoutingError::InvalidPortDescriptors)
     );
 }
+
+#[test]
+fn inherit_compatible_routes_from_rejects_mismatched_source_id() {
+    let limits = NativeMultiOutputLimits::default();
+    let topology = sample_topology();
+    let make_plan = |source_id| NativeMultiOutputPlan {
+        source_id,
+        routes: vec![
+            NativeMultiOutputRoute {
+                route_id: id(1),
+                source_id,
+                port_id: NativeOutputPortId::MAIN_STEREO,
+                destination: NativeOutputDestination::Track(id(2)),
+                gain: 1.0,
+                enabled: true,
+            },
+            NativeMultiOutputRoute {
+                route_id: id(2),
+                source_id,
+                port_id: NativeOutputPortId::AUX_STEREO,
+                destination: NativeOutputDestination::Return(id(10)),
+                gain: 1.0,
+                enabled: true,
+            },
+        ],
+    };
+
+    let mut source_a = PreparedMultiOutputRouter::prepare_on_control(
+        &make_plan(id(10)),
+        &TWO_PORTS,
+        &topology,
+        limits,
+    )
+    .unwrap();
+    let mut source_b = PreparedMultiOutputRouter::prepare_on_control(
+        &make_plan(id(20)),
+        &TWO_PORTS,
+        &topology,
+        limits,
+    )
+    .unwrap();
+
+    // Seed non-silent delay history in source_a's compensated route 2 (comp delay = 10 frames).
+    let main_in = [[0.0_f32; 2]; 4];
+    let aux_in = [[0.75_f32, -0.75_f32]; 4];
+    let mut track2 = [[0.0_f32; 2]; 4];
+    let mut ret10 = [[0.0_f32; 2]; 4];
+    source_a.begin_block();
+    let inputs: [&[StereoFrame]; 2] = [&main_in[..], &aux_in[..]];
+    let mut dests = [
+        MultiOutputDestinationBuffer {
+            destination: NativeOutputDestination::Track(id(2)),
+            frames: &mut track2[..],
+        },
+        MultiOutputDestinationBuffer {
+            destination: NativeOutputDestination::Return(id(10)),
+            frames: &mut ret10[..],
+        },
+    ];
+    source_a.route_ports(&inputs, &mut dests).unwrap();
+    source_a.commit_block();
+    assert!(!source_a.committed_is_quiescent());
+
+    // Different source_id must refuse inheritance (matching can_inherit_route_from).
+    assert!(!source_b.can_inherit_route_from(id(2), &source_a));
+    assert_eq!(source_b.inherit_compatible_routes_from(&source_a), Ok(0));
+    assert!(source_b.committed_is_quiescent());
+}

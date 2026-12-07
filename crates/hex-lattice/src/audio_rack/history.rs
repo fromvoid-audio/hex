@@ -343,8 +343,9 @@ impl AudioRackHistory {
                                 let inner_edit =
                                     pending.take().ok_or(AudioRackError::UnknownTargetId)?;
                                 Self::apply_edit_to_spec(&mut nested, inner_edit)?;
-                                device.state =
-                                    nested.encode_state_version(AUDIO_RACK_STATE_VERSION)?;
+                                device.state = nested
+                                    .encode_state_version(AUDIO_RACK_STATE_VERSION)?
+                                    .with_host_metadata_from(&device.state)?;
                                 break;
                             }
                         }

@@ -178,7 +178,9 @@ fn patch_leaf_device_state(
                     target_device_id,
                     new_state.clone(),
                 )? {
-                    device.state = nested.encode_state_version(super::AUDIO_RACK_STATE_VERSION)?;
+                    device.state = nested
+                        .encode_state_version(super::AUDIO_RACK_STATE_VERSION)?
+                        .with_host_metadata_from(&device.state)?;
                     return Ok(true);
                 }
             }
@@ -334,7 +336,8 @@ fn resolve_rack_macros_at_depth(
                     )?;
                     if !nested_ledger.is_empty() {
                         device.state = effective_nested
-                            .encode_state_version(super::AUDIO_RACK_STATE_VERSION)?;
+                            .encode_state_version(super::AUDIO_RACK_STATE_VERSION)?
+                            .with_host_metadata_from(&device.state)?;
                         ledger.extend(nested_ledger);
                     }
                 }
@@ -352,7 +355,7 @@ fn resolve_rack_macros_at_depth(
             let def = registry
                 .definition(current_state.type_id())
                 .ok_or(AudioRackError::UnsupportedMacroTarget)?;
-            let migrated = def
+            let migrated = registry
                 .migrate_state(&current_state)
                 .map_err(|_| AudioRackError::UnsupportedMacroTarget)?;
             let descriptors = validated_state_descriptors(def, &migrated)
@@ -388,7 +391,7 @@ fn resolve_rack_macros_at_depth(
             let value = norm_law
                 .denormalize(descriptor, normalized)
                 .map_err(|_| AudioRackError::UnsupportedMacroTarget)?;
-            let patched = def
+            let patched = registry
                 .patch_parameter(&migrated, descriptor.id, value)
                 .map_err(|_| AudioRackError::UnsupportedMacroTarget)?;
             if !patch_leaf_device_state(
