@@ -260,9 +260,9 @@ struct WorkerEditStage {
             if (result != hex_instance::FlushResult::Applied) return false;
             if (!mirror_flushed_parameters(state.parameter_feedback, host_frontier, restart_frontier))
                 return false;
-            state.instance.publish_parameter_feedback(state.parameter_feedback);
         }
         for (size_t n = 0; n < applying_edit_count; ++n) complete_edit(applying_edits[n]);
+        flush_pending_feedback_to_main();
         return true;
     }
 
