@@ -193,3 +193,112 @@ fn eq_double_click_drag_creates_one_node_at_release_and_undoes_in_one_step(
         settled(view) && read(view, device) == before
     });
 }
+
+#[gpui::test]
+fn eq_curve_hover_preview_and_plain_grab_creates_node_without_command(cx: &mut TestAppContext) {
+    let (handle, editor, _root, device, before) = three_nodes(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let plain = Modifiers::default();
+    let preview_selector =
+        Box::leak(format!("eq-response-{}-curve-preview", device.value()).into_boxed_str());
+
+    // Hovering blank space away from the flat 0 dB curve shows no curve preview,
+    // and dragging without Command runs marquee selection instead of creating.
+    let away = plot(&mut visual, device, 0.65, 0.85);
+    visual.simulate_mouse_move(away, None, plain);
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(preview_selector).is_none(),
+        "blank space away from the curve must not show a curve preview"
+    );
+    marquee(&mut visual, device, [0.5, 0.7], [0.25, 0.3], plain);
+    assert_eq!(group(&editor, cx, device).len(), 2);
+    editor.read_with(cx, |view, _| assert_eq!(read(view, device), before));
+
+    // Dragging on the curve WITHOUT hovering it first (no visible preview) must not create.
+    let on_curve = plot(&mut visual, device, 0.65, 0.5);
+    let end = plot(&mut visual, device, 0.65, 0.625);
+    let outside = plot(&mut visual, device, 0.65, 0.85);
+    visual.simulate_mouse_move(outside, None, plain);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(preview_selector).is_none());
+    visual.simulate_mouse_down(on_curve, MouseButton::Left, plain);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), plain);
+    visual.simulate_mouse_up(end, MouseButton::Left, plain);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            read(view, device),
+            before,
+            "plain drag on the curve requires an active hovered preview"
+        );
+    });
+
+    // Hovering near the curve shows the little node preview on the curve.
+    let near_curve = plot(&mut visual, device, 0.65, 0.52);
+    visual.simulate_mouse_move(near_curve, None, plain);
+    visual.run_until_parked();
+    let preview = visual
+        .debug_bounds(preview_selector)
+        .expect("hovering the EQ curve shows a preview dot on the curve");
+    assert!((f32::from(preview.center().y - on_curve.y)).abs() < 1.0);
+
+    // A stationary plain click on the curve does not add a point.
+    visual.simulate_click(near_curve, plain);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device), before);
+        assert_eq!(eq_panel::selection_for_test(view, device), (None, vec![]));
+    });
+
+    // Grabbing the visible curve preview with a plain drag (no Command) adds
+    // and positions one Bell node in one undoable step.
+    assert!(
+        visual.debug_bounds(preview_selector).is_some(),
+        "preview remains visible under the stationary cursor on the curve"
+    );
+    visual.simulate_mouse_down(near_curve, MouseButton::Left, plain);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), plain);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            read(view, device),
+            before,
+            "creation stays held until release"
+        );
+        assert!(view.device_panel.gesture.snapshot().is_some());
+    });
+    visual.simulate_mouse_up(end, MouseButton::Left, plain);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == before.nodes.len() + 1
+    });
+    editor.read_with(cx, |view, _| {
+        let after = read(view, device);
+        let created = after.nodes.last().unwrap();
+        assert_eq!(created.kind, hex_devices::eq::NodeKind::Bell);
+        assert!((created.frequency_hz - 20.0 * 1000.0_f32.powf(0.65)).abs() < 0.5);
+        // Dragged from y=0.52 to y=0.625 (+0.105 normalized delta from curve y=0.50 -> ~+5.04 dB).
+        assert!(created.gain_db > 4.0 && created.gain_db < 6.5);
+        assert_eq!(
+            eq_panel::selection_for_test(view, device),
+            (Some(created.id), vec![])
+        );
+    });
+    // Hovering the lifted shoulder of the newly boosted curve previews above 0 dB.
+    let shoulder = plot(&mut visual, device, 0.60, 0.57);
+    visual.simulate_mouse_move(shoulder, None, plain);
+    visual.run_until_parked();
+    let lifted_preview = visual
+        .debug_bounds(preview_selector)
+        .expect("hovering the lifted response curve shows the preview on the shaped curve");
+    assert!(
+        lifted_preview.center().y < on_curve.y - px(2.0),
+        "shaped-curve preview sits above the flat 0 dB line: preview={lifted_preview:?}, zero_db_y={:?}",
+        on_curve.y
+    );
+
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) == before
+    });
+}

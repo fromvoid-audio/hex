@@ -355,4 +355,7 @@ pub(super) struct Press {
     pub(super) modifiers: Modifiers,
     pub(super) relative_option_y: bool,
     pub(super) policy: Option<ResponseGraphNodePolicy>,
+    /// A plain press on a hovered curve preview waits for the drag threshold
+    /// before emitting `Create`, so stationary clicks remain blank clicks.
+    pub(super) deferred_curve_create: bool,
 }

@@ -35,6 +35,9 @@ impl ResponseGraph {
             marquee: None,
             creation_hint_resolver: None,
             creation_hover: None,
+            curve_creation_enabled: false,
+            curve_hover_pointer: None,
+            curve_hover: None,
             circular_nodes: false,
             node_hover_pointer: None,
             hovered_node: None,
@@ -60,6 +63,7 @@ impl ResponseGraph {
             self.axes = axes;
             self.curve_epoch = self.curve_epoch.wrapping_add(1);
             self.refresh_creation_hint(cx);
+            self.refresh_curve_hover(cx);
             cx.notify();
         }
         Ok(())
@@ -108,6 +112,7 @@ impl ResponseGraph {
         self.creation_enabled = enabled;
         if !enabled {
             self.creation_hover = None;
+            self.reset_curve_creation_state();
         }
     }
 
@@ -117,6 +122,9 @@ impl ResponseGraph {
     /// Disabled by default so existing click-only owners retain their behavior.
     pub fn set_creation_drag_enabled(&mut self, enabled: bool) {
         self.creation_drag_enabled = enabled;
+        if !enabled {
+            self.reset_curve_creation_state();
+        }
     }
 
     /// Opt into marquee selection from Shift blank presses (see
@@ -157,8 +165,13 @@ impl ResponseGraph {
     }
 
     fn set_marquee_start(&mut self, start: MarqueeStart, cx: &mut Context<Self>) {
-        if self.marquee_start != start && self.marquee.is_some() {
-            self.cancel(cx);
+        if self.marquee_start != start {
+            if self.marquee.is_some() {
+                self.cancel(cx);
+            }
+            if start != MarqueeStart::Blank {
+                self.clear_deferred_curve_press(cx);
+            }
         }
         self.marquee_start = start;
     }
@@ -307,6 +320,7 @@ impl ResponseGraph {
             self.reconcile_active_node_policy(cx);
             self.style = style;
             self.refresh_creation_hint(cx);
+            self.refresh_curve_hover(cx);
             self.refresh_node_hover(cx);
             cx.notify();
         }
@@ -347,6 +361,7 @@ impl ResponseGraph {
             self.reconcile_active_node_policy(cx);
             self.style = style;
             self.refresh_creation_hint(cx);
+            self.refresh_curve_hover(cx);
             self.refresh_node_hover(cx);
             cx.notify();
         }
@@ -506,7 +521,9 @@ impl ResponseGraph {
     pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
         if !editable {
             self.finish_scroll(true, cx);
+            self.clear_deferred_curve_press(cx);
             self.clear_creation_hint(cx);
+            self.clear_curve_hover(cx);
         }
         if self.editable != editable {
             self.editable = editable;
@@ -520,6 +537,7 @@ impl ResponseGraph {
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.clear_creation_hint(cx);
+        self.clear_curve_hover(cx);
         self.finish_scroll(true, cx);
         if let Some(press) = self.marquee.take() {
             if press.active {
@@ -546,12 +564,14 @@ impl ResponseGraph {
             });
             cx.notify();
         } else if let Some(press) = self.press.take() {
-            cx.emit(ResponseGraphEvent {
-                phase: ResponseGraphPhase::Cancel,
-                node_id: press.node_id,
-                position: press.node_origin,
-                modifiers: press.modifiers,
-            });
+            if !press.deferred_curve_create {
+                cx.emit(ResponseGraphEvent {
+                    phase: ResponseGraphPhase::Cancel,
+                    node_id: press.node_id,
+                    position: press.node_origin,
+                    modifiers: press.modifiers,
+                });
+            }
             cx.notify();
         }
     }
@@ -561,6 +581,7 @@ impl ResponseGraph {
     /// via a barrier (such as Undo, Redo, or Save) while the pointer is held.
     pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
         self.clear_creation_hint(cx);
+        self.clear_curve_hover(cx);
         let changed = self.drag.take().is_some() | self.press.take().is_some();
         if changed {
             cx.notify();

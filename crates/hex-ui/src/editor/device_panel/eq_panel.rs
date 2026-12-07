@@ -2,8 +2,10 @@
 //! scalar graph drags use the existing paired-parameter gesture protocol.
 //! Selection is view state: `selected` drives the footer controls and a
 //! marquee `group` holds a multi-selection. A blank click clears selection,
-//! a blank drag draws a marquee, and a double-click creates a node. Holding
-//! the second press or Command-dragging blank space creates and positions a node.
+//! a blank drag draws a marquee, hovering the response curve previews a point
+//! that a plain drag grabs to add and position, and a double-click creates a
+//! node. Holding the second press or Command-dragging blank space also creates
+//! and positions a node.
 //! Command-clicking an existing node deletes it in one atomic edit.
 //! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped

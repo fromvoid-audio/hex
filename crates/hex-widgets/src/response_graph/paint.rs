@@ -9,6 +9,7 @@ impl gpui::Render for ResponseGraph {
         let focused = self.focus.is_focused(window);
         if self.creation_hint_was_focused && !focused {
             self.clear_creation_hint(cx);
+            self.clear_curve_hover(cx);
         }
         self.creation_hint_was_focused = focused;
         self.cancel_unfocused_creation(window, cx);
@@ -22,6 +23,7 @@ impl gpui::Render for ResponseGraph {
         let nodes = self.model.nodes.clone();
         let circular_nodes = self.circular_nodes;
         let hovered_node = self.hovered_node;
+        let curve_preview = self.curve_preview_paint_state();
         let style = self.style;
         let has_axes = self.axes.is_some();
         let labels = self
@@ -62,6 +64,7 @@ impl gpui::Render for ResponseGraph {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|graph, event: &MouseMoveEvent, _, cx| {
                 graph.hover_creation_hint(event, cx);
+                graph.hover_curve_preview(event, cx);
                 if graph.circular_nodes {
                     graph.node_hover_pointer = Some(event.position);
                     graph.refresh_node_hover(cx);
@@ -70,12 +73,14 @@ impl gpui::Render for ResponseGraph {
             .on_hover(cx.listener(|graph, hovered: &bool, _, cx| {
                 if !hovered {
                     graph.clear_creation_hint(cx);
+                    graph.clear_curve_hover(cx);
                     graph.node_hover_pointer = None;
                     graph.refresh_node_hover(cx);
                 }
             }))
             .on_scroll_wheel(cx.listener(|graph, event, window, cx| {
                 graph.clear_creation_hint(cx);
+                graph.clear_curve_hover(cx);
                 graph.scroll_wheel(event, window, cx);
             }))
             .child(
@@ -88,6 +93,7 @@ impl gpui::Render for ResponseGraph {
                             graph.bounds = Some(bounds);
                             if moved {
                                 graph.refresh_creation_hint(cx);
+                                graph.refresh_curve_hover(cx);
                                 graph.refresh_node_hover(cx);
                             }
                             if changed && graph.axes.is_some() {
@@ -108,6 +114,7 @@ impl gpui::Render for ResponseGraph {
                                     nodes: &nodes,
                                     circular_nodes,
                                     hovered_node,
+                                    curve_preview,
                                     style,
                                 },
                                 window,
@@ -123,6 +130,7 @@ impl gpui::Render for ResponseGraph {
                 .size_full(),
             )
             .children(labels)
+            .children(self.curve_preview_element())
             .children(self.creation_hint_element())
             .when(
                 self.focus.tab_stop && self.focus.is_focused(window),
@@ -145,6 +153,7 @@ struct PaintGraphSpec<'a> {
     nodes: &'a [ResponseGraphNode],
     circular_nodes: bool,
     hovered_node: Option<u32>,
+    curve_preview: Option<([f32; 2], bool)>,
     style: ControlStyle,
 }
 
@@ -160,6 +169,7 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         nodes,
         circular_nodes,
         hovered_node,
+        curve_preview,
         style,
     } = spec;
     let bounds = axes::plot_bounds(bounds, has_axes);
@@ -200,6 +210,13 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
     }
     if let Some(primary) = &static_paths.primary {
         window.paint_path(primary.clone(), rgb(style.accent));
+    }
+    if let Some((position, grabbed)) = curve_preview {
+        let center = point(
+            origin.x + width * position[0],
+            origin.y + height * (1.0 - position[1]),
+        );
+        window.paint_quad(curve_creation::curve_preview_quad(center, grabbed, style));
     }
     for node in nodes {
         let center = point(
@@ -376,9 +393,20 @@ impl Element for ResponseGraphCaptureElement {
         cx: &mut App,
     ) {
         let entity = self.entity.clone();
-        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
             if phase.capture() {
-                entity.update(cx, |graph, cx| graph.clear_creation_hint(cx));
+                entity.update(cx, |graph, cx| {
+                    graph.clear_creation_hint(cx);
+                    let keep_for_curve_grab = event.button == MouseButton::Left
+                        && event.click_count == 1
+                        && event.modifiers == Modifiers::default()
+                        && graph
+                            .plot_bounds()
+                            .is_some_and(|plot| plot.contains(&event.position));
+                    if !keep_for_curve_grab {
+                        graph.clear_curve_hover(cx);
+                    }
+                });
             }
         });
         let graph = self.entity.read(cx);
@@ -407,6 +435,7 @@ impl Element for ResponseGraphCaptureElement {
                             .is_none_or(|plot| !plot.contains(&event.position))
                     {
                         graph.clear_creation_hint(cx);
+                        graph.clear_curve_hover(cx);
                     }
                 });
             }
