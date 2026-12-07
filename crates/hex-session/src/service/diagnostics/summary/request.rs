@@ -118,6 +118,15 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("reorder_devices"; ["project_generation" => project_generation, "revision" => revision, "devices" => selected.ids().len(), "before" => before.map(|id| id.value())]; omitted="owner,device ids")
         }
+        Request::ReorderDevicesInSection {
+            project_generation,
+            revision,
+            selected,
+            before,
+            ..
+        } => {
+            describe!("reorder_devices_in_section"; ["project_generation" => project_generation, "revision" => revision, "devices" => selected.ids().len(), "before" => before.map(|id| id.value())]; omitted="owner,section,device ids")
+        }
         Request::MoveTrackDevices {
             project_generation,
             revision,

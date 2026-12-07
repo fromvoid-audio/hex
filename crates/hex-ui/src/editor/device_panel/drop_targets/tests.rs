@@ -75,21 +75,25 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
 
     let left_inst = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: Some(instrument),
         replace: None,
     };
     let right_inst = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: None,
         replace: None,
     };
     let front = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: Some(pre_effect),
         replace: None,
     };
     let replace_inst = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: None,
         replace: Some(instrument),
     };
@@ -147,16 +151,19 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
     // Dragging a VST3 effect onto the right half of pre_effect targets before == Some(instrument).
     let left_pre = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: Some(pre_effect),
         replace: None,
     };
     let right_pre = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: Some(instrument),
         replace: None,
     };
     let replace_pre = drag::NativeDeviceDropTarget {
         track,
+        section: hex_project::DeviceChainSection::Main,
         before: None,
         replace: Some(pre_effect),
     };

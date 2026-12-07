@@ -400,6 +400,7 @@ pub(super) fn restore_tracks(
             muted: track.muted,
             soloed: track.soloed,
             devices,
+            out_device_count: 0,
             midi_processor,
             instrument,
             retained_source_path: retained_source_paths.remove(&track.id),

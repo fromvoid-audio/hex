@@ -61,6 +61,11 @@ fn stamps(request: &Request) -> Option<(u64, u64)> {
             revision,
             ..
         }
+        | Request::ReorderDevicesInSection {
+            project_generation,
+            revision,
+            ..
+        }
         | Request::DeviceClipboard {
             project_generation,
             revision,
@@ -138,8 +143,10 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
                 return false;
             }
             let devices = match destination {
-                hex_session::service::EffectBusDestination::Main => project.main_devices(),
-                hex_session::service::EffectBusDestination::Return(id) => {
+                hex_session::service::EffectBusDestination::Main
+                | hex_session::service::EffectBusDestination::MainOut => project.main_devices(),
+                hex_session::service::EffectBusDestination::Return(id)
+                | hex_session::service::EffectBusDestination::ReturnOut(id) => {
                     let Some(bus) = project.return_tracks().iter().find(|bus| bus.id() == *id)
                     else {
                         return false;
@@ -229,6 +236,12 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
             selected,
             before,
             ..
+        }
+        | Request::ReorderDevicesInSection {
+            owner,
+            selected,
+            before,
+            ..
         } => {
             owner_exists(project, *owner)
                 && selected
@@ -246,7 +259,10 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
                         .iter()
                         .all(|id| chain_contains(project, *owner, *id))
             }
-            hex_session::service::DeviceClipboardAction::Paste { owner, before } => {
+            hex_session::service::DeviceClipboardAction::Paste { owner, before }
+            | hex_session::service::DeviceClipboardAction::PasteInSection {
+                owner, before, ..
+            } => {
                 owner_exists(project, *owner)
                     && before.is_none_or(|anchor| chain_contains(project, *owner, anchor))
             }
@@ -255,6 +271,13 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
                 selected,
                 destination,
                 before,
+            }
+            | hex_session::service::DeviceClipboardAction::DuplicateInSection {
+                source,
+                selected,
+                destination,
+                before,
+                ..
             } => {
                 owner_exists(project, *source)
                     && selected
@@ -434,6 +457,7 @@ impl EditorView {
                     | Request::DropNativeDevice { revision, .. }
                     | Request::MoveTrackDevices { revision, .. }
                     | Request::ReorderDevices { revision, .. }
+                    | Request::ReorderDevicesInSection { revision, .. }
                     | Request::DeviceClipboard { revision, .. } => {
                         *revision = adopted;
                     }

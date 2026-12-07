@@ -551,13 +551,7 @@ mod tests {
         fence.finish_request(Some(&mut sink));
         assert!(matches!(
             fence
-                .next(
-                    Some(&mut sink),
-                    false,
-                    false,
-                    |_| false,
-                    || panic!("fifo")
-                )
+                .next(Some(&mut sink), false, false, |_| false, || panic!("fifo"))
                 .unwrap()
                 .request,
             Request::Redo
@@ -643,13 +637,7 @@ mod tests {
         fence.finish_request(Some(&mut sink));
         // The held request runs next, before any newer FIFO request.
         let held = fence
-            .next(
-                Some(&mut sink),
-                false,
-                false,
-                |_| false,
-                || panic!("fifo"),
-            )
+            .next(Some(&mut sink), false, false, |_| false, || panic!("fifo"))
             .expect("held request");
         assert!(matches!(held.request, Request::Redo));
         assert!(!fence.active());

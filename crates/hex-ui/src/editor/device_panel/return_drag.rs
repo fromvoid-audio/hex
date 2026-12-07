@@ -9,6 +9,7 @@ pub(super) fn render_chain(
     cx: &mut Context<EditorView>,
     owner: EffectBusOwner,
     devices: &[hex_project::Device],
+    spectrum_identities: &mut Vec<hex_engine::PostNodeIdentity>,
 ) -> Stateful<Div> {
     let visible_bounds = Rc::new(RefCell::new(None));
     let receiver_bounds = visible_bounds.clone();
@@ -49,22 +50,18 @@ pub(super) fn render_chain(
             .apply_focus_after_prepare(window, cx);
     }
     let window = window.as_deref();
-    let spectrum_identities: Vec<_> = devices
-        .iter()
-        .filter(|device| {
-            eq_panel::is_spectrum_eq(device.state().type_id())
-                && !view.device_panel.collapsed.contains(&device.id())
-                && chain_window::must_mount(view, device.id(), window, cx)
-        })
-        .map(|device| {
-            hex_engine::PostNodeIdentity::new(
+    for device in devices {
+        if eq_panel::is_spectrum_eq(device.state().type_id())
+            && !view.device_panel.collapsed.contains(&device.id())
+            && chain_window::must_mount(view, device.id(), window, cx)
+        {
+            spectrum_identities.push(hex_engine::PostNodeIdentity::new(
                 owner.processor(),
                 device.id().value(),
                 device.state().type_id(),
-            )
-        })
-        .collect();
-    eq_panel::sync_visible_spectra(view, &spectrum_identities);
+            ));
+        }
+    }
     let mut chain = chain_window::rail(view, cx)
         .id("device-chain-scroll")
         .track_scroll(&view.device_panel.chain_window.scroll)
@@ -84,7 +81,12 @@ pub(super) fn render_chain(
             *receiver_bounds.borrow_mut() = Some(event.bounds);
             if event.bounds.contains(&event.event.position) {
                 payload.destination.set(None);
-            } else if payload.return_destination.take().is_some() {
+            } else if payload
+                .return_destination
+                .get()
+                .is_some_and(|target| target.section == hex_project::DeviceChainSection::Main)
+            {
+                payload.return_destination.set(None);
                 entity.update(cx, |_, cx| cx.notify());
             }
         });
@@ -165,13 +167,38 @@ fn render_return_drop_target(
     visible_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     rendered: Stateful<Div>,
 ) -> Stateful<Div> {
+    render_return_drop_target_in_section(
+        view,
+        cx,
+        owner,
+        hex_project::DeviceChainSection::Main,
+        device,
+        next,
+        visible_bounds,
+        rendered,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_return_drop_target_in_section(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    owner: EffectBusOwner,
+    section: hex_project::DeviceChainSection,
+    device: Option<&hex_project::Device>,
+    next: Option<&hex_project::Device>,
+    visible_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    rendered: Stateful<Div>,
+) -> Stateful<Div> {
     let before = device.map(hex_project::Device::id);
     let left_target = ReturnDeviceDropTarget {
         owner,
+        section,
         slot: EffectBusDropSlot::Before(before),
     };
     let right_target = ReturnDeviceDropTarget {
         owner,
+        section,
         slot: EffectBusDropSlot::Before(next.map(hex_project::Device::id)),
     };
     let replacement = device
@@ -182,6 +209,7 @@ fn render_return_drop_target(
         })
         .map(|device| ReturnDeviceDropTarget {
             owner,
+            section,
             slot: EffectBusDropSlot::Replace(device.id()),
         });
     let show_replace_pad = replacement.is_some()
@@ -196,7 +224,7 @@ fn render_return_drop_target(
         .as_ref()
         .and_then(|drag| drag.return_destination.get());
     let selector = before.map_or_else(
-        || owner.end_selector(),
+        || owner.end_selector_in_section(section),
         |device| format!("{}-device-drop-card-{}", owner.prefix(), device.value()),
     );
     let entity = cx.entity();
@@ -209,7 +237,10 @@ fn render_return_drop_target(
         .when(before.is_some(), |style| style.pr(px(DEVICE_CHAIN_PADDING)))
         .when(before.is_none(), |style| style.flex_1().min_w(px(40.0)))
         .when(before.is_none(), |style| {
-            style.on_mouse_down(MouseButton::Left, select_insertion(cx, None))
+            style.on_mouse_down(
+                MouseButton::Left,
+                select_insertion_in_section(cx, section, None),
+            )
         })
         .on_drag_move::<NativeDeviceDrag>(move |event, _, cx| {
             let Some(payload) = event.dragged_item().downcast_ref::<NativeDeviceDrag>() else {
@@ -251,10 +282,10 @@ fn render_return_drop_target(
         )
         .child(rendered)
         .when_some(before, |style, device| {
-            style.child(insertion_gap(cx, device))
+            style.child(insertion_gap_in_section(cx, section, device))
         });
     let active_theme = theme::ActiveTheme::get(cx);
-    let inserting = view.device_panel.insertion_is(before);
+    let inserting = view.device_panel.insertion_is_in_section(section, before);
     for (edge, expected) in [(false, left_target), (true, right_target)] {
         if (active == Some(expected) || (!edge && inserting)) && (!edge || before.is_some()) {
             target = target.child(

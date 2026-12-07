@@ -15,13 +15,34 @@ pub(super) fn locate_device(project: &Project, id: DeviceId) -> Result<(usize, u
         })
         .ok_or(Invalid("device no longer exists"))
 }
-pub(super) fn anchor_index(devices: &[Device], before: Option<DeviceId>) -> Result<usize, Invalid> {
+fn anchor_index_in_section(
+    devices: &[Device],
+    split: usize,
+    section: crate::DeviceChainSection,
+    before: Option<DeviceId>,
+) -> Result<usize, Invalid> {
     match before {
-        Some(id) => devices
-            .iter()
-            .position(|device| device.id == id)
-            .ok_or(Invalid("device insertion anchor no longer exists")),
-        None => Ok(devices.len()),
+        Some(id) => {
+            let idx = devices
+                .iter()
+                .position(|device| device.id == id)
+                .ok_or(Invalid("device insertion anchor no longer exists"))?;
+            let anchor_section = if idx >= split {
+                crate::DeviceChainSection::Out
+            } else {
+                crate::DeviceChainSection::Main
+            };
+            if anchor_section != section {
+                return Err(Invalid(
+                    "device insertion anchor belongs to another section",
+                ));
+            }
+            Ok(idx)
+        }
+        None => Ok(match section {
+            crate::DeviceChainSection::Main => split,
+            crate::DeviceChainSection::Out => devices.len(),
+        }),
     }
 }
 
@@ -60,9 +81,16 @@ pub(super) fn move_local_unit(
     source: usize,
     destination: usize,
     before_instrument: bool,
+    target_section: crate::DeviceChainSection,
 ) -> Result<(), Invalid> {
+    let split = track.out_section_start();
     let span = crate::device_inventory::serial_unit_span(&track.devices, source)?;
-    if span.contains(&destination) && !before_instrument {
+    let source_section = if span.start >= split {
+        crate::DeviceChainSection::Out
+    } else {
+        crate::DeviceChainSection::Main
+    };
+    if span.contains(&destination) && !before_instrument && source_section == target_section {
         return Ok(());
     }
     let count = span.len();
@@ -92,6 +120,22 @@ pub(super) fn move_local_unit(
     };
     move_serial_unit(&mut track.devices, source, destination)?;
     track.instrument_position = gap;
+    if source_section != target_section {
+        match target_section {
+            crate::DeviceChainSection::Out => {
+                track.out_device_count = track
+                    .out_device_count
+                    .checked_add(count)
+                    .ok_or(Invalid("out section device count overflow"))?;
+            }
+            crate::DeviceChainSection::Main => {
+                track.out_device_count = track
+                    .out_device_count
+                    .checked_sub(count)
+                    .ok_or(Invalid("out section device count underflow"))?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -107,19 +151,34 @@ pub(super) fn move_device(
         .iter()
         .position(|track| track.id == target_track)
         .ok_or(Invalid("target track no longer exists"))?;
+    let target_section = before
+        .and_then(|anchor| project.tracks[target_index].device_section(anchor))
+        .unwrap_or(crate::DeviceChainSection::Main);
     if before == Some(id) && source_index == target_index {
         return Ok(());
     }
+    let split = project.tracks[target_index].out_section_start();
     if source_index == target_index {
-        let destination = anchor_index(&project.tracks[source_index].devices, before)?;
+        let destination = anchor_index_in_section(
+            &project.tracks[source_index].devices,
+            split,
+            target_section,
+            before,
+        )?;
         return move_local_unit(
             &mut project.tracks[source_index],
             source_position,
             destination,
             false,
+            target_section,
         );
     }
-    let destination = anchor_index(&project.tracks[target_index].devices, before)?;
+    let destination = anchor_index_in_section(
+        &project.tracks[target_index].devices,
+        split,
+        target_section,
+        before,
+    )?;
     transfer_local_unit(
         project,
         source_index,
@@ -127,6 +186,7 @@ pub(super) fn move_device(
         target_index,
         destination,
         false,
+        target_section,
     )
 }
 
@@ -139,8 +199,10 @@ fn transfer_local_unit(
     target: usize,
     destination: usize,
     before_instrument: bool,
+    target_section: crate::DeviceChainSection,
 ) -> Result<(), Invalid> {
     let source_track = &project.tracks[source];
+    let source_split = source_track.out_section_start();
     let span = crate::device_inventory::serial_unit_span(&source_track.devices, position)?;
     if source_track.devices[position].parent().is_some() {
         return Err(Invalid(
@@ -148,6 +210,7 @@ fn transfer_local_unit(
         ));
     }
     let count = span.len();
+    let source_in_out = span.start >= source_split;
     let target_track = &project.tracks[target];
     if destination > target_track.devices.len() {
         return Err(Invalid("device insertion position is out of bounds"));
@@ -194,6 +257,18 @@ fn transfer_local_unit(
     project.tracks[target]
         .devices
         .splice(destination..destination, moving);
+    if source_in_out {
+        project.tracks[source].out_device_count = project.tracks[source]
+            .out_device_count
+            .checked_sub(count)
+            .ok_or(Invalid("out section device count underflow"))?;
+    }
+    if target_section == crate::DeviceChainSection::Out {
+        project.tracks[target].out_device_count = project.tracks[target]
+            .out_device_count
+            .checked_add(count)
+            .ok_or(Invalid("out section device count overflow"))?;
+    }
     project.tracks[source].instrument_position = source_gap;
     project.tracks[target].instrument_position = target_gap;
     Ok(())
@@ -231,10 +306,12 @@ fn locate_chain_device(
     Err(Invalid("device no longer exists"))
 }
 
-fn chain_effect_index_before(
+fn chain_effect_index_before_in_section(
     track: &crate::Track,
+    section: crate::DeviceChainSection,
     before: Option<DeviceId>,
 ) -> Result<usize, Invalid> {
+    let split = track.out_section_start();
     match before {
         Some(id) => {
             if track
@@ -242,17 +319,36 @@ fn chain_effect_index_before(
                 .as_ref()
                 .is_some_and(|device| device.id == id)
             {
+                if section == crate::DeviceChainSection::Out {
+                    return Err(Invalid(
+                        "device insertion anchor belongs to another section",
+                    ));
+                }
                 return track
                     .instrument_position
                     .ok_or(Invalid("instrument position is missing"));
             }
-            track
+            let idx = track
                 .devices
                 .iter()
                 .position(|device| device.id == id)
-                .ok_or(Invalid("device insertion anchor no longer exists"))
+                .ok_or(Invalid("device insertion anchor no longer exists"))?;
+            let anchor_section = if idx >= split {
+                crate::DeviceChainSection::Out
+            } else {
+                crate::DeviceChainSection::Main
+            };
+            if anchor_section != section {
+                return Err(Invalid(
+                    "device insertion anchor belongs to another section",
+                ));
+            }
+            Ok(idx)
         }
-        None => Ok(track.devices.len()),
+        None => Ok(match section {
+            crate::DeviceChainSection::Main => split,
+            crate::DeviceChainSection::Out => track.devices.len(),
+        }),
     }
 }
 
@@ -261,6 +357,24 @@ pub(super) fn move_track_device(
     id: DeviceId,
     source_track: Option<TrackId>,
     target_track: TrackId,
+    before: Option<DeviceId>,
+) -> Result<(), Invalid> {
+    let section = before
+        .and_then(|anchor| {
+            project
+                .track(target_track)
+                .and_then(|track| track.device_section(anchor))
+        })
+        .unwrap_or(crate::DeviceChainSection::Main);
+    move_track_device_in_section(project, id, source_track, target_track, section, before)
+}
+
+pub(super) fn move_track_device_in_section(
+    project: &mut Project,
+    id: DeviceId,
+    source_track: Option<TrackId>,
+    target_track: TrackId,
+    target_section: crate::DeviceChainSection,
     before: Option<DeviceId>,
 ) -> Result<(), Invalid> {
     let source = locate_chain_device(project, id, source_track)?;
@@ -273,7 +387,10 @@ pub(super) fn move_track_device(
         DeviceLocation::Effect { track, .. } | DeviceLocation::Instrument { track } => track,
     };
     if before == Some(id) && source_index == target_index {
-        return Ok(());
+        let same_section = project.tracks[source_index].device_section(id) == Some(target_section);
+        if same_section {
+            return Ok(());
+        }
     }
     if let Some(anchor) = before {
         let anchor_location =
@@ -288,28 +405,31 @@ pub(super) fn move_track_device(
     if let DeviceLocation::Effect { track, index } = source {
         if track == target_index {
             let target = &project.tracks[target_index];
-            let destination = chain_effect_index_before(target, before)?;
-            let before_instrument = before.is_some_and(|anchor| {
-                target
-                    .instrument
-                    .as_ref()
-                    .is_some_and(|instrument| instrument.id == anchor)
-            });
+            let destination = chain_effect_index_before_in_section(target, target_section, before)?;
+            let before_instrument = target_section == crate::DeviceChainSection::Main
+                && before.is_some_and(|anchor| {
+                    target
+                        .instrument
+                        .as_ref()
+                        .is_some_and(|instrument| instrument.id == anchor)
+                });
             return move_local_unit(
                 &mut project.tracks[target_index],
                 index,
                 destination,
                 before_instrument,
+                target_section,
             );
         }
         let target = &project.tracks[target_index];
-        let destination = chain_effect_index_before(target, before)?;
-        let before_instrument = before.is_some_and(|anchor| {
-            target
-                .instrument
-                .as_ref()
-                .is_some_and(|instrument| instrument.id == anchor)
-        });
+        let destination = chain_effect_index_before_in_section(target, target_section, before)?;
+        let before_instrument = target_section == crate::DeviceChainSection::Main
+            && before.is_some_and(|anchor| {
+                target
+                    .instrument
+                    .as_ref()
+                    .is_some_and(|instrument| instrument.id == anchor)
+            });
         return transfer_local_unit(
             project,
             track,
@@ -317,9 +437,13 @@ pub(super) fn move_track_device(
             target_index,
             destination,
             before_instrument,
+            target_section,
         );
     }
 
+    if target_section == crate::DeviceChainSection::Out {
+        return Err(Invalid("instruments cannot be placed in the out section"));
+    }
     if matches!(source, DeviceLocation::Instrument { .. })
         && source_index != target_index
         && project.tracks[target_index].instrument.is_some()
@@ -339,7 +463,8 @@ pub(super) fn move_track_device(
     project.tracks[source_index].instrument_position = None;
     project.tracks[source_index].retained_source_path = false;
     let target = &mut project.tracks[target_index];
-    let position = chain_effect_index_before(target, before)?;
+    let position =
+        chain_effect_index_before_in_section(target, crate::DeviceChainSection::Main, before)?;
     target.instrument = Some(binding);
     target.instrument_position = Some(position);
     if let Some(source) = receiver_transfer {
@@ -440,15 +565,16 @@ impl Project {
     }
 }
 
-pub(super) fn reorder_selection(
+pub(super) fn reorder_selection_in_section(
     project: &mut Project,
     owner: crate::DeviceChainOwner,
+    section: crate::DeviceChainSection,
     selected: &crate::DeviceSelectionIds,
     before: Option<DeviceId>,
 ) -> Result<(), Invalid> {
-    use crate::{DeviceChainOwner, TrackDeviceRef};
+    use crate::{DeviceChainOwner, DeviceChainSection, TrackDeviceRef};
 
-    let (effects, instrument) = match owner {
+    let (effects, split, instrument) = match owner {
         DeviceChainOwner::Track(track) => {
             let track = project
                 .track(track)
@@ -462,18 +588,27 @@ pub(super) fn reorder_selection(
                         .ok_or(Invalid("instrument position is missing"))
                 })
                 .transpose()?;
-            (track.devices(), instrument)
+            (track.devices(), track.out_section_start(), instrument)
         }
-        DeviceChainOwner::Main => (project.main_devices(), None),
+        DeviceChainOwner::Main => (
+            project.main_devices(),
+            project.main_out_section_start(),
+            None,
+        ),
         DeviceChainOwner::Return(id) => {
             let track = project
                 .return_tracks()
                 .iter()
                 .find(|track| track.id() == id)
                 .ok_or(Invalid("return no longer exists"))?;
-            (track.devices(), None)
+            (track.devices(), track.out_section_start(), None)
         }
     };
+    if section == DeviceChainSection::Out
+        && instrument.is_some_and(|(device, _)| selected.ids().contains(&device.id()))
+    {
+        return Err(Invalid("instruments cannot be placed in the out section"));
+    }
     let gap = instrument.map_or(effects.len(), |(_, gap)| gap);
     let (leading, trailing) = effects
         .split_at_checked(gap)
@@ -490,14 +625,19 @@ pub(super) fn reorder_selection(
     let mut found_drop = false;
     let mut anchor = None;
     for (node, root) in order.zip(&mut roots) {
-        let (device, index) = match node {
+        let (device, index, node_section) = match node {
             TrackDeviceRef::MidiProcessor(device) | TrackDeviceRef::Instrument(device) => {
-                (device, None)
+                (device, None, DeviceChainSection::Main)
             }
             TrackDeviceRef::Effect(device) => {
                 let index = next_effect;
                 next_effect += 1;
-                (device, Some(index))
+                let node_section = if index >= split {
+                    DeviceChainSection::Out
+                } else {
+                    DeviceChainSection::Main
+                };
+                (device, Some(index), node_section)
             }
         };
         let id = device.id();
@@ -510,10 +650,17 @@ pub(super) fn reorder_selection(
             }
             *root = Some(id);
         }
-        // Interpret the drop gap in the remaining chain. A moving root and
-        // every child it carries disappear from that gap together.
-        found_drop |= before == Some(id);
-        if found_drop && !selected_here && !covered && anchor.is_none() {
+        if before == Some(id) {
+            if node_section != section {
+                return Err(Invalid(
+                    "device insertion anchor belongs to another section",
+                ));
+            }
+            found_drop = true;
+        }
+        // Interpret the drop gap within the target section only so a moving root
+        // at the end of Main never latches onto the first device of Out.
+        if found_drop && node_section == section && !selected_here && !covered && anchor.is_none() {
             anchor = Some(id);
         }
     }
@@ -526,25 +673,13 @@ pub(super) fn reorder_selection(
     for device in roots.into_iter().flatten() {
         match owner {
             DeviceChainOwner::Track(track) => {
-                move_track_device(project, device, Some(track), track, anchor)?
+                move_track_device_in_section(project, device, Some(track), track, section, anchor)?
             }
             DeviceChainOwner::Main => {
-                crate::main_devices::apply(
-                    project,
-                    crate::DeviceCommand::MoveMainDevice {
-                        device,
-                        before: anchor,
-                    },
-                )?;
+                crate::main_devices::move_in_section(project, device, section, anchor)?;
             }
             DeviceChainOwner::Return(_) => {
-                crate::returns::apply_device(
-                    project,
-                    crate::DeviceCommand::MoveReturnDevice {
-                        device,
-                        before: anchor,
-                    },
-                )?;
+                crate::returns::move_return_device_in_section(project, device, section, anchor)?;
             }
         }
     }

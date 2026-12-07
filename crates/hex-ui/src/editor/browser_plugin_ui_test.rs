@@ -240,6 +240,7 @@ fn assert_verified_effect_replacement(cx: &mut TestAppContext, owner: VerifiedEf
                 drag.destination.get(),
                 Some(NativeDeviceDropTarget {
                     track,
+                    section: hex_project::DeviceChainSection::Main,
                     before: None,
                     replace: Some(effect),
                 })

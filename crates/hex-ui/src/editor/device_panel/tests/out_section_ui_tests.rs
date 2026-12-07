@@ -1,0 +1,464 @@
+//! Focused UI tests for the far-right collapsible, resizable, independently
+//! scrollable device chain `out` section across tracks, groups, returns, and Main.
+use super::*;
+use hex_project::{DeviceChainSection, TrackCommand};
+
+fn pump(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
+    pump_until(editor, visual, |view| !view.edit_pending());
+    visual.run_until_parked();
+}
+
+fn click_selector(visual: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    let leaked: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let bounds = visual
+        .debug_bounds(leaked)
+        .unwrap_or_else(|| panic!("expected debug selector `{selector}`"));
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    bounds
+}
+
+fn focus_owner(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    owner: DevicePanelOwner,
+) {
+    editor.update(&mut *visual, |view, cx| {
+        view.selected_track = match owner {
+            DevicePanelOwner::Track(id) => Some(id),
+            _ => None,
+        };
+        view.session_grid.focused_return = match owner {
+            DevicePanelOwner::Return(id) => Some(id),
+            _ => None,
+        };
+        view.device_panel.main_selected =
+            (owner == DevicePanelOwner::Main).then_some(view.project_generation);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.device_panel.owner, Some(owner));
+    });
+}
+
+fn all_owners_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::AnyWindowHandle,
+    Entity<EditorView>,
+    TrackId,
+    TrackId,
+    hex_project::ReturnId,
+    DeviceId,
+) {
+    let (service, _, track, utility, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "bus".into(),
+        })))
+        .unwrap();
+    let group_event = receive_service_event(&service);
+    let group_track = match group_event.created {
+        Some(Created::Track(id)) => id,
+        other => panic!("expected group track, got {other:?}"),
+    };
+    service
+        .submit(Request::Edit(Command::from(TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        })))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let return_id = state.project.return_tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    (handle, editor, track, group_track, return_id, utility)
+}
+
+#[gpui::test]
+fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, track, group_track, return_id, _) = all_owners_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.0), px(800.0)));
+    visual.run_until_parked();
+
+    // Starts collapsed globally.
+    assert!(visual.debug_bounds("device-out-collapsed").is_some());
+    assert!(visual.debug_bounds("device-out-section").is_none());
+    assert!(visual.debug_bounds("device-out-resize-handle").is_none());
+
+    // Open via collapsed far-right strip.
+    click_selector(&mut visual, "device-out-collapsed");
+    assert!(visual.debug_bounds("device-out-collapsed").is_none());
+    let initial_out = visual
+        .debug_bounds("device-out-section")
+        .expect("expanded out section");
+    let panel = visual.debug_bounds("device-panel").expect("device panel");
+    let initial_ratio = f32::from(initial_out.size.width) / f32::from(panel.size.width);
+    assert!(
+        (0.30..=0.40).contains(&initial_ratio),
+        "default out section ratio should be ~35%, got {initial_ratio}"
+    );
+
+    // Stays open across ordinary track, group track, return track, and Main.
+    for owner in [
+        DevicePanelOwner::Track(group_track),
+        DevicePanelOwner::Return(return_id),
+        DevicePanelOwner::Main,
+        DevicePanelOwner::Track(track),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        assert!(
+            visual.debug_bounds("device-out-section").is_some(),
+            "out section should remain open on {owner:?}"
+        );
+        assert!(visual.debug_bounds("device-out-resize-handle").is_some());
+    }
+
+    // Drag vertical divider left to widen the out section.
+    let divider = visual
+        .debug_bounds("device-out-resize-handle")
+        .expect("resize handle");
+    visual.simulate_mouse_down(divider.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(divider.center().x - px(140.0), divider.center().y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        point(divider.center().x - px(140.0), divider.center().y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let widened = visual
+        .debug_bounds("device-out-section")
+        .expect("widened out section");
+    assert!(
+        widened.size.width > initial_out.size.width + px(80.0),
+        "dragging divider left should widen out section: before={:?} after={:?}",
+        initial_out.size.width,
+        widened.size.width
+    );
+
+    // Collapse globally via header toggle and confirm it stays collapsed across owners.
+    click_selector(&mut visual, "device-out-collapse-toggle");
+    assert!(visual.debug_bounds("device-out-section").is_none());
+    assert!(visual.debug_bounds("device-out-collapsed").is_some());
+    for owner in [
+        DevicePanelOwner::Main,
+        DevicePanelOwner::Return(return_id),
+        DevicePanelOwner::Track(group_track),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        assert!(visual.debug_bounds("device-out-section").is_none());
+        assert!(visual.debug_bounds("device-out-collapsed").is_some());
+    }
+}
+
+#[gpui::test]
+fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut TestAppContext) {
+    let (handle, editor, track, group_track, return_id, existing_utility) = all_owners_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    click_selector(&mut visual, "device-out-collapsed");
+
+    // Open out picker on ordinary track: effects allowed, instruments & MIDI processors excluded.
+    click_selector(&mut visual, "device-out-add-toggle");
+    assert!(visual.debug_bounds("device-add-menu").is_some());
+    assert!(
+        visual
+            .debug_bounds("add-native-instrument-hex.instrument.operator")
+            .is_none(),
+        "out section picker must not list instruments"
+    );
+    visual.simulate_keystrokes("utility");
+    visual.run_until_parked();
+    click_selector(&mut visual, "add-native-effect-hex.utility");
+    pump(&editor, &mut visual);
+
+    let out_device = editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(track_ref.main_devices().len(), 1);
+        assert_eq!(track_ref.main_devices()[0].id(), existing_utility);
+        assert_eq!(track_ref.out_devices().len(), 1);
+        track_ref.out_devices()[0].id()
+    });
+
+    // Adding from the main header `+` appends to Main BEFORE the locked Out device.
+    click_selector(&mut visual, "device-add-toggle");
+    visual.simulate_keystrokes("utility");
+    visual.run_until_parked();
+    click_selector(&mut visual, "add-native-effect-hex.utility");
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(track_ref.main_devices().len(), 2);
+        assert_eq!(track_ref.out_devices().len(), 1);
+        assert_eq!(track_ref.out_devices()[0].id(), out_device);
+        assert_eq!(track_ref.devices().last().unwrap().id(), out_device);
+    });
+
+    // Adding via `#device-out-add-toggle` works on Group, Return, and Main too.
+    for (owner, entry_selector) in [
+        (
+            DevicePanelOwner::Track(group_track),
+            "add-native-effect-hex.utility",
+        ),
+        (
+            DevicePanelOwner::Return(return_id),
+            "add-return-effect-hex.utility",
+        ),
+        (DevicePanelOwner::Main, "add-main-effect-hex.utility"),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        click_selector(&mut visual, "device-out-add-toggle");
+        visual.simulate_keystrokes("utility");
+        visual.run_until_parked();
+        click_selector(&mut visual, entry_selector);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let main_ids = section_chain_ids(project, owner, DeviceChainSection::Main);
+            let out_ids = section_chain_ids(project, owner, DeviceChainSection::Out);
+            assert!(main_ids.is_empty(), "main should remain empty on {owner:?}");
+            assert_eq!(out_ids.len(), 1, "expected 1 out effect on {owner:?}");
+        });
+    }
+}
+
+#[gpui::test]
+fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independently(
+    cx: &mut TestAppContext,
+) {
+    let (service, _, track, first, _, _) = actor_utility_fixture();
+    let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(utility),
+            before: None,
+        })
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // Drag `second` onto the collapsed `out` strip: auto-opens and moves into Out.
+    let drag_start = visual
+        .debug_bounds(Box::leak(
+            format!("device-drag-title-{}", second.value()).into_boxed_str(),
+        ))
+        .expect("second title")
+        .center();
+    let collapsed_strip = visual
+        .debug_bounds("device-out-collapsed")
+        .expect("collapsed out strip")
+        .center();
+    visual.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(drag_start.x + px(12.0), drag_start.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(collapsed_strip, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(collapsed_strip, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.out_section.open);
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(
+            track_ref
+                .main_devices()
+                .iter()
+                .map(hex_project::Device::id)
+                .collect::<Vec<_>>(),
+            vec![first]
+        );
+        assert_eq!(
+            track_ref
+                .out_devices()
+                .iter()
+                .map(hex_project::Device::id)
+                .collect::<Vec<_>>(),
+            vec![second]
+        );
+    });
+
+    // Drag `first` from Main onto `second` inside Out (left half) -> Out has [first, second].
+    let first_title = visual
+        .debug_bounds(Box::leak(
+            format!("device-drag-title-{}", first.value()).into_boxed_str(),
+        ))
+        .expect("first title")
+        .center();
+    let second_card = visual
+        .debug_bounds(Box::leak(
+            format!("device-drop-card-{}", second.value()).into_boxed_str(),
+        ))
+        .expect("second out card");
+    let before_second = point(second_card.left() + px(8.0), second_card.center().y);
+    visual.simulate_mouse_down(first_title, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(first_title.x + px(12.0), first_title.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(before_second, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(before_second, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert!(track_ref.main_devices().is_empty());
+        assert_eq!(
+            track_ref
+                .out_devices()
+                .iter()
+                .map(hex_project::Device::id)
+                .collect::<Vec<_>>(),
+            vec![first, second]
+        );
+    });
+
+    // Dragging an instrument onto the Out end target is refused cleanly.
+    let instrument_title = visual
+        .debug_bounds(Box::leak(
+            format!("device-drag-title-{}", instrument.value()).into_boxed_str(),
+        ))
+        .expect("instrument title")
+        .center();
+    let out_end = visual
+        .debug_bounds(Box::leak(
+            format!("device-out-drop-end-{}", track.value()).into_boxed_str(),
+        ))
+        .expect("out end drop target")
+        .center();
+    visual.simulate_mouse_down(instrument_title, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(instrument_title.x + px(12.0), instrument_title.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(out_end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(out_end, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.device_panel.message.as_deref(),
+            Some("out section accepts effects only")
+        );
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(track_ref.instrument().unwrap().id(), instrument);
+        assert_eq!(track_ref.out_devices().len(), 2);
+    });
+
+    // Drag `first` back from Out into Main end target -> Main=[first], Out=[second].
+    let first_out_title = visual
+        .debug_bounds(Box::leak(
+            format!("device-drag-title-{}", first.value()).into_boxed_str(),
+        ))
+        .expect("first out title")
+        .center();
+    let main_end = visual
+        .debug_bounds(Box::leak(
+            format!("device-drop-end-{}", track.value()).into_boxed_str(),
+        ))
+        .expect("main end drop target")
+        .center();
+    visual.simulate_mouse_down(first_out_title, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(first_out_title.x - px(12.0), first_out_title.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(main_end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(main_end, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(
+            track_ref
+                .main_devices()
+                .iter()
+                .map(hex_project::Device::id)
+                .collect::<Vec<_>>(),
+            vec![first]
+        );
+        assert_eq!(
+            track_ref
+                .out_devices()
+                .iter()
+                .map(hex_project::Device::id)
+                .collect::<Vec<_>>(),
+            vec![second]
+        );
+    });
+
+    // Independent horizontal scroll handles for Main vs Out.
+    for _ in 0..3 {
+        let (generation, rev) = editor.read_with(&visual, |view, _| {
+            (
+                view.project_generation,
+                view.state.as_ref().unwrap().revision,
+            )
+        });
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue_catalog_device(Request::LoadTrackCatalogDevice {
+                    project_generation: generation,
+                    revision: rev,
+                    track,
+                    class: NativeDeviceClass::Effect,
+                    type_id: utility,
+                    placement: hex_session::service::TrackCatalogPlacement::InsertInOut {
+                        before: None,
+                    },
+                    control: Arc::new(hex_session::service::PluginEffectControl::default()),
+                })
+            );
+        });
+        pump(&editor, &mut visual);
+    }
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.device_panel
+            .out_section
+            .scroll
+            .set_offset(point(px(-120.0), px(0.0)));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            f32::from(view.device_panel.out_section.scroll.offset().x) < -1.0,
+            "out scroll should move independently"
+        );
+        assert_eq!(
+            view.device_panel.chain_window.scroll.offset().x,
+            px(0.0),
+            "scrolling out section must not move main chain scroll"
+        );
+    });
+}

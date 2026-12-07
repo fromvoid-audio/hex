@@ -29,6 +29,8 @@ pub struct ReturnTrack {
     pub(crate) gain: f32,
     pub(crate) muted: bool,
     pub(crate) devices: CowContent<Vec<Device>>,
+    /// Number of trailing effects assigned to the far-right `out` section.
+    pub(crate) out_device_count: usize,
 }
 impl ReturnTrack {
     pub fn id(&self) -> ReturnId {
@@ -45,6 +47,26 @@ impl ReturnTrack {
     }
     pub fn devices(&self) -> &[Device] {
         &self.devices
+    }
+    pub fn out_device_count(&self) -> usize {
+        self.out_device_count.min(self.devices.len())
+    }
+    pub fn out_section_start(&self) -> usize {
+        self.devices.len().saturating_sub(self.out_device_count())
+    }
+    pub fn main_devices(&self) -> &[Device] {
+        &self.devices[..self.out_section_start()]
+    }
+    pub fn out_devices(&self) -> &[Device] {
+        &self.devices[self.out_section_start()..]
+    }
+    pub fn device_section(&self, id: DeviceId) -> Option<crate::DeviceChainSection> {
+        let index = self.devices.iter().position(|d| d.id == id)?;
+        Some(if index >= self.out_section_start() {
+            crate::DeviceChainSection::Out
+        } else {
+            crate::DeviceChainSection::Main
+        })
     }
 }
 
@@ -140,26 +162,14 @@ pub(crate) fn apply_device(
             before,
             state,
         } => {
-            if device_count(project)? >= crate::MAX_DEVICES {
-                return Err(Invalid("project device limit reached"));
-            }
-            let target = find(project, return_track)?;
-            if target.devices.len() >= crate::MAX_DEVICES_PER_TRACK {
-                return Err(Invalid("return device limit reached"));
-            }
-            let index = match before {
-                Some(id) => target
-                    .devices
-                    .iter()
-                    .position(|device| device.id == id)
-                    .ok_or(Invalid("return device insertion anchor no longer exists"))?,
-                None => target.devices.len(),
-            };
-            let id = DeviceId(project.allocate_id()?);
-            find_mut(project, return_track)?
-                .devices
-                .insert(index, Device::fresh_serial_leaf(id, state));
-            Ok(crate::Created::Device(id))
+            let section = before
+                .and_then(|anchor| {
+                    find(project, return_track)
+                        .ok()
+                        .and_then(|target| target.device_section(anchor))
+                })
+                .unwrap_or(crate::DeviceChainSection::Main);
+            insert_return_device_in_section(project, return_track, section, before, state)
         }
         DeviceCommand::ReplaceReturnDevice {
             return_track,
@@ -182,7 +192,99 @@ pub(crate) fn apply_device(
             Ok(crate::Created::Device(id))
         }
         DeviceCommand::MoveReturnDevice { device, before } => {
-            let (source, source_index) = project
+            let section = before
+                .and_then(|anchor| {
+                    project.returns.iter().find_map(|track| {
+                        track
+                            .devices
+                            .iter()
+                            .any(|d| d.id == device)
+                            .then(|| track.device_section(anchor))
+                            .flatten()
+                    })
+                })
+                .unwrap_or(crate::DeviceChainSection::Main);
+            move_return_device_in_section(project, device, section, before)
+        }
+        _ => Err(Invalid("command is not a return-device edit")),
+    }
+}
+
+pub(crate) fn insert_return_device_in_section(
+    project: &mut Project,
+    return_track: ReturnId,
+    section: crate::DeviceChainSection,
+    before: Option<DeviceId>,
+    state: hex_lattice_contract::NativeDeviceState,
+) -> Result<crate::Created, Invalid> {
+    if device_count(project)? >= crate::MAX_DEVICES {
+        return Err(Invalid("project device limit reached"));
+    }
+    let target = find(project, return_track)?;
+    if target.devices.len() >= crate::MAX_DEVICES_PER_TRACK {
+        return Err(Invalid("return device limit reached"));
+    }
+    let split = target.out_section_start();
+    let index = match before {
+        Some(id) => {
+            let index = target
+                .devices
+                .iter()
+                .position(|device| device.id == id)
+                .ok_or(Invalid("return device insertion anchor no longer exists"))?;
+            let anchor_section = if index >= split {
+                crate::DeviceChainSection::Out
+            } else {
+                crate::DeviceChainSection::Main
+            };
+            if anchor_section != section {
+                return Err(Invalid(
+                    "return device insertion anchor belongs to another section",
+                ));
+            }
+            index
+        }
+        None => match section {
+            crate::DeviceChainSection::Main => split,
+            crate::DeviceChainSection::Out => target.devices.len(),
+        },
+    };
+    let id = DeviceId(project.allocate_id()?);
+    let target = find_mut(project, return_track)?;
+    target
+        .devices
+        .insert(index, Device::fresh_serial_leaf(id, state));
+    if section == crate::DeviceChainSection::Out {
+        target.out_device_count = target
+            .out_device_count
+            .checked_add(1)
+            .ok_or(Invalid("out section device count overflow"))?;
+    }
+    Ok(crate::Created::Device(id))
+}
+
+pub(crate) fn move_return_device_in_section(
+    project: &mut Project,
+    device: DeviceId,
+    section: crate::DeviceChainSection,
+    before: Option<DeviceId>,
+) -> Result<crate::Created, Invalid> {
+    let (source, source_index) = project
+        .returns
+        .iter()
+        .enumerate()
+        .find_map(|(track_index, track)| {
+            track
+                .devices
+                .iter()
+                .position(|candidate| candidate.id == device)
+                .map(|index| (track_index, index))
+        })
+        .ok_or(Invalid("return device no longer exists"))?;
+    let split = project.returns[source].out_section_start();
+    let destination = match before {
+        Some(anchor) => {
+            let (track_index, index) = project
                 .returns
                 .iter()
                 .enumerate()
@@ -190,50 +292,63 @@ pub(crate) fn apply_device(
                     track
                         .devices
                         .iter()
-                        .position(|candidate| candidate.id == device)
+                        .position(|candidate| candidate.id == anchor)
                         .map(|index| (track_index, index))
                 })
-                .ok_or(Invalid("return device no longer exists"))?;
-            let destination = match before {
-                Some(anchor) => {
-                    let (track_index, index) = project
-                        .returns
-                        .iter()
-                        .enumerate()
-                        .find_map(|(track_index, track)| {
-                            track
-                                .devices
-                                .iter()
-                                .position(|candidate| candidate.id == anchor)
-                                .map(|index| (track_index, index))
-                        })
-                        .ok_or(Invalid("return device insertion anchor no longer exists"))?;
-                    if track_index != source {
-                        return Err(Invalid("return device anchor belongs to another return"));
-                    }
-                    if index == source_index {
-                        return Err(Invalid("return device cannot be moved before itself"));
-                    }
-                    index
-                }
-                None => project.returns[source].devices.len(),
-            };
-            let span = crate::device_inventory::serial_unit_span(
-                &project.returns[source].devices,
-                source_index,
-            )?;
-            if span.contains(&destination) {
-                return Err(Invalid("return device cannot be moved inside its unit"));
+                .ok_or(Invalid("return device insertion anchor no longer exists"))?;
+            if track_index != source {
+                return Err(Invalid("return device anchor belongs to another return"));
             }
-            crate::device::move_serial_unit(
-                &mut project.returns[source].devices,
-                source_index,
-                destination,
-            )?;
-            Ok(crate::Created::None)
+            if index == source_index {
+                return Err(Invalid("return device cannot be moved before itself"));
+            }
+            let anchor_section = if index >= split {
+                crate::DeviceChainSection::Out
+            } else {
+                crate::DeviceChainSection::Main
+            };
+            if anchor_section != section {
+                return Err(Invalid("return device anchor belongs to another section"));
+            }
+            index
         }
-        _ => Err(Invalid("command is not a return-device edit")),
+        None => match section {
+            crate::DeviceChainSection::Main => split,
+            crate::DeviceChainSection::Out => project.returns[source].devices.len(),
+        },
+    };
+    let span =
+        crate::device_inventory::serial_unit_span(&project.returns[source].devices, source_index)?;
+    let source_section = if span.start >= split {
+        crate::DeviceChainSection::Out
+    } else {
+        crate::DeviceChainSection::Main
+    };
+    if span.contains(&destination) && source_section == section {
+        return Err(Invalid("return device cannot be moved inside its unit"));
     }
+    let count = span.len();
+    crate::device::move_serial_unit(
+        &mut project.returns[source].devices,
+        source_index,
+        destination,
+    )?;
+    if source_section != section {
+        let out_count = &mut project.returns[source].out_device_count;
+        match section {
+            crate::DeviceChainSection::Out => {
+                *out_count = out_count
+                    .checked_add(count)
+                    .ok_or(Invalid("out section device count overflow"))?;
+            }
+            crate::DeviceChainSection::Main => {
+                *out_count = out_count
+                    .checked_sub(count)
+                    .ok_or(Invalid("out section device count underflow"))?;
+            }
+        }
+    }
+    Ok(crate::Created::None)
 }
 
 fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::Created, Invalid> {
@@ -249,6 +364,7 @@ fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::C
         gain,
         muted: false,
         devices: CowContent::default(),
+        out_device_count: 0,
     });
     Ok(crate::Created::ReturnTrack(id))
 }

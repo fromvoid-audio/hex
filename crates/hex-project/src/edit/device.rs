@@ -165,6 +165,8 @@ impl Project {
             | DeviceCommand::MoveTrackDevice { .. }
             | DeviceCommand::MoveTrackDevices { .. }
             | DeviceCommand::ReorderDevices { .. }
+            | DeviceCommand::InsertDeviceInSection { .. }
+            | DeviceCommand::ReorderDevicesInSection { .. }
             | DeviceCommand::MoveNativeSourceDevice { .. }
             | DeviceCommand::ReparentDevice { .. }
             | DeviceCommand::InsertNestedDevice { .. }
@@ -409,6 +411,14 @@ impl Project {
                 owner,
                 before,
             } => crate::device_clipboard::paste(self, &clipboard, owner, before),
+            DeviceCommand::PasteDevicesInSection {
+                clipboard,
+                owner,
+                section,
+                before,
+            } => {
+                crate::device_clipboard::paste_in_section(self, &clipboard, owner, section, before)
+            }
         }
     }
 }

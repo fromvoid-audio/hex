@@ -243,6 +243,7 @@ fn existing_device_header_title_reorders_cards_by_stable_identity(cx: &mut TestA
             drag.destination.get(),
             Some(drag::NativeDeviceDropTarget {
                 track,
+                section: hex_project::DeviceChainSection::Main,
                 before: None,
                 replace: None,
             })

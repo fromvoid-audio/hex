@@ -81,10 +81,16 @@ impl Session {
             None
         };
         let reorder_track = match command.as_device() {
-            Some(hex_project::DeviceCommand::ReorderDevices {
-                owner: hex_project::DeviceChainOwner::Track(track),
-                ..
-            }) if ordinary_resident => Some(*track),
+            Some(
+                hex_project::DeviceCommand::ReorderDevices {
+                    owner: hex_project::DeviceChainOwner::Track(track),
+                    ..
+                }
+                | hex_project::DeviceCommand::ReorderDevicesInSection {
+                    owner: hex_project::DeviceChainOwner::Track(track),
+                    ..
+                },
+            ) if ordinary_resident => Some(*track),
             _ => None,
         };
         self.stage_resident_graph_change(

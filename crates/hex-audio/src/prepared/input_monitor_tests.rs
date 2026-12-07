@@ -1030,7 +1030,10 @@ fn paused_input_monitor_feeds_isolated_track_rolling_recorder_at_zero_callback_a
     let _ = render_confirmed(&mut callback);
     history.drain(&mut reader);
     let silent_snap = history.snapshot();
-    assert_eq!(silent_snap.source, RollingSource::Track(silent_track.value()));
+    assert_eq!(
+        silent_snap.source,
+        RollingSource::Track(silent_track.value())
+    );
     assert_eq!(silent_snap.frames.as_slice(), &[[0.0; 2]; 64][..]);
     assert_eq!(reader.dropped_blocks(), 0);
 

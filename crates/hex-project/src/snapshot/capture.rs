@@ -258,6 +258,33 @@ impl Project {
                 entries.sort_by_key(|entry| entry.track);
                 entries
             },
+            device_chain_out_sections: {
+                let mut entries = Vec::new();
+                if self.main_out_device_count() > 0 {
+                    entries.push(crate::DeviceChainOutSectionSnapshot {
+                        owner: crate::DeviceChainOwnerSnapshot::Main,
+                        count: self.main_out_device_count(),
+                    });
+                }
+                for ret in &*self.returns {
+                    if ret.out_device_count() > 0 {
+                        entries.push(crate::DeviceChainOutSectionSnapshot {
+                            owner: crate::DeviceChainOwnerSnapshot::Return(ret.id.value()),
+                            count: ret.out_device_count(),
+                        });
+                    }
+                }
+                for track in tracks {
+                    if track.out_device_count() > 0 {
+                        entries.push(crate::DeviceChainOutSectionSnapshot {
+                            owner: crate::DeviceChainOwnerSnapshot::Track(track.id.value()),
+                            count: track.out_device_count(),
+                        });
+                    }
+                }
+                entries.sort_by_key(|entry| entry.owner);
+                entries
+            },
             mark_types: self
                 .mark_types()
                 .iter()

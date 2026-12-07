@@ -89,6 +89,7 @@ impl Project {
             master_gain,
             target_gain_db,
             main_devices,
+            main_out_device_count,
             tempo_map,
             meter_map,
             offline_assets,
@@ -116,6 +117,7 @@ impl Project {
             || master_gain != &target.master_gain
             || target_gain_db != &target.target_gain_db
             || main_devices != &target.main_devices
+            || main_out_device_count != &target.main_out_device_count
             || tempo_map != &target.tempo_map
             || meter_map != &target.meter_map
             || tracks.len() != target.tracks.len()
@@ -150,6 +152,7 @@ impl Project {
                 muted,
                 soloed,
                 devices,
+                out_device_count,
                 midi_processor,
                 instrument,
                 retained_source_path,
@@ -178,6 +181,7 @@ impl Project {
                 || muted != &next.muted
                 || soloed != &next.soloed
                 || devices != &next.devices
+                || out_device_count != &next.out_device_count
                 || midi_processor != &next.midi_processor
                 || retained_source_path != &next.retained_source_path
                 || instrument_position != &next.instrument_position

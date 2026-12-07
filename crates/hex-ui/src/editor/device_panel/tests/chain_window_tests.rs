@@ -185,6 +185,7 @@ fn exercise(cx: &mut TestAppContext, is_return: bool) {
                 destination: std::rc::Rc::new(std::cell::Cell::new((!is_return).then_some(
                     drag::NativeDeviceDropTarget {
                         track,
+                        section: hex_project::DeviceChainSection::Main,
                         before: Some(ids[8]),
                         replace: None,
                     },
@@ -192,6 +193,7 @@ fn exercise(cx: &mut TestAppContext, is_return: bool) {
                 return_destination: std::rc::Rc::new(std::cell::Cell::new(return_id.map(
                     |owner| drag::ReturnDeviceDropTarget {
                         owner: EffectBusOwner::Return(owner),
+                        section: hex_project::DeviceChainSection::Main,
                         slot: drag::EffectBusDropSlot::Before(Some(ids[8])),
                     },
                 ))),
@@ -432,7 +434,7 @@ fn short_chain_window_does_not_add_scroll_extent(cx: &mut TestAppContext) {
     let (service, state, track, _, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(900.0), px(700.0)));
+    visual.simulate_resize(size(px(1100.0), px(700.0)));
     visual.run_until_parked();
     let source = visual
         .debug_bounds("device-source-summary")

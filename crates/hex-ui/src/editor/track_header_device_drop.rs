@@ -97,7 +97,12 @@ impl EditorView {
     ) -> Result<Request, &'static str> {
         self.check_device_append_target(track, cx)?;
         if copy {
-            return self.duplicate_device_drag_request(drag, DeviceChainOwner::Track(track), None);
+            return self.duplicate_device_drag_request(
+                drag,
+                DeviceChainOwner::Track(track),
+                hex_project::DeviceChainSection::Main,
+                None,
+            );
         }
         let (owner, selected) = self
             .device_drag_selection(drag)

@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a pre-instrument native MIDI processor.
     pub track_midi_processors: Vec<TrackMidiProcessorSnapshot>,
+    /// Strictly ascending device chain owners carrying a nonzero far-right `out` section count.
+    pub device_chain_out_sections: Vec<DeviceChainOutSectionSnapshot>,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.
@@ -125,6 +127,19 @@ pub struct AssetSnapshot {
 pub struct TrackMidiProcessorSnapshot {
     pub track: u64,
     pub device: DeviceSnapshot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceChainOwnerSnapshot {
+    Main,
+    Return(u64),
+    Track(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeviceChainOutSectionSnapshot {
+    pub owner: DeviceChainOwnerSnapshot,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]

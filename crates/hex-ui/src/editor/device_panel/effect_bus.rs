@@ -17,6 +17,23 @@ impl EffectBusOwner {
                 .map(|r| r.devices()),
         }
     }
+    pub(super) fn section_devices(
+        self,
+        project: &hex_project::Project,
+        section: hex_project::DeviceChainSection,
+    ) -> Option<&[hex_project::Device]> {
+        match self {
+            Self::Main => Some(project.main_section_devices(section)),
+            Self::Return(id) => project
+                .return_tracks()
+                .iter()
+                .find(|r| r.id() == id)
+                .map(|r| match section {
+                    hex_project::DeviceChainSection::Main => r.main_devices(),
+                    hex_project::DeviceChainSection::Out => r.out_devices(),
+                }),
+        }
+    }
     pub(super) fn title(self, project: &hex_project::Project) -> Option<String> {
         match self {
             Self::Main => Some("main effects".into()),
@@ -39,12 +56,22 @@ impl EffectBusOwner {
             Self::Return(_) => "return",
         }
     }
-    pub(super) fn end_selector(self) -> String {
-        match self {
-            Self::Main => "main-device-drop-end".into(),
-            Self::Return(id) => format!("return-device-drop-end-{}", id.value()),
+    pub(super) fn end_selector_in_section(
+        self,
+        section: hex_project::DeviceChainSection,
+    ) -> String {
+        match (self, section) {
+            (Self::Main, hex_project::DeviceChainSection::Main) => "main-device-drop-end".into(),
+            (Self::Main, hex_project::DeviceChainSection::Out) => "main-out-device-drop-end".into(),
+            (Self::Return(id), hex_project::DeviceChainSection::Main) => {
+                format!("return-device-drop-end-{}", id.value())
+            }
+            (Self::Return(id), hex_project::DeviceChainSection::Out) => {
+                format!("return-out-device-drop-end-{}", id.value())
+            }
         }
     }
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn insert_request(
         self,
         project_generation: u64,
@@ -52,12 +79,38 @@ impl EffectBusOwner {
         before: Option<DeviceId>,
         type_id: hex_lattice_contract::DeviceTypeId,
     ) -> Request {
+        self.insert_request_in_section(
+            project_generation,
+            revision,
+            hex_project::DeviceChainSection::Main,
+            before,
+            type_id,
+        )
+    }
+    pub(super) fn insert_request_in_section(
+        self,
+        project_generation: u64,
+        revision: u64,
+        section: hex_project::DeviceChainSection,
+        before: Option<DeviceId>,
+        type_id: hex_lattice_contract::DeviceTypeId,
+    ) -> Request {
         Request::InsertEffectBusDevice {
             project_generation,
             revision,
-            destination: match self {
-                Self::Main => hex_session::service::EffectBusDestination::Main,
-                Self::Return(id) => hex_session::service::EffectBusDestination::Return(id),
+            destination: match (self, section) {
+                (Self::Main, hex_project::DeviceChainSection::Main) => {
+                    hex_session::service::EffectBusDestination::Main
+                }
+                (Self::Main, hex_project::DeviceChainSection::Out) => {
+                    hex_session::service::EffectBusDestination::MainOut
+                }
+                (Self::Return(id), hex_project::DeviceChainSection::Main) => {
+                    hex_session::service::EffectBusDestination::Return(id)
+                }
+                (Self::Return(id), hex_project::DeviceChainSection::Out) => {
+                    hex_session::service::EffectBusDestination::ReturnOut(id)
+                }
             },
             class: NativeDeviceClass::Effect,
             type_id,

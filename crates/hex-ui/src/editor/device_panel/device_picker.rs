@@ -125,6 +125,7 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let nested_parent = device_add::nested_parent(view, owner);
+    let out_section = device_add::is_out_section(view, owner);
     let track_ref = match owner {
         DevicePanelOwner::Track(track) => view
             .state
@@ -139,7 +140,7 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
         NativeDeviceClass::Effect,
         NativeDeviceClass::Instrument,
     ] {
-        if nested_parent.is_some() && class != NativeDeviceClass::Effect {
+        if (nested_parent.is_some() || out_section) && class != NativeDeviceClass::Effect {
             continue;
         }
         if matches!(
@@ -226,7 +227,8 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
     }
     if nested_parent.is_none() {
         let has_instrument = track_ref.is_some_and(|track| track.instrument().is_some());
-        let can_host_vst3_instrument = matches!(owner, DevicePanelOwner::Track(_))
+        let can_host_vst3_instrument = !out_section
+            && matches!(owner, DevicePanelOwner::Track(_))
             && !is_group_track
             && (!has_instrument
                 || track_ref.is_some_and(hex_project::Track::receives_source_audio));
@@ -392,14 +394,36 @@ fn activate(
     let (class, type_id) = match kind {
         EntryKind::Native { class, type_id } => (class, type_id),
         EntryKind::Vst3(selection) => {
-            let device_add::Destination::Chain { before } = destination else {
+            let device_add::Destination::Chain { section, before } = destination else {
                 return;
             };
-            let plugin_destination = match owner {
-                DevicePanelOwner::Track(track) => PluginEffectDestination::Track(track),
-                DevicePanelOwner::Main => PluginEffectDestination::Main,
-                DevicePanelOwner::Return(id) => PluginEffectDestination::Return(id),
-                DevicePanelOwner::Source(_) => return,
+            if section == hex_project::DeviceChainSection::Out
+                && selection.role != hex_plugin_catalog::PluginRole::Effect
+            {
+                view.device_panel.message = Some("out section accepts effects only".into());
+                close(view, window, cx);
+                return;
+            }
+            let plugin_destination = match (owner, section) {
+                (DevicePanelOwner::Track(track), hex_project::DeviceChainSection::Main) => {
+                    PluginEffectDestination::Track(track)
+                }
+                (DevicePanelOwner::Track(track), hex_project::DeviceChainSection::Out) => {
+                    PluginEffectDestination::TrackOut(track)
+                }
+                (DevicePanelOwner::Main, hex_project::DeviceChainSection::Main) => {
+                    PluginEffectDestination::Main
+                }
+                (DevicePanelOwner::Main, hex_project::DeviceChainSection::Out) => {
+                    PluginEffectDestination::MainOut
+                }
+                (DevicePanelOwner::Return(id), hex_project::DeviceChainSection::Main) => {
+                    PluginEffectDestination::Return(id)
+                }
+                (DevicePanelOwner::Return(id), hex_project::DeviceChainSection::Out) => {
+                    PluginEffectDestination::ReturnOut(id)
+                }
+                (DevicePanelOwner::Source(_), _) => return,
             };
             if finalize_controls(view, cx) {
                 view.device_panel.message = None;
@@ -430,11 +454,16 @@ fn activate(
                 },
             )
         }
-        device_add::Destination::Chain { before } => (
+        device_add::Destination::Chain { section, before } => (
             None,
             match owner {
                 DevicePanelOwner::Track(track) => {
                     let track_ref = state.project.track(track);
+                    if section == hex_project::DeviceChainSection::Out
+                        && class != NativeDeviceClass::Effect
+                    {
+                        return;
+                    }
                     if matches!(
                         class,
                         NativeDeviceClass::Instrument | NativeDeviceClass::MidiProcessor
@@ -448,21 +477,25 @@ fn activate(
                     let midi_processor = track_ref
                         .and_then(|track| track.midi_processor())
                         .map(hex_project::Device::id);
-                    let placement = match (class, instrument, midi_processor) {
-                        (NativeDeviceClass::Instrument, Some(device), _) => {
-                            TrackCatalogPlacement::ReplaceInstrument(device)
-                        }
-                        (NativeDeviceClass::Instrument, None, _) => {
-                            TrackCatalogPlacement::Insert { before: None }
-                        }
-                        (NativeDeviceClass::MidiProcessor, _, Some(device)) => {
-                            TrackCatalogPlacement::ReplaceMidiProcessor(device)
-                        }
-                        (NativeDeviceClass::MidiProcessor, _, None) => {
-                            TrackCatalogPlacement::Insert { before: None }
-                        }
-                        (NativeDeviceClass::Effect, _, _) => {
-                            TrackCatalogPlacement::Insert { before }
+                    let placement = if section == hex_project::DeviceChainSection::Out {
+                        TrackCatalogPlacement::InsertInOut { before }
+                    } else {
+                        match (class, instrument, midi_processor) {
+                            (NativeDeviceClass::Instrument, Some(device), _) => {
+                                TrackCatalogPlacement::ReplaceInstrument(device)
+                            }
+                            (NativeDeviceClass::Instrument, None, _) => {
+                                TrackCatalogPlacement::Insert { before: None }
+                            }
+                            (NativeDeviceClass::MidiProcessor, _, Some(device)) => {
+                                TrackCatalogPlacement::ReplaceMidiProcessor(device)
+                            }
+                            (NativeDeviceClass::MidiProcessor, _, None) => {
+                                TrackCatalogPlacement::Insert { before: None }
+                            }
+                            (NativeDeviceClass::Effect, _, _) => {
+                                TrackCatalogPlacement::Insert { before }
+                            }
                         }
                     };
                     Request::LoadTrackCatalogDevice {
@@ -485,7 +518,13 @@ fn activate(
                         // The outer match arm excludes Track.
                         DevicePanelOwner::Track(_) | DevicePanelOwner::Source(_) => return,
                     };
-                    bus.insert_request(view.project_generation, state.revision, before, type_id)
+                    bus.insert_request_in_section(
+                        view.project_generation,
+                        state.revision,
+                        section,
+                        before,
+                        type_id,
+                    )
                 }
                 DevicePanelOwner::Source(_) => return,
             },

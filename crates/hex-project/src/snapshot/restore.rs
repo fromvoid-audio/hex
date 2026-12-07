@@ -54,7 +54,35 @@ impl Project {
         let frozen_track_entries = std::mem::take(&mut snapshot.frozen_tracks);
         let track_io_entries = std::mem::take(&mut snapshot.track_io);
         let track_midi_processor_entries = std::mem::take(&mut snapshot.track_midi_processors);
+        let device_chain_out_section_entries =
+            std::mem::take(&mut snapshot.device_chain_out_sections);
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
+        if device_chain_out_section_entries.len() > MAX_TRACKS + crate::MAX_RETURN_TRACKS + 1
+            || device_chain_out_section_entries
+                .windows(2)
+                .any(|pair| pair[0].owner >= pair[1].owner)
+            || device_chain_out_section_entries
+                .iter()
+                .any(|entry| entry.count == 0)
+        {
+            return Err(Invalid(
+                "device chain out sections must have unique ascending owners with nonzero counts",
+            ));
+        }
+        let mut main_out_device_count = 0usize;
+        let mut return_out_device_counts = BTreeMap::new();
+        let mut track_out_device_counts = BTreeMap::new();
+        for entry in device_chain_out_section_entries {
+            match entry.owner {
+                crate::DeviceChainOwnerSnapshot::Main => main_out_device_count = entry.count,
+                crate::DeviceChainOwnerSnapshot::Return(id) => {
+                    return_out_device_counts.insert(id, entry.count);
+                }
+                crate::DeviceChainOwnerSnapshot::Track(id) => {
+                    track_out_device_counts.insert(id, entry.count);
+                }
+            }
+        }
         if track_focal_range_entries.len() > MAX_TRACKS
             || track_focal_range_entries
                 .windows(2)
@@ -333,13 +361,23 @@ impl Project {
                     bypassed: device.bypassed,
                 });
             }
+            let out_device_count = return_out_device_counts
+                .remove(&return_track.id)
+                .unwrap_or(0);
+            if out_device_count > devices.len() {
+                return Err(Invalid("return out section count exceeds device count"));
+            }
             returns.push(crate::ReturnTrack {
                 id: crate::ReturnId(return_track.id),
                 name: return_track.name,
                 gain: return_track.gain,
                 muted: return_track.muted,
                 devices: devices.into(),
+                out_device_count,
             });
+        }
+        if !return_out_device_counts.is_empty() {
+            return Err(Invalid("return out section owner is missing"));
         }
 
         let mut ctx = RestoreCtx {
@@ -379,7 +417,22 @@ impl Project {
         project.assets = assets.into();
         project.tracks = tracks.into();
         project.returns = returns.into();
+        if main_out_device_count > main_devices.len() {
+            return Err(Invalid("main out section count exceeds device count"));
+        }
         project.main_devices = main_devices.into();
+        project.main_out_device_count = main_out_device_count;
+        for track in &mut *project.tracks {
+            if let Some(count) = track_out_device_counts.remove(&track.id.value()) {
+                if count > track.devices.len() {
+                    return Err(Invalid("track out section count exceeds device count"));
+                }
+                track.out_device_count = count;
+            }
+        }
+        if !track_out_device_counts.is_empty() {
+            return Err(Invalid("track out section owner is missing"));
+        }
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
@@ -425,6 +478,7 @@ impl Project {
             }
         }
         project.validate_serial_units()?;
+        validate_out_section_boundaries(&project)?;
         project.validate_source_bindings()?;
         project.validate_track_hierarchy()?;
         if !return_feeds.is_empty() || !audio_feeds.is_empty() || !midi_routes.is_empty() {
@@ -447,4 +501,40 @@ impl Project {
         project.validate_midi_volumes()?;
         Ok(project)
     }
+}
+
+fn validate_out_section_boundaries(project: &Project) -> Result<(), Invalid> {
+    if project.main_out_device_count > 0 {
+        let split = project.main_out_section_start();
+        if project.main_devices[split].parent().is_some() {
+            return Err(Invalid(
+                "main out section boundary cannot split a nested device unit",
+            ));
+        }
+    }
+    for ret in project.return_tracks() {
+        if ret.out_device_count > 0 {
+            let split = ret.out_section_start();
+            if ret.devices[split].parent().is_some() {
+                return Err(Invalid(
+                    "return out section boundary cannot split a nested device unit",
+                ));
+            }
+        }
+    }
+    for track in project.tracks() {
+        let split = track.out_section_start();
+        if track.out_device_count > 0 && track.devices[split].parent().is_some() {
+            return Err(Invalid(
+                "track out section boundary cannot split a nested device unit",
+            ));
+        }
+        if track
+            .instrument_position
+            .is_some_and(|position| position > split)
+        {
+            return Err(Invalid("instrument cannot be placed in the out section"));
+        }
+    }
+    Ok(())
 }

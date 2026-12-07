@@ -163,6 +163,7 @@ impl EditorView {
                 | Request::DropNativeDevice { .. }
                 | Request::MoveTrackDevices { .. }
                 | Request::ReorderDevices { .. }
+                | Request::ReorderDevicesInSection { .. }
                 | Request::AddNativeDevice { .. }
                 | Request::ReplaceNativeDevice { .. }
                 | Request::DropBrowserDeviceOnArrangement { .. }
@@ -456,7 +457,8 @@ impl EditorView {
         } = &request
         {
             match placement {
-                hex_session::service::TrackCatalogPlacement::Insert { .. } => {
+                hex_session::service::TrackCatalogPlacement::Insert { .. }
+                | hex_session::service::TrackCatalogPlacement::InsertInOut { .. } => {
                     self.test_probes.last_enqueued_native_device_add =
                         Some((*track, *class, *type_id));
                 }
@@ -599,6 +601,7 @@ impl EditorView {
                 | Request::DropNativeDevice { .. }
                 | Request::MoveTrackDevices { .. }
                 | Request::ReorderDevices { .. }
+                | Request::ReorderDevicesInSection { .. }
                 | Request::DropBrowserDeviceOnArrangement { .. }
                 | Request::InsertBrowserInstrumentTrack { .. }
                 | Request::InsertEffectBusDevice { .. }

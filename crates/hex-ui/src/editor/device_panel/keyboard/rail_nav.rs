@@ -34,10 +34,7 @@ pub(super) fn select_all_devices(
         .selected_others
         .extend(order.iter().copied().filter(|id| *id != primary));
     view.device_panel.selection_anchor = Some(first);
-    view.device_panel
-        .chain_window
-        .focus(primary, cx)
-        .focus(window);
+    view.device_panel.focus_device(primary, cx).focus(window);
     cx.notify();
 }
 
@@ -58,16 +55,17 @@ pub(super) fn step(
     if selected_owner(view, state) != Some(owner) {
         return;
     }
-    let order = chain_ids(&state.project, owner);
+    let order = if view.device_panel.out_section.open {
+        chain_ids(&state.project, owner)
+    } else {
+        section_chain_ids(&state.project, owner, hex_project::DeviceChainSection::Main)
+    };
     let Some(device) = view.device_panel.step_target(&order, forward) else {
         return;
     };
     view.device_panel.select_only(Some(device));
-    view.device_panel.chain_window.reveal(device);
-    view.device_panel
-        .chain_window
-        .focus(device, cx)
-        .focus(window);
+    view.device_panel.reveal_device(device);
+    view.device_panel.focus_device(device, cx).focus(window);
     cx.notify();
 }
 

@@ -14,6 +14,16 @@ pub enum DeviceChainOwner {
     Return(ReturnId),
 }
 
+/// Partition within a single device chain. Devices in `Main` precede devices in
+/// `Out` in audio signal order; ordinary appends target `Main` so `Out` stays
+/// locked at the end of the chain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DeviceChainSection {
+    #[default]
+    Main,
+    Out,
+}
+
 /// Bounded, duplicate-free membership. Capture restores canonical chain order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceSelectionIds(Arc<[DeviceId]>);
@@ -200,6 +210,22 @@ pub(crate) fn paste(
     owner: DeviceChainOwner,
     before: Option<DeviceId>,
 ) -> Result<Created, Invalid> {
+    let section = match before {
+        Some(anchor) => project
+            .device_section(owner, anchor)
+            .unwrap_or(DeviceChainSection::Main),
+        None => DeviceChainSection::Main,
+    };
+    paste_in_section(project, clipboard, owner, section, before)
+}
+
+pub(crate) fn paste_in_section(
+    project: &mut Project,
+    clipboard: &DeviceClipboard,
+    owner: DeviceChainOwner,
+    section: DeviceChainSection,
+    before: Option<DeviceId>,
+) -> Result<Created, Invalid> {
     if clipboard.sample_rate != project.sample_rate() {
         return Err(Invalid("device clipboard belongs to another sample rate"));
     }
@@ -208,7 +234,7 @@ pub(crate) fn paste(
             return Err(Invalid("copied media no longer matches the project"));
         }
     }
-    preflight_paste(project, clipboard, owner)?;
+    preflight_paste(project, clipboard, owner, section)?;
     let mut remapped = Vec::new();
     remapped
         .try_reserve_exact(clipboard.members.len())
@@ -223,6 +249,9 @@ pub(crate) fn paste(
         });
         let id = match (owner, member) {
             (DeviceChainOwner::Track(track), Member::Instrument(binding)) => {
+                if section == DeviceChainSection::Out {
+                    return Err(Invalid("instruments cannot be placed in the out section"));
+                }
                 let target = project
                     .track(track)
                     .ok_or(Invalid("device track no longer exists"))?;
@@ -244,35 +273,11 @@ pub(crate) fn paste(
                 }))?;
                 id
             }
-            (DeviceChainOwner::Track(track), Member::Effect(device)) => {
+            (owner, Member::Effect(device)) => {
                 let Created::Device(id) =
-                    project.apply(Command::from(crate::DeviceCommand::InsertDevice {
-                        track,
-                        before,
-                        state: device.state().clone(),
-                    }))?
-                else {
-                    return Err(Invalid("device insertion failed"));
-                };
-                copy_authored(project, id, device, parent)?;
-                id
-            }
-            (DeviceChainOwner::Main, Member::Effect(device)) => {
-                let Created::Device(id) =
-                    project.apply(Command::from(crate::DeviceCommand::InsertMainDevice {
-                        before,
-                        state: device.state().clone(),
-                    }))?
-                else {
-                    return Err(Invalid("device insertion failed"));
-                };
-                copy_authored(project, id, device, parent)?;
-                id
-            }
-            (DeviceChainOwner::Return(return_track), Member::Effect(device)) => {
-                let Created::Device(id) =
-                    project.apply(Command::from(crate::DeviceCommand::InsertReturnDevice {
-                        return_track,
+                    project.apply(Command::from(crate::DeviceCommand::InsertDeviceInSection {
+                        owner,
+                        section,
                         before,
                         state: device.state().clone(),
                     }))?
@@ -296,6 +301,7 @@ fn preflight_paste(
     project: &Project,
     clipboard: &DeviceClipboard,
     owner: DeviceChainOwner,
+    section: DeviceChainSection,
 ) -> Result<(), Invalid> {
     let effects = clipboard
         .members
@@ -307,6 +313,9 @@ fn preflight_paste(
         .len()
         .checked_sub(effects)
         .ok_or(Invalid("device count underflow"))?;
+    if section == DeviceChainSection::Out && instruments > 0 {
+        return Err(Invalid("instruments cannot be placed in the out section"));
+    }
     let current = match owner {
         DeviceChainOwner::Track(id) => {
             let track = project

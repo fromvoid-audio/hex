@@ -114,7 +114,7 @@ fn first_chain_before_anchor(
             .map(hex_project::Device::id),
         _ => None,
     };
-    chain_ids(project, owner)
+    section_chain_ids(project, owner, hex_project::DeviceChainSection::Main)
         .into_iter()
         .find(|id| Some(*id) != midi_processor)
 }
@@ -122,6 +122,10 @@ fn first_chain_before_anchor(
 #[derive(Clone, Copy)]
 pub(super) enum Target {
     First {
+        generation: u64,
+        owner: DevicePanelOwner,
+    },
+    OutEnd {
         generation: u64,
         owner: DevicePanelOwner,
     },
@@ -150,8 +154,24 @@ impl Target {
 /// Resolved catalog destination at activation time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
-    Chain { before: Option<DeviceId> },
-    Nested { parent: DeviceId },
+    Chain {
+        section: hex_project::DeviceChainSection,
+        before: Option<DeviceId>,
+    },
+    Nested {
+        parent: DeviceId,
+    },
+}
+
+/// True when the searchable picker was opened targeting the far-right `out` section.
+pub(super) fn is_out_section(view: &EditorView, owner: DevicePanelOwner) -> bool {
+    matches!(
+        destination(view, owner),
+        Some(Destination::Chain {
+            section: hex_project::DeviceChainSection::Out,
+            ..
+        })
+    )
 }
 
 /// Active nested parent when the searchable picker was opened from a nested slot.
@@ -178,7 +198,7 @@ pub(super) fn nested_parent(view: &EditorView, owner: DevicePanelOwner) -> Optio
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) fn before(view: &EditorView, owner: DevicePanelOwner) -> Option<Option<DeviceId>> {
     match destination(view, owner)? {
-        Destination::Chain { before } => Some(before),
+        Destination::Chain { before, .. } => Some(before),
         Destination::Nested { .. } => None,
     }
 }
@@ -191,7 +211,10 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
     }
     let state = view.state.as_ref()?;
     let Some(target) = view.device_panel.add_menu_target else {
-        return Some(Destination::Chain { before: None });
+        return Some(Destination::Chain {
+            section: hex_project::DeviceChainSection::Main,
+            before: None,
+        });
     };
     match target {
         Target::First {
@@ -201,8 +224,22 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
             if target_owner != owner || generation != view.project_generation {
                 return None;
             }
+            let main_first = first_chain_before_anchor(&state.project, owner);
             Some(Destination::Chain {
-                before: first_chain_before_anchor(&state.project, owner),
+                section: hex_project::DeviceChainSection::Main,
+                before: main_first,
+            })
+        }
+        Target::OutEnd {
+            generation,
+            owner: target_owner,
+        } => {
+            if target_owner != owner || generation != view.project_generation {
+                return None;
+            }
+            Some(Destination::Chain {
+                section: hex_project::DeviceChainSection::Out,
+                before: None,
             })
         }
         Target::After {
@@ -213,9 +250,13 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
             if target_owner != owner || generation != view.project_generation {
                 return None;
             }
-            let order = chain_ids(&state.project, owner);
+            let section = project_owner(owner)
+                .and_then(|project_owner| state.project.device_section(project_owner, after))
+                .unwrap_or(hex_project::DeviceChainSection::Main);
+            let order = section_chain_ids(&state.project, owner, section);
             if let Some(index) = order.iter().position(|id| *id == after) {
                 return Some(Destination::Chain {
+                    section,
                     before: order.get(index + 1).copied(),
                 });
             }

@@ -763,6 +763,7 @@ fn browser_device_drop_uses_hovered_card_half_and_commits_before_target(cx: &mut
             drag.destination.get(),
             Some(drag::NativeDeviceDropTarget {
                 track,
+                section: hex_project::DeviceChainSection::Main,
                 before: Some(existing),
                 replace: None,
             })

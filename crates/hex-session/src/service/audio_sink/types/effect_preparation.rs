@@ -270,6 +270,7 @@ impl<'a> ResidentEffectPreparation<'a> {
             | PluginEffectDestination::ReplaceInstrument { .. }
             | PluginEffectDestination::NewTrack { .. } => false,
             PluginEffectDestination::Track(track_id)
+            | PluginEffectDestination::TrackOut(track_id)
             | PluginEffectDestination::ReplaceTrackEffect {
                 track: track_id, ..
             } => {
@@ -296,6 +297,7 @@ impl<'a> ResidentEffectPreparation<'a> {
                 current_instrument != old_instrument || current_prefix.ne(old_prefix)
             }
             PluginEffectDestination::Return(return_id)
+            | PluginEffectDestination::ReturnOut(return_id)
             | PluginEffectDestination::ReplaceReturnEffect {
                 return_track: return_id,
                 ..
@@ -321,7 +323,9 @@ impl<'a> ResidentEffectPreparation<'a> {
                 };
                 current_prefix.ne(old_prefix)
             }
-            PluginEffectDestination::Main | PluginEffectDestination::ReplaceMainEffect { .. } => {
+            PluginEffectDestination::Main
+            | PluginEffectDestination::MainOut
+            | PluginEffectDestination::ReplaceMainEffect { .. } => {
                 let (Some(current_prefix), Some(old_prefix)) = (
                     upstream_effect_ids(self.project.main_devices(), device),
                     upstream_effect_ids(previous.project.main_devices(), device),

@@ -79,6 +79,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::ReplaceDeviceModulation { .. }
         | Request::MoveTrackDevices { .. }
         | Request::ReorderDevices { .. }
+        | Request::ReorderDevicesInSection { .. }
         | Request::ReorderTracks { .. }
         | Request::ReparentTracks { .. }
         | Request::EditArrangementSection { .. }
@@ -304,6 +305,11 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::ReorderDevices {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::ReorderDevicesInSection {
             project_generation,
             revision,
             ..

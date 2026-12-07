@@ -47,6 +47,7 @@ pub(super) use gesture_adapter::{
 };
 mod chain_window;
 mod effect_bus;
+mod out_section;
 pub(super) use effect_bus::{EffectBusOwner, select_main, selected_owner};
 mod compressor_panel;
 mod effect_preview;

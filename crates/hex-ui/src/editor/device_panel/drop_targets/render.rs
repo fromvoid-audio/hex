@@ -9,6 +9,7 @@ pub(in crate::editor) fn render_device_card_target(
 ) -> Stateful<Div> {
     let DeviceCardDropGeometry {
         track,
+        section,
         device,
         class,
         width,
@@ -24,28 +25,38 @@ pub(in crate::editor) fn render_device_card_target(
         .as_ref()
         .and_then(|drag| drag.destination.get());
     let active_left = active.is_some_and(|target| {
-        target.replace.is_none() && target.track == track && target.before == Some(device)
+        target.replace.is_none()
+            && target.track == track
+            && target.section == section
+            && target.before == Some(device)
     });
     let active_right = active.is_some_and(|target| {
-        target.replace.is_none() && target.track == track && target.before == next
+        target.replace.is_none()
+            && target.track == track
+            && target.section == section
+            && target.before == next
     });
     let left_target = drag::NativeDeviceDropTarget {
         track,
+        section,
         before: Some(device),
         replace: None,
     };
     let right_target = drag::NativeDeviceDropTarget {
         track,
+        section,
         before: next,
         replace: None,
     };
     let front_target = drag::NativeDeviceDropTarget {
         track,
+        section,
         before: first,
         replace: None,
     };
     let replacement_target = drag::NativeDeviceDropTarget {
         track,
+        section,
         before: None,
         replace: Some(device),
     };
@@ -140,7 +151,7 @@ pub(in crate::editor) fn render_device_card_target(
             }),
         )
         .child(rendered)
-        .child(insertion_gap(cx, device));
+        .child(insertion_gap_in_section(cx, section, device));
     if is_sampler {
         wrapper = wrapper
             .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, _| {
@@ -155,7 +166,11 @@ pub(in crate::editor) fn render_device_card_target(
                 }),
             );
     }
-    if active_left || view.device_panel.insertion_is(Some(device)) {
+    if active_left
+        || view
+            .device_panel
+            .insertion_is_in_section(section, Some(device))
+    {
         wrapper = wrapper.child(
             div()
                 .debug_selector(move || format!("device-insertion-before-{}", device.value()))
@@ -212,8 +227,9 @@ pub(in crate::editor) fn render_device_card_target(
 
 /// Click target over the chain gap left of `before`'s card. It selects that
 /// gap for paste and returns keys to the neutral rail.
-pub(in crate::editor) fn insertion_gap(
+pub(in crate::editor) fn insertion_gap_in_section(
     cx: &Context<EditorView>,
+    section: hex_project::DeviceChainSection,
     before: DeviceId,
 ) -> Stateful<Div> {
     div()
@@ -227,15 +243,20 @@ pub(in crate::editor) fn insertion_gap(
         .w(px(DEVICE_CHAIN_PADDING))
         .h(px(DEVICE_FRAME_HEIGHT))
         .cursor(gpui::CursorStyle::IBeam)
-        .on_mouse_down(MouseButton::Left, select_insertion(cx, Some(before)))
+        .on_mouse_down(
+            MouseButton::Left,
+            select_insertion_in_section(cx, section, Some(before)),
+        )
 }
 
-pub(in crate::editor) fn select_insertion(
+pub(in crate::editor) fn select_insertion_in_section(
     cx: &Context<EditorView>,
+    section: hex_project::DeviceChainSection,
     before: Option<DeviceId>,
 ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |view, _: &gpui::MouseDownEvent, window, cx| {
-        view.device_panel.select_insertion(before);
+        view.device_panel
+            .select_insertion_in_section(section, before);
         view.device_panel
             .chain_window
             .selection_focus(cx)
@@ -255,6 +276,7 @@ pub(in crate::editor) fn render_device_end_target(
 ) -> Stateful<Div> {
     let instrument_target = drag::NativeDeviceDropTarget {
         track: target.track,
+        section: target.section,
         before: first,
         replace: None,
     };
@@ -280,7 +302,14 @@ pub(in crate::editor) fn render_device_end_target(
     let active_theme = theme::ActiveTheme::get(cx);
     let entity = cx.entity();
     let target_visible_bounds = visible_chain_bounds.clone();
-    let selector = format!("device-drop-end-{}", target.track.value());
+    let selector = match target.section {
+        hex_project::DeviceChainSection::Main => {
+            format!("device-drop-end-{}", target.track.value())
+        }
+        hex_project::DeviceChainSection::Out => {
+            format!("device-out-drop-end-{}", target.track.value())
+        }
+    };
     let mut receiver = div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
@@ -289,7 +318,10 @@ pub(in crate::editor) fn render_device_end_target(
         .min_w(px(40.0))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
-        .on_mouse_down(MouseButton::Left, select_insertion(cx, None))
+        .on_mouse_down(
+            MouseButton::Left,
+            select_insertion_in_section(cx, target.section, None),
+        )
         .bg(rgb(if active {
             theme::color_in(active_theme, theme::PaletteRole::Hover)
         } else {
@@ -350,7 +382,11 @@ pub(in crate::editor) fn render_device_end_target(
                 view.drop_native_device(payload, target, window, cx);
             }),
         );
-    if active || view.device_panel.insertion_is(None) {
+    if active
+        || view
+            .device_panel
+            .insertion_is_in_section(target.section, None)
+    {
         receiver = receiver.child(
             div()
                 .absolute()
@@ -418,7 +454,7 @@ pub(in crate::editor) fn device_drag_title(
                 if view.project_generation == generation
                     && view.device_panel.selected_device == Some(id)
                 {
-                    view.device_panel.chain_window.focus(id, cx).focus(window);
+                    view.device_panel.focus_device(id, cx).focus(window);
                 }
             }),
         )

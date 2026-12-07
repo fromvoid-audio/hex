@@ -108,6 +108,7 @@ impl Request {
                 | Request::ReparentTracks { .. }
                 | Request::MoveTrackDevices { .. }
                 | Request::ReorderDevices { .. }
+                | Request::ReorderDevicesInSection { .. }
                 | Request::MoveExistingClips { .. }
                 | Request::PaintMidiClip(_)
                 | Request::EditArrangementSection { .. }

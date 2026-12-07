@@ -53,8 +53,12 @@ fn effect_bus_worker_main_and_return_use_selected_defaults_and_one_undo_redo() {
         let added = run(&service, insert(before.revision, destination));
         assert!(added.error.is_none(), "{:?}", added.error);
         let device = match destination {
-            EffectBusDestination::Main => &added.state.project.main_devices()[0],
-            EffectBusDestination::Return(_) => &added.state.project.return_tracks()[0].devices()[0],
+            EffectBusDestination::Main | EffectBusDestination::MainOut => {
+                &added.state.project.main_devices()[0]
+            }
+            EffectBusDestination::Return(_) | EffectBusDestination::ReturnOut(_) => {
+                &added.state.project.return_tracks()[0].devices()[0]
+            }
         };
         assert_eq!(device.id().value(), before.project.next_identity());
         assert!(matches!(added.created, Some(Created::Device(id)) if id == device.id()));
@@ -387,4 +391,117 @@ fn overdrive_track_return_main_parameters_history_and_file_roundtrip() {
     assert!(opened.error.is_none(), "{:?}", opened.error);
     assert_eq!(opened.state.project, last.unwrap());
     assert!(opened.playback.is_some());
+}
+
+#[test]
+fn out_section_catalog_insert_reorder_and_clipboard_work_across_owners() {
+    let service = Service::new(48_000, 32, 0).unwrap();
+    receive(&service);
+    let initial = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "synth".into(),
+        })),
+    );
+    let track = initial.state.project.tracks()[0].id();
+    let with_ret = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        })),
+    );
+    let ret = with_ret.state.project.return_tracks()[0].id();
+
+    let track_out = run(
+        &service,
+        Request::LoadTrackCatalogDevice {
+            project_generation: 0,
+            revision: with_ret.state.revision,
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: DeviceTypeId::from_static("hex.utility"),
+            placement: TrackCatalogPlacement::InsertInOut { before: None },
+            control: Arc::new(PluginEffectControl::default()),
+        },
+    );
+    assert!(track_out.error.is_none(), "{:?}", track_out.error);
+    let track_out_id = track_out.state.project.track(track).unwrap().out_devices()[0].id();
+
+    let track_main = run(
+        &service,
+        Request::LoadTrackCatalogDevice {
+            project_generation: 0,
+            revision: track_out.state.revision,
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: DeviceTypeId::from_static("hex.delay"),
+            placement: TrackCatalogPlacement::Insert { before: None },
+            control: Arc::new(PluginEffectControl::default()),
+        },
+    );
+    assert!(track_main.error.is_none(), "{:?}", track_main.error);
+    let tr = track_main.state.project.track(track).unwrap();
+    assert_eq!(tr.main_devices().len(), 1);
+    assert_eq!(tr.out_devices().len(), 1);
+    let track_main_id = tr.main_devices()[0].id();
+    assert_eq!(tr.out_devices()[0].id(), track_out_id);
+
+    let moved = run(
+        &service,
+        Request::ReorderDevicesInSection {
+            project_generation: 0,
+            revision: track_main.state.revision,
+            owner: hex_project::DeviceChainOwner::Track(track),
+            section: hex_project::DeviceChainSection::Out,
+            selected: hex_project::DeviceSelectionIds::new(&[track_main_id]).unwrap(),
+            before: Some(track_out_id),
+        },
+    );
+    assert!(moved.error.is_none(), "{:?}", moved.error);
+    let tr = moved.state.project.track(track).unwrap();
+    assert!(tr.main_devices().is_empty());
+    assert_eq!(
+        tr.out_devices().iter().map(|d| d.id()).collect::<Vec<_>>(),
+        vec![track_main_id, track_out_id]
+    );
+
+    let main_out = run(
+        &service,
+        insert(moved.state.revision, EffectBusDestination::MainOut),
+    );
+    assert!(main_out.error.is_none(), "{:?}", main_out.error);
+    assert_eq!(main_out.state.project.main_out_device_count(), 1);
+
+    let ret_out = run(
+        &service,
+        insert(
+            main_out.state.revision,
+            EffectBusDestination::ReturnOut(ret),
+        ),
+    );
+    assert!(ret_out.error.is_none(), "{:?}", ret_out.error);
+    assert_eq!(
+        ret_out.state.project.return_tracks()[0].out_device_count(),
+        1
+    );
+
+    let dup = run(
+        &service,
+        Request::DeviceClipboard {
+            project_generation: 0,
+            revision: ret_out.state.revision,
+            action: DeviceClipboardAction::DuplicateInSection {
+                source: hex_project::DeviceChainOwner::Track(track),
+                selected: hex_project::DeviceSelectionIds::new(&[track_out_id]).unwrap(),
+                destination: hex_project::DeviceChainOwner::Track(track),
+                section: hex_project::DeviceChainSection::Out,
+                before: None,
+            },
+        },
+    );
+    assert!(dup.error.is_none(), "{:?}", dup.error);
+    assert_eq!(
+        dup.state.project.track(track).unwrap().out_devices().len(),
+        3
+    );
 }

@@ -46,6 +46,8 @@ impl BrowserAudioDrag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct NativeDeviceDropTarget {
     pub(in crate::editor) track: TrackId,
+    /// Section of the track device chain (`Main` or far-right `Out`).
+    pub(in crate::editor) section: hex_project::DeviceChainSection,
     /// Canonical ordered-chain node before which the device should land.
     /// `None` appends existing devices; new browser instruments default to front.
     pub(in crate::editor) before: Option<hex_project::DeviceId>,
@@ -85,6 +87,7 @@ pub(in crate::editor) enum EffectBusDropSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct ReturnDeviceDropTarget {
     pub(in crate::editor) owner: crate::editor::device_panel::EffectBusOwner,
+    pub(in crate::editor) section: hex_project::DeviceChainSection,
     pub(in crate::editor) slot: EffectBusDropSlot,
 }
 

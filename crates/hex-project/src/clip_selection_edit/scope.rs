@@ -300,6 +300,9 @@ impl Command {
                 | DeviceCommand::MoveTrackDevice { .. }
                 | DeviceCommand::MoveTrackDevices { .. }
                 | DeviceCommand::ReorderDevices { .. }
+                | DeviceCommand::InsertDeviceInSection { .. }
+                | DeviceCommand::ReorderDevicesInSection { .. }
+                | DeviceCommand::PasteDevicesInSection { .. }
                 | DeviceCommand::MoveNativeSourceDevice { .. }
                 | DeviceCommand::InsertNestedDevice { .. }
                 | DeviceCommand::ReparentDevice { .. }

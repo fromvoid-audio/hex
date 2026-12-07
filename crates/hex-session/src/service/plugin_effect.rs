@@ -53,6 +53,7 @@ impl PluginEffectSelection {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PluginEffectDestination {
     Track(hex_project::TrackId),
+    TrackOut(hex_project::TrackId),
     /// The captured direct hosted leaf on one ordinary Resident track.
     ReplaceTrackEffect {
         track: hex_project::TrackId,
@@ -71,7 +72,9 @@ pub enum PluginEffectDestination {
         track_identity: u64,
     },
     Return(hex_project::ReturnId),
+    ReturnOut(hex_project::ReturnId),
     Main,
+    MainOut,
     ReplaceMainEffect {
         replacing: hex_project::DeviceId,
     },
@@ -83,7 +86,7 @@ pub enum PluginEffectDestination {
 impl PluginEffectDestination {
     fn devices(self, project: &Project) -> Result<&[hex_project::Device], String> {
         match self {
-            Self::Track(id) => project
+            Self::Track(id) | Self::TrackOut(id) => project
                 .track(id)
                 .map(|track| track.devices())
                 .ok_or_else(|| "effect destination no longer exists".into()),
@@ -93,6 +96,7 @@ impl PluginEffectDestination {
                 .map(hex_project::Track::devices)
                 .ok_or_else(|| "effect replacement requires an ordinary track".into()),
             Self::Return(id)
+            | Self::ReturnOut(id)
             | Self::ReplaceReturnEffect {
                 return_track: id, ..
             } => project
@@ -101,7 +105,9 @@ impl PluginEffectDestination {
                 .find(|track| track.id() == id)
                 .map(|track| track.devices())
                 .ok_or_else(|| "effect destination no longer exists".into()),
-            Self::Main | Self::ReplaceMainEffect { .. } => Ok(project.main_devices()),
+            Self::Main | Self::MainOut | Self::ReplaceMainEffect { .. } => {
+                Ok(project.main_devices())
+            }
             Self::Instrument(_) | Self::ReplaceInstrument { .. } | Self::NewTrack { .. } => {
                 Err("effect destination requires an existing chain".into())
             }
@@ -131,6 +137,7 @@ impl PluginEffectDestination {
     pub fn owner(self) -> hex_engine::ProcessorChainOwner {
         match self {
             Self::Track(id)
+            | Self::TrackOut(id)
             | Self::ReplaceTrackEffect { track: id, .. }
             | Self::Instrument(id)
             | Self::ReplaceInstrument { track: id, .. } => {
@@ -140,10 +147,13 @@ impl PluginEffectDestination {
                 hex_engine::ProcessorChainOwner::Track(track_identity)
             }
             Self::Return(id)
+            | Self::ReturnOut(id)
             | Self::ReplaceReturnEffect {
                 return_track: id, ..
             } => hex_engine::ProcessorChainOwner::Return(id.value()),
-            Self::Main | Self::ReplaceMainEffect { .. } => hex_engine::ProcessorChainOwner::Main,
+            Self::Main | Self::MainOut | Self::ReplaceMainEffect { .. } => {
+                hex_engine::ProcessorChainOwner::Main
+            }
         }
     }
 }
@@ -378,6 +388,14 @@ impl PluginEffectInsertion {
                     state,
                 })
             }
+            PluginEffectDestination::TrackOut(track) => {
+                Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner: hex_project::DeviceChainOwner::Track(track),
+                    section: hex_project::DeviceChainSection::Out,
+                    before: self.before,
+                    state,
+                })
+            }
             PluginEffectDestination::ReplaceTrackEffect { track, replacing } => {
                 Command::from(hex_project::DeviceCommand::ReplaceTrackDevice {
                     track,
@@ -416,8 +434,24 @@ impl PluginEffectInsertion {
                     state,
                 })
             }
+            PluginEffectDestination::ReturnOut(return_track) => {
+                Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner: hex_project::DeviceChainOwner::Return(return_track),
+                    section: hex_project::DeviceChainSection::Out,
+                    before: self.before,
+                    state,
+                })
+            }
             PluginEffectDestination::Main => {
                 Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                    before: self.before,
+                    state,
+                })
+            }
+            PluginEffectDestination::MainOut => {
+                Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner: hex_project::DeviceChainOwner::Main,
+                    section: hex_project::DeviceChainSection::Out,
                     before: self.before,
                     state,
                 })

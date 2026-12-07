@@ -95,10 +95,22 @@ pub enum DeviceClipboardAction {
         owner: hex_project::DeviceChainOwner,
         before: Option<hex_project::DeviceId>,
     },
+    PasteInSection {
+        owner: hex_project::DeviceChainOwner,
+        section: hex_project::DeviceChainSection,
+        before: Option<hex_project::DeviceId>,
+    },
     Duplicate {
         source: hex_project::DeviceChainOwner,
         selected: hex_project::DeviceSelectionIds,
         destination: hex_project::DeviceChainOwner,
+        before: Option<hex_project::DeviceId>,
+    },
+    DuplicateInSection {
+        source: hex_project::DeviceChainOwner,
+        selected: hex_project::DeviceSelectionIds,
+        destination: hex_project::DeviceChainOwner,
+        section: hex_project::DeviceChainSection,
         before: Option<hex_project::DeviceId>,
     },
 }
@@ -132,12 +144,33 @@ pub enum DeviceInsertOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectBusDestination {
     Main,
+    MainOut,
     Return(hex_project::ReturnId),
+    ReturnOut(hex_project::ReturnId),
+}
+
+impl EffectBusDestination {
+    pub fn owner(self) -> hex_project::DeviceChainOwner {
+        match self {
+            Self::Main | Self::MainOut => hex_project::DeviceChainOwner::Main,
+            Self::Return(id) | Self::ReturnOut(id) => hex_project::DeviceChainOwner::Return(id),
+        }
+    }
+
+    pub fn section(self) -> hex_project::DeviceChainSection {
+        match self {
+            Self::Main | Self::Return(_) => hex_project::DeviceChainSection::Main,
+            Self::MainOut | Self::ReturnOut(_) => hex_project::DeviceChainSection::Out,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackCatalogPlacement {
     Insert {
+        before: Option<hex_project::DeviceId>,
+    },
+    InsertInOut {
         before: Option<hex_project::DeviceId>,
     },
     ReplaceInstrument(hex_project::DeviceId),
@@ -162,6 +195,12 @@ impl TrackCatalogPlacement {
                         .instrument()
                         .is_some_and(|device| device.id() == anchor)
                     || track.devices().iter().any(|device| device.id() == anchor)
+            }),
+            (Self::InsertInOut { before }, Effect) => before.is_none_or(|anchor| {
+                track
+                    .out_devices()
+                    .iter()
+                    .any(|device| device.id() == anchor)
             }),
             (Self::Insert { before: None }, Instrument) => track.instrument().is_none(),
             (Self::ReplaceInstrument(id), Instrument) => {

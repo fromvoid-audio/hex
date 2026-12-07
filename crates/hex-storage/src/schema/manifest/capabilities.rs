@@ -146,6 +146,12 @@ pub(crate) fn contains_project_target_gain(project: &Project) -> bool {
     project.target_gain_db().is_some()
 }
 
+/// True when any track, return track, or Main chain holds at least one device
+/// in its far-right `out` section, requiring schema 142 (`device_chain_out_section`).
+pub(crate) fn contains_device_chain_out_section(project: &Project) -> bool {
+    project.has_out_section_devices()
+}
+
 /// Deterministic, strictly sorted capability manifest for `project`.
 pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
     SCHEMA_FEATURES

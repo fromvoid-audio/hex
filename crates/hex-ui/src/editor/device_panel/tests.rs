@@ -107,6 +107,8 @@ mod operator_waveform_editor_tests;
 
 mod overdrive_ui_tests;
 
+mod out_section_ui_tests;
+
 mod parameter_rows_tests;
 
 mod rattle_ui_tests;

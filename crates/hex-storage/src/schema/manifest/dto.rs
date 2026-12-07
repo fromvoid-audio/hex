@@ -85,6 +85,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
@@ -92,6 +94,61 @@ pub(super) struct ProjectSer<'a> {
     pub(super) mark_types: Vec<MarkTypeDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum DeviceChainOwnerDto {
+    Main,
+    Return { id: u64 },
+    Track { id: u64 },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DeviceChainOutSectionDto {
+    pub(super) owner: DeviceChainOwnerDto,
+    pub(super) count: usize,
+}
+
+impl From<hex_project::DeviceChainOutSectionSnapshot> for DeviceChainOutSectionDto {
+    fn from(entry: hex_project::DeviceChainOutSectionSnapshot) -> Self {
+        let owner = match entry.owner {
+            hex_project::DeviceChainOwnerSnapshot::Main => DeviceChainOwnerDto::Main,
+            hex_project::DeviceChainOwnerSnapshot::Return(id) => DeviceChainOwnerDto::Return { id },
+            hex_project::DeviceChainOwnerSnapshot::Track(id) => DeviceChainOwnerDto::Track { id },
+        };
+        Self {
+            owner,
+            count: entry.count,
+        }
+    }
+}
+
+impl From<DeviceChainOutSectionDto> for hex_project::DeviceChainOutSectionSnapshot {
+    fn from(entry: DeviceChainOutSectionDto) -> Self {
+        let owner = match entry.owner {
+            DeviceChainOwnerDto::Main => hex_project::DeviceChainOwnerSnapshot::Main,
+            DeviceChainOwnerDto::Return { id } => hex_project::DeviceChainOwnerSnapshot::Return(id),
+            DeviceChainOwnerDto::Track { id } => hex_project::DeviceChainOwnerSnapshot::Track(id),
+        };
+        Self {
+            owner,
+            count: entry.count,
+        }
+    }
+}
+
+fn read_device_chain_out_sections<'de, D>(
+    deserializer: D,
+) -> Result<Vec<DeviceChainOutSectionDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(
+        deserializer,
+        hex_project::MAX_TRACKS + hex_project::MAX_RETURN_TRACKS + 1,
+    )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,6 +320,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
+    #[serde(default, deserialize_with = "read_device_chain_out_sections")]
+    pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]

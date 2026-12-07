@@ -92,6 +92,7 @@ pub(crate) fn new_track(
         muted: false,
         soloed: false,
         devices: Vec::new(),
+        out_device_count: 0,
         midi_processor: None,
         instrument: None,
         retained_source_path: false,

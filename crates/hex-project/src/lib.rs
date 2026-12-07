@@ -178,7 +178,9 @@ pub use mixer_automation::{
     validate_mixer_points,
 };
 mod device_clipboard;
-pub use device_clipboard::{DeviceChainOwner, DeviceClipboard, DeviceSelectionIds};
+pub use device_clipboard::{
+    DeviceChainOwner, DeviceChainSection, DeviceClipboard, DeviceSelectionIds,
+};
 mod device_comparison;
 mod device_initialization;
 pub use device_initialization::{
@@ -281,10 +283,10 @@ pub use midi_playback::{
 };
 pub use returns::{MAX_RETURN_SENDS_PER_TRACK, MAX_RETURN_TRACKS, ReturnTrack, SendLevel};
 pub use snapshot::{
-    AssetSnapshot, ClipSnapshot, DeviceSnapshot, MidiClipSnapshot, MidiNoteSnapshot,
-    MidiSourceSnapshot, ReturnTrackSnapshot, SceneSnapshot, SendLevelSnapshot,
-    SessionAudioClipSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
-    SessionMidiClipSnapshot, SessionSnapshot, Snapshot, TrackContentSnapshot,
+    AssetSnapshot, ClipSnapshot, DeviceChainOutSectionSnapshot, DeviceChainOwnerSnapshot,
+    DeviceSnapshot, MidiClipSnapshot, MidiNoteSnapshot, MidiSourceSnapshot, ReturnTrackSnapshot,
+    SceneSnapshot, SendLevelSnapshot, SessionAudioClipSnapshot, SessionCellContentSnapshot,
+    SessionCellSnapshot, SessionMidiClipSnapshot, SessionSnapshot, Snapshot, TrackContentSnapshot,
     TrackMidiProcessorSnapshot, TrackSnapshot,
 };
 use std::{fmt, path::PathBuf, sync::Arc};

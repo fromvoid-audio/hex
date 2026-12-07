@@ -19,13 +19,23 @@ enum SlotPosition {
 }
 
 impl PluginProposal {
-    fn slot(&self, owner: device_panel::DevicePanelOwner) -> Option<SlotPosition> {
+    fn slot(
+        &self,
+        owner: device_panel::DevicePanelOwner,
+        section: hex_project::DeviceChainSection,
+    ) -> Option<SlotPosition> {
         use PluginEffectDestination as Destination;
         use device_panel::DevicePanelOwner as Owner;
+        use hex_project::DeviceChainSection as Section;
         let effect_position = || Some(self.before.map_or(SlotPosition::End, SlotPosition::Before));
-        match (self.destination, owner) {
-            (Destination::Track(track), Owner::Track(id)) if track == id => effect_position(),
-            (Destination::Instrument(track), Owner::Track(id)) if track == id => {
+        match (self.destination, owner, section) {
+            (Destination::Track(track), Owner::Track(id), Section::Main) if track == id => {
+                effect_position()
+            }
+            (Destination::TrackOut(track), Owner::Track(id), Section::Out) if track == id => {
+                effect_position()
+            }
+            (Destination::Instrument(track), Owner::Track(id), Section::Main) if track == id => {
                 Some(SlotPosition::First)
             }
             (
@@ -35,10 +45,17 @@ impl PluginProposal {
                 }
                 | Destination::ReplaceTrackEffect { track, replacing },
                 Owner::Track(id),
+                _,
             ) if track == id => Some(SlotPosition::Before(replacing)),
-            (Destination::Return(target), Owner::Return(id)) if target == id => effect_position(),
-            (Destination::Main, Owner::Main) => effect_position(),
-            (Destination::ReplaceMainEffect { replacing }, Owner::Main) => {
+            (Destination::Return(target), Owner::Return(id), Section::Main) if target == id => {
+                effect_position()
+            }
+            (Destination::ReturnOut(target), Owner::Return(id), Section::Out) if target == id => {
+                effect_position()
+            }
+            (Destination::Main, Owner::Main, Section::Main) => effect_position(),
+            (Destination::MainOut, Owner::Main, Section::Out) => effect_position(),
+            (Destination::ReplaceMainEffect { replacing }, Owner::Main, _) => {
                 Some(SlotPosition::Before(replacing))
             }
             (
@@ -47,6 +64,7 @@ impl PluginProposal {
                     replacing,
                 },
                 Owner::Return(id),
+                _,
             ) if return_track == id => Some(SlotPosition::Before(replacing)),
             _ => None,
         }
@@ -93,15 +111,41 @@ impl EditorView {
     pub(in super::super) fn proposed_plugin_slot_index(
         &self,
         owner: device_panel::DevicePanelOwner,
+        chain: impl ExactSizeIterator<Item = hex_project::DeviceId>,
+    ) -> Option<usize> {
+        self.proposed_plugin_slot_index_in_section(
+            owner,
+            hex_project::DeviceChainSection::Main,
+            chain,
+        )
+    }
+
+    pub(in super::super) fn proposed_plugin_slot_index_in_section(
+        &self,
+        owner: device_panel::DevicePanelOwner,
+        section: hex_project::DeviceChainSection,
         mut chain: impl ExactSizeIterator<Item = hex_project::DeviceId>,
     ) -> Option<usize> {
         let (proposal, _, _) = self.plugin_proposal()?;
         let len = chain.len();
-        Some(match proposal.slot(owner)? {
-            SlotPosition::First => 0,
-            SlotPosition::Before(id) => chain.position(|device| device == id).unwrap_or(len),
-            SlotPosition::End => len,
-        })
+        match proposal.slot(owner, section)? {
+            SlotPosition::First => Some(0),
+            SlotPosition::Before(id) => {
+                let is_replace = matches!(
+                    proposal.destination,
+                    PluginEffectDestination::ReplaceTrackEffect { .. }
+                        | PluginEffectDestination::ReplaceInstrument { .. }
+                        | PluginEffectDestination::ReplaceMainEffect { .. }
+                        | PluginEffectDestination::ReplaceReturnEffect { .. }
+                );
+                match chain.position(|device| device == id) {
+                    Some(index) => Some(index),
+                    None if is_replace => None,
+                    None => Some(len),
+                }
+            }
+            SlotPosition::End => Some(len),
+        }
     }
 
     pub(in super::super) fn restore_proposed_plugin_focus(&self, window: &mut Window) {
@@ -138,7 +182,15 @@ impl EditorView {
                         .state
                         .as_ref()
                         .and_then(|state| device_panel::selected_owner(self, state))
-                        .is_some_and(|owner| proposal.slot(owner).is_some())
+                        .is_some_and(|owner| {
+                            proposal
+                                .slot(owner, hex_project::DeviceChainSection::Main)
+                                .is_some()
+                                || (self.device_panel.out_section.open
+                                    && proposal
+                                        .slot(owner, hex_project::DeviceChainSection::Out)
+                                        .is_some())
+                        })
             }
         }
     }

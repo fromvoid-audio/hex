@@ -180,6 +180,14 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         } => {
             describe!("reorder_devices"; ["devices" => selected.ids().len(), "before" => before.map(|id| id.value())]; omitted="owner,device ids")
         }
+        DeviceCommand::InsertDeviceInSection { before, state, .. } => {
+            describe!("insert_device_in_section"; ["before" => before.map(|id| id.value()), "state_type" => state.type_id().as_str(), "state_state_version" => state.state_version(), "state_payload_bytes" => state.payload().len()]; omitted="owner,section")
+        }
+        DeviceCommand::ReorderDevicesInSection {
+            selected, before, ..
+        } => {
+            describe!("reorder_devices_in_section"; ["devices" => selected.ids().len(), "before" => before.map(|id| id.value())]; omitted="owner,section,device ids")
+        }
         DeviceCommand::MoveTrackDevices {
             source,
             selected,
@@ -189,6 +197,9 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         }
         DeviceCommand::PasteDevices { .. } => {
             describe!("paste_devices"; []; omitted="clipboard,owner,before")
+        }
+        DeviceCommand::PasteDevicesInSection { .. } => {
+            describe!("paste_devices_in_section"; []; omitted="clipboard,owner,section,before")
         }
         DeviceCommand::ImportDeviceAsset {
             path,

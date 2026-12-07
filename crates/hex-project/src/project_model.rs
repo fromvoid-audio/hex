@@ -47,6 +47,8 @@ pub struct Project {
     pub(crate) master_gain: f32,
     pub(crate) target_gain_db: Option<f32>,
     pub(crate) main_devices: CowContent<Vec<Device>>,
+    /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
+    pub(crate) main_out_device_count: usize,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: MeterMap,
     /// Assets whose media was missing when the project opened. This is runtime
@@ -85,6 +87,7 @@ impl Project {
             master_gain: 1.0,
             target_gain_db: None,
             main_devices: CowContent::default(),
+            main_out_device_count: 0,
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: MeterMap::common_time(),
             offline_assets: Default::default(),
@@ -123,6 +126,7 @@ impl Project {
             master_gain,
             target_gain_db,
             main_devices,
+            main_out_device_count,
             tempo_map,
             meter_map,
             offline_assets,
@@ -148,6 +152,7 @@ impl Project {
             && session == &other.session
             && loop_region == &other.loop_region
             && main_devices == &other.main_devices
+            && main_out_device_count == &other.main_out_device_count
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && tempo_map == &other.tempo_map
@@ -262,6 +267,65 @@ impl Project {
     /// Effect-only singleton Main chain; never a regular track or clip destination.
     pub fn main_devices(&self) -> &[Device] {
         &self.main_devices
+    }
+    /// Number of trailing Main effects assigned to the far-right `out` section.
+    pub fn main_out_device_count(&self) -> usize {
+        self.main_out_device_count.min(self.main_devices.len())
+    }
+    /// Index in [`Project::main_devices`] where the `out` section begins.
+    pub fn main_out_section_start(&self) -> usize {
+        self.main_devices
+            .len()
+            .saturating_sub(self.main_out_device_count())
+    }
+    /// Effects in the requested section of the singleton Main bus.
+    pub fn main_section_devices(&self, section: DeviceChainSection) -> &[Device] {
+        let split = self.main_out_section_start();
+        match section {
+            DeviceChainSection::Main => &self.main_devices[..split],
+            DeviceChainSection::Out => &self.main_devices[split..],
+        }
+    }
+    /// Number of trailing effects in the `out` section for `owner`.
+    pub fn chain_out_device_count(&self, owner: DeviceChainOwner) -> Option<usize> {
+        match owner {
+            DeviceChainOwner::Track(id) => self.track(id).map(Track::out_device_count),
+            DeviceChainOwner::Return(id) => self
+                .returns
+                .iter()
+                .find(|r| r.id == id)
+                .map(ReturnTrack::out_device_count),
+            DeviceChainOwner::Main => Some(self.main_out_device_count()),
+        }
+    }
+    /// Section that owns `id` inside `owner`, if present.
+    pub fn device_section(
+        &self,
+        owner: DeviceChainOwner,
+        id: DeviceId,
+    ) -> Option<DeviceChainSection> {
+        match owner {
+            DeviceChainOwner::Track(track) => self.track(track)?.device_section(id),
+            DeviceChainOwner::Return(ret) => self
+                .returns
+                .iter()
+                .find(|r| r.id == ret)?
+                .device_section(id),
+            DeviceChainOwner::Main => {
+                let index = self.main_devices.iter().position(|d| d.id == id)?;
+                Some(if index >= self.main_out_section_start() {
+                    DeviceChainSection::Out
+                } else {
+                    DeviceChainSection::Main
+                })
+            }
+        }
+    }
+    /// True when any track, return track, or Main chain holds at least one `out` device.
+    pub fn has_out_section_devices(&self) -> bool {
+        self.main_out_device_count() > 0
+            || self.tracks.iter().any(|t| t.out_device_count() > 0)
+            || self.returns.iter().any(|r| r.out_device_count() > 0)
     }
 
     /// Linear master output gain in the inclusive range 0..=2.

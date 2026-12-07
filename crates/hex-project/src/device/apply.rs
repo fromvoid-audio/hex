@@ -1,7 +1,5 @@
 //! Canonical device command dispatch, insertion, and replacement.
-use super::reorder::{
-    anchor_index, locate_device, move_device, move_track_device, reorder_selection,
-};
+use super::reorder::{locate_device, move_device, move_track_device, reorder_selection_in_section};
 use super::*;
 
 pub(crate) fn apply(
@@ -14,9 +12,35 @@ pub(crate) fn apply(
             before,
             state,
         } => {
-            let id = insert(project, track, before, state)?;
+            let section = before
+                .and_then(|anchor| project.track(track).and_then(|t| t.device_section(anchor)))
+                .unwrap_or(crate::DeviceChainSection::Main);
+            let id = insert_in_section(project, track, section, before, state)?;
             Ok(crate::Created::Device(id))
         }
+        DeviceCommand::InsertDeviceInSection {
+            owner,
+            section,
+            before,
+            state,
+        } => match owner {
+            crate::DeviceChainOwner::Track(track) => {
+                let id = insert_in_section(project, track, section, before, state)?;
+                Ok(crate::Created::Device(id))
+            }
+            crate::DeviceChainOwner::Main => {
+                crate::main_devices::insert_in_section(project, section, before, state)
+            }
+            crate::DeviceChainOwner::Return(return_track) => {
+                crate::returns::insert_return_device_in_section(
+                    project,
+                    return_track,
+                    section,
+                    before,
+                    state,
+                )
+            }
+        },
         DeviceCommand::ReplaceTrackDevice {
             track,
             replacing,
@@ -121,12 +145,19 @@ pub(crate) fn apply(
                 return Ok(crate::Created::None);
             }
             if let Ok((track, index)) = locate_device(project, id) {
+                let split = project.tracks[track].out_section_start();
                 let span = crate::device_inventory::serial_unit_span(
                     &project.tracks[track].devices,
                     index,
                 )?;
                 let removed = span.len();
+                let in_out = span.start >= split;
                 drop(project.tracks[track].devices.drain(span));
+                if in_out {
+                    project.tracks[track].out_device_count = project.tracks[track]
+                        .out_device_count
+                        .saturating_sub(removed);
+                }
                 if project.tracks[track]
                     .instrument_position
                     .is_some_and(|position| index < position)
@@ -147,18 +178,33 @@ pub(crate) fn apply(
                             .map(|index| (track, index))
                     })
             {
+                let split = project.returns[track].out_section_start();
                 let span = crate::device_inventory::serial_unit_span(
                     &project.returns[track].devices,
                     index,
                 )?;
+                let removed = span.len();
+                let in_out = span.start >= split;
                 drop(project.returns[track].devices.drain(span));
+                if in_out {
+                    project.returns[track].out_device_count = project.returns[track]
+                        .out_device_count
+                        .saturating_sub(removed);
+                }
             } else if let Some(index) = project
                 .main_devices
                 .iter()
                 .position(|device| device.id == id)
             {
+                let split = project.main_out_section_start();
                 let span = crate::device_inventory::serial_unit_span(&project.main_devices, index)?;
+                let removed = span.len();
+                let in_out = span.start >= split;
                 drop(project.main_devices.drain(span));
+                if in_out {
+                    project.main_out_device_count =
+                        project.main_out_device_count.saturating_sub(removed);
+                }
             } else {
                 return Err(Invalid("device no longer exists"));
             }
@@ -196,7 +242,19 @@ pub(crate) fn apply(
             selected,
             before,
         } => {
-            reorder_selection(project, owner, &selected, before)?;
+            let section = before
+                .and_then(|anchor| project.device_section(owner, anchor))
+                .unwrap_or(crate::DeviceChainSection::Main);
+            reorder_selection_in_section(project, owner, section, &selected, before)?;
+            Ok(crate::Created::None)
+        }
+        DeviceCommand::ReorderDevicesInSection {
+            owner,
+            section,
+            selected,
+            before,
+        } => {
+            reorder_selection_in_section(project, owner, section, &selected, before)?;
             Ok(crate::Created::None)
         }
         DeviceCommand::InsertNestedDevice { parent, state } => {
@@ -365,9 +423,10 @@ fn insert_instrument(
     Ok(id)
 }
 
-fn insert(
+fn insert_in_section(
     project: &mut Project,
     track: TrackId,
+    section: crate::DeviceChainSection,
     before: Option<DeviceId>,
     state: NativeDeviceState,
 ) -> Result<DeviceId, Invalid> {
@@ -383,6 +442,7 @@ fn insert(
     if total_devices >= MAX_DEVICES {
         return Err(Invalid("project device limit reached"));
     }
+    let split = target.out_section_start();
     let before_instrument = before.is_some_and(|id| {
         target
             .instrument
@@ -390,11 +450,39 @@ fn insert(
             .is_some_and(|instrument| instrument.id == id)
     });
     let index = if before_instrument {
+        if section == crate::DeviceChainSection::Out {
+            return Err(Invalid(
+                "device insertion anchor belongs to another section",
+            ));
+        }
         target
             .instrument_position
             .ok_or(Invalid("instrument position is missing"))?
     } else {
-        anchor_index(&target.devices, before)?
+        match before {
+            Some(id) => {
+                let idx = target
+                    .devices
+                    .iter()
+                    .position(|device| device.id == id)
+                    .ok_or(Invalid("device insertion anchor no longer exists"))?;
+                let anchor_section = if idx >= split {
+                    crate::DeviceChainSection::Out
+                } else {
+                    crate::DeviceChainSection::Main
+                };
+                if anchor_section != section {
+                    return Err(Invalid(
+                        "device insertion anchor belongs to another section",
+                    ));
+                }
+                idx
+            }
+            None => match section {
+                crate::DeviceChainSection::Main => split,
+                crate::DeviceChainSection::Out => target.devices.len(),
+            },
+        }
     };
     let id = DeviceId(project.allocate_id()?);
     let target = project
@@ -414,6 +502,12 @@ fn insert(
             bypassed: false,
         },
     );
+    if section == crate::DeviceChainSection::Out {
+        target.out_device_count = target
+            .out_device_count
+            .checked_add(1)
+            .ok_or(Invalid("out section device count overflow"))?;
+    }
     if before_instrument
         || target
             .instrument_position
