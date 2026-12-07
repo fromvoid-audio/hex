@@ -314,3 +314,51 @@ fn high_feedback_honors_declared_finite_tail_and_clears_state_on_quiescence() {
         "cleared ring/filter state must not leak pre-quiescence echoes when audio resumes"
     );
 }
+
+#[test]
+fn feedback_soft_clipper_is_monotonic_and_continuous_across_knee() {
+    let mut state = FILTER_DELAY_DEFINITION.default_state().unwrap();
+    for (param, val) in [
+        (parameter::DRY_DB, ParameterValue::Float(MIN_DB)),
+        (parameter::L_ON, ParameterValue::Bool(true)),
+        (parameter::L_TIME_MS, ParameterValue::Float(1.0)),
+        (parameter::L_FEEDBACK, ParameterValue::Float(0.95)),
+        (parameter::L_VOLUME_DB, ParameterValue::Float(0.0)),
+        (parameter::C_ON, ParameterValue::Bool(false)),
+        (parameter::R_ON, ParameterValue::Bool(false)),
+    ] {
+        state = FILTER_DELAY_DEFINITION
+            .patch_parameter(&state, param, val)
+            .unwrap();
+    }
+    let prepared = FilterDelayDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+
+    // Measure the first echo peak across finely stepped input amplitudes spanning |fed| = 1..3.
+    // A C1 soft knee produces smoothly monotonic outputs with no step jump around 2.0.
+    let mut prev_peak = 0.0_f32;
+    for step in 8..=30 {
+        let amp = step as f32 * 0.1;
+        let mut rt = prepared.create_runtime().unwrap();
+        let mut buf = vec![[0.0_f32; 2]; 128];
+        buf[0] = [amp, 0.0];
+        rt.begin_block();
+        rt.process_block(&mut buf, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        let peak = buf[32..80]
+            .iter()
+            .map(|f| f[0].abs())
+            .fold(0.0_f32, f32::max);
+        assert!(peak.is_finite() && peak <= 2.0, "amp={amp}: peak={peak}");
+        if step > 8 {
+            assert!(
+                peak >= prev_peak - 1e-6,
+                "feedback clipper must be monotonic across knee: amp={amp}, prev={prev_peak}, peak={peak}"
+            );
+            assert!(
+                (peak - prev_peak) <= 0.12,
+                "unexpected step discontinuity in feedback clipper at amp={amp}: prev={prev_peak}, peak={peak}"
+            );
+        }
+        prev_peak = peak;
+    }
+}

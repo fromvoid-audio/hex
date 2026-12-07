@@ -223,6 +223,7 @@ pub(super) struct SpreadStage {
     write_pos: usize,
     lfo_phase: f64,
     active_tail_frames: u16,
+    ring_dirty: bool,
 }
 
 impl Default for SpreadStage {
@@ -233,6 +234,7 @@ impl Default for SpreadStage {
             write_pos: 0,
             lfo_phase: 0.0,
             active_tail_frames: 0,
+            ring_dirty: false,
         }
     }
 }
@@ -246,6 +248,7 @@ impl SpreadStage {
         self.write_pos = 0;
         self.lfo_phase = 0.0;
         self.active_tail_frames = 0;
+        self.ring_dirty = false;
     }
 
     pub(super) fn is_quiescent(&self) -> bool {
@@ -273,12 +276,20 @@ impl SpreadStage {
     ) -> [f32; 2] {
         let amount = (spread_pct.clamp(0.0, 100.0) / 100.0) as f32;
         if amount == 0.0 || sample_rate == 0 {
+            if self.ring_dirty {
+                self.left_buf.fill(0.0);
+                self.right_buf.fill(0.0);
+                self.ring_dirty = false;
+            }
             self.active_tail_frames = 0;
             return frame;
         }
         let pos = self.write_pos;
         self.left_buf[pos] = frame[0];
         self.right_buf[pos] = frame[1];
+        if frame[0] != 0.0 || frame[1] != 0.0 {
+            self.ring_dirty = true;
+        }
         // Scale base delay (3 ms) and modulation depth (up to 2.2 ms at 100%)
         // smoothly with sample rate, bounded inside the 1024-sample ring buffer.
         let rate_f = f64::from(sample_rate);
@@ -727,5 +738,29 @@ mod tests {
         buf.fill([0.0; 2]);
         rt.process_block(&[], &mut buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         assert!(buf.iter().all(|&f| f == [0.0, 0.0]));
+    }
+
+    #[test]
+    fn spread_zero_clears_stale_ring_buffer_before_reenabling() {
+        let mut stage = SpreadStage::default();
+        for _ in 0..512 {
+            let _ = stage.process_sample([0.8, -0.8], 100.0, 48_000);
+        }
+        assert!(!stage.is_quiescent());
+
+        // Bypassing spread to 0% must clear stale ring samples and restore quiescence.
+        let bypass = stage.process_sample([0.0, 0.0], 0.0, 48_000);
+        assert_eq!(bypass, [0.0, 0.0]);
+        assert!(stage.is_quiescent());
+
+        // Re-enabling spread with silent input must never resurrect pre-bypass audio.
+        for _ in 0..512 {
+            let out = stage.process_sample([0.0, 0.0], 100.0, 48_000);
+            assert_eq!(
+                out,
+                [0.0, 0.0],
+                "stale spread ring audio leaked after 0% bypass"
+            );
+        }
     }
 }

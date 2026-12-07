@@ -25,6 +25,7 @@ pub struct MultibandDynamicsRuntime {
     crossover: Lr4Crossover,
     channels: [CrossoverChannelState; 2],
     bands: [BandDetectorState; 3],
+    silent_frames: u64,
     quiescent: bool,
 }
 
@@ -46,6 +47,7 @@ impl MultibandDynamicsRuntime {
             crossover: base.crossover,
             channels,
             bands,
+            silent_frames: 0,
             quiescent: true,
         }
     }
@@ -77,6 +79,16 @@ impl MultibandDynamicsRuntime {
             self.band_gains[1].advance(),
             self.band_gains[2].advance(),
         ];
+
+        let silent = frame[0].to_bits() == 0 && frame[1].to_bits() == 0;
+        if silent {
+            self.silent_frames = self
+                .silent_frames
+                .saturating_add(1)
+                .min(self.base.max_tail_frames);
+        } else {
+            self.silent_frames = 0;
+        }
 
         let in_l = if frame[0].is_finite() {
             f64::from(frame[0])
@@ -113,8 +125,9 @@ impl MultibandDynamicsRuntime {
             let level_db = linear_to_db(level);
             let band_cfg = self.current.bands[b];
             let target_db = band_target_gain_db(level_db, band_cfg, amount);
-            let moving_away_from_zero = target_db.abs() > det.gain_db.abs();
-            let ms = if moving_away_from_zero {
+            let attacking = (target_db < 0.0 && target_db < det.gain_db)
+                || (target_db > 0.0 && target_db > det.gain_db);
+            let ms = if attacking {
                 f64::from(band_cfg.attack_ms) * time_scale
             } else {
                 f64::from(band_cfg.release_ms) * time_scale
@@ -124,6 +137,13 @@ impl MultibandDynamicsRuntime {
             let linear = db_to_linear(det.gain_db) * band_out_gains[b];
             sum_l += bl * linear;
             sum_r += br * linear;
+        }
+
+        if silent && self.silent_frames >= self.base.max_tail_frames {
+            self.channels = [CrossoverChannelState::default(); 2];
+            self.bands = [BandDetectorState::default(); 3];
+            sum_l = 0.0;
+            sum_r = 0.0;
         }
 
         if !bypassed {
@@ -224,6 +244,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         self.crossover = self.base.crossover;
         self.channels = [CrossoverChannelState::default(); 2];
         self.bands = [BandDetectorState::default(); 3];
+        self.silent_frames = 0;
         self.quiescent = true;
     }
     fn is_quiescent(&self) -> bool {
@@ -245,6 +266,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         };
         self.channels = previous.channels;
         self.bands = previous.bands;
+        self.silent_frames = previous.silent_frames;
         self.quiescent = previous.quiescent;
         self.freq_low.inherit_value(&previous.freq_low);
         self.freq_high.inherit_value(&previous.freq_high);

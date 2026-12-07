@@ -321,13 +321,13 @@ impl OwnedProcessorRuntime for ShifterRuntime {
     }
     fn committed_is_quiescent(&self) -> bool {
         if self.direct_commit {
-            self.speculative.is_quiescent(self.tail_limit)
+            self.speculative.is_quiescent()
         } else {
-            self.primary.is_quiescent(self.tail_limit)
+            self.primary.is_quiescent()
         }
     }
     fn speculative_is_quiescent(&self) -> bool {
-        self.speculative.is_quiescent(self.tail_limit)
+        self.speculative.is_quiescent()
     }
     fn can_inherit_from(&self, old: &dyn OwnedProcessorRuntime) -> bool {
         old.as_any().downcast_ref::<Self>().is_some_and(|old| {

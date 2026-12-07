@@ -674,3 +674,66 @@ fn extreme_finite_input_never_poisons_pitch_or_delay_rings() {
         );
     }
 }
+
+#[test]
+fn quiescence_at_tail_limit_flushes_delay_ring_without_resurrecting_echoes() {
+    let sr = 8_000_u32;
+    let base = SHIFTER_DEFINITION.default_state().unwrap();
+    let mut state = patch(&base, parameter::MODE, ParameterValue::Choice(1));
+    state = patch(&state, parameter::DELAY_ENABLED, ParameterValue::Bool(true));
+    state = patch(&state, parameter::DELAY_SYNC, ParameterValue::Bool(false));
+    state = patch(
+        &state,
+        parameter::DELAY_TIME_MS,
+        ParameterValue::Float(50.0),
+    );
+    state = patch(&state, parameter::FEEDBACK, ParameterValue::Float(0.95));
+    state = patch(&state, parameter::DRY_WET, ParameterValue::Float(1.0));
+
+    let factory = ShifterDefinition::prepare_owned(&state, sr, &[]).unwrap();
+    let hex_lattice::OutputTail::Finite { max_tail_frames } = factory.output_tail() else {
+        panic!("expected finite tail");
+    };
+
+    for use_scalar in [false, true] {
+        let mut rt = factory.create_runtime().unwrap();
+        let mut burst = vec![[0.9_f32, -0.9_f32]; 256];
+        rt.begin_block();
+        rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert!(!rt.committed_is_quiescent());
+
+        let chunk = if use_scalar { 1 } else { 1_024 };
+        let mut remaining = max_tail_frames as usize;
+        let mut buf = vec![[0.0_f32; 2]; chunk];
+        while remaining > 0 {
+            let n = remaining.min(chunk);
+            buf[..n].fill([0.0; 2]);
+            rt.begin_block();
+            rt.process_block(&mut buf[..n], &EMPTY_DEVICE_RESOURCES);
+            rt.commit_block();
+            remaining -= n;
+        }
+        assert!(
+            rt.committed_is_quiescent(),
+            "use_scalar={use_scalar}: shifter must become quiescent at tail ceiling"
+        );
+
+        // Wake with a tiny impulse at 100% wet: well before the 50 ms (400-frame) delay tap,
+        // output must stay near zero rather than leaking un-flushed ring energy.
+        let mut wake = vec![[0.0_f32; 2]; 64];
+        wake[0] = [1e-4, 1e-4];
+        rt.begin_block();
+        rt.process_block(&mut wake, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        let peak = wake
+            .iter()
+            .flatten()
+            .map(|s| s.abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            peak < 1e-4,
+            "use_scalar={use_scalar}: stale delay ring leaked after quiescence (peak={peak})"
+        );
+    }
+}

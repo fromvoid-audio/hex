@@ -139,9 +139,10 @@ impl FilterDelayRuntime {
             let delayed = self.read_tap(tap, delay_ms * samples_per_ms);
             let filtered_in = self.speculative.taps[tap].filter.process(inputs[tap], bp);
             let fed = filtered_in + delayed * feedback;
-            // Soft saturation keeps high-feedback loops strictly bounded.
-            let stored = if fed.abs() > 2.0 {
-                2.0 * (fed * 0.5).tanh()
+            // C1-continuous soft knee: exact unity below 1.0, smoothly bounded in (-2.0, 2.0).
+            let abs_fed = fed.abs();
+            let stored = if abs_fed > 1.0 {
+                fed.signum() * (1.0 + (abs_fed - 1.0).tanh())
             } else {
                 fed
             };

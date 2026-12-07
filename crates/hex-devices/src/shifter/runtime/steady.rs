@@ -46,7 +46,7 @@ impl ShifterRuntime {
 
         // Quiescent silent-block fast path: skip DSP stages while advancing LFO phase/cycle
         // and `silent_frames` identically to per-sample `process_frame`.
-        if s.is_quiescent(tail_limit)
+        if s.is_quiescent()
             && frames
                 .iter()
                 .all(|f| f[0].to_bits() == 0 && f[1].to_bits() == 0)
@@ -221,10 +221,10 @@ impl ShifterRuntime {
 
             let silent = frame[0].to_bits() == 0 && frame[1].to_bits() == 0;
             if silent {
-                s.silent_frames = s.silent_frames.saturating_add(1).min(tail_limit);
-                if s.is_quiescent(tail_limit) {
+                if s.is_quiescent() {
                     continue;
                 }
+                s.silent_frames = s.silent_frames.saturating_add(1).min(tail_limit);
             } else {
                 s.silent_frames = 0;
             }
