@@ -153,7 +153,7 @@ impl AudioTransformPreparation {
             && read_root.domain.source_gain.is_empty()
             && !read_root.domain.looping
             && read_root.domain.source_phase == 0
-            && (8_000..=192_000).contains(&source.sample_rate())
+            && hex_lattice_contract::is_supported_device_sample_rate(source.sample_rate())
             && read_length > 0
             && read_length <= read_root.domain.source_length
             && read_length <= hex_warp::MAX_OUTPUT_FRAMES as u64

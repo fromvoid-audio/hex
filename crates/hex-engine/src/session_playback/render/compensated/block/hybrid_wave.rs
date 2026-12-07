@@ -217,8 +217,8 @@ impl SessionPlayback {
                                 Some(crate::signal_graph::Owner::Track(_)) => {
                                     self.device_chains[owner_index] = chain;
                                 }
-                                Some(crate::signal_graph::Owner::Return(_)) => {
-                                    self.return_chains[owner_index] = chain;
+                                Some(crate::signal_graph::Owner::Return(index)) => {
+                                    self.return_chains[index] = chain;
                                 }
                                 None => {}
                             }
@@ -249,9 +249,9 @@ impl SessionPlayback {
                             }
                         }
                         Some(crate::signal_graph::Owner::Return(index)) => {
-                            let (owner_index, chain, err) =
+                            let (_, chain, err) =
                                 exec.reclaim_task(slot, &mut self.scratch.returns[index][..count]);
-                            self.return_chains[owner_index] = chain;
+                            self.return_chains[index] = chain;
                             if err.is_some() && pass_err.is_none() {
                                 pass_err = Some(SessionPlaybackError::Arrangement(
                                     "native effect processing failed",
@@ -514,10 +514,11 @@ impl SessionPlayback {
                     &mut self.return_chains[index],
                     hex_lattice::NativeRuntimeChain::empty(),
                 );
+                let owner_index = self.device_chains.len() + index;
                 match exec.push_task(
                     &self.scratch.returns[index][..count],
                     WaveSlotSpec {
-                        owner_index: index,
+                        owner_index,
                         chain: moved,
                         frame_offset: ctx.frame_offset,
                         stage_start,

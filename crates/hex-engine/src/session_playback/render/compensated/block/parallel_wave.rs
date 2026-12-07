@@ -348,8 +348,8 @@ impl SessionPlayback {
                         Some(crate::signal_graph::Owner::Track(_)) => {
                             self.device_chains[owner_index] = chain;
                         }
-                        Some(crate::signal_graph::Owner::Return(_)) => {
-                            self.return_chains[owner_index] = chain;
+                        Some(crate::signal_graph::Owner::Return(index)) => {
+                            self.return_chains[index] = chain;
                         }
                         None => {}
                     }
@@ -710,10 +710,11 @@ impl SessionPlayback {
             &mut self.return_chains[index],
             hex_lattice::NativeRuntimeChain::empty(),
         );
+        let owner_index = self.device_chains.len() + index;
         match exec.push_task(
             &self.scratch.returns[index][..ctx.count],
             crate::wave_executor::WaveSlotSpec {
-                owner_index: index,
+                owner_index,
                 chain: moved,
                 frame_offset: ctx.frame_offset,
                 stage_start: 0,
@@ -791,12 +792,12 @@ impl SessionPlayback {
                     let ret = &c.graph.returns[index];
                     !ret.feeds.is_empty() || !ret.audio_feeds.is_empty()
                 });
-                let (owner_index, chain, err) = if has_feeds {
+                let (_, chain, err) = if has_feeds {
                     exec.reclaim_task(slot, &mut scratch.send[..count])
                 } else {
                     exec.reclaim_task(slot, &mut self.scratch.returns[index][..count])
                 };
-                self.return_chains[owner_index] = chain;
+                self.return_chains[index] = chain;
                 if wave_err.is_some() {
                     return;
                 }

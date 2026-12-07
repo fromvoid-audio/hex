@@ -26,6 +26,7 @@ pub(super) struct ParallelTrackFinish<'a, 'cap, 'wave> {
     pub(super) arrangement_frame: u64,
     pub(super) frame_offset: usize,
     pub(super) output: &'a mut [Frame],
+    pub(super) fallback: &'a mut [Frame],
     pub(super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
     pub(super) wave: &'a mut Option<&'wave mut dyn crate::wave_executor::WaveExecutor>,
     pub(super) release_cursor: &'a mut usize,
@@ -481,66 +482,68 @@ impl SessionPlayback {
             arrangement_frame,
             frame_offset,
             output,
+            fallback,
             capture,
             wave,
             release_cursor,
             wave_err,
         } = finish;
-        with_zeroed_track_buffer(output.len(), |render_output| {
-            let Some(exec) = wave.as_deref_mut() else {
-                if wave_err.is_none() {
-                    *wave_err = Some(SessionPlaybackError::DeviceRuntime);
-                }
-                return;
-            };
-            let (owner_index, chain, err) = exec.reclaim_task(slot, render_output);
-            self.device_chains[owner_index] = chain;
-            let _ = advance_release_range(&self.scratch.releases, release_cursor, index);
-            if wave_err.is_some() {
-                return;
+        let Some(exec) = wave.as_deref_mut() else {
+            if wave_err.is_none() {
+                *wave_err = Some(SessionPlaybackError::DeviceRuntime);
             }
+            return;
+        };
+        let mut finish_res: Result<(), SessionPlaybackError> = Ok(());
+        let (owner_index, chain, err) =
+            exec.reclaim_task_in_place(slot, fallback, &mut |render_output| {
+                if wave_err.is_some() {
+                    return;
+                }
+                let work_start = self.telemetry.render_work.track(index);
+                finish_res = (|| {
+                    let track = revision
+                        .arrangement()
+                        .tracks()
+                        .get(index)
+                        .ok_or(SessionPlaybackError::UnknownTrack)?;
+                    let recording_track =
+                        self.revision.gain_recording_track() == Some(self.scratch.routes[index].id);
+                    let recording_override = self
+                        .capture_gain
+                        .gain_recording_override
+                        .filter(|_| recording_track);
+                    let smoothing = self.scratch.track_faders[index].active()
+                        && !track.has_gain_automation()
+                        && recording_override.is_none();
+                    self.mix_rendered_track_chunk(
+                        TrackMixChunk {
+                            index,
+                            track,
+                            sample_rate: revision.arrangement().sample_rate(),
+                            arrangement_frame,
+                            frame_offset,
+                            options: TrackMixOptions {
+                                live_target: false,
+                                already_mixed: false,
+                                smoothing,
+                            },
+                        },
+                        render_output,
+                        output,
+                        capture,
+                    )
+                })();
+                self.telemetry.render_work.finish(work_start);
+            });
+        self.device_chains[owner_index] = chain;
+        let _ = advance_release_range(&self.scratch.releases, release_cursor, index);
+        if wave_err.is_none() {
             if err.is_some() {
                 *wave_err = Some(SessionPlaybackError::DeviceRuntime);
-                return;
-            }
-            let work_start = self.telemetry.render_work.track(index);
-            let finish_res = (|| {
-                let track = revision
-                    .arrangement()
-                    .tracks()
-                    .get(index)
-                    .ok_or(SessionPlaybackError::UnknownTrack)?;
-                let recording_track =
-                    self.revision.gain_recording_track() == Some(self.scratch.routes[index].id);
-                let recording_override = self
-                    .capture_gain
-                    .gain_recording_override
-                    .filter(|_| recording_track);
-                let smoothing = self.scratch.track_faders[index].active()
-                    && !track.has_gain_automation()
-                    && recording_override.is_none();
-                self.mix_rendered_track_chunk(
-                    TrackMixChunk {
-                        index,
-                        track,
-                        sample_rate: revision.arrangement().sample_rate(),
-                        arrangement_frame,
-                        frame_offset,
-                        options: TrackMixOptions {
-                            live_target: false,
-                            already_mixed: false,
-                            smoothing,
-                        },
-                    },
-                    render_output,
-                    output,
-                    capture,
-                )
-            })();
-            if let Err(err) = finish_res {
+            } else if let Err(err) = finish_res {
                 *wave_err = Some(err);
             }
-            self.telemetry.render_work.finish(work_start);
-        });
+        }
     }
 }
