@@ -46,12 +46,21 @@ pub(crate) struct WaveParallelPrecompute {
     /// non-empty device chain (`<= MAX_WAVE_STAGES`), no foreign effect
     /// bindings, and (when a signal graph is present) no sidechain-keyed stage.
     track_static_eligible: [u64; TRACK_WORDS],
+    /// Bit `i` is set iff track `i` has both foreign and native effect stages
+    /// (with `instrument_position() == 0`, no `foreign_instrument`,
+    /// `<= MAX_WAVE_STAGES` stages, and no sidechain-keyed stage) so its native
+    /// stage runs can execute in parallel waves around inline foreign staging.
+    track_hybrid_eligible: [u64; TRACK_WORDS],
     /// Bit `i` is set iff every device stage on track `i` has zero input and
     /// output compensation arrival delay (allowing O(1) delay validation).
     track_zero_delay: [u64; TRACK_WORDS],
     /// Bit `i` is set iff return bus `i` satisfies static revision-level
     /// parallel wave invariants.
     return_static_eligible: u64,
+    /// Bit `i` is set iff return bus `i` has both foreign and native effect
+    /// stages (`<= MAX_WAVE_STAGES`, no sidechain-keyed stage) eligible for
+    /// hybrid stage-range parallel wave execution.
+    return_hybrid_eligible: u64,
     /// Bit `i` is set iff every device stage on return bus `i` has zero input
     /// and output compensation arrival delay.
     return_zero_delay: u64,
@@ -77,9 +86,12 @@ impl WaveParallelPrecompute {
             let has_foreign_effect = track.device_chain.iter().any(|entry| {
                 matches!(entry.definition, Some(PreparedProcessorFactory::Foreign(_)))
             });
+            let has_native_effect = track.device_chain.iter().any(|entry| {
+                !matches!(entry.definition, Some(PreparedProcessorFactory::Foreign(_)))
+            });
             if track.instrument_position() != 0
                 || track.foreign_instrument.is_some()
-                || has_foreign_effect
+                || (has_foreign_effect && !has_native_effect)
             {
                 continue;
             }
@@ -87,10 +99,15 @@ impl WaveParallelPrecompute {
                 if let Some(track_graph) = graph.tracks.get(index) {
                     let devices = &track_graph.devices;
                     if !devices.is_empty()
+                        && devices.len() == track.device_chain.len()
                         && devices.len() <= MAX_WAVE_STAGES
                         && !devices.iter().any(|&node| graph.stage_has_key(node))
                     {
-                        set_track_bit(&mut out.track_static_eligible, index);
+                        if has_foreign_effect {
+                            set_track_bit(&mut out.track_hybrid_eligible, index);
+                        } else {
+                            set_track_bit(&mut out.track_static_eligible, index);
+                        }
                         let all_zero = devices.iter().all(|&node| {
                             let planned = &graph.plan.nodes()[node];
                             planned.input_arrival_frames == 0 && planned.output_arrival_frames == 0
@@ -100,7 +117,9 @@ impl WaveParallelPrecompute {
                         }
                     }
                 }
-            } else if !track.device_chain.is_empty() && track.device_chain.len() <= MAX_WAVE_STAGES
+            } else if !has_foreign_effect
+                && !track.device_chain.is_empty()
+                && track.device_chain.len() <= MAX_WAVE_STAGES
             {
                 set_track_bit(&mut out.track_static_eligible, index);
                 set_track_bit(&mut out.track_zero_delay, index);
@@ -111,17 +130,25 @@ impl WaveParallelPrecompute {
             let has_foreign_effect = bus.device_chain.iter().any(|entry| {
                 matches!(entry.definition, Some(PreparedProcessorFactory::Foreign(_)))
             });
-            if has_foreign_effect {
+            let has_native_effect = bus.device_chain.iter().any(|entry| {
+                !matches!(entry.definition, Some(PreparedProcessorFactory::Foreign(_)))
+            });
+            if has_foreign_effect && !has_native_effect {
                 continue;
             }
             if let Some(graph) = graph {
                 if let Some(ret_graph) = graph.returns.get(index) {
                     let devices = &ret_graph.devices;
                     if !devices.is_empty()
+                        && devices.len() == bus.device_chain.len()
                         && devices.len() <= MAX_WAVE_STAGES
                         && !devices.iter().any(|&node| graph.stage_has_key(node))
                     {
-                        set_return_bit(&mut out.return_static_eligible, index);
+                        if has_foreign_effect {
+                            set_return_bit(&mut out.return_hybrid_eligible, index);
+                        } else {
+                            set_return_bit(&mut out.return_static_eligible, index);
+                        }
                         let all_zero = devices.iter().all(|&node| {
                             let planned = &graph.plan.nodes()[node];
                             planned.input_arrival_frames == 0 && planned.output_arrival_frames == 0
@@ -131,7 +158,10 @@ impl WaveParallelPrecompute {
                         }
                     }
                 }
-            } else if !bus.device_chain.is_empty() && bus.device_chain.len() <= MAX_WAVE_STAGES {
+            } else if !has_foreign_effect
+                && !bus.device_chain.is_empty()
+                && bus.device_chain.len() <= MAX_WAVE_STAGES
+            {
                 set_return_bit(&mut out.return_static_eligible, index);
                 set_return_bit(&mut out.return_zero_delay, index);
             }
@@ -175,6 +205,11 @@ impl WaveParallelPrecompute {
     }
 
     #[inline]
+    pub(crate) fn track_hybrid_eligible(&self, index: usize) -> bool {
+        test_track_bit(&self.track_hybrid_eligible, index)
+    }
+
+    #[inline]
     pub(crate) fn track_zero_delay(&self, index: usize) -> bool {
         test_track_bit(&self.track_zero_delay, index)
     }
@@ -182,6 +217,11 @@ impl WaveParallelPrecompute {
     #[inline]
     pub(crate) fn return_static_eligible(&self, index: usize) -> bool {
         test_return_bit(self.return_static_eligible, index)
+    }
+
+    #[inline]
+    pub(crate) fn return_hybrid_eligible(&self, index: usize) -> bool {
+        test_return_bit(self.return_hybrid_eligible, index)
     }
 
     #[inline]

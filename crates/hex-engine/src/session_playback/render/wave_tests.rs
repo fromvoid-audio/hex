@@ -1710,3 +1710,490 @@ fn pipelined_wave_reclaims_all_chains_when_observed_inline_track_fails() {
     }
     assert_eq!(playback.main_chain.len(), 2, "main chain must be reclaimed");
 }
+
+struct TestHybridForeignEffect {
+    latency: u32,
+}
+
+impl hex_lattice_contract::NativeDeviceMetadata for TestHybridForeignEffect {
+    fn type_id(&self) -> DeviceTypeId {
+        DeviceTypeId::from_static("hex.vst3")
+    }
+
+    fn state_version(&self) -> u32 {
+        1
+    }
+
+    fn descriptors(&self) -> &'static [hex_lattice_contract::ParameterDescriptor] {
+        &[]
+    }
+
+    fn default_state(
+        &self,
+    ) -> Result<hex_lattice_contract::NativeDeviceState, DeviceContractError> {
+        hex_lattice_contract::NativeDeviceState::new(self.type_id(), 1, vec![19])
+            .map_err(|_| DeviceContractError::MalformedState)
+    }
+
+    fn migrate_state(
+        &self,
+        value: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<hex_lattice_contract::NativeDeviceState, DeviceContractError> {
+        Ok(value.clone())
+    }
+
+    fn read_parameter(
+        &self,
+        _value: &hex_lattice_contract::NativeDeviceState,
+        _id: hex_lattice_contract::ParameterId,
+    ) -> Result<hex_lattice_contract::ParameterValue, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+
+    fn patch_parameter(
+        &self,
+        _value: &hex_lattice_contract::NativeDeviceState,
+        _id: hex_lattice_contract::ParameterId,
+        _parameter: hex_lattice_contract::ParameterValue,
+    ) -> Result<hex_lattice_contract::NativeDeviceState, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+}
+
+impl hex_lattice::NativeDeviceDefinition for TestHybridForeignEffect {
+    fn prepare_matrix(
+        &self,
+        _value: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<hex_lattice::StereoMatrix, DeviceContractError> {
+        Ok(hex_lattice::StereoMatrix::identity())
+    }
+
+    fn prepare_instance_runtime_factory(
+        &self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+        _value: &hex_lattice_contract::NativeDeviceState,
+        _context: &hex_lattice::DevicePreparationContext<'_>,
+    ) -> Result<Option<hex_lattice::PreparedProcessorFactory>, DeviceContractError> {
+        let prepared = hex_lattice::foreign::PreparedForeignProcessor::new(16, self.latency, 64)?
+            .with_output_tail(hex_lattice::OutputTail::Finite {
+                max_tail_frames: u64::from(self.latency) + 64,
+            })
+            .with_binding(hex_lattice_contract::ForeignProcessorBinding {
+                root: 1,
+                instance: identity.device_id(),
+                graph: 1,
+                epoch: 1,
+            })?;
+        Ok(Some(hex_lattice::PreparedProcessorFactory::Foreign(
+            prepared,
+        )))
+    }
+}
+
+struct ScaleForeignProcessors {
+    fail_on_call: Option<usize>,
+    calls: usize,
+}
+
+impl ScaleForeignProcessors {
+    fn new() -> Self {
+        Self {
+            fail_on_call: None,
+            calls: 0,
+        }
+    }
+}
+
+impl hex_lattice::foreign::ForeignProcessors for ScaleForeignProcessors {
+    fn process_segment(
+        &mut self,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
+        _offset: usize,
+        frames: &mut [Frame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+    ) -> Result<(), DeviceContractError> {
+        self.calls += 1;
+        if self.fail_on_call == Some(self.calls) {
+            return Err(DeviceContractError::ForeignProcessingUnavailable);
+        }
+        let tag = (node.device_id % 7) as f32;
+        let l_gain = 0.65 + 0.05 * tag;
+        let r_gain = 0.85 - 0.04 * tag;
+        for frame in frames.iter_mut() {
+            *frame = [frame[0] * l_gain + 0.002 * tag, frame[1] * r_gain];
+        }
+        Ok(())
+    }
+
+    fn reject_callback(&mut self) {}
+}
+
+fn prepare_hybrid_registry_revision(
+    f: &crate::signal_graph::tests::Fixture,
+    latency: u32,
+) -> Arc<PreparedRevision> {
+    let foreign = TestHybridForeignEffect { latency };
+    let filter = &hex_devices::filter::DEFINITION;
+    let delay = &hex_devices::delay::DEFINITION;
+    let definitions: [&dyn hex_lattice::NativeDeviceDefinition; 3] = [&foreign, filter, delay];
+    let registry = hex_lattice::NativeDeviceRegistry::new(&definitions).unwrap();
+    Arc::new(
+        PreparedRevision::prepare_with_effect_registry(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+            &registry,
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn hybrid_tracks_with_foreign_and_native_stages_execute_in_parallel_bit_exact() {
+    let mut f = fixture(&[&[] as &[u32]; 5], 1024);
+    fill_distinct_media(&mut f, 1024);
+    let tracks = f.tracks.clone();
+    let filter =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.filter")).unwrap();
+    let delay =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
+    let vst3 = || {
+        hex_lattice_contract::NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.vst3"),
+            1,
+            vec![19],
+        )
+        .unwrap()
+    };
+    let insert = |f: &mut crate::signal_graph::tests::Fixture,
+                  track: TrackId,
+                  state: hex_lattice_contract::NativeDeviceState| {
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap();
+    };
+    // Track 0: [Native, Foreign, Native] (2 native passes)
+    insert(&mut f, tracks[0], filter());
+    insert(&mut f, tracks[0], vst3());
+    insert(&mut f, tracks[0], delay());
+    // Track 1: [Foreign, Native] (leading foreign, then parallel native)
+    insert(&mut f, tracks[1], vst3());
+    insert(&mut f, tracks[1], delay());
+    // Track 2: [Native, Foreign] (parallel native, then trailing foreign)
+    insert(&mut f, tracks[2], delay());
+    insert(&mut f, tracks[2], vst3());
+    // Track 3: [Native, Native] (pure native sibling in same wave)
+    insert(&mut f, tracks[3], filter());
+    insert(&mut f, tracks[3], delay());
+    // Track 4: [Foreign] (pure foreign sibling runs inline)
+    insert(&mut f, tracks[4], vst3());
+
+    let revision = prepare_hybrid_registry_revision(&f, 32);
+    assert!(revision.wave_precompute.track_hybrid_eligible(0));
+    assert!(revision.wave_precompute.track_hybrid_eligible(1));
+    assert!(revision.wave_precompute.track_hybrid_eligible(2));
+    assert!(revision.wave_precompute.track_static_eligible(3));
+    assert!(!revision.wave_precompute.track_hybrid_eligible(4));
+    assert!(!revision.wave_precompute.track_static_eligible(4));
+
+    let mut serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel = SessionPlayback::new(revision).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut serial_foreign = ScaleForeignProcessors::new();
+    let mut parallel_foreign = ScaleForeignProcessors::new();
+    let mut exec = CountingWaveExecutor::new(4);
+
+    // Warm up past PDC horizon (32 + 64 = 96 frames), then render 2 steady-state blocks.
+    for block in 0..3 {
+        let mut s_out = vec![[0.0; 2]; 256];
+        let mut p_out = vec![[0.0; 2]; 256];
+        serial
+            .render_internal_borrowed::<dyn MediaPages>(
+                &mut s_out,
+                None,
+                super::dispatch::RenderHost {
+                    observer: None,
+                    capture: None,
+                    foreign: &mut serial_foreign,
+                    wave: None,
+                },
+                RenderBlockInputs {
+                    sources: None,
+                    live_audio: None,
+                    pending_monitor_pcm: false,
+                },
+            )
+            .unwrap();
+        parallel
+            .render_internal_borrowed::<dyn MediaPages>(
+                &mut p_out,
+                None,
+                super::dispatch::RenderHost {
+                    observer: None,
+                    capture: None,
+                    foreign: &mut parallel_foreign,
+                    wave: Some(&mut exec),
+                },
+                RenderBlockInputs {
+                    sources: None,
+                    live_audio: None,
+                    pending_monitor_pcm: false,
+                },
+            )
+            .unwrap();
+        for (i, (a, b)) in s_out.iter().zip(&p_out).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "hybrid track wave diverged at block {block} frame {i}"
+            );
+        }
+    }
+
+    assert!(
+        exec.waves_started >= 2,
+        "steady-state hybrid track blocks must execute native runs in parallel waves"
+    );
+    assert_eq!(exec.waves_started, exec.waves_finished);
+    assert_eq!(exec.tasks_pushed, exec.tasks_reclaimed);
+    // Tracks 0, 1, 2, 3 all have ready native runs on pass 0 of each steady-state block.
+    assert!(
+        exec.tasks_pushed >= 8,
+        "expected >= 8 parallel native stage tasks across 2 steady-state blocks, got {}",
+        exec.tasks_pushed
+    );
+    assert!(parallel_foreign.calls > 0);
+}
+
+#[test]
+fn hybrid_returns_with_foreign_and_native_stages_execute_in_parallel_bit_exact() {
+    let mut f = fixture(&[&[] as &[u32]; 1], 1024);
+    fill_distinct_media(&mut f, 1024);
+    let source_track = f.tracks[0];
+    let filter =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.filter")).unwrap();
+    let delay =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
+    let vst3 = || {
+        hex_lattice_contract::NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.vst3"),
+            1,
+            vec![19],
+        )
+        .unwrap()
+    };
+
+    let mut returns = Vec::new();
+    for i in 0..4 {
+        let Created::ReturnTrack(ret) = f
+            .editor
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: format!("ret-{i}"),
+            }))
+            .unwrap()
+        else {
+            panic!("expected return track");
+        };
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+                track: source_track,
+                return_track: ret,
+                gain: 0.5,
+            }))
+            .unwrap();
+        returns.push(ret);
+    }
+    let insert_ret = |f: &mut crate::signal_graph::tests::Fixture,
+                      return_track: ReturnId,
+                      state: hex_lattice_contract::NativeDeviceState| {
+        f.editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+            ))
+            .unwrap();
+    };
+    // Return 0: [Native, Foreign]
+    insert_ret(&mut f, returns[0], delay());
+    insert_ret(&mut f, returns[0], vst3());
+    // Return 1: [Foreign, Native]
+    insert_ret(&mut f, returns[1], vst3());
+    insert_ret(&mut f, returns[1], delay());
+    // Return 2: [Native, Foreign, Native]
+    insert_ret(&mut f, returns[2], filter());
+    insert_ret(&mut f, returns[2], vst3());
+    insert_ret(&mut f, returns[2], delay());
+    // Return 3: [Native] (pure native return in same wave)
+    insert_ret(&mut f, returns[3], delay());
+
+    let revision = prepare_hybrid_registry_revision(&f, 16);
+    assert!(revision.wave_precompute.return_hybrid_eligible(0));
+    assert!(revision.wave_precompute.return_hybrid_eligible(1));
+    assert!(revision.wave_precompute.return_hybrid_eligible(2));
+    assert!(revision.wave_precompute.return_static_eligible(3));
+
+    let mut serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut parallel = SessionPlayback::new(revision).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut serial_foreign = ScaleForeignProcessors::new();
+    let mut parallel_foreign = ScaleForeignProcessors::new();
+    let mut exec = CountingWaveExecutor::new(4);
+
+    for block in 0..3 {
+        let mut s_out = vec![[0.0; 2]; 256];
+        let mut p_out = vec![[0.0; 2]; 256];
+        serial
+            .render_internal_borrowed::<dyn MediaPages>(
+                &mut s_out,
+                None,
+                super::dispatch::RenderHost {
+                    observer: None,
+                    capture: None,
+                    foreign: &mut serial_foreign,
+                    wave: None,
+                },
+                RenderBlockInputs {
+                    sources: None,
+                    live_audio: None,
+                    pending_monitor_pcm: false,
+                },
+            )
+            .unwrap();
+        parallel
+            .render_internal_borrowed::<dyn MediaPages>(
+                &mut p_out,
+                None,
+                super::dispatch::RenderHost {
+                    observer: None,
+                    capture: None,
+                    foreign: &mut parallel_foreign,
+                    wave: Some(&mut exec),
+                },
+                RenderBlockInputs {
+                    sources: None,
+                    live_audio: None,
+                    pending_monitor_pcm: false,
+                },
+            )
+            .unwrap();
+        for (i, (a, b)) in s_out.iter().zip(&p_out).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "hybrid return wave diverged at block {block} frame {i}"
+            );
+        }
+    }
+
+    assert!(
+        exec.waves_started >= 2,
+        "steady-state hybrid return blocks must execute native runs in parallel waves"
+    );
+    assert_eq!(exec.waves_started, exec.waves_finished);
+    assert_eq!(exec.tasks_pushed, exec.tasks_reclaimed);
+    assert!(
+        exec.tasks_pushed >= 8,
+        "expected >= 8 parallel return native tasks across 2 steady-state blocks, got {}",
+        exec.tasks_pushed
+    );
+}
+
+#[test]
+fn hybrid_wave_preserves_all_chains_when_foreign_stage_fails() {
+    let mut f = fixture(&[&[] as &[u32]; 4], 1024);
+    fill_distinct_media(&mut f, 1024);
+    let tracks = f.tracks.clone();
+    let filter =
+        || crate::default_native_device_state(DeviceTypeId::from_static("hex.filter")).unwrap();
+    let vst3 = || {
+        hex_lattice_contract::NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.vst3"),
+            1,
+            vec![19],
+        )
+        .unwrap()
+    };
+    for &track in &tracks {
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: filter(),
+            }))
+            .unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: vst3(),
+            }))
+            .unwrap();
+    }
+
+    let revision = prepare_hybrid_registry_revision(&f, 16);
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+    // Warm up past horizon.
+    let mut ok_foreign = ScaleForeignProcessors::new();
+    let mut warm = vec![[0.0; 2]; 256];
+    playback
+        .render_internal_borrowed::<dyn MediaPages>(
+            &mut warm,
+            None,
+            super::dispatch::RenderHost {
+                observer: None,
+                capture: None,
+                foreign: &mut ok_foreign,
+                wave: None,
+            },
+            RenderBlockInputs {
+                sources: None,
+                live_audio: None,
+                pending_monitor_pcm: false,
+            },
+        )
+        .unwrap();
+
+    let mut failing_foreign = ScaleForeignProcessors {
+        fail_on_call: Some(2),
+        calls: 0,
+    };
+    let mut exec = CountingWaveExecutor::new(4);
+    let mut out = vec![[0.0; 2]; 256];
+    let res = playback.render_internal_borrowed::<dyn MediaPages>(
+        &mut out,
+        None,
+        super::dispatch::RenderHost {
+            observer: None,
+            capture: None,
+            foreign: &mut failing_foreign,
+            wave: Some(&mut exec),
+        },
+        RenderBlockInputs {
+            sources: None,
+            live_audio: None,
+            pending_monitor_pcm: false,
+        },
+    );
+    assert!(res.is_err(), "expected foreign error to propagate");
+    assert_eq!(exec.waves_started, 1);
+    assert_eq!(exec.waves_finished, 1);
+    assert_eq!(exec.tasks_pushed, 4);
+    assert_eq!(exec.tasks_reclaimed, 4);
+    for (index, chain) in playback.device_chains.iter().enumerate() {
+        assert_eq!(chain.len(), 2, "track {index} chain must remain intact");
+    }
+}

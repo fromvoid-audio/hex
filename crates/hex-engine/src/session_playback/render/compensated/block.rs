@@ -5,12 +5,15 @@
 //! submodules:
 //! - `parallel_wave`: wave eligibility checks, clock staging, task submission,
 //!   and parallel task reclamation.
+//! - `hybrid_wave`: multi-pass stage-range parallel wave execution for tracks
+//!   and Return buses mixing native and foreign (VST3) effect stages.
 //! - `inline_track`: inline track source, instrument, release, and effect-stage
 //!   execution.
 //! - `post_fader`: shared post-effect track fader/sends/group routing, Return
 //!   bus rendering/finishing, and Main bus track/Return summation.
 use super::*;
 
+mod hybrid_wave;
 mod inline_track;
 mod parallel_wave;
 mod pipelined_wave;
@@ -274,7 +277,10 @@ impl SessionPlayback {
                             owner_wave,
                             pages: pages.as_deref_mut(),
                             inputs,
-                            external,
+                            stage: ForeignRenderStage {
+                                foreign: &mut *foreign,
+                                external,
+                            },
                         },
                         &mut wave_io,
                     )?
@@ -286,18 +292,35 @@ impl SessionPlayback {
                 let mut wave_err: Option<SessionPlaybackError> = None;
                 for local in 0..wave_len {
                     let order = owner_wave.start + local;
-                    if staged.used_parallel
-                        && let Some(slot) = staged.slots[local]
-                        && let Some(owner) = staged.owners[local]
-                    {
-                        self.reclaim_parallel_wave_owner(
-                            slot,
-                            owner,
-                            &ctx,
-                            &mut wave_io,
-                            &mut wave_err,
-                        );
-                        continue;
+                    match staged.mode {
+                        parallel_wave::StagedWaveMode::Parallel => {
+                            if let Some(slot) = staged.slots[local]
+                                && let Some(owner) = staged.owners[local]
+                            {
+                                self.reclaim_parallel_wave_owner(
+                                    slot,
+                                    owner,
+                                    &ctx,
+                                    &mut wave_io,
+                                    &mut wave_err,
+                                );
+                                continue;
+                            }
+                        }
+                        parallel_wave::StagedWaveMode::HybridFinished => {
+                            if let Some(owner) = staged.owners[local] {
+                                if wave_err.is_none() {
+                                    self.finish_hybrid_wave_owner(
+                                        owner,
+                                        &ctx,
+                                        &mut wave_io,
+                                        &mut wave_err,
+                                    );
+                                }
+                                continue;
+                            }
+                        }
+                        parallel_wave::StagedWaveMode::None => {}
                     }
                     if wave_err.is_some() {
                         continue;
@@ -345,7 +368,7 @@ impl SessionPlayback {
                         wave_err = Some(err);
                     }
                 }
-                if staged.used_parallel
+                if staged.mode == parallel_wave::StagedWaveMode::Parallel
                     && let Some(exec) = wave_io.wave.as_deref_mut()
                 {
                     exec.finish_wave();
