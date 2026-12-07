@@ -321,6 +321,9 @@ fn format_scala_cents(cents: f32) -> String {
 /// Encode a validated scale into standard Scala `.scl` format.
 pub fn encode_scl(name: &str, scale: Scale) -> Result<String, Invalid> {
     validate_name(name)?;
+    if name.trim_start().starts_with('!') {
+        return Err(Invalid("scala scale name cannot start with '!'"));
+    }
     if !scale.valid() {
         return Err(Invalid("invalid preset scale"));
     }
@@ -800,5 +803,18 @@ x
         assert!(decode_kbm("0\n100\n50\n60\n69\n440.0\n12\n").is_err());
         assert!(decode_kbm("0\n0\n127\n60\n69\nNaN\n12\n").is_err());
         assert!(decode_kbm("0\n0\n127\n60\n69\n440.0\n12\nextra\n").is_err());
+    }
+
+    #[test]
+    fn encode_scl_rejects_comment_prefixed_names_and_roundtrips_embedded_bang() {
+        let scale = Scale::equal(12);
+        assert!(encode_scl("!bright", scale).is_err());
+        assert!(encode_scl("  !bright", scale).is_err());
+
+        // Non-leading '!' remains valid and round-trips cleanly.
+        let scl = encode_scl("bright! 12", scale).unwrap();
+        let decoded = decode_scl(&scl).unwrap();
+        assert_eq!(decoded.name, "bright! 12");
+        assert_eq!(decoded.scale.count(), 12);
     }
 }

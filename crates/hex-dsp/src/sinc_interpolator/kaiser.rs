@@ -202,6 +202,9 @@ impl KaiserSincKernel {
     /// Look up the interpolated phase taps for a fractional position in `[0, 1)`.
     #[inline]
     pub fn taps(self, fraction: f64) -> Option<SincTaps> {
+        if !fraction.is_finite() {
+            return None;
+        }
         let bank = self.bank;
         let &(offset, taps) = bank.classes.get(self.class)?;
         let scaled = (fraction * KAISER_PHASES as f64).clamp(0.0, KAISER_PHASES as f64);
@@ -302,5 +305,22 @@ impl KaiserSincKernel {
             }
             pos += step;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taps_rejects_non_finite_fractions() {
+        let bank = KaiserSincBank::warm();
+        let kernel = KaiserSincKernel::for_rate_with_bank(2.0, bank).expect("valid rate");
+        assert!(kernel.taps(f64::NAN).is_none());
+        assert!(kernel.taps(f64::INFINITY).is_none());
+        assert!(kernel.taps(f64::NEG_INFINITY).is_none());
+        let valid = kernel.taps(0.5).expect("finite fraction");
+        assert!(valid.blend.is_finite());
+        assert!(valid.total.is_finite());
     }
 }
