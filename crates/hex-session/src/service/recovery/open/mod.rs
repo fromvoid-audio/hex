@@ -1,0 +1,289 @@
+//! Recovery source loading, media relinking, and resident/verified project preparation.
+use super::ProjectSource;
+use crate::service::*;
+
+pub(in crate::service) type OpenCandidate = (Session, PathBuf, Option<DocumentHandle>, bool);
+
+pub(in crate::service) fn read_source(
+    source: &ProjectSource,
+) -> Result<(Project, PathBuf, Option<DocumentHandle>), String> {
+    let (project, path, document) = match source {
+        ProjectSource::Saved(path) => {
+            let (project, token) = hex_storage::load_with_token(path).map_err(|e| e.to_string())?;
+            let document = DocumentHandle::bound(absolute_document_path(path)?, token, &project);
+            (project, path, Some(document))
+        }
+        ProjectSource::Journal(path) => (
+            hex_storage::load_journal(path).map_err(|e| e.to_string())?,
+            path,
+            None,
+        ),
+        ProjectSource::SavedJournal(path) => {
+            let journal = hex_storage::journal_path(path).map_err(|e| e.to_string())?;
+            (
+                hex_storage::load_journal(&journal).map_err(|e| e.to_string())?,
+                path,
+                None,
+            )
+        }
+        ProjectSource::PreviousSave(path) => (
+            hex_storage::load_recovery(path)
+                .map_err(|e| e.to_string())?
+                .project,
+            path,
+            None,
+        ),
+        ProjectSource::AutomationDraft { path, limits } => {
+            let reader = hex_storage::automation_draft::DraftReader::open(path, *limits)
+                .map_err(|error| error.to_string())?;
+            (reader.source().clone(), path, None)
+        }
+    };
+    Ok((project, absolute_document_base(path)?, document))
+}
+
+fn validate_sampler_source_identity(project: &Project) -> Result<bool, String> {
+    let private_sampler =
+        hex_engine::native_device_resources::requires_private_sampler_sources(project);
+    if private_sampler
+        && project
+            .tracks()
+            .iter()
+            .filter_map(|track| track.instrument())
+            .filter(|device| device.state().type_id().as_str() == Ok("hex.instrument.sampler"))
+            .flat_map(|device| device.state().asset_references())
+            .any(|reference| {
+                !project.assets().any(|asset| {
+                    asset.id().value() == reference.asset.value()
+                        && asset.original_source().is_some()
+                })
+            })
+    {
+        return Err("sampler reopening requires qualified original source reconstruction and saved content identity".into());
+    }
+    Ok(private_sampler)
+}
+
+/// Shared reservation, audio mode, and admission inputs for project open/rebuild.
+pub(in crate::service) struct OpenSourceOptions<'a> {
+    pub(in crate::service) history_capacity: usize,
+    pub(in crate::service) mode: DocumentAudioMode,
+    pub(in crate::service) reservation: Option<SourcePlanReservation>,
+    pub(in crate::service) native: Option<crate::ResidentNativeReservation>,
+    pub(in crate::service) frame_allowance: u64,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) force_file_backed: bool,
+    pub(in crate::service) progress: Option<&'a open_progress::ProjectOpenGuard>,
+    pub(in crate::service) deferred_cache:
+        Option<&'a mut Vec<worker::cache_warmer::DeferredCacheTask>>,
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) fn open_source_with_limits(
+    current: &Session,
+    history_capacity: usize,
+    source: &ProjectSource,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    native: Option<crate::ResidentNativeReservation>,
+    frame_allowance: u64,
+    admission: sampler_export::Admission<'_>,
+) -> Result<OpenCandidate, String> {
+    open_source_with_file_backing(
+        current,
+        source,
+        relinks,
+        OpenSourceOptions {
+            history_capacity,
+            mode,
+            reservation,
+            native,
+            frame_allowance,
+            admission,
+            force_file_backed: false,
+            progress: None,
+            deferred_cache: None,
+        },
+    )
+}
+
+pub(in crate::service) fn open_source_with_file_backing(
+    current: &Session,
+    source: &ProjectSource,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+    options: OpenSourceOptions<'_>,
+) -> Result<OpenCandidate, String> {
+    let (mut project, project_dir, document) = read_source(source)?;
+    let dirty = document.is_none() || !relinks.is_empty();
+    if !relinks.is_empty() {
+        if relinks.keys().any(|id| project.asset(*id).is_none()) {
+            return Err("relink refers to an unknown asset".into());
+        }
+        let paths = relinks
+            .iter()
+            .map(|(&id, path)| absolute_document_path(path).map(|path| (id, path)))
+            .collect::<Result<Vec<_>, _>>()?;
+        project = project.with_asset_paths(paths).map_err(|e| e.to_string())?;
+    }
+    // Validate saved sampler identity before inspecting its media. The prepare
+    // boundary repeats this check because other callers enter it directly.
+    let _private_sampler = validate_sampler_source_identity(&project)?;
+    project = with_missing_media_offline(project, &project_dir, relinks)?;
+    let session = prepare_project_with_file_backing(current, project, &project_dir, options)?;
+    Ok((session, project_dir, document, dirty))
+}
+
+mod prepare;
+#[cfg(test)]
+pub(in crate::service) use prepare::prepare_project;
+pub(in crate::service) use prepare::prepare_project_with_file_backing;
+
+fn asset_media_path(project_dir: &Path, asset: &hex_project::Asset) -> PathBuf {
+    if asset.path().is_absolute() {
+        asset.path().to_path_buf()
+    } else {
+        project_dir.join(asset.path())
+    }
+}
+
+fn online_assets(project: &Project) -> impl Iterator<Item = &hex_project::Asset> {
+    project
+        .assets()
+        .filter(|asset| !project.asset_offline(asset.id()))
+}
+
+/// Mark ordinary assets whose files are absent as offline so the project opens
+/// with their clips silent; nothing is dropped and paths are kept. Missing
+/// device or Session-grid media is still refused (see
+/// [`Project::with_offline_assets`]), and an existing path that cannot be
+/// inspected is left for the loader to report. A supplied replacement must still
+/// exist; losing it must not commit an offline asset with the replacement path.
+fn with_missing_media_offline(
+    project: Project,
+    base: &Path,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+) -> Result<Project, String> {
+    let mut missing = Vec::new();
+    for asset in project.assets() {
+        let path = asset_media_path(base, asset);
+        if matches!(std::fs::metadata(&path), Err(error) if missing_media::path_is_absent(&error)) {
+            if relinks.contains_key(&asset.id()) {
+                return Err(format!(
+                    "located media is missing: {}",
+                    hex_storage::text::verbatim(path.display())
+                ));
+            }
+            missing.push(asset.id());
+        }
+    }
+    if missing.is_empty() {
+        return Ok(project);
+    }
+    project
+        .with_offline_assets(missing)
+        .map_err(|error| format!("missing media: {error}"))
+}
+
+/// Precompute in a single `O(clips)` pass the set of assets that require
+/// materialized resident processing. Equivalent to calling
+/// [`asset_requires_resident_processing`] for each asset individually.
+fn assets_requiring_resident_processing(
+    project: &Project,
+) -> std::collections::BTreeSet<hex_project::AssetId> {
+    let mut required = std::collections::BTreeSet::new();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        if clip.has_retained_audio_roots() {
+            for referenced in clip.referenced_assets() {
+                if !required.contains(&referenced)
+                    && !hex_engine::audio_transform::group_clip_uses_bounded_source_windows(
+                        project, clip, referenced,
+                    )
+                {
+                    required.insert(referenced);
+                }
+            }
+            continue;
+        }
+        let asset = clip.asset();
+        if required.contains(&asset) {
+            continue;
+        }
+        if crate::audio_sources::plain_pitch_requirement(project, clip).is_some()
+            || !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip,
+            )
+        {
+            continue;
+        }
+        let streamed_processing =
+            clip.audio_edit()
+                .zip(project.asset(asset))
+                .is_some_and(|(edit, source)| {
+                    (clip.duration() > hex_project::MAX_AUDIO_DOMAIN_FRAMES
+                        || source.playback_frames() > hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+                        && (edit.is_streamed_granular_root()
+                            || hex_engine::audio_transform::streamed_repitch_map(
+                                edit,
+                                project.tempo_map(),
+                                source.playback_frames(),
+                                &cancel,
+                            )
+                            .is_ok())
+                });
+        if !streamed_processing {
+            required.insert(asset);
+        }
+    }
+    required
+}
+
+/// Keep materialized processing dependencies resident. Complete plain pitch,
+/// supported long Re-Pitch/granular roots, and grouped clips whose retained
+/// roots use bounded playback-rate windows can stay file-backed; other edits
+/// retain resident preparation.
+#[cfg(test)]
+pub(super) fn asset_requires_resident_processing(
+    project: &Project,
+    asset: hex_project::AssetId,
+) -> bool {
+    assets_requiring_resident_processing(project).contains(&asset)
+}
+
+pub(in crate::service) fn absolute_document_path(path: &Path) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(path))
+            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
+    }
+}
+
+fn absolute_document_base(path: &Path) -> Result<PathBuf, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if parent.is_absolute() {
+        Ok(parent.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(parent))
+            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
+    }
+}
+
+pub(super) fn asset_used_as_clip_or_freeze(project: &Project, asset: hex_project::AssetId) -> bool {
+    project.tracks().iter().any(|track| {
+        track.frozen().is_some_and(|frozen| frozen.asset == asset)
+            || track.clips().iter().any(|clip| {
+                clip.referenced_assets()
+                    .any(|referenced| referenced == asset)
+            })
+    }) || project.session_cells().iter().any(|cell| {
+        matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == asset)
+    })
+}

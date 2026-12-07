@@ -68,7 +68,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         current: ctx.worker.media.resident_snapshot.as_ref(),
                         admission,
                     },
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                 ) {
                     Ok(Some(prepared)) => {
                         resident_audio::adopt_document_snapshot(
@@ -277,7 +277,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 &mut ctx.worker.doc.session,
                 matches!(request, Request::Redo),
                 context,
-                &mut ctx.worker.io.events,
+                ctx.worker.io.events,
                 &mut ctx.worker.media.resident_snapshot,
                 admission,
             ) {
@@ -319,7 +319,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                     project_generation: ctx.worker.doc.project_generation,
                     editor_revision: ctx.worker.doc.revision.saturating_add(1),
                 },
-                &mut ctx.worker.io.events,
+                ctx.worker.io.events,
                 &mut ctx.worker.media.resident_snapshot,
                 admission,
             ) {
@@ -478,7 +478,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         .media
                         .compiled
                         .as_ref()
-                        .filter(|_| ctx.worker.devices.comparison_binding.is_some())
+                        .filter(|_| ctx.worker.comparison_binding.is_some())
                         .map(|(_, artifact)| artifact);
                     let finish =
                         |source: &Project, target: &Project, prepared: &Arc<PreparedRevision>| {

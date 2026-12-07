@@ -57,80 +57,29 @@ pub(super) enum ArrangementClipboard {
     Clips(Arc<hex_project::ClipClipboard>),
 }
 
-/// Document, persistence, recovery, and editing-clipboard state owned by the worker.
-pub(super) struct WorkerDocumentState<'a> {
-    pub(super) session: Session,
-    pub(super) history_capacity: usize,
-    pub(super) document_intent: Arc<std::sync::atomic::AtomicU64>,
-    pub(super) revision: u64,
-    pub(super) unsaved: bool,
-    pub(super) project_generation: u64,
-    pub(super) state: Arc<ViewState>,
-    pub(super) document: Option<DocumentHandle>,
-    pub(super) media_base: Option<PathBuf>,
-    pub(super) recovery: Option<PathBuf>,
-    pub(super) journal: Option<hex_storage::Journal>,
-    pub(super) recovery_tracker: recovery::RecoveryTracker,
-    pub(super) range_clipboard: Option<ArrangementClipboard>,
-    pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
-    pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
-    pub(super) automation_locked: Arc<AtomicBool>,
-    pub(super) auto_color_group_tracks: Arc<AtomicBool>,
-    pub(super) defaults_root: Option<&'a Path>,
-}
-
-/// Compiled audio, resident preview, import decode, and live-input state owned by the worker.
-pub(super) struct WorkerMediaState {
-    pub(super) midi_preview: Arc<hex_engine::MidiArrangementPreview>,
-    pub(super) resident_seek: Option<resident_seek::Lane>,
-    pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,
-    pub(super) current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
-    pub(super) resident_snapshot: Option<resident_audio::Snapshot>,
-    pub(super) resident_preview: Option<resident_preview::Preview>,
-    pub(super) import_decode: truncated_import::ImportDecode,
-    pub(super) keyboard_activation: Option<(
-        u64,
-        u64,
-        hex_project::TrackId,
-        Arc<hex_live_input::ComputerKeyboardInput>,
-    )>,
-    pub(super) keyboard_tuning_hint:
-        Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
-    pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
-    pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-}
-
-/// Active device/tuning gestures and in-flight device mutations owned by the worker.
-pub(super) struct WorkerDeviceState<'a> {
-    pub(super) device_gesture: GestureMachine,
-    pub(super) tuning_gesture: TuningGestureMachine,
-    pub(super) pending_sampler_parameter: Option<SamplerEdit>,
-    pub(super) pending_plugin_effect: Option<plugin_effect::Pending>,
-    pub(super) pending_device_insert: Option<resident_audio::device_insert::Pending>,
-    pub(super) pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
-    pub(super) comparison_binding: &'a Option<ComparisonAudioBinding>,
-}
-
-/// Worker request/event channels, export lane, and automation recording lanes.
+/// Worker request/event channels, export lane, and automation recording lanes
+/// borrowed directly from [`WorkerLoop`] during request dispatch.
 pub(super) struct WorkerIoState<'a> {
-    pub(super) requests: Receiver<QueuedRequest>,
-    pub(super) events: WorkerEvents,
-    pub(super) export_lane: ExportLane,
-    pub(super) native_automation_take: native_automation_recording::Lane,
-    pub(super) plugin_recording: plugin_recording::State,
-    pub(super) cache_warmer: cache_warmer::CacheWarmer,
+    pub(super) events: &'a mut WorkerEvents,
+    pub(super) export_lane: &'a mut ExportLane,
+    pub(super) native_automation_take: &'a mut native_automation_recording::Lane,
+    pub(super) plugin_recording: &'a mut plugin_recording::State,
+    pub(super) cache_warmer: &'a mut cache_warmer::CacheWarmer,
     pub(super) open_progress: &'a Arc<open_progress::ProjectOpenTracker>,
     pub(super) adopted_device_draft:
         &'a Option<(PathBuf, native_automation_recording::TakePublication)>,
 }
 
 /// Long-lived worker state and borrowed request context carried across dispatch,
-/// decomposed into four cohesive subsystem owners.
+/// borrowing directly from [`WorkerLoopCore`] and [`WorkerLoop`] channels.
 pub(super) struct WorkerState<'a> {
-    pub(super) doc: WorkerDocumentState<'a>,
-    pub(super) media: WorkerMediaState,
-    pub(super) devices: WorkerDeviceState<'a>,
+    pub(super) doc: &'a mut CoreDocumentState,
+    pub(super) media: &'a mut CoreMediaState,
+    pub(super) devices: &'a mut CoreDeviceState,
     pub(super) io: WorkerIoState<'a>,
+    pub(super) defaults_root: Option<&'a Path>,
+    pub(super) import_decode: &'a mut truncated_import::ImportDecode,
+    pub(super) comparison_binding: &'a Option<ComparisonAudioBinding>,
 }
 
 /// Canonical project revision, created-item selection, and cut-clipboard outputs
@@ -330,58 +279,59 @@ struct WorkerLoop {
 }
 
 /// Persistent document, revision, clipboard, and recovery state owned by [`WorkerLoopCore`].
-struct CoreDocumentState {
-    session: Session,
-    history_capacity: usize,
-    document_intent: Arc<std::sync::atomic::AtomicU64>,
-    revision: u64,
-    unsaved: bool,
-    project_generation: u64,
-    state: Arc<ViewState>,
-    document: Option<DocumentHandle>,
-    media_base: Option<PathBuf>,
-    recovery: Option<PathBuf>,
-    journal: Option<hex_storage::Journal>,
-    recovery_tracker: recovery::RecoveryTracker,
-    range_clipboard: Option<ArrangementClipboard>,
-    track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
-    device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
-    automation_locked: Arc<AtomicBool>,
-    auto_color_group_tracks: Arc<AtomicBool>,
-    pending_recovery_notifications: Vec<recovery::CompletedCheckpoint>,
+pub(super) struct CoreDocumentState {
+    pub(super) session: Session,
+    pub(super) history_capacity: usize,
+    pub(super) document_intent: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) revision: u64,
+    pub(super) unsaved: bool,
+    pub(super) project_generation: u64,
+    pub(super) state: Arc<ViewState>,
+    pub(super) document: Option<DocumentHandle>,
+    pub(super) media_base: Option<PathBuf>,
+    pub(super) recovery: Option<PathBuf>,
+    pub(super) journal: Option<hex_storage::Journal>,
+    pub(super) recovery_tracker: recovery::RecoveryTracker,
+    pub(super) range_clipboard: Option<ArrangementClipboard>,
+    pub(super) track_clipboard: Option<Arc<hex_project::TrackClipboard>>,
+    pub(super) device_clipboard: Option<Arc<hex_project::DeviceClipboard>>,
+    pub(super) automation_locked: Arc<AtomicBool>,
+    pub(super) auto_color_group_tracks: Arc<AtomicBool>,
+    pub(super) pending_recovery_notifications: Vec<recovery::CompletedCheckpoint>,
 }
 
 /// Persistent audio compilation, resident playback, live-input, and audition state owned by [`WorkerLoopCore`].
-struct CoreMediaState {
-    midi_preview: Arc<hex_engine::MidiArrangementPreview>,
-    resident_seek: Option<resident_seek::Lane>,
-    compiled: Option<(u64, Arc<PreparedRevision>)>,
-    current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
-    resident_snapshot: Option<resident_audio::Snapshot>,
-    resident_preview: Option<resident_preview::Preview>,
-    keyboard_activation: Option<(
+pub(super) struct CoreMediaState {
+    pub(super) midi_preview: Arc<hex_engine::MidiArrangementPreview>,
+    pub(super) resident_seek: Option<resident_seek::Lane>,
+    pub(super) compiled: Option<(u64, Arc<PreparedRevision>)>,
+    pub(super) current_sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
+    pub(super) resident_snapshot: Option<resident_audio::Snapshot>,
+    pub(super) resident_preview: Option<resident_preview::Preview>,
+    pub(super) keyboard_activation: Option<(
         u64,
         u64,
         hex_project::TrackId,
         Arc<hex_live_input::ComputerKeyboardInput>,
     )>,
-    keyboard_tuning_hint: Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
-    audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
-    live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
-    clip_audition_lane: clip_audition::Lane,
-    verified_clip_audition_lane: clip_audition::VerifiedLane,
-    verified_gain_lane: clip_audition::VerifiedGainLane,
-    verified_play_start_lane: clip_audition::VerifiedPlayStartLane,
+    pub(super) keyboard_tuning_hint:
+        Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
+    pub(super) audition_activation: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
+    pub(super) live_expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
+    pub(super) clip_audition_lane: clip_audition::Lane,
+    pub(super) verified_clip_audition_lane: clip_audition::VerifiedLane,
+    pub(super) verified_gain_lane: clip_audition::VerifiedGainLane,
+    pub(super) verified_play_start_lane: clip_audition::VerifiedPlayStartLane,
 }
 
 /// Persistent device/tuning gesture and pending device-operation state owned by [`WorkerLoopCore`].
-struct CoreDeviceState {
-    device_gesture: GestureMachine,
-    tuning_gesture: TuningGestureMachine,
-    pending_sampler_parameter: Option<SamplerEdit>,
-    pending_plugin_effect: Option<plugin_effect::Pending>,
-    pending_device_insert: Option<resident_audio::device_insert::Pending>,
-    pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
+pub(super) struct CoreDeviceState {
+    pub(super) device_gesture: GestureMachine,
+    pub(super) tuning_gesture: TuningGestureMachine,
+    pub(super) pending_sampler_parameter: Option<SamplerEdit>,
+    pub(super) pending_plugin_effect: Option<plugin_effect::Pending>,
+    pub(super) pending_device_insert: Option<resident_audio::device_insert::Pending>,
+    pub(super) pending_stopped_restore: Option<hex_engine::AudioSourceContext>,
 }
 
 /// Persistent asynchronous export and recording lane state owned by [`WorkerLoopCore`].
@@ -476,17 +426,13 @@ pub(super) fn run_worker(init: WorkerInit) {
         let (request, resolution_failure) = worker.resolve_source_bound_edit(request, &mut exec);
         let barrier_failure =
             worker.preflight_and_finalize_gesture_barrier(&request, resolution_failure, &mut exec);
-        let (mut next_worker, exec, flow) =
-            worker.dispatch_domain_request(request, barrier_failure, exec);
+        let flow = worker.dispatch_domain_request(request, barrier_failure, &mut exec);
         if flow.is_break() {
-            worker = next_worker;
             continue;
         }
-        if !next_worker.publish_and_deliver(exec) {
-            worker = next_worker;
+        if !worker.publish_and_deliver(exec) {
             break;
         }
-        worker = next_worker;
     }
     worker.flush_recovery_on_exit();
     if worker

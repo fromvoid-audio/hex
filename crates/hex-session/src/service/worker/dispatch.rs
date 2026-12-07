@@ -4,80 +4,11 @@ use std::ops::ControlFlow;
 
 impl WorkerLoop {
     pub(super) fn dispatch_domain_request(
-        self,
+        &mut self,
         request: Request,
         barrier_failure: Option<String>,
-        mut exec: RequestExecution,
-    ) -> (Self, RequestExecution, ControlFlow<()>) {
-        let Self {
-            mut events,
-            mut requests,
-            export_events,
-            track_switch_views,
-            arrangement_edit_views,
-            clip_audition,
-            open_progress,
-            worker_diagnostics,
-            core,
-        } = self;
-        let WorkerLoopCore {
-            doc:
-                CoreDocumentState {
-                    mut session,
-                    history_capacity,
-                    mut document_intent,
-                    mut revision,
-                    mut unsaved,
-                    project_generation,
-                    mut state,
-                    mut document,
-                    mut media_base,
-                    mut recovery,
-                    mut journal,
-                    mut recovery_tracker,
-                    mut range_clipboard,
-                    mut track_clipboard,
-                    mut device_clipboard,
-                    automation_locked,
-                    auto_color_group_tracks,
-                    pending_recovery_notifications,
-                },
-            media:
-                CoreMediaState {
-                    mut midi_preview,
-                    mut resident_seek,
-                    mut compiled,
-                    mut current_sources,
-                    mut resident_snapshot,
-                    mut resident_preview,
-                    mut keyboard_activation,
-                    mut keyboard_tuning_hint,
-                    mut audition_activation,
-                    mut live_expression,
-                    clip_audition_lane,
-                    verified_clip_audition_lane,
-                    verified_gain_lane,
-                    verified_play_start_lane,
-                },
-            devices:
-                CoreDeviceState {
-                    mut device_gesture,
-                    mut tuning_gesture,
-                    mut pending_sampler_parameter,
-                    mut pending_plugin_effect,
-                    mut pending_device_insert,
-                    mut pending_stopped_restore,
-                },
-            lanes:
-                CoreLaneState {
-                    mut export_lane,
-                    mut native_automation_take,
-                    mut plugin_recording,
-                    mut cache_warmer,
-                    recording_barrier,
-                    pending_export_events,
-                },
-        } = core;
+        exec: &mut RequestExecution,
+    ) -> ControlFlow<()> {
         let save_correlation = exec.meta.save_correlation;
         let recording_barrier_completion = exec.meta.recording_barrier_completion;
         let repeated_device_insert = exec.meta.repeated_device_insert;
@@ -87,19 +18,21 @@ impl WorkerLoop {
         let mut import_decode = std::mem::take(&mut exec.meta.import_decode);
         let adopted_device_draft = exec.meta.adopted_device_draft.take();
         let mut dispatch_flow = ControlFlow::Continue(());
+        let project_generation = self.core.doc.project_generation;
+        let revision = self.core.doc.revision;
         let comparison_binding = match &request {
             Request::CompareDevice { .. } | Request::Undo | Request::Redo => {
                 ComparisonAudioBinding::advance(
-                    &state,
+                    &self.core.doc.state,
                     project_generation,
                     revision.saturating_add(1),
-                    &session,
+                    &self.core.doc.session,
                 )
             }
             _ => None,
         };
         let private_sampler = hex_engine::native_device_resources::requires_private_sampler_sources(
-            session.project(),
+            self.core.doc.session.project(),
         );
         exec.meta.private_sampler = private_sampler;
         let sampler_load_complete = match &request {
@@ -115,8 +48,11 @@ impl WorkerLoop {
             }),
             _ => None,
         };
-        let native_edit_refusal = !events.resident_publication_enabled()
-            && export_lane
+        let native_edit_refusal = !self.events.resident_publication_enabled()
+            && self
+                .core
+                .lanes
+                .export_lane
                 .native_hold
                 .current_context
                 .is_some_and(|c| c.project_generation == project_generation)
@@ -148,7 +84,8 @@ impl WorkerLoop {
                     | Request::MoveExistingClips { .. }
                     | Request::ImportDeviceAsset { .. }
             );
-        let sampler_without_resident = private_sampler && !events.resident_publication_enabled();
+        let sampler_without_resident =
+            private_sampler && !self.events.resident_publication_enabled();
         let sampler_refusal = sampler_without_resident
             && !matches!(
                 &request,
@@ -267,7 +204,7 @@ impl WorkerLoop {
         } else if sampler_refusal || (loading_track_catalog && sampler_without_resident) {
             Some((
                 RefusalKind::Error,
-                if events.native_audio_requested() {
+                if self.events.native_audio_requested() {
                     "sampler supports computer keyboard, frame-zero arrangement play and stop; other history steps and runtime tools are unavailable"
                 } else {
                     "sampler supports private offline export; native playback, other history steps and runtime tools are unavailable"
@@ -284,68 +221,32 @@ impl WorkerLoop {
                 reason,
                 kind,
                 revision,
-                &device_gesture,
-                &tuning_gesture,
+                &self.core.devices.device_gesture,
+                &self.core.devices.tuning_gesture,
                 &mut exec.outcome,
             );
         } else {
+            let outcome = std::mem::take(&mut exec.outcome);
             let mut ctx = WorkerDispatch {
                 meta: &mut exec.meta,
                 worker: WorkerState {
-                    doc: WorkerDocumentState {
-                        session,
-                        history_capacity,
-                        document_intent,
-                        revision,
-                        unsaved,
-                        project_generation,
-                        state,
-                        document,
-                        media_base,
-                        recovery,
-                        journal,
-                        recovery_tracker,
-                        range_clipboard,
-                        track_clipboard,
-                        device_clipboard,
-                        automation_locked: Arc::clone(&automation_locked),
-                        auto_color_group_tracks: Arc::clone(&auto_color_group_tracks),
-                        defaults_root,
-                    },
-                    media: WorkerMediaState {
-                        midi_preview,
-                        resident_seek,
-                        compiled,
-                        current_sources,
-                        resident_snapshot,
-                        resident_preview,
-                        import_decode,
-                        keyboard_activation,
-                        keyboard_tuning_hint,
-                        audition_activation,
-                        live_expression,
-                    },
-                    devices: WorkerDeviceState {
-                        device_gesture,
-                        tuning_gesture,
-                        pending_sampler_parameter,
-                        pending_plugin_effect,
-                        pending_device_insert,
-                        pending_stopped_restore,
-                        comparison_binding: &comparison_binding,
-                    },
+                    doc: &mut self.core.doc,
+                    media: &mut self.core.media,
+                    devices: &mut self.core.devices,
                     io: WorkerIoState {
-                        requests,
-                        events,
-                        export_lane,
-                        native_automation_take,
-                        plugin_recording,
-                        cache_warmer,
-                        open_progress: &open_progress,
+                        events: &mut self.events,
+                        export_lane: &mut self.core.lanes.export_lane,
+                        native_automation_take: &mut self.core.lanes.native_automation_take,
+                        plugin_recording: &mut self.core.lanes.plugin_recording,
+                        cache_warmer: &mut self.core.lanes.cache_warmer,
+                        open_progress: &self.open_progress,
                         adopted_device_draft: &adopted_device_draft,
                     },
+                    defaults_root,
+                    import_decode: &mut import_decode,
+                    comparison_binding: &comparison_binding,
                 },
-                outcome: exec.outcome,
+                outcome,
             };
             let flow = match request {
                 req @ (Request::ArmGainRecording { .. }
@@ -475,42 +376,6 @@ impl WorkerLoop {
                 | Request::RestoreStoppedPlayback
                 | Request::TuningGesture(..)) => live_input::handle(&mut ctx, req),
             };
-            session = ctx.worker.doc.session;
-            document_intent = ctx.worker.doc.document_intent;
-            revision = ctx.worker.doc.revision;
-            unsaved = ctx.worker.doc.unsaved;
-            state = ctx.worker.doc.state;
-            document = ctx.worker.doc.document;
-            media_base = ctx.worker.doc.media_base;
-            recovery = ctx.worker.doc.recovery;
-            journal = ctx.worker.doc.journal;
-            recovery_tracker = ctx.worker.doc.recovery_tracker;
-            range_clipboard = ctx.worker.doc.range_clipboard;
-            track_clipboard = ctx.worker.doc.track_clipboard;
-            device_clipboard = ctx.worker.doc.device_clipboard;
-            midi_preview = ctx.worker.media.midi_preview;
-            resident_seek = ctx.worker.media.resident_seek;
-            compiled = ctx.worker.media.compiled;
-            current_sources = ctx.worker.media.current_sources;
-            resident_snapshot = ctx.worker.media.resident_snapshot;
-            resident_preview = ctx.worker.media.resident_preview;
-            import_decode = ctx.worker.media.import_decode;
-            keyboard_activation = ctx.worker.media.keyboard_activation;
-            keyboard_tuning_hint = ctx.worker.media.keyboard_tuning_hint;
-            audition_activation = ctx.worker.media.audition_activation;
-            live_expression = ctx.worker.media.live_expression;
-            device_gesture = ctx.worker.devices.device_gesture;
-            tuning_gesture = ctx.worker.devices.tuning_gesture;
-            pending_sampler_parameter = ctx.worker.devices.pending_sampler_parameter;
-            pending_plugin_effect = ctx.worker.devices.pending_plugin_effect;
-            pending_device_insert = ctx.worker.devices.pending_device_insert;
-            pending_stopped_restore = ctx.worker.devices.pending_stopped_restore;
-            requests = ctx.worker.io.requests;
-            events = ctx.worker.io.events;
-            export_lane = ctx.worker.io.export_lane;
-            native_automation_take = ctx.worker.io.native_automation_take;
-            plugin_recording = ctx.worker.io.plugin_recording;
-            cache_warmer = ctx.worker.io.cache_warmer;
             exec.outcome = ctx.outcome;
             dispatch_flow = flow;
         }
@@ -524,71 +389,7 @@ impl WorkerLoop {
         exec.meta.adopted_device_draft = adopted_device_draft;
         exec.meta.comparison_binding = comparison_binding;
         exec.meta.sampler_load_complete = sampler_load_complete;
-        let worker = Self {
-            events,
-            requests,
-            export_events,
-            track_switch_views,
-            arrangement_edit_views,
-            clip_audition,
-            open_progress,
-            worker_diagnostics,
-            core: WorkerLoopCore {
-                doc: CoreDocumentState {
-                    session,
-                    history_capacity,
-                    document_intent,
-                    revision,
-                    unsaved,
-                    project_generation,
-                    state,
-                    document,
-                    media_base,
-                    recovery,
-                    journal,
-                    recovery_tracker,
-                    range_clipboard,
-                    track_clipboard,
-                    device_clipboard,
-                    automation_locked,
-                    auto_color_group_tracks,
-                    pending_recovery_notifications,
-                },
-                media: CoreMediaState {
-                    midi_preview,
-                    resident_seek,
-                    compiled,
-                    current_sources,
-                    resident_snapshot,
-                    resident_preview,
-                    keyboard_activation,
-                    keyboard_tuning_hint,
-                    audition_activation,
-                    live_expression,
-                    clip_audition_lane,
-                    verified_clip_audition_lane,
-                    verified_gain_lane,
-                    verified_play_start_lane,
-                },
-                devices: CoreDeviceState {
-                    device_gesture,
-                    tuning_gesture,
-                    pending_sampler_parameter,
-                    pending_plugin_effect,
-                    pending_device_insert,
-                    pending_stopped_restore,
-                },
-                lanes: CoreLaneState {
-                    export_lane,
-                    native_automation_take,
-                    plugin_recording,
-                    cache_warmer,
-                    recording_barrier,
-                    pending_export_events,
-                },
-            },
-        };
-        (worker, exec, dispatch_flow)
+        dispatch_flow
     }
 }
 

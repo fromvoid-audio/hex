@@ -354,7 +354,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ),
                     },
                     &mut ctx.worker.media.resident_snapshot,
-                    &mut ctx.worker.media.import_decode,
+                    ctx.worker.import_decode,
                 )
             })();
             match result {
@@ -385,7 +385,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             ),
-            &mut ctx.worker.media.import_decode,
+            ctx.worker.import_decode,
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
@@ -418,7 +418,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_seek.as_ref(),
                     ctx.worker.media.resident_preview.as_ref(),
                 ),
-                decode: &mut ctx.worker.media.import_decode,
+                decode: ctx.worker.import_decode,
             },
         ) {
             Ok(prepared) => {
@@ -453,7 +453,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_seek.as_ref(),
                         ctx.worker.media.resident_preview.as_ref(),
                     ),
-                    decode: &mut ctx.worker.media.import_decode,
+                    decode: ctx.worker.import_decode,
                 },
             ) {
                 Ok(prepared) => {
@@ -489,7 +489,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             ),
-            &mut ctx.worker.media.import_decode,
+            ctx.worker.import_decode,
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
@@ -527,7 +527,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_seek.as_ref(),
                     ctx.worker.media.resident_preview.as_ref(),
                 ),
-                decode: &mut ctx.worker.media.import_decode,
+                decode: ctx.worker.import_decode,
             },
         ) {
             Ok(prepared) => {
@@ -558,7 +558,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             ),
-            &mut ctx.worker.media.import_decode,
+            ctx.worker.import_decode,
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;

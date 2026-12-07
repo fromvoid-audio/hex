@@ -32,7 +32,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         &ctx.worker.doc.session,
                         command,
                         class,
-                        ctx.worker.doc.defaults_root,
+                        ctx.worker.defaults_root,
                     )
                 })
             };
@@ -55,7 +55,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             .compiled
                             .as_ref()
                             .map(|(_, artifact)| artifact.as_ref()),
-                        events: &mut ctx.worker.io.events,
+                        events: ctx.worker.io.events,
                         resident: &mut ctx.worker.media.resident_snapshot,
                         admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                             ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -227,7 +227,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             &ctx.worker.doc.session,
                             command,
                             class,
-                            ctx.worker.doc.defaults_root,
+                            ctx.worker.defaults_root,
                         )
                     }),
                     NativeDeviceDropSource::Existing {
@@ -283,7 +283,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .compiled
                                 .as_ref()
                                 .map(|(_, artifact)| artifact.as_ref()),
-                            events: &mut ctx.worker.io.events,
+                            events: ctx.worker.io.events,
                             resident: &mut ctx.worker.media.resident_snapshot,
                             admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                                 ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
