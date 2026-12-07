@@ -90,6 +90,17 @@ impl State {
             trail_pad_ms: prefs.trail_pad_ms(),
         }
     }
+
+    pub(super) fn numeric_controls(&self) -> impl Iterator<Item = &Entity<NumericControl>> {
+        self.bindings.iter().flat_map(|bindings| {
+            [
+                &bindings.threshold.control,
+                &bindings.min_silence.control,
+                &bindings.lead_pad.control,
+                &bindings.trail_pad.control,
+            ]
+        })
+    }
 }
 
 fn round_ms(value: f64) -> Option<u64> {

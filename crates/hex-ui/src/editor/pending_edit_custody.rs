@@ -67,6 +67,7 @@ pub(in crate::editor) enum PendingEditCategory {
     BrowserInsertions,
     SampleDrop,
     ProjectRate,
+    ProjectTargetGain,
 }
 
 impl PendingEditCategory {
@@ -112,6 +113,7 @@ impl PendingEditCategory {
         Self::BrowserInsertions,
         Self::SampleDrop,
         Self::ProjectRate,
+        Self::ProjectTargetGain,
     ];
 
     /// Subset of categories that support idle-queue abandonment retirement during tick.
@@ -241,6 +243,9 @@ impl EditorView {
         self.section_request_complete(event);
         self.settings
             .project_rate
+            .observe(self.project_generation, event);
+        self.settings
+            .project_target_gain
             .observe(self.project_generation, event);
         self.track_reorder_complete(event);
         self.sample_drop_complete(event);
@@ -391,6 +396,7 @@ impl EditorView {
                     false
                 }
             }
+            PendingEditCategory::ProjectTargetGain => self.settings.project_target_gain.clear_all(),
         }
     }
 
@@ -450,7 +456,8 @@ impl EditorView {
             | PendingEditCategory::SectionLaunchAfterLoop
             | PendingEditCategory::BrowserInsertions
             | PendingEditCategory::SampleDrop
-            | PendingEditCategory::ProjectRate => false,
+            | PendingEditCategory::ProjectRate
+            | PendingEditCategory::ProjectTargetGain => false,
         }
     }
 }

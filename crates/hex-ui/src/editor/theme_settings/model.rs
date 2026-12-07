@@ -254,6 +254,13 @@ pub(in super::super) struct ThemeSettingsState {
 }
 
 impl ThemeSettingsState {
+    pub(super) fn numeric_controls(&self) -> impl Iterator<Item = &Entity<NumericControl>> {
+        self.controls
+            .values()
+            .chain(self.hsb_controls.values())
+            .map(|control| &control.entity)
+    }
+
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(in super::super) fn test_path(&self) -> &std::path::Path {
         self.path.as_deref().unwrap_or(std::path::Path::new(""))

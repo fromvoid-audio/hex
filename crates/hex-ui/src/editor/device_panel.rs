@@ -63,6 +63,8 @@ mod device_picker;
 mod source_manager;
 mod source_picker;
 pub(in crate::editor) use device_picker::close as close_picker;
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) use device_picker::open as open_picker;
 pub(super) use device_picker::{
     bind_keys as bind_picker_keys, is_open as picker_is_open, overlay as picker_overlay,
 };

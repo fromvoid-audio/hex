@@ -819,3 +819,102 @@ fn window_close_waits_for_vst3_space_setting_save(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui::test]
+fn escape_inside_settings_numeric_control_cancels_edit_without_closing_settings(
+    cx: &mut TestAppContext,
+) {
+    let directory = TestDirectory::new();
+    let (handle, editor) = editor_fixture(cx, &directory);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+
+    let (red_control, initial_red) = editor.read_with(&visual, |view, _| {
+        assert!(view.settings.theme.open);
+        let role = view.settings.theme.selected_role;
+        let channel = ThemeChannel::new(role, RgbChannel::Red);
+        let control = view
+            .settings
+            .theme
+            .controls
+            .get(&channel)
+            .expect("red theme control")
+            .entity
+            .clone();
+        (control, channel.get(view.settings.theme.draft))
+    });
+
+    // Click the RGB red value readout to enter inline text-editing mode, then type digits.
+    click_bounds(&mut visual, "theme-primary-r-value");
+    visual.run_until_parked();
+    assert!(
+        red_control.read_with(&visual, |control, _| control.is_editing()),
+        "expected red RGB NumericControl to enter text-editing mode"
+    );
+    visual.simulate_keystrokes("9 9");
+    visual.run_until_parked();
+
+    // First Escape cancels only the active numeric edit; Settings stays open and draft stays unchanged.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(
+        !red_control.read_with(&visual, |control, _| control.is_editing()),
+        "Escape must exit numeric text-editing mode"
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.settings.theme.open,
+            "Escape while editing a Settings NumericControl must not close Settings"
+        );
+        let role = view.settings.theme.selected_role;
+        let channel = ThemeChannel::new(role, RgbChannel::Red);
+        assert_eq!(
+            channel.get(view.settings.theme.draft),
+            initial_red,
+            "cancelling numeric edit must not commit the typed draft"
+        );
+    });
+
+    // Second Escape (now with no active numeric edit) closes Settings cleanly.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.settings.theme.open,
+            "Escape with no active numeric edit must close Settings"
+        );
+    });
+
+    // Reopen, enter text editing again, and cancel Settings via button:
+    // the active numeric edit must cancel rather than committing on blur.
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    let red_control = editor.read_with(&visual, |view, _| {
+        let role = view.settings.theme.selected_role;
+        let channel = ThemeChannel::new(role, RgbChannel::Red);
+        view.settings
+            .theme
+            .controls
+            .get(&channel)
+            .expect("red theme control")
+            .entity
+            .clone()
+    });
+    click_bounds(&mut visual, "theme-primary-r-value");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("4 2");
+    visual.run_until_parked();
+    assert!(red_control.read_with(&visual, |control, _| control.is_editing()));
+
+    click_bounds(&mut visual, "cancel theme changes");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.settings.theme.open);
+        let role = view.settings.theme.selected_role;
+        let channel = ThemeChannel::new(role, RgbChannel::Red);
+        assert_eq!(channel.get(view.settings.theme.draft), initial_red);
+    });
+}

@@ -64,7 +64,11 @@ impl EditorView {
                             .flatten();
                     let install = crate::diagnostics::actions_enabled(cx)
                         .then(|| (event.state.revision, std::time::Instant::now()));
+                    let target_gain_before = self.active_target_gain_db().map(f32::to_bits);
                     let opened = self.receive(event);
+                    if self.active_target_gain_db().map(f32::to_bits) != target_gain_before {
+                        self.sync_all_meter_targets(cx);
+                    }
                     self.flush_recent_devices_save(cx);
                     if let Some((revision, started)) = install {
                         crate::diagnostics::record_ui_install(cx, revision, started.elapsed());
@@ -197,7 +201,11 @@ impl EditorView {
         if std::mem::take(&mut self.persistence.opening_project) {
             visible_change = true;
         }
+        let target_gain_before = self.active_target_gain_db().map(f32::to_bits);
         visible_change |= self.retire_all_pending_edits_on_disconnect();
+        if self.active_target_gain_db().map(f32::to_bits) != target_gain_before {
+            self.sync_all_meter_targets(cx);
+        }
         visible_change
     }
 

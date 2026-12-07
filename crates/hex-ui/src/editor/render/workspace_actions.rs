@@ -101,7 +101,7 @@ impl EditorView {
         )
         .on_action(
             cx.trace(|view, _: &super::super::ToggleBrowser, window, cx| {
-                if view.has_strict_blocking_modal() {
+                if view.has_blocking_overlay() {
                     return;
                 }
                 view.toggle_browser(window, cx);
@@ -242,8 +242,10 @@ impl EditorView {
         .capture_action(
             cx.trace(|view, _: &hex_widgets::NumericEscape, window, cx| {
                 if view.settings.theme.open {
-                    view.cancel_theme_settings(window, cx);
-                    cx.stop_propagation();
+                    if !view.has_active_settings_numeric_control(cx) {
+                        view.cancel_theme_settings(window, cx);
+                        cx.stop_propagation();
+                    }
                 } else if view.cancel_gain_draft(cx) {
                     view.focus.focus(window);
                     cx.stop_propagation();
@@ -304,6 +306,10 @@ impl EditorView {
                 return;
             }
             view.cancel_duplicate_chain();
+            let send_menu_closed = view.session_grid.send_menu_track.take().is_some();
+            if send_menu_closed {
+                super::super::device_panel::retire_removed_send_controls(view, cx);
+            }
             if super::super::device_panel::cancel_sampler_boundary(view)
                 | view.cancel_audio_loop_gesture()
                 | view.cancel_loop_rail_gesture()
@@ -328,6 +334,7 @@ impl EditorView {
                 | view.cancel_track_resize(cx)
                 | view.cancel_track_reorder()
                 | view.tracks.io.menu.take().is_some()
+                | send_menu_closed
             {
                 cx.stop_active_drag(window);
                 cx.stop_propagation();

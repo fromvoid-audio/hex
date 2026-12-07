@@ -105,7 +105,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_strict_blocking_modal() {
+        if self.has_blocking_overlay() {
             return;
         }
         self.browser.open = !self.browser.open;

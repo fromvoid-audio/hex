@@ -58,6 +58,9 @@ pub(super) struct State {
     binding: Option<Binding>,
 }
 impl State {
+    pub(super) fn numeric_control(&self) -> Option<&Entity<NumericControl>> {
+        self.binding.as_ref().map(|binding| &binding.control)
+    }
     pub(super) fn new(path: Option<PathBuf>) -> Self {
         Self {
             path,

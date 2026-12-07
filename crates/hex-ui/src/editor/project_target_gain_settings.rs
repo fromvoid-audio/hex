@@ -1,7 +1,10 @@
 //! Project-wide target gain headroom reference: live preview, Settings controls,
 //! and quick meter context menu. Canonical state lives in `hex-project` (`target_gain_db`)
 //! and commits via `TrackCommand::SetTargetGain` with full Undo/Redo and persistence.
-use super::EditorView;
+use super::{
+    EditorView,
+    pending_edit::{Disposition, Receipt},
+};
 use crate::theme;
 use gpui::{
     AppContext, Context, Div, Entity, Pixels, Point, Subscription, Window, div, prelude::*, px, rgb,
@@ -10,7 +13,7 @@ use hex_project::{
     Command, DEFAULT_TARGET_GAIN_DB, MAX_TARGET_GAIN_DB, MIN_TARGET_GAIN_DB, TrackCommand,
     validate_target_gain_db,
 };
-use hex_session::service::Request;
+use hex_session::service::{Event, Request};
 use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
     NumericControlPresentation, NumericEventPhase, NumericScale, NumericSpec,
@@ -38,8 +41,14 @@ struct Binding {
     _subscription: Subscription,
 }
 
+struct PendingTargetGain {
+    target_db: Option<f32>,
+    receipt: Receipt,
+}
+
 pub(super) struct State {
     preview: Option<Option<f32>>,
+    pending: Option<PendingTargetGain>,
     last_enabled_db: f32,
     binding: Option<Binding>,
 }
@@ -48,6 +57,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             preview: None,
+            pending: None,
             last_enabled_db: DEFAULT_TARGET_GAIN_DB,
             binding: None,
         }
@@ -57,6 +67,59 @@ impl Default for State {
 impl State {
     pub(super) fn clear_preview(&mut self) -> bool {
         self.preview.take().is_some()
+    }
+
+    pub(super) fn clear_all(&mut self) -> bool {
+        let had_preview = self.preview.take().is_some();
+        let had_pending = self.pending.take().is_some();
+        had_preview || had_pending
+    }
+
+    pub(super) fn matches(&self, request: &Request) -> bool {
+        self.pending.as_ref().is_some_and(|pending| {
+            pending.receipt.is_queued()
+                && matches!(
+                    request,
+                    Request::Edit(cmd)
+                        if matches!(
+                            cmd.as_track(),
+                            Some(TrackCommand::SetTargetGain { target_db })
+                                if target_db.map(f32::to_bits)
+                                    == pending.target_db.map(f32::to_bits)
+                        )
+                )
+        })
+    }
+
+    pub(super) fn submitted(&mut self, pending_count: usize) {
+        if let Some(pending) = &mut self.pending {
+            pending.receipt.submitted(pending_count);
+        }
+    }
+
+    pub(super) fn observe(&mut self, generation: u64, event: &Event) -> bool {
+        let mut retired = false;
+        if event.project_replaced {
+            retired |= self.preview.take().is_some();
+        }
+        if self.pending.as_mut().is_some_and(|pending| {
+            pending
+                .receipt
+                .observe(generation, event.project_replaced, event.request_complete)
+                != Disposition::Waiting
+        }) {
+            self.pending = None;
+            retired = true;
+        }
+        retired
+    }
+
+    pub(super) fn retire_pending(&mut self) -> bool {
+        self.pending.take().is_some()
+    }
+
+    pub(super) fn numeric_control(&self) -> Option<&Entity<NumericControl>> {
+        self.binding.as_ref().map(|binding| &binding.control)
     }
 }
 
@@ -76,11 +139,19 @@ fn format_target_label(target_db: Option<f32>) -> String {
 }
 
 impl EditorView {
-    /// Active project target gain in dBFS, honoring any live drag preview over committed state.
+    /// Active project target gain in dBFS, honoring live drag preview and
+    /// receipt-backed committed preview over canonical project state.
     pub(in crate::editor) fn active_target_gain_db(&self) -> Option<f32> {
         self.settings
             .project_target_gain
             .preview
+            .or_else(|| {
+                self.settings
+                    .project_target_gain
+                    .pending
+                    .as_ref()
+                    .map(|pending| pending.target_db)
+            })
             .unwrap_or_else(|| {
                 self.state
                     .as_ref()
@@ -132,14 +203,22 @@ impl EditorView {
             .state
             .as_ref()
             .and_then(|state| state.project.target_gain_db());
-        if current.map(f32::to_bits) == validated.map(f32::to_bits) {
+        if self.settings.project_target_gain.pending.is_none()
+            && current.map(f32::to_bits) == validated.map(f32::to_bits)
+        {
             self.sync_all_meter_targets(cx);
             cx.notify();
             return;
         }
-        let _ = self.enqueue(Request::Edit(Command::from(TrackCommand::SetTargetGain {
+        self.settings.project_target_gain.pending = Some(PendingTargetGain {
             target_db: validated,
-        })));
+            receipt: Receipt::new(self.project_generation),
+        });
+        if !self.enqueue(Request::Edit(Command::from(TrackCommand::SetTargetGain {
+            target_db: validated,
+        }))) {
+            self.settings.project_target_gain.retire_pending();
+        }
         self.sync_all_meter_targets(cx);
         cx.notify();
     }
@@ -515,5 +594,80 @@ mod tests {
         assert!(visual.debug_bounds(track_left_line).is_some());
         assert!(visual.debug_bounds(track_right_hit).is_some());
         assert!(visual.debug_bounds(track_right_pop).is_some());
+    }
+
+    #[gpui::test]
+    fn target_gain_commit_holds_pending_preview_across_delayed_ack_and_retires_on_refusal_and_disconnect(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, _, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+
+        // Commit -6 dB without pumping the worker reply yet.
+        editor.update(&mut visual, |view, cx| {
+            assert_eq!(view.active_target_gain_db(), None);
+            view.set_project_target_gain(Some(-6.0), cx);
+        });
+        // Completed repaint while worker ACK is still delayed: must hold -6.0 without release flicker.
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.target_gain_db(),
+                None,
+                "canonical state has not yet ACKed"
+            );
+            assert_eq!(
+                view.active_target_gain_db(),
+                Some(-6.0),
+                "released target gain must stay on committed value across delayed-ACK repaints"
+            );
+            assert!(view.pending_edits.is_registered(
+                crate::editor::pending_edit_custody::PendingEditCategory::ProjectTargetGain
+            ));
+            assert!(view.settings.project_target_gain.pending.is_some());
+        });
+
+        // Deliver worker ACK: canonical installs -6.0 and pending custody retires cleanly.
+        pump_move(&editor, &mut visual);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.target_gain_db(),
+                Some(-6.0)
+            );
+            assert_eq!(view.active_target_gain_db(), Some(-6.0));
+            assert!(view.settings.project_target_gain.pending.is_none());
+        });
+
+        // Early enqueue refusal retires pending target gain immediately back to canonical.
+        editor.update(&mut visual, |view, cx| {
+            view.persistence.pending_open_path = Some(std::path::PathBuf::from("/tmp/next.hex"));
+            view.set_project_target_gain(Some(-12.0), cx);
+            view.persistence.pending_open_path = None;
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.settings.project_target_gain.pending.is_none());
+            assert_eq!(view.active_target_gain_db(), Some(-6.0));
+        });
+
+        // Disconnect clears both live drag preview and pending receipt custody.
+        editor.update(&mut visual, |view, cx| {
+            view.preview_project_target_gain(-18.0, cx);
+            assert_eq!(view.active_target_gain_db(), Some(-18.0));
+            view.set_project_target_gain(Some(-18.0), cx);
+            view.preview_project_target_gain(-15.0, cx);
+            assert_eq!(view.active_target_gain_db(), Some(-15.0));
+            assert!(view.retire_all_pending_edits_on_disconnect());
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.settings.project_target_gain.preview.is_none());
+            assert!(view.settings.project_target_gain.pending.is_none());
+            assert_eq!(view.active_target_gain_db(), Some(-6.0));
+        });
     }
 }

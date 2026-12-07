@@ -979,3 +979,205 @@ fn mark_type_editor_modal_isolates_focus_raw_shortcuts_and_backdrop_mouse(cx: &m
     assert!(visual.debug_bounds("mark-type-editor-modal").is_none());
     assert!(visual.update(|window, _| editor_focus.is_focused(window)));
 }
+
+#[gpui::test]
+fn focal_brush_drag_skips_hidden_tracks_inside_collapsed_group(cx: &mut TestAppContext) {
+    let mut doc = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(top) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "top".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected top track");
+    };
+    let Created::Track(child) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "hidden child".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected child track");
+    };
+    let Created::Track(bottom) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "bottom".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected bottom track");
+    };
+    let Created::Track(group) = doc
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected group track");
+    };
+
+    let (handle, editor) = mount_hosted_window(cx, doc.project().clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Fold the group so `child` is hidden while `top`, `group`, and `bottom` remain visible.
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(group);
+        view.set_mark_brush_active(true, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.arrangement_track_visible(top));
+        assert!(view.arrangement_track_visible(group));
+        assert!(!view.arrangement_track_visible(child));
+        assert!(view.arrangement_track_visible(bottom));
+    });
+
+    // Drag a brush stroke from `top` across the collapsed `group` down to `bottom`.
+    editor.update(&mut visual, |view, cx| {
+        let top_lane = *view
+            .timeline_caches
+            .drag_lanes
+            .get(&top)
+            .expect("top lane visible");
+        let bottom_lane = *view
+            .timeline_caches
+            .drag_lanes
+            .get(&bottom)
+            .expect("bottom lane visible");
+        let start_x = top_lane.left + top_lane.width * 0.1;
+        let start_y = top_lane.top + top_lane.height * 0.5;
+        let end_x = bottom_lane.left + bottom_lane.width * 0.35;
+        let end_y = bottom_lane.top + bottom_lane.height * 0.5;
+        let active_theme = theme::ActiveTheme::get(cx);
+        assert!(view.begin_focal_brush(start_x, start_y, Modifiers::default(), active_theme));
+        assert!(view.update_focal_brush(end_x, end_y, Modifiers::default()));
+        assert!(view.finish_focal_brush(end_x, end_y, Modifiers::default()));
+    });
+
+    editor.read_with(&visual, |view, _| {
+        let Some(cmd) = view.test_probes.last_enqueued_edit.as_ref() else {
+            panic!("expected ToggleTrackFocalRange edit");
+        };
+        let Some(hex_project::TrackCommand::ToggleTrackFocalRange { tracks, .. }) = cmd.as_track()
+        else {
+            panic!("expected ToggleTrackFocalRange track command");
+        };
+        assert!(tracks.contains(&top), "visible top track must be painted");
+        assert!(
+            tracks.contains(&group),
+            "visible collapsed group header track must be painted"
+        );
+        assert!(
+            tracks.contains(&bottom),
+            "visible bottom track must be painted"
+        );
+        assert!(
+            !tracks.contains(&child),
+            "hidden track inside collapsed group must NOT be painted by brush drag"
+        );
+    });
+}
+
+#[gpui::test]
+fn send_menu_hold_picker_toggle_browser_and_modal_openers_respect_overlay_lifecycle(
+    cx: &mut TestAppContext,
+) {
+    let mut doc = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+
+    let (handle, editor) = mount_hosted_window(cx, doc.project().clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // H13 + M16: Open SendMenu in Arrangement; ToggleBrowser is blocked while it is open.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.browser.open = false;
+        view.session_grid.send_menu_track = Some(track);
+        assert_eq!(
+            view.active_overlay_kind(),
+            Some(ActiveOverlayKind::SendMenu)
+        );
+        view.toggle_browser(window, cx);
+        assert!(
+            !view.browser.open,
+            "ToggleBrowser must be blocked while a non-strict overlay (SendMenu) is open"
+        );
+        // Switching to Console mode clears send_menu_track so it cannot ghost-block Console.
+        view.set_mode(EditorMode::Session);
+        assert!(view.session_grid.send_menu_track.is_none());
+        assert_eq!(view.active_overlay_kind(), None);
+        // Back to Arrangement: Escape (CancelDragOrStop) dismisses an open send menu.
+        view.set_mode(EditorMode::Arrangement);
+        view.session_grid.send_menu_track = Some(track);
+        view.focus.focus(window);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.session_grid.send_menu_track.is_none(),
+            "Escape must dismiss an open Arrangement send menu"
+        );
+    });
+
+    // M17: Hold-`'` brush picker participates in active_overlay_kind and close_non_strict_overlays.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.interaction.focal_delete.key_hold = Some(FocalKeyHold {
+            anchor: Point::default(),
+            picker_open: true,
+            highlighted: 0,
+            committed: false,
+            generation: 1,
+            _hold_task: None,
+        });
+        assert_eq!(
+            view.active_overlay_kind(),
+            Some(ActiveOverlayKind::FocalBrushPicker)
+        );
+        assert!(view.has_blocking_overlay());
+        // Opening MarkTypeEditor closes sibling non-strict overlays (including hold picker & send menu).
+        view.session_grid.send_menu_track = Some(track);
+        view.open_mark_type_editor(window, cx);
+        assert!(!view.interaction.focal_delete.is_picker_open());
+        assert!(view.session_grid.send_menu_track.is_none());
+        assert_eq!(
+            view.active_overlay_kind(),
+            Some(ActiveOverlayKind::MarkTypeEditor)
+        );
+        // Opening controller input menu closes MarkTypeEditor first.
+        view.open_controller_input_menu(window, cx);
+        assert!(!view.is_focal_mark_editor_open());
+        assert_eq!(
+            view.active_overlay_kind(),
+            Some(ActiveOverlayKind::ControllerInput)
+        );
+        // Strict blocking modal prevents opening controller input menu or device picker.
+        view.close_controller_input_menu(window, cx);
+        view.persistence.close_prompt_open = true;
+        view.open_controller_input_menu(window, cx);
+        assert!(!view.controller_input_is_open());
+        crate::editor::device_panel::open_picker(view, window, cx);
+        assert!(!crate::editor::device_panel::picker_is_open(view));
+        view.persistence.close_prompt_open = false;
+    });
+}
