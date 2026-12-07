@@ -289,6 +289,60 @@ fn cli_export_pages_scales_past_64_simultaneous_pages_for_dense_projects() {
 }
 
 #[test]
+fn cli_export_pages_streams_192khz_asset_into_8khz_project() {
+    use hex_media::{ResampleKernel, ResamplePlan, ResampleVersion};
+
+    let dir = temp_dir("high-ratio-downsample");
+    let wav_path = dir.join("192k.wav");
+    // 100_000 source frames at 192 kHz yields > 4_096 output frames at 8 kHz (24x ratio),
+    // requiring a ~98_688-frame source window (> 65_536) for page 0.
+    let source_frames = 100_000_usize;
+    let samples = vec![8_192_i16; source_frames];
+    fs::write(&wav_path, mono_wav_bytes(&samples, 192_000)).unwrap();
+
+    let kernel = ResampleKernel::with_version(192_000, 8_000, ResampleVersion::V1).unwrap();
+    let plan = ResamplePlan::with_kernel(
+        kernel,
+        source_frames as u64,
+        source_frames as u64,
+        source_frames as u64,
+        STREAM_PAGE_FRAMES,
+    )
+    .unwrap();
+    let playback_frames = plan.output_frames();
+    assert!(playback_frames > STREAM_PAGE_FRAMES as u64);
+
+    let mut editor = Editor::new(Project::new(8_000).unwrap(), 1).unwrap();
+    let hex_project::Created::Imported { asset, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "192k".into(),
+            path: wav_path.clone(),
+            sample_rate: 8_000,
+            frames: playback_frames,
+        }))
+        .unwrap()
+    else {
+        panic!("imported fixture");
+    };
+    let key = StreamSourceKey::new(1, asset);
+    let reader = VerifiedWavReader::open(&wav_path, stream_reader_limits()).unwrap();
+    let source = CliStreamSource {
+        key,
+        reader,
+        plan: Some(plan),
+        playback_frames,
+        source_scratch: Vec::new(),
+    };
+    let mut pages = CliExportPages::new(vec![source]);
+    pages.load_and_pin(key, 0).unwrap();
+    let page = pages
+        .page(key, 0)
+        .expect("192 kHz -> 8 kHz page 0 must load within stream window limit");
+    assert!((page.frames[STREAM_PAGE_FRAMES / 2][0] - 0.25).abs() < 1e-2);
+    pages.complete_chunk().unwrap();
+}
+
+#[test]
 fn export_scope_rejects_invalid_ids_as_usage_error_and_deduplicates_stems_with_return_control() {
     // Non-numeric / empty scope lists fail during arg parsing with UsageError (exit 2).
     for bad in [

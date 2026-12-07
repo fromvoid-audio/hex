@@ -13,7 +13,9 @@ use std::{
 pub(super) const STREAM_MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub(super) const STREAM_MAX_SOURCE_FRAMES: u64 = 2 * 60 * 60 * 192_000;
 const STREAM_MAX_HEADER_COUNT: usize = 1024;
-const STREAM_MAX_WINDOW_FRAMES: usize = 65_536;
+// Matches hex-stream/hex-native-audio so >=16x downsampling (e.g. 192 kHz -> 8 kHz)
+// fits a full 4096-frame resampled page plus Kaiser filter support (~98,688 source frames).
+const STREAM_MAX_WINDOW_FRAMES: usize = 131_072;
 const STREAM_MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) fn stream_reader_limits() -> VerifiedWavReaderLimits {
