@@ -41,7 +41,10 @@ impl NumericControl {
         fine: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.availability.interactive() {
+        if !self.availability.interactive()
+            || self.press.is_some()
+            || self.pending_busy_press.is_some()
+        {
             return;
         }
         if self.editing.is_editing() {
@@ -73,7 +76,11 @@ impl NumericControl {
         value: f64,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.availability.interactive() || self.editing.is_editing() {
+        if !self.availability.interactive()
+            || self.editing.is_editing()
+            || self.press.is_some()
+            || self.pending_busy_press.is_some()
+        {
             return false;
         }
         let Ok(value) = self.spec.validate(value) else {

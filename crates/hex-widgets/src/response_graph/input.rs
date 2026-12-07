@@ -550,7 +550,10 @@ impl ResponseGraph {
                 !modifiers.control
             });
         if !self.editable
+            || self.drag.is_some()
+            || self.press.is_some()
             || self.marquee.is_some()
+            || self.scroll.active()
             || modifiers.platform
             || modifiers.alt
             || (modifiers.control && !node_cycle)

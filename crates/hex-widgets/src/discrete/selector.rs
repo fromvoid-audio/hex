@@ -488,15 +488,18 @@ impl Selector {
         if !self.enabled {
             return;
         }
-        if self.appearance == SelectorAppearance::CompactDial && event.keystroke.key == "escape" {
-            self.dial_press = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
+        let modifiers = event.keystroke.modifiers;
+        let modified = modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift;
         if self.appearance == SelectorAppearance::CompactDial {
             if self.dial_press.is_some() {
+                if event.keystroke.key == "escape" {
+                    self.dial_press = None;
+                    cx.notify();
+                }
                 cx.stop_propagation();
+                return;
+            }
+            if modified {
                 return;
             }
             let next = match event.keystroke.key.as_str() {
@@ -511,6 +514,9 @@ impl Selector {
             return;
         }
         if self.appearance == SelectorAppearance::CompactSegments {
+            if modified {
+                return;
+            }
             let next = match event.keystroke.key.as_str() {
                 "right" | "space" => (self.selected + 1) % self.choices.len(),
                 "left" => (self.selected + self.choices.len() - 1) % self.choices.len(),
@@ -524,6 +530,9 @@ impl Selector {
             };
             cx.stop_propagation();
             self.choose(next, window, cx);
+            return;
+        }
+        if modified && !(self.open && event.keystroke.key == "escape") {
             return;
         }
         match event.keystroke.key.as_str() {

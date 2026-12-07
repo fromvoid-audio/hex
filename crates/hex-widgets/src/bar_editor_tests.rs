@@ -102,3 +102,70 @@ fn right_stroke_reports_all_crossed_columns_and_its_own_terminal(cx: &mut TestAp
     visual.simulate_keystrokes("up");
     assert_eq!(events.borrow().len(), count);
 }
+
+#[gpui::test]
+fn bar_editor_propagates_idle_escape_and_ignores_modified_arrows(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+
+    struct EscapeRoot {
+        bars: Entity<BarEditor>,
+        escapes: Rc<Cell<usize>>,
+    }
+    impl Render for EscapeRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let escapes = self.escapes.clone();
+            div()
+                .size_full()
+                .on_key_down(move |event, _, _| {
+                    if event.keystroke.key == "escape" {
+                        escapes.set(escapes.get() + 1);
+                    }
+                })
+                .child(div().w(px(320.0)).h(px(80.0)).child(self.bars.clone()))
+        }
+    }
+
+    let escapes = Rc::new(Cell::new(0));
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let bars = cx
+        .update_window(handle, |_, window, cx| {
+            let bars = cx.new(|cx| BarEditor::new(cx, "bars", crate::tests::STYLE));
+            bars.update(cx, |bars, cx| bars.set_values([0.5; 64], 8, cx).unwrap());
+            let root_escapes = escapes.clone();
+            window.replace_root(cx, |_, _| EscapeRoot {
+                bars: bars.clone(),
+                escapes: root_escapes,
+            });
+            bars
+        })
+        .unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let _subscription = cx
+        .update(|app| app.subscribe(&bars, move |_, event, _| captured.borrow_mut().push(*event)));
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    visual.update(|window, cx| bars.read(cx).focus.focus(window));
+
+    // Idle Escape propagates to parent instead of being swallowed.
+    visual.simulate_keystrokes("escape");
+    assert_eq!(escapes.get(), 1);
+
+    // Modified arrow shortcuts are ignored.
+    for key in ["cmd-right", "alt-up", "shift-down", "ctrl-left"] {
+        visual.simulate_keystrokes(key);
+    }
+    assert!(events.borrow().is_empty());
+    assert_eq!(bars.read_with(cx, |b, _| b.selected), 0);
+
+    // Active drag consumes Escape and cancels cleanly.
+    let bounds = visual.debug_bounds("bars").unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    assert_eq!(escapes.get(), 1, "active bar drag must consume Escape");
+    assert_eq!(
+        events.borrow().last().unwrap().phase,
+        BarEditorPhase::Cancel
+    );
+}
