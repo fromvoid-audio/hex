@@ -337,22 +337,25 @@ struct WorkerEditStage {
     }
 
     void flush_pending_feedback_to_main() {
-        state.instance.publish_parameter_feedback(state.parameter_feedback);
+        const bool had_feedback = state.parameter_feedback.count != 0;
+        const bool published = state.instance.publish_parameter_feedback(state.parameter_feedback);
         state.parameter_feedback_pending.store(state.parameter_feedback.count != 0, std::memory_order_release);
+        bool should_wake = had_feedback && published;
         if (!state.parameter_feedback.count) {
             auto expected_page = PageFeedbackPending;
             if (state.page_stage.compare_exchange_strong(
                     expected_page, PageRequested, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                state.wake_main();
+                should_wake = true;
             }
         }
         if (!state.parameter_feedback.count && !state.instance.pending_parameter_edits()) {
             auto expected_live = LiveFeedbackPending;
             if (state.live_stage.compare_exchange_strong(
                     expected_live, LiveRequested, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                state.wake_main();
+                should_wake = true;
             }
         }
+        if (should_wake) state.wake_main();
     }
 };
 

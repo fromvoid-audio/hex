@@ -42,6 +42,8 @@ class Host final : public IHostApplication, public IComponentHandler, public ICo
     // Editor admission also orders gesture and group boundaries. DSP feedback
     // retains its separate fence for the last meaningful value transition.
     std::atomic<uint64> editor_admission_sequence{0};
+    std::atomic<CFRunLoopRef> main_wake_runloop{nullptr};
+    std::atomic<CFRunLoopSourceRef> main_wake_source{nullptr};
     const bool advertises_editor_groups;
     int16 midi_mapping_channels;
     bool controller_maps_midi=false;
@@ -327,7 +329,17 @@ public:
         editor_admission_sequence.store(sequence,std::memory_order_release);
         return terminal==GroupEnd?kResultOk:kResultFalse;
     }
+    void set_main_wake(CFRunLoopRef runloop, CFRunLoopSourceRef source) {
+        main_wake_source.store(source, std::memory_order_release);
+        main_wake_runloop.store(runloop, std::memory_order_release);
+    }
 private:
+    void wake_main_lane() const {
+        if (auto* source = main_wake_source.load(std::memory_order_acquire))
+            CFRunLoopSourceSignal(source);
+        if (auto* runloop = main_wake_runloop.load(std::memory_order_acquire))
+            CFRunLoopWakeUp(runloop);
+    }
     void record_off_thread_kind(uint32 kind) {
         uint32 bit=kind<7?(1u<<kind):0u;
         const auto processing=processing_thread.load(std::memory_order_acquire);
@@ -349,6 +361,7 @@ private:
             tolerated_diagnostics.fetch_or(QueueFull,std::memory_order_relaxed);
             return kResultFalse;
         }
+        wake_main_lane();
         return kResultOk;
     }
     void drain_off_thread_callbacks_on_control();

@@ -16,6 +16,7 @@ inline tresult PLUGIN_API Host::restartComponent(int32 flags) {
         if (!off_thread_callbacks.push({0,static_cast<ParamID>(bits),Restart})) {
             off_thread_callbacks.overflow_restarts.fetch_or(bits,std::memory_order_release);
         }
+        wake_main_lane();
         return kResultOk;
     }
     if (!accepting) return kResultFalse;
