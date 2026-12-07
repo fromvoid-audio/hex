@@ -113,9 +113,7 @@ impl NativeWorker {
             .try_lock()
             .map_err(|error| match error {
                 TryLockError::WouldBlock => NativeControlError::EditObservationBusy,
-                TryLockError::Poisoned(_) => {
-                    NativeControlError::failed("native edit mailbox failed")
-                }
+                TryLockError::Poisoned(_) => NativeControlError::EditMailboxFailed,
             })?;
         Ok((slot.edits_pending || slot.edits_result.is_some()).then_some(slot.recovery_edits))
     }
@@ -148,9 +146,7 @@ impl NativeWorker {
             || !self.retains_original_source_on_control()
             || self.editor_edits_sealed
         {
-            return Err(NativeControlError::failed(
-                "native stopped edit source differs",
-            ));
+            return Err(NativeControlError::StoppedEditSourceDiffers);
         }
         if self
             .reaper
@@ -162,7 +158,7 @@ impl NativeWorker {
         }
         self.reaper
             .join_on_control()
-            .map_err(|_| NativeControlError::failed("native stopped edit worker failed"))?;
+            .map_err(|_| NativeControlError::StoppedEditWorkerFailed)?;
         self.restore_control_client_into_joined_state();
         self.read_joined_idle_edits()
     }
@@ -178,9 +174,7 @@ impl NativeWorker {
             .try_lock()
             .map_err(|error| match error {
                 TryLockError::WouldBlock => NativeControlError::EditObservationBusy,
-                TryLockError::Poisoned(_) => {
-                    NativeControlError::failed("native edit mailbox failed")
-                }
+                TryLockError::Poisoned(_) => NativeControlError::EditMailboxFailed,
             })?;
         if slot.edits_pending || slot.edits_result.is_some() {
             return Err(NativeControlError::failed("native prior edit read remains"));
@@ -200,7 +194,7 @@ impl NativeWorker {
             .reaper
             .worker
             .as_mut()
-            .ok_or_else(|| NativeControlError::failed("native stopped edit owner missing"))?;
+            .ok_or(NativeControlError::StoppedEditOwnerMissing)?;
         if state.native_error.is_some() || state.edits.result.is_some() {
             return Err(NativeControlError::failed(
                 "native stopped edit source failed",
@@ -222,9 +216,7 @@ impl NativeWorker {
             Ok(result) => Ok(result),
             Err(error) => {
                 state.native_error = Some(error);
-                Err(NativeControlError::failed(
-                    "native stopped edit read failed",
-                ))
+                Err(NativeControlError::StoppedEditReadFailed)
             }
         }
     }
@@ -241,9 +233,7 @@ impl NativeWorker {
             || self.transport_is_live_on_control()
             || !self.retains_original_source_on_control()
         {
-            return Err(NativeControlError::failed(
-                "native stopped edit source differs",
-            ));
+            return Err(NativeControlError::StoppedEditSourceDiffers);
         }
         {
             let slot = self
@@ -260,9 +250,7 @@ impl NativeWorker {
             if (slot.edits_pending || slot.edits_result.is_some())
                 && slot.recovery_edits != recovery
             {
-                return Err(NativeControlError::failed(
-                    "native edit observation mode differs",
-                ));
+                return Err(NativeControlError::EditObservationModeDiffers);
             }
         }
         if self
@@ -282,14 +270,10 @@ impl NativeWorker {
             .try_lock()
             .map_err(|error| match error {
                 TryLockError::WouldBlock => NativeControlError::EditObservationBusy,
-                TryLockError::Poisoned(_) => {
-                    NativeControlError::failed("native edit mailbox failed")
-                }
+                TryLockError::Poisoned(_) => NativeControlError::EditMailboxFailed,
             })?;
         if (slot.edits_pending || slot.edits_result.is_some()) && slot.recovery_edits != recovery {
-            return Err(NativeControlError::failed(
-                "native edit observation mode differs",
-            ));
+            return Err(NativeControlError::EditObservationModeDiffers);
         }
         if let Some(result) = slot.edits_result.take() {
             return Ok(StoppedEditProgress::Completed(Box::new(result)));
@@ -298,9 +282,7 @@ impl NativeWorker {
             && state.edits.result.is_some()
         {
             if !slot.edits_pending || !self.reaper.completed.edits_requested.load(Acquire) {
-                return Err(NativeControlError::failed(
-                    "native edit result custody differs",
-                ));
+                return Err(NativeControlError::EditResultCustodyDiffers);
             }
             if let Some(result) = state.edits.result.take() {
                 slot.edits_pending = false;
@@ -309,9 +291,7 @@ impl NativeWorker {
             }
         }
         if !slot.edits_pending {
-            return Err(NativeControlError::failed(
-                "native stopped edit read was not admitted",
-            ));
+            return Err(NativeControlError::StoppedEditReadNotAdmitted);
         }
         let failed = joined.is_err()
             || self.reaper.worker.as_ref().is_none_or(|state| {
@@ -321,16 +301,14 @@ impl NativeWorker {
         if failed {
             slot.edits_pending = false;
             self.reaper.completed.edits_requested.store(false, Release);
-            return Err(NativeControlError::failed(
-                "native stopped edit worker failed",
-            ));
+            return Err(NativeControlError::StoppedEditWorkerFailed);
         }
         drop(slot);
         let state = self
             .reaper
             .worker
             .as_mut()
-            .ok_or_else(|| NativeControlError::failed("native stopped edit owner missing"))?;
+            .ok_or(NativeControlError::StoppedEditOwnerMissing)?;
         if let Err(error) = state.advance_parameter_edits(&self.reaper.completed) {
             state.native_error = Some(error);
             let mut slot =
@@ -348,21 +326,17 @@ impl NativeWorker {
                 return Err(NativeControlError::EditObservationBusy);
             }
             if !slot.edits_pending || !self.reaper.completed.edits_requested.load(Acquire) {
-                return Err(NativeControlError::failed(
-                    "native edit result custody differs",
-                ));
+                return Err(NativeControlError::EditResultCustodyDiffers);
             }
             slot.edits_pending = false;
             self.reaper.completed.edits_requested.store(false, Release);
-            return Err(NativeControlError::failed(
-                "native stopped edit read failed",
-            ));
+            return Err(NativeControlError::StoppedEditReadFailed);
         }
         let mut slot = match self.reaper.completed.capture.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => return Ok(StoppedEditProgress::Pending),
             Err(TryLockError::Poisoned(_)) => {
-                return Err(NativeControlError::failed("native edit mailbox failed"));
+                return Err(NativeControlError::EditMailboxFailed);
             }
         };
         Ok(match slot.edits_result.take() {
@@ -396,7 +370,7 @@ impl NativeWorker {
     ) -> Result<Option<RecoveryEdits>, crate::prepared::NativeControlError> {
         use crate::prepared::NativeControlError;
         if !self.transport_is_live_on_control() || !self.retains_original_source_on_control() {
-            return Err(NativeControlError::failed("native edit source is not live"));
+            return Err(NativeControlError::EditSourceNotLive);
         }
         if !flush_idle && self.control_client.is_some() {
             {
@@ -409,9 +383,7 @@ impl NativeWorker {
                 if (slot.edits_pending || slot.edits_result.is_some())
                     && slot.recovery_edits != recovery
                 {
-                    return Err(NativeControlError::failed(
-                        "native edit observation mode differs",
-                    ));
+                    return Err(NativeControlError::EditObservationModeDiffers);
                 }
                 if let Some(result) = slot.edits_result.take() {
                     return Ok(Some(result));
@@ -432,13 +404,13 @@ impl NativeWorker {
                         })
                 }
             } else {
-                return Err(NativeControlError::failed("native edit source is not live"));
+                return Err(NativeControlError::EditSourceNotLive);
             };
             return match result {
                 Ok(edits) => Ok(Some(edits)),
                 Err(error) => {
                     self.record_control_failure("edits", error);
-                    Err(NativeControlError::failed("native edit source is not live"))
+                    Err(NativeControlError::EditSourceNotLive)
                 }
             };
         }
@@ -449,9 +421,7 @@ impl NativeWorker {
             .try_lock()
             .map_err(|_| NativeControlError::EditObservationBusy)?;
         if (slot.edits_pending || slot.edits_result.is_some()) && slot.recovery_edits != recovery {
-            return Err(NativeControlError::failed(
-                "native edit observation mode differs",
-            ));
+            return Err(NativeControlError::EditObservationModeDiffers);
         }
         if let Some(result) = slot.edits_result.take() {
             return Ok(Some(result));

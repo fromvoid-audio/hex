@@ -350,7 +350,7 @@ impl NativeAudioSink {
             self.lifecycle.output_selection.device_uid.as_deref(),
         )
         .map(|route| route.nominal_hz);
-        rate.filter(|rate| (8_000..=192_000).contains(rate))
+        rate.filter(|rate| hex_audio::is_supported_device_sample_rate(*rate))
     }
 
     pub(super) fn sink_initialize(&mut self, shutdown: &AtomicBool) -> Result<u32, String> {

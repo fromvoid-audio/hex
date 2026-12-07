@@ -146,14 +146,16 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
             assert!(control.status.reserve_midi_begin().is_err());
             assert!(!control.status.publication_pending.reserve_publication());
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
+                let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref()
+                else {
                     panic!("original active runtime");
                 };
                 let target = ticket.native_epoch_target(root.root_id()).unwrap();
                 assert!(active.matches_native_epoch_target(&target));
                 assert!(
                     callback
-                        .transport.status
+                        .transport
+                        .status
                         .sampler_edit
                         .matches_source(fence, active.applied_audio_source().unwrap())
                 );
@@ -379,14 +381,10 @@ pub(super) fn renew_after_returns(control: &mut Control, binding: Binding) -> Bi
         control.reclaim();
         match control.quiesce_native_source_preparation(binding, binding.graph) {
             Ok(next) => return next,
-            Err(reason)
-                if matches!(reason, NativeControlError::PreparationBusy)
-                    || matches!(
-                        &reason,
-                        NativeControlError::Failed(msg)
-                            if msg == "native epoch requires original graph and endpoint return"
-                    ) =>
-            {
+            Err(
+                reason @ (NativeControlError::PreparationBusy
+                | NativeControlError::EpochRequiresOriginalGraphReturn),
+            ) => {
                 assert!(
                     Instant::now() < deadline,
                     "old owners did not return: {reason}"

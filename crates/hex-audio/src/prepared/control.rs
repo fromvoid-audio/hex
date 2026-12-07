@@ -115,6 +115,32 @@ pub enum NativeControlError {
     CaptureSourceClosing,
     /// The native source binding differs from the active/expected binding.
     SourceDiffers,
+    /// Native epoch renewal requires pending parameter input to reach a terminal state.
+    EpochRequiresParameterInputTerminal,
+    /// Native epoch renewal requires the original graph and endpoint to return first.
+    EpochRequiresOriginalGraphReturn,
+    /// The native epoch output is closing.
+    EpochOutputClosing,
+    /// The native reactivation output is closing.
+    ReactivationOutputClosing,
+    /// The native edit source is no longer live.
+    EditSourceNotLive,
+    /// The native stopped edit worker failed before delivering its receipt.
+    StoppedEditWorkerFailed,
+    /// Reading stopped native edits failed.
+    StoppedEditReadFailed,
+    /// The stopped native edit source differs from the expected binding.
+    StoppedEditSourceDiffers,
+    /// The stopped native edit owner is missing.
+    StoppedEditOwnerMissing,
+    /// No stopped native edit read was previously admitted.
+    StoppedEditReadNotAdmitted,
+    /// The requested edit observation mode differs from the admitted read.
+    EditObservationModeDiffers,
+    /// The edit result custody state differs from the admitted read.
+    EditResultCustodyDiffers,
+    /// The native edit mailbox lock is poisoned or failed.
+    EditMailboxFailed,
     /// Non-retryable failure reason. Uses `Cow<'static, str>` so static control
     /// refusals preserve zero heap allocation on allocation-probed paths.
     Failed(std::borrow::Cow<'static, str>),
@@ -197,6 +223,34 @@ impl NativeControlError {
         )
     }
 
+    /// Returns true when a stopped epoch-renewal attempt should defer and retry
+    /// on a subsequent control turn without degrading the plugin source.
+    pub fn is_epoch_retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::PreparationBusy
+                | Self::ParameterMailboxBusy
+                | Self::EpochRequiresParameterInputTerminal
+                | Self::EpochRequiresOriginalGraphReturn
+        )
+    }
+
+    /// Returns true when a stopped/admitted edit read failed terminally and
+    /// its pending edit-recovery marker must be cleared.
+    pub fn is_stopped_edit_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::StoppedEditWorkerFailed
+                | Self::StoppedEditReadFailed
+                | Self::StoppedEditSourceDiffers
+                | Self::StoppedEditOwnerMissing
+                | Self::StoppedEditReadNotAdmitted
+                | Self::EditObservationModeDiffers
+                | Self::EditResultCustodyDiffers
+                | Self::EditMailboxFailed
+        )
+    }
+
     pub fn failed(message: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         let message = message.into();
         match message.as_ref() {
@@ -225,6 +279,23 @@ impl NativeControlError {
             "native capture is closing" => Self::CaptureClosing,
             "native capture source is closing" => Self::CaptureSourceClosing,
             "native source differs" => Self::SourceDiffers,
+            "native epoch requires parameter input terminal" => {
+                Self::EpochRequiresParameterInputTerminal
+            }
+            "native epoch requires original graph and endpoint return" => {
+                Self::EpochRequiresOriginalGraphReturn
+            }
+            "native epoch output is closing" => Self::EpochOutputClosing,
+            "native reactivation output is closing" => Self::ReactivationOutputClosing,
+            "native edit source is not live" => Self::EditSourceNotLive,
+            "native stopped edit worker failed" => Self::StoppedEditWorkerFailed,
+            "native stopped edit read failed" => Self::StoppedEditReadFailed,
+            "native stopped edit source differs" => Self::StoppedEditSourceDiffers,
+            "native stopped edit owner missing" => Self::StoppedEditOwnerMissing,
+            "native stopped edit read was not admitted" => Self::StoppedEditReadNotAdmitted,
+            "native edit observation mode differs" => Self::EditObservationModeDiffers,
+            "native edit result custody differs" => Self::EditResultCustodyDiffers,
+            "native edit mailbox failed" => Self::EditMailboxFailed,
             _ => Self::Failed(message),
         }
     }
@@ -285,6 +356,25 @@ impl std::fmt::Display for NativeControlError {
             Self::CaptureClosing => f.write_str("native capture is closing"),
             Self::CaptureSourceClosing => f.write_str("native capture source is closing"),
             Self::SourceDiffers => f.write_str("native source differs"),
+            Self::EpochRequiresParameterInputTerminal => {
+                f.write_str("native epoch requires parameter input terminal")
+            }
+            Self::EpochRequiresOriginalGraphReturn => {
+                f.write_str("native epoch requires original graph and endpoint return")
+            }
+            Self::EpochOutputClosing => f.write_str("native epoch output is closing"),
+            Self::ReactivationOutputClosing => f.write_str("native reactivation output is closing"),
+            Self::EditSourceNotLive => f.write_str("native edit source is not live"),
+            Self::StoppedEditWorkerFailed => f.write_str("native stopped edit worker failed"),
+            Self::StoppedEditReadFailed => f.write_str("native stopped edit read failed"),
+            Self::StoppedEditSourceDiffers => f.write_str("native stopped edit source differs"),
+            Self::StoppedEditOwnerMissing => f.write_str("native stopped edit owner missing"),
+            Self::StoppedEditReadNotAdmitted => {
+                f.write_str("native stopped edit read was not admitted")
+            }
+            Self::EditObservationModeDiffers => f.write_str("native edit observation mode differs"),
+            Self::EditResultCustodyDiffers => f.write_str("native edit result custody differs"),
+            Self::EditMailboxFailed => f.write_str("native edit mailbox failed"),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -570,5 +660,95 @@ mod tests {
         );
         // Terminal `Failed` never classifies as busy even if its message text mentions "busy".
         assert!(!NativeControlError::failed("native preparation is busy").is_busy());
+
+        // Epoch renewal, reactivation, and stopped-edit control errors map to typed variants.
+        let typed_cases = [
+            (
+                NativeControlError::EpochRequiresParameterInputTerminal,
+                "native epoch requires parameter input terminal",
+                true,
+                false,
+            ),
+            (
+                NativeControlError::EpochRequiresOriginalGraphReturn,
+                "native epoch requires original graph and endpoint return",
+                true,
+                false,
+            ),
+            (
+                NativeControlError::EpochOutputClosing,
+                "native epoch output is closing",
+                false,
+                false,
+            ),
+            (
+                NativeControlError::ReactivationOutputClosing,
+                "native reactivation output is closing",
+                false,
+                false,
+            ),
+            (
+                NativeControlError::EditSourceNotLive,
+                "native edit source is not live",
+                false,
+                false,
+            ),
+            (
+                NativeControlError::StoppedEditWorkerFailed,
+                "native stopped edit worker failed",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::StoppedEditReadFailed,
+                "native stopped edit read failed",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::StoppedEditSourceDiffers,
+                "native stopped edit source differs",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::StoppedEditOwnerMissing,
+                "native stopped edit owner missing",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::StoppedEditReadNotAdmitted,
+                "native stopped edit read was not admitted",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::EditObservationModeDiffers,
+                "native edit observation mode differs",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::EditResultCustodyDiffers,
+                "native edit result custody differs",
+                false,
+                true,
+            ),
+            (
+                NativeControlError::EditMailboxFailed,
+                "native edit mailbox failed",
+                false,
+                true,
+            ),
+        ];
+        for (variant, text, epoch_retryable, stopped_edit_failure) in typed_cases {
+            assert_eq!(NativeControlError::failed(text), variant);
+            assert_eq!(variant.to_string(), text);
+            assert_eq!(variant.is_epoch_retryable(), epoch_retryable);
+            assert_eq!(variant.is_stopped_edit_failure(), stopped_edit_failure);
+        }
+        assert!(NativeControlError::PreparationBusy.is_epoch_retryable());
+        assert!(NativeControlError::ParameterMailboxBusy.is_epoch_retryable());
     }
 }

@@ -261,6 +261,10 @@ mod sample_rate_contract_tests {
 
 pub mod prepared;
 
+/// Device sample-rate predicate delegated from `hex-lattice-contract` so audio
+/// host adapters validate rates against the single canonical range.
+pub use hex_lattice_contract::is_supported_device_sample_rate;
+
 /// Instrumented constructor-only fixture; no physical device/CPAL evidence.
 #[cfg(feature = "worker-test-support")]
 pub mod worker_fixture;

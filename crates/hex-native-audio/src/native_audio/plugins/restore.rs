@@ -416,23 +416,12 @@ impl Plugins {
                                         restore.stage = Stage::Reactivate(binding);
                                         continue;
                                     }
-                                    Err(
-                                        hex_audio::prepared::NativeControlError::PreparationBusy
-                                        | hex_audio::prepared::NativeControlError::ParameterMailboxBusy,
-                                    ) => return Ok(false),
-                                    Err(hex_audio::prepared::NativeControlError::Failed(
-                                        ref message,
-                                    )) if matches!(
-                                        message.as_ref(),
-                                        "native epoch requires parameter input terminal"
-                                            | "native epoch requires original graph and endpoint return"
-                                    ) =>
-                                    {
+                                    Err(ref error) if error.is_epoch_retryable() => {
                                         return Ok(false);
                                     }
-                                    Err(hex_audio::prepared::NativeControlError::Failed(
-                                        ref message,
-                                    )) if message == "native epoch output is closing" => {
+                                    Err(
+                                        hex_audio::prepared::NativeControlError::EpochOutputClosing,
+                                    ) => {
                                         return Err("native epoch output is closing".into());
                                     }
                                     Err(reason) => {
@@ -476,9 +465,9 @@ impl Plugins {
                             Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
                                 return Ok(false);
                             }
-                            Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                                if message == "native reactivation output is closing" =>
-                            {
+                            Err(
+                                hex_audio::prepared::NativeControlError::ReactivationOutputClosing,
+                            ) => {
                                 return Err("native reactivation output is closing".into());
                             }
                             Ok(None) | Err(_) => {
@@ -508,9 +497,9 @@ impl Plugins {
                             Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
                                 return Ok(false);
                             }
-                            Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                                if message == "native reactivation output is closing" =>
-                            {
+                            Err(
+                                hex_audio::prepared::NativeControlError::ReactivationOutputClosing,
+                            ) => {
                                 return Err("native reactivation output is closing".into());
                             }
                             Ok(None) | Err(_) => {

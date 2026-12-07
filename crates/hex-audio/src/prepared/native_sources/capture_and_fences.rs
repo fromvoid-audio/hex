@@ -418,7 +418,7 @@ impl PublicationControl {
         graph: u64,
     ) -> Result<Binding, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err(NativeControlError::failed("native epoch output is closing"));
+            return Err(NativeControlError::EpochOutputClosing);
         }
         self.candidate_root
             .quiesce_native_source_preparation(previous, graph, None)
@@ -435,7 +435,7 @@ impl PublicationControl {
         lease: &mut crate::RetiringEditLease,
     ) -> Result<Binding, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err(NativeControlError::failed("native epoch output is closing"));
+            return Err(NativeControlError::EpochOutputClosing);
         }
         self.candidate_root
             .quiesce_native_source_preparation(previous, graph, Some(lease))
@@ -451,15 +451,11 @@ impl PublicationControl {
         binding: Binding,
     ) -> Result<Option<hex_plugin_host::protocol::Facts>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err(NativeControlError::failed(
-                "native reactivation output is closing",
-            ));
+            return Err(NativeControlError::ReactivationOutputClosing);
         }
         let result = self.candidate_root.reactivate_native_source(binding)?;
         if self.status.closing.load(Acquire) {
-            return Err(NativeControlError::failed(
-                "native reactivation output is closing",
-            ));
+            return Err(NativeControlError::ReactivationOutputClosing);
         }
         Ok(result)
     }
@@ -470,9 +466,7 @@ impl PublicationControl {
         binding: Binding,
     ) -> Result<Option<hex_plugin_host::protocol::Facts>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err(NativeControlError::failed(
-                "native reactivation output is closing",
-            ));
+            return Err(NativeControlError::ReactivationOutputClosing);
         }
         self.candidate_root.settle_native_latency(binding)
     }
