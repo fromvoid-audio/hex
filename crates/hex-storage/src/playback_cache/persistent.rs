@@ -9,19 +9,70 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-const CAP: u64 = 16 * GIB;
-const ENTRIES: usize = 512;
+const CAP: u64 = 64 * GIB;
+const ENTRIES: usize = 2048;
 const COPY_BLOCK_BYTES: u64 = 256 * 1024;
+const BASE_SNAPSHOT_FD_LIMIT: u64 = 64;
+const MAX_SNAPSHOT_FD_LIMIT: u64 = 1024;
+const RESERVED_HEADROOM_FDS: u64 = 512;
 
 // Leave descriptor headroom for original WAV readers, plugins and the editor.
 // Once these slots are in use, copy from the verified local snapshot into
 // the same packed segments as a cold import, bypassing decode and resampling.
 static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
+static SNAPSHOT_FD_LIMIT: AtomicU64 = AtomicU64::new(BASE_SNAPSHOT_FD_LIMIT);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirStamp {
+    volume: [u8; 32],
+    ino: u64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+struct DirInventory {
+    stamp: DirStamp,
+    used: u64,
+    count: usize,
+}
+
+static DIR_INVENTORY: Mutex<Option<DirInventory>> = Mutex::new(None);
+
+fn dir_stamp(dir: &Path) -> io::Result<DirStamp> {
+    let meta = fs::metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let volume = crate::volume_identity::for_path(dir)?;
+    Ok(DirStamp {
+        volume,
+        ino: meta.ino(),
+        ctime: meta.ctime(),
+        ctime_nsec: meta.ctime_nsec(),
+    })
+}
+
+fn snapshot_fd_limit_for_nofile(nofile: Option<u64>) -> u64 {
+    nofile
+        .map(|limit| limit.saturating_sub(RESERVED_HEADROOM_FDS))
+        .unwrap_or(BASE_SNAPSHOT_FD_LIMIT)
+        .clamp(BASE_SNAPSHOT_FD_LIMIT, MAX_SNAPSHOT_FD_LIMIT)
+}
+
+pub(super) fn configure_snapshot_fd_limit_for_nofile(nofile: Option<u64>) -> u64 {
+    let limit = snapshot_fd_limit_for_nofile(nofile);
+    SNAPSHOT_FD_LIMIT.store(limit, Relaxed);
+    limit
+}
+
+pub(super) fn snapshot_fd_limit() -> u64 {
+    SNAPSHOT_FD_LIMIT.load(Relaxed)
+}
 
 #[derive(Debug)]
 pub(super) struct SnapshotDescriptor;
 impl SnapshotDescriptor {
-    fn claim(limit: u64) -> Option<Self> {
+    pub(super) fn claim(limit: u64) -> Option<Self> {
         SNAPSHOTS
             .fetch_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1))
             .ok()?;
@@ -138,7 +189,7 @@ impl PlaybackCache {
         key: PlaybackKey,
         cancel: impl FnMut() -> bool,
     ) -> Option<Self> {
-        Self::reopen_with_limit(dir, key, 64, cancel)
+        Self::reopen_with_limit(dir, key, snapshot_fd_limit(), cancel)
     }
     fn reopen_with_limit(
         dir: &Path,
@@ -247,50 +298,69 @@ impl PlaybackCache {
         }
         let id = name(self.key);
         let path = dir.join(&id);
-        let mut entries: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
-        let mut used = size;
-        for (i, entry) in fs::read_dir(dir)?.enumerate() {
-            if i > ENTRIES * 3 {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            if i.is_multiple_of(32) && cancel() {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            let entry = entry?;
-            let entry_path = entry.path();
-            // The staged extent replaces this path. Its final bytes and slot
-            // are already represented by the candidate.
-            if entry_path == path {
-                continue;
-            }
-            let fname = entry.file_name();
-            let Some(stem) = fname.to_str().and_then(|s| s.strip_suffix(".pcm")) else {
-                continue;
-            };
-            if stem.len() != 64
-                || !stem.bytes().all(|c| c.is_ascii_hexdigit())
-                || !entry.file_type()?.is_file()
-            {
-                continue;
-            }
-            let meta = entry.metadata()?;
-            used = used
-                .checked_add(meta.len())
-                .ok_or(io::ErrorKind::InvalidData)?;
-            entries.push((meta.modified()?, entry_path, meta.len()));
+        let before_dir_stamp = dir_stamp(dir).ok();
+        let target_exists = path.exists();
+        let mut inventory_after_eviction: Option<(u64, usize)> = None;
+        if !target_exists
+            && let Some(current_stamp) = before_dir_stamp
+            && let Ok(guard) = DIR_INVENTORY.lock()
+            && let Some(cached) = guard.as_ref()
+            && cached.stamp == current_stamp
+            && let Some(projected_used) = cached.used.checked_add(size)
+            && projected_used <= cap
+            && cached.count + 1 < ENTRIES
+        {
+            inventory_after_eviction = Some((projected_used, cached.count + 1));
         }
-        entries.sort_by_key(|e| e.0);
-        let count = entries.len();
-        for (i, (_, old, bytes)) in entries.into_iter().enumerate() {
-            if used <= cap && count - i < ENTRIES {
-                break;
+        if inventory_after_eviction.is_none() {
+            let mut entries: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
+            let mut used = size;
+            for (i, entry) in fs::read_dir(dir)?.enumerate() {
+                if i > ENTRIES * 3 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                if i.is_multiple_of(32) && cancel() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let entry = entry?;
+                let entry_path = entry.path();
+                // The staged extent replaces this path. Its final bytes and slot
+                // are already represented by the candidate.
+                if entry_path == path {
+                    continue;
+                }
+                let fname = entry.file_name();
+                let Some(stem) = fname.to_str().and_then(|s| s.strip_suffix(".pcm")) else {
+                    continue;
+                };
+                if stem.len() != 64
+                    || !stem.bytes().all(|c| c.is_ascii_hexdigit())
+                    || !entry.file_type()?.is_file()
+                {
+                    continue;
+                }
+                let meta = entry.metadata()?;
+                used = used
+                    .checked_add(meta.len())
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                entries.push((meta.modified()?, entry_path, meta.len()));
             }
-            if cancel() {
-                return Err(io::ErrorKind::Interrupted.into());
+            entries.sort_by_key(|e| e.0);
+            let count = entries.len();
+            let mut evicted = 0usize;
+            for (i, (_, old, bytes)) in entries.into_iter().enumerate() {
+                if used <= cap && count - i < ENTRIES {
+                    break;
+                }
+                if cancel() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                fs::remove_file(&old)?;
+                let _ = fs::remove_file(old.with_extension("seal"));
+                used -= bytes;
+                evicted += 1;
             }
-            fs::remove_file(&old)?;
-            let _ = fs::remove_file(old.with_extension("seal"));
-            used -= bytes;
+            inventory_after_eviction = Some((used, count - evicted + 1));
         }
         // One predictable scratch name under the writer lock bounds abandoned
         // partial data after a crash. Never open an existing pathname for writing.
@@ -301,27 +371,54 @@ impl PlaybackCache {
             Err(e) => return Err(e),
         }
         // Both packed extents and private reopened snapshots live on the scratch volume.
-        let same_volume = destination.dev() == self.segment.file.metadata()?.dev();
-        let mut unwritten = reserve(same_volume, size)?;
-        let mut stage = tempfile::NamedTempFile::new_in(dir)?
-            .persist_noclobber(&pending)
-            .map_err(|e| e.error)?;
+        let original_meta = self.segment.file.metadata()?;
+        let same_volume = destination.dev() == original_meta.dev();
+        let can_clone_standalone = self.segment._snapshot.is_some()
+            && same_volume
+            && self.offset == 0
+            && original_meta.len() == size;
         let result = (|| {
-            let original = &self.segment.file;
-            let mut cursor = 0u64;
-            let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
-            while cursor < size {
+            let stage = if can_clone_standalone {
                 if cancel() {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
-                let take = (size - cursor).min(bytes.len() as u64) as usize;
-                original.read_exact_at(&mut bytes[..take], self.offset + cursor)?;
-                stage.write_all(&bytes[..take])?;
-                if let Some(claim) = &mut unwritten {
-                    claim.release(take as u64);
+                match rustix::fs::fclonefileat(
+                    &self.segment.file,
+                    rustix::fs::CWD,
+                    &pending,
+                    rustix::fs::CloneFlags::empty(),
+                ) {
+                    Ok(()) => Some(regular(&pending)?),
+                    Err(_) => None,
                 }
-                cursor += take as u64;
-            }
+            } else {
+                None
+            };
+            let stage = match stage {
+                Some(file) => file,
+                None => {
+                    let mut unwritten = reserve(same_volume, size)?;
+                    let mut stage = tempfile::NamedTempFile::new_in(dir)?
+                        .persist_noclobber(&pending)
+                        .map_err(|e| e.error)?;
+                    let original = &self.segment.file;
+                    let mut cursor = 0u64;
+                    let mut bytes = vec![0; size.min(COPY_BLOCK_BYTES) as usize];
+                    while cursor < size {
+                        if cancel() {
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        let take = (size - cursor).min(bytes.len() as u64) as usize;
+                        original.read_exact_at(&mut bytes[..take], self.offset + cursor)?;
+                        stage.write_all(&bytes[..take])?;
+                        if let Some(claim) = &mut unwritten {
+                            claim.release(take as u64);
+                        }
+                        cursor += take as u64;
+                    }
+                    stage
+                }
+            };
             if cancel() {
                 return Err(io::ErrorKind::Interrupted.into());
             }
@@ -331,6 +428,16 @@ impl PlaybackCache {
             receipt
                 .persist(path.with_extension("seal"))
                 .map_err(|e| e.error)?;
+            if let (Some((used, count)), Ok(after_stamp)) =
+                (inventory_after_eviction, dir_stamp(dir))
+                && let Ok(mut guard) = DIR_INVENTORY.lock()
+            {
+                *guard = Some(DirInventory {
+                    stamp: after_stamp,
+                    used,
+                    count,
+                });
+            }
             Ok(())
         })();
         if result.is_err() {
@@ -587,6 +694,107 @@ mod tests {
         assert_ne!(
             base,
             seal_digest("entry.pcm", &vol_a, 42, 1_796_584_633, 500, 2048)
+        );
+    }
+
+    #[test]
+    fn snapshot_fd_limit_scales_with_nofile_while_preserving_headroom() {
+        assert_eq!(snapshot_fd_limit_for_nofile(None), BASE_SNAPSHOT_FD_LIMIT);
+        assert_eq!(
+            snapshot_fd_limit_for_nofile(Some(256)),
+            BASE_SNAPSHOT_FD_LIMIT
+        );
+        assert_eq!(
+            snapshot_fd_limit_for_nofile(Some(512)),
+            BASE_SNAPSHOT_FD_LIMIT
+        );
+        assert_eq!(snapshot_fd_limit_for_nofile(Some(1024)), 512);
+        assert_eq!(
+            snapshot_fd_limit_for_nofile(Some(10_240)),
+            MAX_SNAPSHOT_FD_LIMIT
+        );
+        assert_eq!(
+            snapshot_fd_limit_for_nofile(Some(u64::MAX)),
+            MAX_SNAPSHOT_FD_LIMIT
+        );
+    }
+
+    #[test]
+    fn standalone_large_playback_cache_clones_and_reopens_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let frames = STANDALONE_CLONE_MIN_BYTES / 8;
+        let key = PlaybackKey {
+            fingerprint: [0x5a; 32],
+            frames,
+            rate: 48_000,
+            conversion: 0,
+        };
+        let mut writer = PlaybackWriter::new(key).expect("standalone writer");
+        let block = [[0.125_f32, -0.25_f32]; WINDOW];
+        let mut remaining = frames as usize;
+        while remaining > 0 {
+            let take = remaining.min(WINDOW);
+            writer.append(&block[..take]).unwrap();
+            remaining -= take;
+        }
+        let cache = writer.finish().expect("finished cache");
+        assert!(
+            cache.segment._snapshot.is_some(),
+            "1 MiB writer should claim a standalone snapshot descriptor"
+        );
+        assert_eq!(cache.offset, 0);
+        // Must take the zero-copy fclonefileat path on macOS APFS without falling back
+        // to the byte-copy `reserve` closure.
+        cache
+            .retain_with_reservation(
+                dir.path(),
+                CAP,
+                || false,
+                |_, _| panic!("expected zero-copy fclonefileat instead of byte-copy fallback"),
+            )
+            .unwrap();
+
+        let reopened =
+            PlaybackCache::reopen_local(dir.path(), key, || false).expect("reopen cloned cache");
+        let mut head = [[0.0_f32; 2]; 4];
+        let mut tail = [[0.0_f32; 2]; 4];
+        reopened.read(0, &mut head).unwrap();
+        reopened.read(frames - 4, &mut tail).unwrap();
+        assert_eq!(head, [[0.125, -0.25]; 4]);
+        assert_eq!(tail, [[0.125, -0.25]; 4]);
+    }
+
+    #[test]
+    fn directory_inventory_cache_tracks_publications_and_evicts_when_cap_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |n: u8| {
+            let key = PlaybackKey {
+                fingerprint: [n; 32],
+                frames: 2,
+                rate: 48_000,
+                conversion: 0,
+            };
+            let mut w = PlaybackWriter::new(key).unwrap();
+            w.append(&[[f32::from(n); 2]; 2]).unwrap();
+            w.finish().unwrap()
+        };
+        let a = make(10);
+        let b = make(11);
+        let c = make(12);
+        // Cap = 32 bytes fits two 16-byte entries (a and b); third entry (c) must evict.
+        a.retain_with_cap(dir.path(), 32, || false).unwrap();
+        b.retain_with_cap(dir.path(), 32, || false).unwrap();
+        assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_some());
+        assert!(PlaybackCache::reopen_local(dir.path(), b.key(), || false).is_some());
+        c.retain_with_cap(dir.path(), 32, || false).unwrap();
+        assert!(PlaybackCache::reopen_local(dir.path(), c.key(), || false).is_some());
+        let remaining = [a.key(), b.key()]
+            .into_iter()
+            .filter(|&k| PlaybackCache::reopen_local(dir.path(), k, || false).is_some())
+            .count();
+        assert_eq!(
+            remaining, 1,
+            "exactly one older entry should remain under 32-byte cap"
         );
     }
 }

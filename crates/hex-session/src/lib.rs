@@ -572,6 +572,12 @@ impl Session {
 mod audio_edit_tests;
 #[cfg(test)]
 pub(crate) mod test_temp;
+/// Configure the process-wide zero-copy playback-cache snapshot descriptor
+/// budget from the process's `RLIMIT_NOFILE` soft limit.
+pub fn configure_playback_cache_for_nofile(nofile: Option<u64>) -> u64 {
+    hex_storage::playback_cache::configure_snapshot_fd_limit_for_nofile(nofile)
+}
+
 #[cfg(test)]
 pub(crate) mod test_wait;
 
