@@ -161,90 +161,106 @@ impl NativeRuntimeChain {
         });
         let is_foreign = matches!(entry.runtime, RuntimeOwnership::Foreign(_));
         let can_smooth = !is_foreign;
+        let ext_window = external.filter(|window| {
+            window.identity.owner() == entry.owner && window.identity.device_id() == entry.device_id
+        });
+        let seg = if let Some(window) = ext_window {
+            let start = frame_offset
+                .checked_sub(window.frame_offset)
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            let end = start
+                .checked_add(frames.len())
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            if end > window.values.frames() {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            Some(ExternalSegment {
+                values: window.values,
+                start,
+                frames: frames.len(),
+            })
+        } else {
+            None
+        };
+        const MAX_HOST_BYPASS_RUNS_PER_BATCH: usize = 64;
+        let mut runs = [(false, 0usize, 0usize); MAX_HOST_BYPASS_RUNS_PER_BATCH];
         let mut offset = 0usize;
         let mut ran_unbypassed = false;
         while offset < frames.len() {
-            let (run_bypassed, run_end) = {
-                let ext_window = external.filter(|window| {
-                    window.identity.owner() == entry.owner
-                        && window.identity.device_id() == entry.device_id
-                });
-                let seg = if let Some(window) = ext_window {
-                    let start = frame_offset
-                        .checked_sub(window.frame_offset)
-                        .ok_or(DeviceContractError::InvalidDescriptor)?;
-                    let end = start
-                        .checked_add(frames.len())
-                        .ok_or(DeviceContractError::InvalidDescriptor)?;
-                    if end > window.values.frames() {
-                        return Err(DeviceContractError::InvalidDescriptor);
-                    }
-                    Some(ExternalSegment {
-                        values: window.values,
-                        start,
-                        frames: frames.len(),
-                    })
-                } else {
-                    None
-                };
+            let run_count = {
                 let block = entry.automation.block_with_optional_external(
                     clock,
                     frames.len(),
                     bypass_input,
                     seg.as_ref().map(|s| s as &dyn ExternalParameterAutomation),
                 )?;
-                let first = block.host_bypass_at(offset).unwrap_or(entry.bypassed);
-                let mut end = offset + 1;
-                while end < frames.len()
-                    && block.host_bypass_at(end).unwrap_or(entry.bypassed) == first
-                {
-                    end += 1;
+                let mut count = 0usize;
+                let mut cursor = offset;
+                while cursor < frames.len() && count < MAX_HOST_BYPASS_RUNS_PER_BATCH {
+                    let first = block.host_bypass_at(cursor).unwrap_or(entry.bypassed);
+                    let mut end = cursor + 1;
+                    while end < frames.len()
+                        && block.host_bypass_at(end).unwrap_or(entry.bypassed) == first
+                    {
+                        end += 1;
+                    }
+                    runs[count] = (first, cursor, end);
+                    count += 1;
+                    cursor = end;
                 }
-                (first, end)
+                count
             };
-            if !entry.scratch_bypass_initialized {
-                entry.scratch_bypass_initialized = true;
-                entry.scratch_effective_bypassed = run_bypassed;
-            } else if run_bypassed != entry.scratch_effective_bypassed {
-                if can_smooth {
-                    entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::inherited(
-                        entry.scratch_bypass_ramp,
-                        entry.scratch_effective_bypassed,
-                        run_bypassed,
-                        entry.sample_rate,
-                    );
+            for &(run_bypassed, run_start, run_end) in &runs[..run_count] {
+                if !entry.scratch_bypass_initialized {
+                    entry.scratch_bypass_initialized = true;
+                    entry.scratch_effective_bypassed = run_bypassed;
+                } else if run_bypassed != entry.scratch_effective_bypassed {
+                    if can_smooth {
+                        entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::inherited(
+                            entry.scratch_bypass_ramp,
+                            entry.scratch_effective_bypassed,
+                            run_bypassed,
+                            entry.sample_rate,
+                        );
+                    }
+                    entry.scratch_effective_bypassed = run_bypassed;
                 }
-                entry.scratch_effective_bypassed = run_bypassed;
+                let shifted_clock = clock.map(|c| OffsetClock {
+                    clock: c,
+                    offset: run_start,
+                });
+                let shifted_output_clock = output_clock.map(|c| OffsetClock {
+                    clock: c,
+                    offset: run_start,
+                });
+                let shifted_frame_offset = frame_offset
+                    .checked_add(run_start)
+                    .ok_or(DeviceContractError::InvalidDescriptor)?;
+                let saved_bypassed = entry.bypassed;
+                entry.bypassed = entry.scratch_effective_bypassed;
+                let result = Self::process_entry_with_foreign_run(
+                    entry,
+                    &mut frames[run_start..run_end],
+                    EntryProcessContext {
+                        key: key.map(|k| &k[run_start..run_end]),
+                        frame_offset: shifted_frame_offset,
+                        clock: shifted_clock
+                            .as_ref()
+                            .map(|c| c as &dyn NativeInstrumentClock),
+                        output_clock: shifted_output_clock
+                            .as_ref()
+                            .map(|c| c as &dyn NativeInstrumentClock),
+                        foreign,
+                        input,
+                        output_gain_op,
+                        batch,
+                        external,
+                    },
+                );
+                entry.bypassed = saved_bypassed;
+                ran_unbypassed |= result?;
+                offset = run_end;
             }
-            let shifted_clock = clock.map(|c| OffsetClock { clock: c, offset });
-            let shifted_output_clock = output_clock.map(|c| OffsetClock { clock: c, offset });
-            let shifted_frame_offset = frame_offset
-                .checked_add(offset)
-                .ok_or(DeviceContractError::InvalidDescriptor)?;
-            let saved_bypassed = entry.bypassed;
-            entry.bypassed = entry.scratch_effective_bypassed;
-            let result = Self::process_entry_with_foreign_run(
-                entry,
-                &mut frames[offset..run_end],
-                EntryProcessContext {
-                    key: key.map(|k| &k[offset..run_end]),
-                    frame_offset: shifted_frame_offset,
-                    clock: shifted_clock
-                        .as_ref()
-                        .map(|c| c as &dyn NativeInstrumentClock),
-                    output_clock: shifted_output_clock
-                        .as_ref()
-                        .map(|c| c as &dyn NativeInstrumentClock),
-                    foreign,
-                    input,
-                    output_gain_op,
-                    batch,
-                    external,
-                },
-            );
-            entry.bypassed = saved_bypassed;
-            ran_unbypassed |= result?;
-            offset = run_end;
         }
         Ok(ran_unbypassed)
     }
@@ -553,12 +569,14 @@ impl NativeRuntimeChain {
             Self::process_native_provider(
                 entry,
                 frames,
-                Some(key),
-                clock,
-                output_clock,
-                input,
-                batch,
-                external,
+                native::NativeProviderContext {
+                    key: Some(key),
+                    clock,
+                    output_clock,
+                    input,
+                    batch,
+                    external,
+                },
             )?;
         } else if entry.bypassed {
             if entry.runtime.is_stateful() || entry.modulation.is_some() {
@@ -566,12 +584,14 @@ impl NativeRuntimeChain {
                     Self::process_native_provider(
                         entry,
                         frames,
-                        None,
-                        clock,
-                        output_clock,
-                        input,
-                        batch,
-                        external,
+                        native::NativeProviderContext {
+                            key: None,
+                            clock,
+                            output_clock,
+                            input,
+                            batch,
+                            external,
+                        },
                     )?;
                 } else {
                     for (frame_index, frame) in frames.iter_mut().enumerate() {
@@ -593,12 +613,14 @@ impl NativeRuntimeChain {
                             Self::process_native_provider(
                                 entry,
                                 std::slice::from_mut(&mut internal),
-                                None,
-                                shifted,
-                                None,
-                                None,
-                                None,
-                                None,
+                                native::NativeProviderContext {
+                                    key: None,
+                                    clock: shifted,
+                                    output_clock: None,
+                                    input: None,
+                                    batch: None,
+                                    external: None,
+                                },
                             )?;
                         } else {
                             entry.runtime.process_bypassed_with_clock(
@@ -617,12 +639,14 @@ impl NativeRuntimeChain {
             Self::process_native_provider(
                 entry,
                 frames,
-                None,
-                clock,
-                output_clock,
-                input,
-                batch,
-                external,
+                native::NativeProviderContext {
+                    key: None,
+                    clock,
+                    output_clock,
+                    input,
+                    batch,
+                    external,
+                },
             )?;
         }
         if !entry.bypassed && !foreign_applies_output_gain && !entry.modulates_host_output() {
