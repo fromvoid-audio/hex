@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
         ~FdGuard() { if (fd >= 0) ::close(fd); }
     } control_channel_guard{control_channel};
     CFRunLoopRef main_runloop = CFRunLoopGetCurrent();
+    hex_worker::MainRunLoopWakeSource main_wake_source(main_runloop);
     const auto* message_diagnostics = std::getenv("HEX_VST3_MESSAGE_DIAGNOSTICS");
     const bool trace_messages = message_diagnostics && !std::strcmp(message_diagnostics, "1");
     Module module;
@@ -162,8 +163,9 @@ int main(int argc, char** argv) {
                 restoration.restored(), instance.event_input_channels());
 
             WorkerState state(channel, control_channel, offline, reserve_space, try_worker_deadline,
-                trace_messages, process_mode, main_runloop, guardian, instance, shm_ring, editor,
-                *config, restoration, blocks, frames, normal_stop);
+                trace_messages, process_mode, main_runloop, main_wake_source.get(), guardian,
+                instance, shm_ring, editor, *config, restoration, blocks, frames, normal_stop);
+            instance.set_main_wake(main_runloop, main_wake_source.get());
             state.latency = latency;
             state.tail = tail;
             state.observed_latency = latency;

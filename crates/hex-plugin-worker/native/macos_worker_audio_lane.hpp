@@ -206,6 +206,7 @@ struct AudioLane {
             started = state.instance.start_processing();
             if (!started) state.worker_failure.store(Processing);
             state.startup.store(started ? 1 : 2, std::memory_order_release);
+            state.wake_main();
             {
                 std::unique_lock<std::mutex> lock(state.startup_mutex);
                 state.startup_changed.wait(lock, [&] { return state.go; });

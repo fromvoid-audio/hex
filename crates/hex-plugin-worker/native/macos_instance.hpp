@@ -456,6 +456,9 @@ public:
     void refresh_processing_parameters(ProcessingParameterSnapshot& current) {
         if(host) host->refresh_processing_snapshot(current);
     }
+    void set_main_wake(CFRunLoopRef runloop, CFRunLoopSourceRef source) {
+        if(host) host->set_main_wake(runloop, source);
+    }
     bool publish_parameter_feedback(ParameterFeedback& pending) {
         return host && host->publish_parameter_feedback(pending);
     }

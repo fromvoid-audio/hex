@@ -395,8 +395,16 @@ inline void run_main_lane(WorkerState& state) {
     // on turns that do not visit the editor's AppKit event pump.
     auto next_message_report = std::chrono::steady_clock::time_point::min();
     constexpr auto quiet_pcm_window = std::chrono::milliseconds(40);
-    constexpr double quiet_main_wait = 0.008;
-    const double pcm_only_wait = std::clamp(state.config.maximum / state.config.rate / 3.0, 0.001, 0.002);
+    // Cross-lane control, epoch, feedback, and off-thread host callbacks signal
+    // `main_wake_source` + `CFRunLoopWakeUp` so `CFRunLoopRunInMode` returns
+    // immediately without high-frequency timer polling. When no editor is open,
+    // use coarse safety fallbacks (10 Hz while PCM/DSP is active to detect a
+    // closed peer beneath hung DSP; 4 Hz while idle in `AudioLane::poll`),
+    // avoiding 125-1000 Hz libdispatch timer churn across dozens of helpers.
+    constexpr double editor_open_wait = 0.008;
+    constexpr double control_busy_wait = 0.004;
+    constexpr double active_pcm_wait = 0.100;
+    constexpr double idle_main_wait = 0.250;
     auto active_pcm_until = std::chrono::steady_clock::now() + quiet_pcm_window;
     std::optional<std::chrono::steady_clock::time_point> retirement_deadline;
     const auto may_cancel_closed_peer = [&] {
@@ -458,8 +466,9 @@ inline void run_main_lane(WorkerState& state) {
             EpochStage stage;
             { std::lock_guard<std::mutex> lock(state.startup_mutex); stage = state.epoch_stage; }
             if (service_epoch_stage(state, stage)) continue;
-            if (peer_closed(state.channel) && state.phase.load(std::memory_order_acquire) != 1 &&
-                !state.done.load(std::memory_order_acquire) && may_cancel_closed_peer()) {
+            if (state.phase.load(std::memory_order_acquire) != 1 &&
+                !state.done.load(std::memory_order_acquire) &&
+                peer_closed(state.channel) && may_cancel_closed_peer()) {
                 // EOF is cancellation, not the graceful HXVE terminal.
                 // Retire the isolated process rather than wait on hung DSP
                 // or unload code beneath its processing thread.
@@ -472,16 +481,21 @@ inline void run_main_lane(WorkerState& state) {
                 state.editor.quarantine();
                 state.control_failure(Unexpected);
             }
-            // AppKit and admitted control work use the fast cadence.
-            // With PCM only, bound the main-lane wait relative to the
-            // admitted quantum. The worker still receives PCM directly.
             const auto now = std::chrono::steady_clock::now();
             if (state.pcm_since_main_pump.exchange(false, std::memory_order_relaxed))
                 active_pcm_until = now + quiet_pcm_window;
-            const bool busy = state.editor.is_open() || stage != Idle ||
+            const bool control_busy = stage != Idle ||
                 state.page_stage.load(std::memory_order_acquire) != PageIdle ||
                 state.live_stage.load(std::memory_order_acquire) != LiveIdle;
-            const double wait = busy ? 0.001 : (now < active_pcm_until ? pcm_only_wait : quiet_main_wait);
+            double wait = state.editor.is_open() ? editor_open_wait
+                : control_busy ? control_busy_wait
+                : (state.phase.load(std::memory_order_acquire) != 1 || now < active_pcm_until)
+                    ? active_pcm_wait
+                    : idle_main_wait;
+            if (state.trace_messages && next_message_report > now) {
+                const double until_report = std::chrono::duration<double>(next_message_report - now).count();
+                wait = std::min(wait, std::max(0.001, until_report));
+            }
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait, true);
         } catch (...) { state.control_failure(Unexpected); }
     }

@@ -101,6 +101,32 @@ struct CompletedEditRing {
     }
 };
 
+// Signaled CFRunLoopSource0 so cross-lane wakeups immediately return from
+// `CFRunLoopRunInMode(..., returnAfterSourceHandled=true)` without polling.
+class MainRunLoopWakeSource {
+    CFRunLoopRef runloop_ = nullptr;
+    CFRunLoopSourceRef source_ = nullptr;
+public:
+    MainRunLoopWakeSource() = default;
+    explicit MainRunLoopWakeSource(CFRunLoopRef runloop) : runloop_(runloop) {
+        if (!runloop_) return;
+        CFRunLoopSourceContext context{};
+        source_ = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
+        if (source_) CFRunLoopAddSource(runloop_, source_, kCFRunLoopDefaultMode);
+    }
+    MainRunLoopWakeSource(const MainRunLoopWakeSource&) = delete;
+    MainRunLoopWakeSource& operator=(const MainRunLoopWakeSource&) = delete;
+    ~MainRunLoopWakeSource() {
+        if (source_) {
+            if (runloop_) CFRunLoopRemoveSource(runloop_, source_, kCFRunLoopDefaultMode);
+            CFRunLoopSourceInvalidate(source_);
+            CFRelease(source_);
+        }
+    }
+    CFRunLoopSourceRef get() const { return source_; }
+    explicit operator bool() const { return source_ != nullptr; }
+};
+
 struct WorkerState {
     // External references owned by main() across startup and retirement.
     int channel = -1;
@@ -111,6 +137,7 @@ struct WorkerState {
     bool trace_messages = false;
     int32 process_mode = kRealtime;
     CFRunLoopRef main_runloop = nullptr;
+    CFRunLoopSourceRef main_wake_source = nullptr;
     CancellationGuardian& guardian;
     hex_instance::Instance& instance;
     hex_instance_shm::ShmRing& shm_ring;
@@ -217,17 +244,18 @@ struct WorkerState {
 
     WorkerState(int audio_fd, int control_fd, bool offline_mode, bool space_reserved,
         bool worker_deadline, bool messages_traced, int32 mode, CFRunLoopRef runloop,
-        CancellationGuardian& guard, hex_instance::Instance& inst,
+        CFRunLoopSourceRef wake_source, CancellationGuardian& guard, hex_instance::Instance& inst,
         hex_instance_shm::ShmRing& shm, hex_instance::EditorWindow& ed,
         wire::Config& cfg, wire::Startup& rest, uint64_t& blk, uint64_t& frm, bool& stop)
         : channel(audio_fd), control_channel(control_fd), offline(offline_mode),
           reserve_space(space_reserved), try_worker_deadline(worker_deadline),
           trace_messages(messages_traced), process_mode(mode), main_runloop(runloop),
-          guardian(guard), instance(inst), shm_ring(shm), editor(ed), config(cfg),
-          restoration(rest), blocks(blk), frames(frm), normal_stop(stop),
+          main_wake_source(wake_source), guardian(guard), instance(inst), shm_ring(shm), editor(ed),
+          config(cfg), restoration(rest), blocks(blk), frames(frm), normal_stop(stop),
           live_binding(cfg.binding[2], cfg.binding[3]) {}
 
     void wake_main() const {
+        if (main_wake_source) CFRunLoopSourceSignal(main_wake_source);
         if (main_runloop) CFRunLoopWakeUp(main_runloop);
     }
 
