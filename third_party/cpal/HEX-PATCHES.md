@@ -163,3 +163,13 @@ generation counter and signals a `'static` `WorkerSemaphore` via a coalescing
 repeated HAL notifications and watch teardowns never leak Mach semaphore tokens),
 avoiding raw pointer userdata and eliminating 500 ms route-polling lag while
 remaining safe across hot-unplugs and repeated retire/re-register cycles.
+
+## Core Audio stream-configuration bounds and `is_aggregate_device` mutability
+
+- `Device::supported_configs` returns empty early when
+  `kAudioDevicePropertyStreamConfiguration` reports `data_size == 0` (avoiding a
+  dangling `0x1` read on an empty `Vec`) and validates `mNumberBuffers` and
+  `offset_of!(AudioBufferList, mBuffers) + n_buffers * size_of::<AudioBuffer>()`
+  against the returned byte length before reading `mBuffers[i]`.
+- `Device::is_aggregate_device` passes a mutable `ioDataSize` (`&mut data_size`)
+  to `AudioObjectGetPropertyData`, eliminating shared-reference mutation UB.
