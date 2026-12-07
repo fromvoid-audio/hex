@@ -1050,3 +1050,31 @@ fn bent_steps_clamps_upward_mpe_pitch_bend_strictly_below_nyquist() {
     let bent_min = Voice::bent_steps([1; 4], -9_600, -8192);
     assert_eq!(bent_min, [1; 4]);
 }
+
+#[test]
+fn direct_preflight_rejects_invalid_expression_payloads() {
+    let tuning = hex_lattice::TuningTable::default();
+    let (factory, _) = prepared(48_000, Fm4Settings::defaults(), &tuning);
+    let rt = factory.create_runtime();
+    let invalid = [
+        NativeInstrumentEvent::Expression {
+            frame_offset: 0,
+            expression: hex_lattice::NativeInstrumentExpression::PitchBend(9_000),
+        },
+        NativeInstrumentEvent::Expression {
+            frame_offset: 0,
+            expression: hex_lattice::NativeInstrumentExpression::ModWheel(200),
+        },
+        NativeInstrumentEvent::Expression {
+            frame_offset: 0,
+            expression: hex_lattice::NativeInstrumentExpression::ChannelPressure(128),
+        },
+    ];
+    for ev in invalid {
+        assert_eq!(
+            rt.preflight_events(&[ev], 16, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+            Err(Error::InvalidEventBatch),
+            "FM4 preflight must reject invalid expression {ev:?}"
+        );
+    }
+}

@@ -57,10 +57,26 @@ impl MutableInstrumentRuntime for OperatorFeedbackRuntime {
                 NativeInstrumentEvent::NotePressure { .. } => {
                     return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
                 }
-                NativeInstrumentEvent::ControlChange { .. }
-                | NativeInstrumentEvent::PitchBend { .. }
-                | NativeInstrumentEvent::NotePitchBend { .. }
-                | NativeInstrumentEvent::NoteTimbre { .. } => {}
+                NativeInstrumentEvent::ControlChange { cc, value, .. } => {
+                    if cc > 127 || value > 127 {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::PitchBend { value, .. } => {
+                    if !(-8192..=8191).contains(&value) {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::NotePitchBend { cents, .. } => {
+                    if !(-9_600..=9_600).contains(&cents) {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::NoteTimbre { value, .. } => {
+                    if value > 127 {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
                 NativeInstrumentEvent::Expression { .. } => {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }

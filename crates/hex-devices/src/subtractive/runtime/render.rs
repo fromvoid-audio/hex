@@ -115,6 +115,9 @@ impl Runtime {
                 }
             }
             NativeInstrumentEvent::Expression { expression, .. } => {
+                if !expression.is_valid() {
+                    return Err(RuntimeError::InvalidEventBatch);
+                }
                 if let NativeInstrumentExpression::PitchBend(value) = expression
                     && *channel_pitch_bend != value
                 {

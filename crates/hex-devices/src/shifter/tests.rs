@@ -737,3 +737,35 @@ fn quiescence_at_tail_limit_flushes_delay_ring_without_resurrecting_echoes() {
         );
     }
 }
+
+#[test]
+fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
+    let state = SHIFTER_DEFINITION.default_state().unwrap();
+    let factory = ShifterDefinition::prepare_owned(&state, 8_000, &[]).unwrap();
+    let OutputTail::Finite { max_tail_frames } = factory.output_tail() else {
+        panic!("expected finite tail");
+    };
+    for chunk in [1_usize, 512] {
+        let mut rt = factory.create_runtime().unwrap();
+        let mut burst = vec![[0.6_f32, -0.6_f32]; 64];
+        rt.begin_block();
+        rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert!(!rt.committed_is_quiescent());
+
+        let mut remaining = max_tail_frames as usize;
+        let mut buf = vec![[-0.0_f32, -0.0_f32]; chunk];
+        while remaining > 0 {
+            let n = remaining.min(chunk);
+            buf[..n].fill([-0.0_f32, -0.0_f32]);
+            rt.begin_block();
+            rt.process_block(&mut buf[..n], &EMPTY_DEVICE_RESOURCES);
+            rt.commit_block();
+            remaining -= n;
+        }
+        assert!(
+            rt.committed_is_quiescent(),
+            "chunk={chunk}: negative zero (-0.0) must advance shifter quiescence"
+        );
+    }
+}

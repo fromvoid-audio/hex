@@ -218,7 +218,11 @@ impl ExternalInstrumentRuntime {
                     return Err(RuntimeError::InvalidEventBatch);
                 }
             }
-            NativeInstrumentEvent::Expression { .. } => {}
+            NativeInstrumentEvent::Expression { expression, .. } => {
+                if !expression.is_valid() {
+                    return Err(RuntimeError::InvalidEventBatch);
+                }
+            }
         }
         Ok(())
     }
@@ -397,5 +401,48 @@ impl MutableInstrumentRuntime for ExternalInstrumentRuntime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::external_instrument::EXTERNAL_INSTRUMENT_DEFINITION;
+    use hex_lattice::{
+        DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
+        NativeInstrumentExpression, TuningTable,
+    };
+
+    #[test]
+    fn direct_preflight_rejects_invalid_expression_payloads() {
+        let state = EXTERNAL_INSTRUMENT_DEFINITION.default_state().unwrap();
+        let tuning = TuningTable::default();
+        let ctx = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        let factory = EXTERNAL_INSTRUMENT_DEFINITION
+            .prepare_instrument(&state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap();
+        let rt = factory.create_runtime();
+        for ev in [
+            NativeInstrumentEvent::Expression {
+                frame_offset: 0,
+                expression: NativeInstrumentExpression::PitchBend(8_192),
+            },
+            NativeInstrumentEvent::Expression {
+                frame_offset: 0,
+                expression: NativeInstrumentExpression::ChannelPressure(128),
+            },
+        ] {
+            assert_eq!(
+                rt.preflight_events(&[ev], 16, &EMPTY_DEVICE_RESOURCES),
+                Err(RuntimeError::InvalidEventBatch)
+            );
+        }
     }
 }

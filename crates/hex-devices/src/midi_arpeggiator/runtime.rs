@@ -534,7 +534,8 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
             .as_any()
             .downcast_ref::<Self>()
             .is_some_and(|other| {
-                other.active_occurrence_count() <= self.config.max_active_occurrences
+                other.config.sample_rate == self.config.sample_rate
+                    && other.active_occurrence_count() <= self.config.max_active_occurrences
                     && other.queue.pending_count() <= self.queue.capacity()
             })
     }

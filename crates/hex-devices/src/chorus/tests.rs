@@ -528,3 +528,33 @@ fn quiescence_at_tail_limit_flushes_ring_and_prevents_stale_echo_resurrection() 
         "quiescent chorus ring must be flushed before resuming; leaked peak={peak}"
     );
 }
+
+#[test]
+fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
+    let state = CHORUS_DEFINITION.default_state().unwrap();
+    let factory = ChorusDefinition::prepare_owned(&state, 8_000, &[]).unwrap();
+    let OutputTail::Finite { max_tail_frames } = factory.output_tail() else {
+        panic!("expected finite tail");
+    };
+    let mut rt = factory.create_runtime().unwrap();
+    let mut burst = vec![[0.7_f32, -0.7_f32]; 64];
+    rt.begin_block();
+    rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+
+    let mut remaining = max_tail_frames as usize;
+    let mut buf = vec![[-0.0_f32, -0.0_f32]; 512];
+    while remaining > 0 {
+        let n = remaining.min(buf.len());
+        buf[..n].fill([-0.0_f32, -0.0_f32]);
+        rt.begin_block();
+        rt.process_block(&mut buf[..n], &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        remaining -= n;
+    }
+    assert!(
+        rt.committed_is_quiescent(),
+        "negative zero (-0.0) must advance chorus quiescence"
+    );
+}

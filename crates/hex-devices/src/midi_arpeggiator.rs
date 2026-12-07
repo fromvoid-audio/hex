@@ -415,7 +415,10 @@ impl NativeMidiProcessorDefinition for ArpeggiatorMidiProcessorDefinition {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let settings = ArpeggiatorSettings::decode(state)?;
-        Ok(Box::new(PreparedArpeggiatorMidiProcessor::new(settings)?))
+        Ok(Box::new(PreparedArpeggiatorMidiProcessor::new(
+            settings,
+            sample_rate,
+        )?))
     }
 }
 
@@ -423,6 +426,7 @@ impl NativeMidiProcessorDefinition for ArpeggiatorMidiProcessorDefinition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreparedArpeggiatorMidiProcessor {
     settings: ArpeggiatorSettings,
+    sample_rate: u32,
     max_input_events: usize,
     max_output_events: usize,
     max_active_occurrences: usize,
@@ -430,9 +434,13 @@ pub struct PreparedArpeggiatorMidiProcessor {
 }
 
 impl PreparedArpeggiatorMidiProcessor {
-    pub fn new(settings: ArpeggiatorSettings) -> Result<Self, DeviceContractError> {
+    pub fn new(
+        settings: ArpeggiatorSettings,
+        sample_rate: u32,
+    ) -> Result<Self, DeviceContractError> {
         Self::with_caps(
             settings,
+            sample_rate,
             ARPEGGIATOR_MAX_INPUT_EVENTS,
             ARPEGGIATOR_MAX_OUTPUT_EVENTS,
             ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES,
@@ -442,13 +450,15 @@ impl PreparedArpeggiatorMidiProcessor {
 
     pub fn with_caps(
         settings: ArpeggiatorSettings,
+        sample_rate: u32,
         max_input_events: usize,
         max_output_events: usize,
         max_active_occurrences: usize,
         max_work_units: usize,
     ) -> Result<Self, DeviceContractError> {
         settings.validate()?;
-        if max_input_events == 0
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || max_input_events == 0
             || max_output_events == 0
             || max_active_occurrences == 0
             || max_active_occurrences > ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES
@@ -458,6 +468,7 @@ impl PreparedArpeggiatorMidiProcessor {
         }
         Ok(Self {
             settings,
+            sample_rate,
             max_input_events,
             max_output_events,
             max_active_occurrences,
@@ -640,7 +651,7 @@ mod tests {
             distance: 12,
             retrigger: ArpeggiatorRetrigger::Note,
         };
-        let prep = PreparedArpeggiatorMidiProcessor::new(settings).unwrap();
+        let prep = PreparedArpeggiatorMidiProcessor::new(settings, 48_000).unwrap();
         let mut pair = NativeMidiProcessorRuntimePair::new(&prep, test_limits()).unwrap();
         let mut out_buf = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
@@ -752,6 +763,7 @@ mod tests {
         };
         let prepared = PreparedArpeggiatorMidiProcessor::with_caps(
             settings,
+            48_000,
             ARPEGGIATOR_MAX_INPUT_EVENTS,
             ARPEGGIATOR_MAX_OUTPUT_EVENTS,
             2,
@@ -791,7 +803,7 @@ mod tests {
             distance: 0,
             retrigger: ArpeggiatorRetrigger::Note,
         };
-        let prepared_short = PreparedArpeggiatorMidiProcessor::new(short_gate).unwrap();
+        let prepared_short = PreparedArpeggiatorMidiProcessor::new(short_gate, 8_000).unwrap();
         let mut pair_short =
             NativeMidiProcessorRuntimePair::new(&prepared_short, test_limits()).unwrap();
         // 1/32 step at 999 BPM, 8 kHz: step ~60.06 frames, 1% gate ~0.60 frames ->
@@ -858,7 +870,7 @@ mod tests {
 
         let clock = StationaryClock(10_u64 << 32);
         let prepared =
-            PreparedArpeggiatorMidiProcessor::new(ArpeggiatorSettings::default()).unwrap();
+            PreparedArpeggiatorMidiProcessor::new(ArpeggiatorSettings::default(), 48_000).unwrap();
         let mut out_buf = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
@@ -912,5 +924,18 @@ mod tests {
         pair_cancel.commit_block();
         assert_eq!(n_cancel, 0);
         assert!(pair_cancel.committed_is_quiescent());
+    }
+
+    #[test]
+    fn history_copy_rejects_mismatched_sample_rate() {
+        let p48 =
+            PreparedArpeggiatorMidiProcessor::new(ArpeggiatorSettings::default(), 48_000).unwrap();
+        let p44 =
+            PreparedArpeggiatorMidiProcessor::new(ArpeggiatorSettings::default(), 44_100).unwrap();
+        let rt48 = p48.create_runtime();
+        let rt48_same = p48.create_runtime();
+        let rt44 = p44.create_runtime();
+        assert!(rt48_same.can_copy_history_from(rt48.as_ref()));
+        assert!(!rt44.can_copy_history_from(rt48.as_ref()));
     }
 }
