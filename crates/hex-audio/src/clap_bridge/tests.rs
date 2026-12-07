@@ -668,11 +668,18 @@ fn finite_tail_drain_enforces_budget_and_negative_retrigger_control() {
     assert_eq!(out_l, [0.125; 64]);
     assert!(!worker.step_once(|_, _| ClapWorkerResult::TailDrain));
 
-    // Drain block 4: ceiling exhausted, outputs exact silence without underrun or fault.
+    // Drain block 4: ceiling exhausted, ramps down with de-click without underrun or fault.
     let d4 = callback.process_tail_drain_block(&mut out_l, &mut out_r, &mut out_events);
     assert_eq!(d4.status, ClapResponseStatus::TailDrain);
     assert!(!d4.faulted);
     assert_eq!(control.diagnostics().underruns, 0);
+    assert!(out_l[0] > 0.0 && out_l[0] < 0.125);
+    assert_eq!(&out_l[CLAP_BRIDGE_DECLICK_FRAMES..], &[0.0; 32]);
+
+    // Drain block 5: post-declick steady silence without underrun or fault.
+    let d5 = callback.process_tail_drain_block(&mut out_l, &mut out_r, &mut out_events);
+    assert_eq!(d5.status, ClapResponseStatus::TailDrain);
+    assert!(!d5.faulted);
     assert_eq!(out_l, [0.0; 64]);
 
     // Negative re-trigger control: calling Continue mid-drain without a discontinuity
@@ -1026,4 +1033,293 @@ fn config_sample_rate_matches_lattice_contract_bounds() {
         cfg.sample_rate = rate;
         assert!(cfg.validate().is_ok());
     }
+}
+
+#[test]
+fn variable_block_size_shrink_and_regrow_preserve_continuity_and_cold_growth_declicks() {
+    let mut cfg = test_config();
+    cfg.max_block_frames = 128;
+    let (control, mut callback) = ClapBridgePair::spawn(cfg, |req, resp| {
+        let n = req.frame_count;
+        resp.left[..n].copy_from_slice(&req.left[..n]);
+        resp.right[..n].copy_from_slice(&req.right[..n]);
+        for &event in req.events.as_slice() {
+            if let ClapInputEvent::ParamValue {
+                sample_offset,
+                param_id,
+                value,
+            } = event
+            {
+                let _ = resp.events.push(ClapOutputEvent::ParamAck {
+                    sample_offset,
+                    param_id,
+                    value,
+                });
+            }
+        }
+        ClapWorkerResult::Ok
+    })
+    .expect("spawn");
+
+    // Block 1 (128 frames): prime latency, submits 128 tagged samples + 2 events (offset 10 & 80).
+    let in1: Vec<f32> = (0..128).map(|i| (i + 1) as f32 * 0.005).collect();
+    let mut out_l = vec![0.0f32; 128];
+    let mut out_r = vec![0.0f32; 128];
+    let mut out_events = ClapBridgeOutputEvents::new();
+    let ev1 = [
+        ClapInputEvent::ParamValue {
+            sample_offset: 10,
+            param_id: 1,
+            value: 0.25,
+        },
+        ClapInputEvent::ParamValue {
+            sample_offset: 80,
+            param_id: 2,
+            value: 0.75,
+        },
+    ];
+    let r1 = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in1,
+            in_right: &in1,
+            in_events: &ev1,
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(r1.status, ClapResponseStatus::Ok);
+    wait_for_worker_blocks(&control, 1);
+
+    // Block 2 shrinks to 64 frames: must NOT crash; outputs first 64 samples of Block 1 & event @ 10.
+    let in2: Vec<f32> = (128..192).map(|i| (i + 1) as f32 * 0.005).collect();
+    let mut out_l64 = vec![0.0f32; 64];
+    let mut out_r64 = vec![0.0f32; 64];
+    let r2 = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in2,
+            in_right: &in2,
+            in_events: &[],
+            out_left: &mut out_l64,
+            out_right: &mut out_r64,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(r2.status, ClapResponseStatus::Ok);
+    assert!(!callback.is_faulted());
+    assert_eq!(out_l64, in1[..64]);
+    assert_eq!(
+        out_events.as_slice(),
+        &[ClapOutputEvent::ParamAck {
+            sample_offset: 10,
+            param_id: 1,
+            value: 0.25,
+        }]
+    );
+    wait_for_worker_blocks(&control, 2);
+
+    // Block 3 grows back to 128 frames: combines remaining 64 frames of Block 1 + 64 frames of Block 2!
+    let in3: Vec<f32> = (192..320).map(|i| (i + 1) as f32 * 0.005).collect();
+    let r3 = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in3,
+            in_right: &in3,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(r3.status, ClapResponseStatus::Ok);
+    assert!(!callback.is_faulted());
+    assert_eq!(&out_l[..64], &in1[64..128]);
+    assert_eq!(&out_l[64..128], &in2[..64]);
+    assert_eq!(
+        out_events.as_slice(),
+        &[ClapOutputEvent::ParamAck {
+            sample_offset: 16, // 80 - 64
+            param_id: 2,
+            value: 0.75,
+        }]
+    );
+
+    // Cold growth (64 -> 128 with only 64 frames in flight) after Stop/resume:
+    // must report honest Underrun and de-click the gap instead of hard-cutting to 0.0.
+    wait_for_worker_blocks(&control, 3);
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in2,
+            in_right: &in2,
+            in_events: &[],
+            out_left: &mut out_l64,
+            out_right: &mut out_r64,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Stop,
+    );
+    wait_for_worker_blocks(&control, 4);
+    let hot64 = [0.8f32; 64];
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &hot64,
+            in_right: &hot64,
+            in_events: &[],
+            out_left: &mut out_l64,
+            out_right: &mut out_r64,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    wait_for_worker_blocks(&control, 5);
+    let hot128 = [0.8f32; 128];
+    let r_grow = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &hot128,
+            in_right: &hot128,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(r_grow.status, ClapResponseStatus::Underrun);
+    assert!(!callback.is_faulted());
+    // Sample 64 must ramp down smoothly from ~0.8 instead of hard-stepping to 0.0.
+    assert!(
+        out_l[64] > 0.5 && out_l[64] < out_l[63],
+        "expected de-click fade at cold growth boundary, got out[63]={} out[64]={}",
+        out_l[63],
+        out_l[64]
+    );
+    assert_eq!(out_l[127], 0.0);
+}
+
+#[test]
+fn tail_drain_declicks_on_non_multiple_ceiling_exhaustion() {
+    let mut cfg = test_config();
+    cfg.max_block_frames = 64;
+    cfg.tail_frames = 100; // Not a multiple of 64: 1 drain block (64), then DrainCeilingExceeded.
+    let (control, mut callback) = ClapBridgePair::spawn(cfg, |req, resp| {
+        let n = req.frame_count;
+        let level = if req.drain { 0.6f32 } else { 0.8f32 };
+        resp.left[..n].fill(level);
+        resp.right[..n].fill(level);
+        if req.drain {
+            ClapWorkerResult::TailDrain
+        } else {
+            ClapWorkerResult::Ok
+        }
+    })
+    .expect("spawn");
+
+    let input = [0.5f32; 64];
+    let mut out_l = [0.0f32; 64];
+    let mut out_r = [0.0f32; 64];
+    let mut out_events = ClapBridgeOutputEvents::new();
+
+    // Prime live block.
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &input,
+            in_right: &input,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    wait_for_worker_blocks(&control, 1);
+
+    // Drain block 1: receives live block (0.8), submits drain block 1 (64/100 used).
+    let d1 = callback.process_tail_drain_block(&mut out_l, &mut out_r, &mut out_events);
+    assert_eq!(d1.status, ClapResponseStatus::Ok);
+    wait_for_worker_blocks(&control, 2);
+
+    // Drain block 2: receives drain block 1 (0.6), hits DrainCeilingExceeded (64 + 64 > 100).
+    let d2 = callback.process_tail_drain_block(&mut out_l, &mut out_r, &mut out_events);
+    assert_eq!(d2.status, ClapResponseStatus::TailDrain);
+    assert!((out_l[63] - 0.6).abs() < 1e-6);
+
+    // Drain block 3: no submitted blocks remain and remaining_tail_frames() == 36 != 0;
+    // must still report TailDrain AND smoothly de-click from 0.6 down to 0.0.
+    let d3 = callback.process_tail_drain_block(&mut out_l, &mut out_r, &mut out_events);
+    assert_eq!(d3.status, ClapResponseStatus::TailDrain);
+    assert!(
+        out_l[0] > 0.5 && out_l[0] < 0.6,
+        "expected de-click ramp from 0.6 on DrainCeilingExceeded, got {}",
+        out_l[0]
+    );
+    assert_eq!(out_l[63], 0.0);
+}
+
+#[test]
+fn control_only_discontinuity_crash_latches_fault_in_stopped_and_resumed_paths() {
+    let mut cfg = test_config();
+    cfg.max_block_frames = 64;
+    let (control, mut callback) = ClapBridgePair::spawn(cfg, |req, _| {
+        if req.frame_count == 0
+            && matches!(
+                req.transport_event,
+                TransportEvent::SampleRateChanged { .. }
+            )
+        {
+            return ClapWorkerResult::Crashed;
+        }
+        ClapWorkerResult::Ok
+    })
+    .expect("spawn");
+
+    let input = [0.2f32; 64];
+    let mut out_l = [0.0f32; 64];
+    let mut out_r = [0.0f32; 64];
+    let mut out_events = ClapBridgeOutputEvents::new();
+
+    // Stop, then trigger SampleRateChanged while stopped (sends frame_count == 0 marker).
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &input,
+            in_right: &input,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Stop,
+    );
+    wait_for_worker_blocks(&control, 1);
+
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &input,
+            in_right: &input,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::SampleRateChanged { new_rate: 96_000 },
+    );
+    wait_for_worker_blocks(&control, 2);
+
+    // Next callback (resuming on the same generation) drains the Crashed
+    // frame_count == 0 response and must latch faulted.
+    let outcome = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &input,
+            in_right: &input,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert!(callback.is_faulted());
+    assert_eq!(outcome.status, ClapResponseStatus::Crashed);
+    assert!(control.diagnostics().faults >= 1);
 }

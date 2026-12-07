@@ -2,11 +2,11 @@
 
 use super::types::{
     CLAP_BRIDGE_MAX_SLOT_CAPACITY, ClapBridgeConfig, ClapBridgeDiagnosticsSnapshot,
-    ClapBridgeRequest, ClapBridgeResponse, ClapBridgeSlot, ClapLatencyReport, ClapResponseStatus,
-    ClapWorkerResult, TransportEvent,
+    ClapBridgeOutputEvents, ClapBridgeRequest, ClapBridgeResponse, ClapBridgeSlot,
+    ClapLatencyReport, ClapResponseStatus, ClapWorkerResult, TransportEvent,
 };
 use super::worker::execute_slot;
-use hex_plugin_host::clap::ClapDrainLedger;
+use hex_plugin_host::clap::{ClapDrainLedger, ClapOutputEvent};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::{
     Arc, OnceLock,
@@ -136,11 +136,19 @@ pub(super) struct ActiveEndpoint {
     pub(super) stopped: bool,
     pub(super) paused: bool,
     pub(super) draining_tail: bool,
+    pub(super) drain_exhausted: bool,
+    pub(super) drain_declick_engaged: bool,
     pub(super) faulted: bool,
     pub(super) last_fault_status: ClapResponseStatus,
     pub(super) pending_discontinuity: Option<TransportEvent>,
     pub(super) drain_ledger: ClapDrainLedger,
     pub(super) submitted: SubmittedRing,
+    pub(super) out_fifo_left: Vec<f32>,
+    pub(super) out_fifo_right: Vec<f32>,
+    pub(super) out_fifo_head: usize,
+    pub(super) out_fifo_len: usize,
+    pub(super) out_fifo_events: ClapBridgeOutputEvents,
+    pub(super) out_fifo_last_status: ClapResponseStatus,
     pub(super) free_slots: [Option<Box<ClapBridgeSlot>>; CLAP_BRIDGE_MAX_SLOT_CAPACITY],
     pub(super) free_len: usize,
     pub(super) slot_capacity: usize,
@@ -183,11 +191,19 @@ impl ActiveEndpoint {
             stopped: false,
             paused: false,
             draining_tail: false,
+            drain_exhausted: false,
+            drain_declick_engaged: false,
             faulted: false,
             last_fault_status: ClapResponseStatus::Ok,
             pending_discontinuity: None,
             drain_ledger: ClapDrainLedger::new(config.tail_frames),
             submitted: SubmittedRing::new(cap),
+            out_fifo_left: vec![0.0; config.max_block_frames.saturating_mul(2)],
+            out_fifo_right: vec![0.0; config.max_block_frames.saturating_mul(2)],
+            out_fifo_head: 0,
+            out_fifo_len: 0,
+            out_fifo_events: ClapBridgeOutputEvents::new(),
+            out_fifo_last_status: ClapResponseStatus::Ok,
             free_slots,
             free_len: cap,
             slot_capacity: cap,
@@ -279,9 +295,68 @@ impl ActiveEndpoint {
         }
         self.drain_ledger.reset();
         self.draining_tail = false;
+        self.drain_exhausted = false;
+        self.drain_declick_engaged = false;
         self.submitted.clear();
+        self.clear_output_fifo();
         self.primed_for_gen = false;
         self.pending_discontinuity = Some(event);
+    }
+
+    pub(super) fn clear_output_fifo(&mut self) {
+        self.out_fifo_head = 0;
+        self.out_fifo_len = 0;
+        self.out_fifo_events.clear();
+        self.out_fifo_last_status = ClapResponseStatus::Ok;
+    }
+
+    pub(super) fn push_output_fifo(
+        &mut self,
+        left: &[f32],
+        right: &[f32],
+        events: &ClapBridgeOutputEvents,
+        status: ClapResponseStatus,
+    ) {
+        let cap = self.out_fifo_left.len();
+        let n = left.len().min(right.len());
+        if cap == 0 || n == 0 || n > cap.saturating_sub(self.out_fifo_len) {
+            return;
+        }
+        let base_offset = self.out_fifo_len as u32;
+        let tail = (self.out_fifo_head + self.out_fifo_len) % cap;
+        let first = n.min(cap - tail);
+        self.out_fifo_left[tail..tail + first].copy_from_slice(&left[..first]);
+        self.out_fifo_right[tail..tail + first].copy_from_slice(&right[..first]);
+        if first < n {
+            let rem = n - first;
+            self.out_fifo_left[..rem].copy_from_slice(&left[first..n]);
+            self.out_fifo_right[..rem].copy_from_slice(&right[first..n]);
+        }
+        self.out_fifo_len += n;
+        self.out_fifo_last_status = status;
+
+        for &event in events.as_slice() {
+            let shifted = shift_output_event_offset(event, base_offset, true);
+            let _ = self.out_fifo_events.push(shifted);
+        }
+    }
+
+    pub(super) fn pop_output_fifo_events(
+        &mut self,
+        consumed_frames: usize,
+        dst: &mut ClapBridgeOutputEvents,
+    ) {
+        let limit = consumed_frames as u32;
+        let mut remaining = ClapBridgeOutputEvents::new();
+        for &event in self.out_fifo_events.as_slice() {
+            let offset = output_event_offset(&event);
+            if offset < limit {
+                let _ = dst.push(event);
+            } else {
+                let _ = remaining.push(shift_output_event_offset(event, limit, false));
+            }
+        }
+        self.out_fifo_events.copy_from(&remaining);
     }
 
     pub(super) fn drain_stale_only(&mut self) -> usize {
@@ -295,7 +370,17 @@ impl ActiveEndpoint {
                 self.shared.stale_dropped.fetch_add(1, Ordering::Relaxed);
                 self.route_stale_slot(slot);
             } else {
+                let fault = matches!(
+                    slot.response.status,
+                    ClapResponseStatus::Timeout | ClapResponseStatus::Crashed
+                )
+                .then_some(slot.response.status);
                 self.push_free_slot(slot);
+                if let Some(status) = fault
+                    && !self.faulted
+                {
+                    self.record_fault(status);
+                }
             }
         }
         stale
@@ -425,5 +510,48 @@ impl ClapBridgeWorkerEndpoint {
             reclaimed += 1;
         }
         reclaimed
+    }
+}
+
+fn output_event_offset(event: &ClapOutputEvent) -> u32 {
+    match *event {
+        ClapOutputEvent::ParamAck { sample_offset, .. }
+        | ClapOutputEvent::NoteOut { sample_offset, .. } => sample_offset,
+    }
+}
+
+fn shift_output_event_offset(event: ClapOutputEvent, delta: u32, add: bool) -> ClapOutputEvent {
+    let adjust = |offset: u32| {
+        if add {
+            offset.saturating_add(delta)
+        } else {
+            offset.saturating_sub(delta)
+        }
+    };
+    match event {
+        ClapOutputEvent::ParamAck {
+            sample_offset,
+            param_id,
+            value,
+        } => ClapOutputEvent::ParamAck {
+            sample_offset: adjust(sample_offset),
+            param_id,
+            value,
+        },
+        ClapOutputEvent::NoteOut {
+            sample_offset,
+            port_index,
+            channel,
+            key,
+            note_id,
+            is_note_on,
+        } => ClapOutputEvent::NoteOut {
+            sample_offset: adjust(sample_offset),
+            port_index,
+            channel,
+            key,
+            note_id,
+            is_note_on,
+        },
     }
 }
