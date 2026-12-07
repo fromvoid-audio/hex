@@ -333,3 +333,56 @@ fn graph_x_removal_is_opt_in_and_does_not_consume_modified_keys(cx: &mut TestApp
         1
     );
 }
+
+#[gpui::test]
+fn arrow_and_tab_keys_do_not_inject_nested_begin_during_active_node_drag(cx: &mut TestAppContext) {
+    cx.update(super::bind_response_graph_keys);
+    let Fixture { handle, graph, .. } = fixture(cx, false);
+    let phases = Rc::new(RefCell::new(Vec::new()));
+    let target = phases.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&graph, move |_, event: &ResponseGraphEvent, _| {
+            target.borrow_mut().push(event.phase);
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(440.), px(150.)));
+    visual.run_until_parked();
+    let bounds = graph.read_with(cx, |g, _| g.plot_bounds().unwrap());
+    let start = bounds.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    let dragged = start + point(px(16.0), px(-8.0));
+    visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.drag.is_some()));
+
+    let before = phases.borrow().clone();
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("up");
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    assert_eq!(
+        *phases.borrow(),
+        before,
+        "keyboard steps and node cycling must not fire during an active drag"
+    );
+
+    visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        phases
+            .borrow()
+            .iter()
+            .filter(|phase| **phase == ResponseGraphPhase::Begin)
+            .count(),
+        1
+    );
+    assert_eq!(
+        phases
+            .borrow()
+            .iter()
+            .filter(|phase| **phase == ResponseGraphPhase::Commit)
+            .count(),
+        1
+    );
+}

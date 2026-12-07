@@ -1180,3 +1180,78 @@ fn optional_center_mark_preserves_bipolar_fill_and_value_geometry(cx: &mut TestA
         }
     }
 }
+
+#[gpui::test]
+fn numeric_control_ignores_keyboard_steps_during_active_pointer_drag(cx: &mut TestAppContext) {
+    cx.update(crate::numeric_control::bind_numeric_control_keys);
+    let handle = *cx.add_window(|_, _| Empty);
+    let control = cx
+        .update_window(handle, |_, window, cx| {
+            let control = cx.new(|cx| {
+                NumericControl::from_config(
+                    cx,
+                    NumericControlConfig::new(
+                        "test-control",
+                        "gain",
+                        NumericControlPresentation::FilledSlider,
+                        NumericSpec::new(0.0, 1.0, 0.5, crate::NumericScale::Linear, 2, None::<&str>)
+                            .unwrap(),
+                        0.5,
+                        STYLE,
+                    )
+                    .unwrap(),
+                )
+            });
+            window.replace_root(cx, |_, _| Root {
+                control: control.clone(),
+                width: 86.0,
+            });
+            control
+        })
+        .unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&control, move |_, event: &NumericControlEvent, _| {
+            captured.borrow_mut().push(event.clone());
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(400.0), px(140.0)));
+    visual.run_until_parked();
+    let start = visual.debug_bounds("test-control-slider").unwrap().center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    let moved = point(start.x, start.y - px(20.0));
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(control.read_with(cx, |c, _| c.press.is_some()));
+
+    let before_len = events.borrow().len();
+    visual.simulate_keystrokes("up");
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    assert_eq!(
+        events.borrow().len(),
+        before_len,
+        "keyboard arrow steps must not inject nested Begin/Change/Commit during an active drag"
+    );
+
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|e| e.phase == NumericEventPhase::Begin)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|e| e.phase == NumericEventPhase::Commit)
+            .count(),
+        1
+    );
+}

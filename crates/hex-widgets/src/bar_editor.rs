@@ -277,12 +277,19 @@ impl gpui::Render for BarEditor {
                 if !editor.enabled {
                     return;
                 }
-                if editor.drag.is_some() && event.keystroke.key != "escape" {
+                if editor.drag.is_some() {
+                    if event.keystroke.key == "escape" {
+                        editor.cancel(cx);
+                        cx.notify();
+                    }
                     cx.stop_propagation();
                     return;
                 }
+                let modifiers = event.keystroke.modifiers;
+                if modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift {
+                    return;
+                }
                 match event.keystroke.key.as_str() {
-                    "escape" => editor.cancel(cx),
                     "left" => editor.selected = editor.selected.saturating_sub(1),
                     "right" => editor.selected = (editor.selected + 1).min(editor.count - 1),
                     "up" | "down" => {

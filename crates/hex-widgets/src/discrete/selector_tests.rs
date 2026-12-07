@@ -438,3 +438,90 @@ fn segmented_grid_rows_are_bounded_and_vertical_keys_follow_columns(cx: &mut Tes
     assert_eq!(grid.read_with(cx, |g, _| g.selected), 1);
     assert_eq!(selector.read_with(cx, |g, _| g.selected), 0);
 }
+
+#[gpui::test]
+fn compact_selector_propagates_idle_escape_and_ignores_modified_arrow_shortcuts(
+    cx: &mut TestAppContext,
+) {
+    use std::cell::Cell;
+    struct EscapeRoot {
+        selector: Entity<Selector>,
+        escapes: Rc<Cell<usize>>,
+    }
+    impl gpui::Render for EscapeRoot {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let escapes = self.escapes.clone();
+            div()
+                .size_full()
+                .on_key_down(move |event, _, _| {
+                    if event.keystroke.key == "escape" {
+                        escapes.set(escapes.get() + 1);
+                    }
+                })
+                .child(div().w(px(80.0)).h(px(28.0)).child(self.selector.clone()))
+        }
+    }
+    for appearance in [
+        SelectorAppearance::CompactDial,
+        SelectorAppearance::CompactSegments,
+    ] {
+        let escapes = Rc::new(Cell::new(0));
+        let bootstrap = cx.add_window(|_, _| gpui::Empty);
+        let handle = *bootstrap;
+        let selector = cx
+            .update_window(handle, |_, window, cx| {
+                let selector = cx.new(|cx| {
+                    Selector::from_config(
+                        cx,
+                        SelectorConfig::new("sel", ["a", "b", "c"], 1, STYLE)
+                            .unwrap()
+                            .with_appearance(appearance),
+                    )
+                });
+                let root_escapes = escapes.clone();
+                window.replace_root(cx, |_, _| EscapeRoot {
+                    selector: selector.clone(),
+                    escapes: root_escapes,
+                });
+                selector
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| selector.read(cx).focus.focus(window));
+
+        // Idle Escape propagates to the parent (e.g. CancelDragOrStop).
+        visual.simulate_keystrokes("escape");
+        assert_eq!(escapes.get(), 1);
+
+        // Modified arrow/space shortcuts are ignored.
+        for key in ["cmd-right", "alt-left", "shift-up", "ctrl-space"] {
+            visual.simulate_keystrokes(key);
+            assert_eq!(selector.read_with(cx, |s, _| s.selected()), 1);
+        }
+
+        // Active CompactDial drag consumes Escape and cancels pointer capture cleanly.
+        if appearance == SelectorAppearance::CompactDial {
+            let bounds = visual.debug_bounds("sel").unwrap();
+            visual.simulate_mouse_down(
+                bounds.center(),
+                gpui::MouseButton::Left,
+                gpui::Modifiers::default(),
+            );
+            visual.simulate_mouse_move(
+                bounds.center() + gpui::point(px(0.0), px(-30.0)),
+                Some(gpui::MouseButton::Left),
+                gpui::Modifiers::default(),
+            );
+            visual.simulate_keystrokes("escape");
+            assert_eq!(escapes.get(), 1, "active dial drag must consume Escape");
+            assert!(selector.read_with(cx, |s, _| s.dial_press.is_none()));
+            visual.simulate_mouse_up(
+                bounds.center() + gpui::point(px(0.0), px(-30.0)),
+                gpui::MouseButton::Left,
+                gpui::Modifiers::default(),
+            );
+            assert_eq!(selector.read_with(cx, |s, _| s.selected()), 1);
+        }
+    }
+}
