@@ -214,14 +214,15 @@ impl ProjectOpenGuard {
         }
     }
 
-    pub(crate) fn advance_completed_file(&self, completed_files: usize) {
-        let completed = u32::try_from(completed_files).unwrap_or(u32::MAX);
-        let prev_completed = self
-            .tracker
-            .completed_files
-            .swap(completed, Ordering::AcqRel);
-        let prev_percent = self.tracker.file_percent.swap(0, Ordering::AcqRel);
-        if prev_completed != completed || prev_percent != 0 {
+    pub(crate) fn record_completed_file(&self) {
+        self.tracker.completed_files.fetch_add(1, Ordering::AcqRel);
+        self.tracker.file_percent.store(0, Ordering::Release);
+        self.tracker.wake_hook.wake();
+    }
+
+    pub(crate) fn set_active_file_percent(&self, percent: u8) {
+        let clamped = percent.min(100);
+        if self.tracker.file_percent.swap(clamped, Ordering::AcqRel) != clamped {
             self.tracker.wake_hook.wake();
         }
     }
@@ -339,7 +340,12 @@ mod tests {
             guard.set_file_progress(3, 10, 0);
             assert_eq!(tracker.snapshot().file_percent, 0);
 
-            guard.advance_completed_file(4);
+            guard.set_active_file_percent(75);
+            assert_eq!(tracker.snapshot().file_percent, 75);
+            guard.set_active_file_percent(150);
+            assert_eq!(tracker.snapshot().file_percent, 100);
+
+            guard.record_completed_file();
             assert_eq!(tracker.snapshot().completed_files, 4);
             assert_eq!(tracker.snapshot().file_percent, 0);
 

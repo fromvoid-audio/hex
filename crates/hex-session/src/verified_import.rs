@@ -373,9 +373,9 @@ impl Session {
     pub(crate) fn verify_audio_with_peaks(
         &self,
         request: VerifyAudioRequest<'_>,
-        mut canceled: impl FnMut() -> bool,
-        mut progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
-        mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
+        canceled: impl FnMut() -> bool,
+        progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
+        on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
     ) -> Result<VerifiedAudioFile, SessionError> {
         let VerifyAudioRequest {
             path,
@@ -386,61 +386,27 @@ impl Session {
         } = request;
         let limits = self.remaining_source_reservation(path.capacity(), pending)?;
         let rate = self.project().sample_rate();
-        let cancel = || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled();
-        use crate::import_batch_decode::AudioBatchPhase;
         let want_waveform = self.audio_mode() == DocumentAudioMode::Resident;
         // Keep ordinary direct readers below the worker's 64-handle
         // ceiling, with headroom for transformed sources. Count both
         // committed files and earlier members of an atomic batch.
         let dense = self.verified_sources.len().saturating_add(pending.len()) >= 48;
-        let single_pass_waveform = want_waveform && previous.is_none();
-        let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
-            path,
-            crate::audio_sources::VerifiedAudioInspectOptions {
+        verify_verified_audio_file(
+            VerifyFileContext {
+                path,
                 project_rate: rate,
                 conversion,
                 limits,
-                prepare_waveform: single_pass_waveform,
+                want_waveform,
                 dense,
+                defer_cache_work,
+                previous,
+                shutdown: &self.shutdown,
             },
-            cancel,
-            |done, total| progress(AudioBatchPhase::Verifying, done, total),
-            &mut on_peaks,
-        )?;
-        if want_waveform {
-            let reused = if let Some(previous) = previous {
-                source.reuse_waveform_on_control(previous, || {
-                    self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
-                })?
-            } else {
-                false
-            };
-            if !reused && source.cached_waveform().is_none() {
-                source.prepare_waveform_with_progress_and_peaks(
-                    dense,
-                    || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
-                    |done, total| progress(AudioBatchPhase::Waveform, done, total),
-                    &mut on_peaks,
-                )?;
-            } else if !defer_cache_work
-                && !reused
-                && source.playback_cache().is_none()
-                && source.was_analysis_restored()
-            {
-                source.prepare_waveform_with_progress_and_peaks(
-                    dense,
-                    || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
-                    |done, total| progress(AudioBatchPhase::Waveform, done, total),
-                    &mut on_peaks,
-                )?;
-            }
-        }
-        if !defer_cache_work && let Some(dir) = hex_storage::wav_analysis::cache_directory() {
-            let _ = source.publish_analysis(&dir, || {
-                self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
-            });
-        }
-        Ok(source)
+            canceled,
+            progress,
+            on_peaks,
+        )
     }
     pub(crate) fn import_verified_revision(
         &mut self,
@@ -508,6 +474,88 @@ impl Session {
         self.semantic_source_epoch = epoch;
         Ok((created, prepared))
     }
+}
+
+/// Stateless verification context shared by single-file imports and bounded
+/// parallel project-open verification.
+pub(crate) struct VerifyFileContext<'a> {
+    pub(crate) path: PathBuf,
+    pub(crate) project_rate: u32,
+    pub(crate) conversion: Option<u32>,
+    pub(crate) limits: hex_media::VerifiedWavReaderLimits,
+    pub(crate) want_waveform: bool,
+    pub(crate) dense: bool,
+    pub(crate) defer_cache_work: bool,
+    pub(crate) previous: Option<&'a VerifiedAudioFile>,
+    pub(crate) shutdown: &'a std::sync::atomic::AtomicBool,
+}
+
+pub(crate) fn verify_verified_audio_file(
+    context: VerifyFileContext<'_>,
+    mut canceled: impl FnMut() -> bool,
+    mut progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
+    mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
+) -> Result<VerifiedAudioFile, SessionError> {
+    use crate::import_batch_decode::AudioBatchPhase;
+    let VerifyFileContext {
+        path,
+        project_rate,
+        conversion,
+        limits,
+        want_waveform,
+        dense,
+        defer_cache_work,
+        previous,
+        shutdown,
+    } = context;
+    let single_pass_waveform = want_waveform && previous.is_none();
+    let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
+        path,
+        crate::audio_sources::VerifiedAudioInspectOptions {
+            project_rate,
+            conversion,
+            limits,
+            prepare_waveform: single_pass_waveform,
+            dense,
+        },
+        || shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
+        |done, total| progress(AudioBatchPhase::Verifying, done, total),
+        &mut on_peaks,
+    )?;
+    if want_waveform {
+        let reused = if let Some(previous) = previous {
+            source.reuse_waveform_on_control(previous, || {
+                shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
+            })?
+        } else {
+            false
+        };
+        if !reused && source.cached_waveform().is_none() {
+            source.prepare_waveform_with_progress_and_peaks(
+                dense,
+                || shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
+                |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                &mut on_peaks,
+            )?;
+        } else if !defer_cache_work
+            && !reused
+            && source.playback_cache().is_none()
+            && source.was_analysis_restored()
+        {
+            source.prepare_waveform_with_progress_and_peaks(
+                dense,
+                || shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
+                |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                &mut on_peaks,
+            )?;
+        }
+    }
+    if !defer_cache_work && let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+        let _ = source.publish_analysis(&dir, || {
+            shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
+        });
+    }
+    Ok(source)
 }
 
 /// Inputs for [`Session::verify_audio_with_peaks`].

@@ -1,5 +1,6 @@
 //! Recovery source loading, media relinking, and resident/verified project preparation.
 use super::ProjectSource;
+use crate::VerifiedAudioFile;
 use crate::service::*;
 use std::mem;
 
@@ -295,31 +296,45 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         .with_shutdown(Arc::clone(&current.shutdown))
         .with_wake_signal(Arc::clone(&current.wake_signal));
         // Verify every retained asset, including unused records, without decoding PCM.
-        for (index, asset) in online_assets(&project).enumerate() {
+        let assets: Vec<&hex_project::Asset> = online_assets(&project).collect();
+        let items: Vec<super::parallel_verify::ParallelVerifyItem<'_>> = assets
+            .iter()
+            .map(|asset| super::parallel_verify::ParallelVerifyItem {
+                conversion: asset.conversion_version(),
+                path: asset_media_path(project_dir, asset),
+                previous: None,
+                dense: false,
+            })
+            .collect();
+        let verified = super::parallel_verify::verify_assets_in_parallel(
+            &items,
+            super::parallel_verify::ParallelVerifyConfig {
+                project_rate: project.sample_rate(),
+                want_waveform: false,
+                defer_cache_work,
+                allow_adpcm_fallback: false,
+                reservation,
+                shutdown: &current.shutdown,
+                progress,
+            },
+        );
+        for (asset, result) in assets.into_iter().zip(verified) {
             if is_cancelled() {
                 return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
             }
-            let path = asset_media_path(project_dir, asset);
-            let source = candidate
-                .verify_asset_with_progress(
-                    path,
-                    asset,
-                    None,
-                    defer_cache_work,
-                    &is_cancelled,
-                    |_, done, total| {
-                        if let Some(guard) = progress {
-                            guard.set_file_progress(index, done, total);
-                        }
-                    },
-                )
-                .map_err(|e| {
-                    if is_cancelled() {
-                        open_progress::PROJECT_OPEN_CANCELLED.to_owned()
-                    } else {
-                        e.to_string()
-                    }
-                })?;
+            let source = result.map_err(|e| {
+                if is_cancelled() {
+                    open_progress::PROJECT_OPEN_CANCELLED.to_owned()
+                } else {
+                    e.to_string()
+                }
+            })?;
+            let limits = candidate
+                .remaining_source_reservation(source.path_data_bytes(), &[])
+                .map_err(|e| e.to_string())?;
+            if source.manifest_bytes() > limits.max_manifest_bytes {
+                return Err("source manifest metadata limit reached".into());
+            }
             if !source.matches_asset(asset, project.sample_rate()) {
                 return Err("verified media differs from project metadata".into());
             }
@@ -331,9 +346,6 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 ));
             }
             candidate.verified_sources.insert(asset.id(), source);
-            if let Some(guard) = progress {
-                guard.advance_completed_file(index + 1);
-            }
         }
         candidate.editor =
             hex_project::Editor::new(project, history_capacity).map_err(|e| e.to_string())?;
@@ -358,6 +370,57 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     } else {
         None
     };
+    let mut preverified: BTreeMap<hex_project::AssetId, Result<VerifiedAudioFile, SessionError>> =
+        BTreeMap::new();
+    if let (Some(candidate), Some(res)) = (file_candidate.as_ref(), reservation) {
+        let mut preverify_ids = Vec::new();
+        let mut preverify_items = Vec::new();
+        for asset in online_assets(&project) {
+            if asset.original_source().is_some() {
+                continue;
+            }
+            let media_path = asset_media_path(project_dir, asset);
+            let eligible = !asset_requires_resident_processing(&project, asset.id())
+                || (mode == DocumentAudioMode::Resident
+                    && (force_file_backed
+                        || crate::verified_import::exceeds_resident_decode(
+                            &media_path,
+                            asset.source_frames(),
+                        )
+                        .unwrap_or(false))
+                    && hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
+                        &project,
+                        asset.id(),
+                    ));
+            if eligible {
+                let dense = preverify_items.len() >= 48;
+                preverify_ids.push(asset.id());
+                preverify_items.push(super::parallel_verify::ParallelVerifyItem {
+                    conversion: asset.conversion_version(),
+                    path: media_path,
+                    previous: current.verified_sources.get(&asset.id()),
+                    dense,
+                });
+            }
+        }
+        if !preverify_items.is_empty() {
+            let results = super::parallel_verify::verify_assets_in_parallel(
+                &preverify_items,
+                super::parallel_verify::ParallelVerifyConfig {
+                    project_rate: project.sample_rate(),
+                    want_waveform: candidate.audio_mode() == DocumentAudioMode::Resident,
+                    defer_cache_work,
+                    allow_adpcm_fallback: mode == DocumentAudioMode::Resident,
+                    reservation: res,
+                    shutdown: &current.shutdown,
+                    progress,
+                },
+            );
+            for (asset_id, result) in preverify_ids.into_iter().zip(results) {
+                preverified.insert(asset_id, result);
+            }
+        }
+    }
     let mut prepared_assets = Vec::new();
     prepared_assets
         .try_reserve_exact(project.assets().count())
@@ -391,19 +454,34 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 || keep_file_backed_with_windows)
         {
             let dense = candidate.verified_sources.len() >= 48;
-            match candidate.verify_asset_with_progress(
-                media_path.clone(),
-                asset,
-                current.verified_sources.get(&asset.id()),
-                defer_cache_work,
-                &is_cancelled,
-                |_, done, total| {
-                    if let Some(guard) = progress {
-                        guard.set_file_progress(index, done, total);
-                    }
-                },
-            ) {
+            let (was_preverified, verified_result) = match preverified.remove(&asset.id()) {
+                Some(outcome) => (true, outcome),
+                None => (
+                    false,
+                    candidate.verify_asset_with_progress(
+                        media_path.clone(),
+                        asset,
+                        current.verified_sources.get(&asset.id()),
+                        defer_cache_work,
+                        &is_cancelled,
+                        |_, done, total| {
+                            if let Some(guard) = progress {
+                                guard.set_file_progress(index, done, total);
+                            }
+                        },
+                    ),
+                ),
+            };
+            match verified_result {
                 Ok(file) => {
+                    if was_preverified {
+                        let limits = candidate
+                            .remaining_source_reservation(file.path_data_bytes(), &[])
+                            .map_err(|e| e.to_string())?;
+                        if file.manifest_bytes() > limits.max_manifest_bytes {
+                            return Err("source manifest metadata limit reached".into());
+                        }
+                    }
                     if !file.matches_asset(asset, project.sample_rate()) {
                         return Err("verified media differs from project metadata".into());
                     }
@@ -422,8 +500,8 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                         }
                     }
                     candidate.verified_sources.insert(asset.id(), file);
-                    if let Some(guard) = progress {
-                        guard.advance_completed_file(index + 1);
+                    if !was_preverified && let Some(guard) = progress {
+                        guard.record_completed_file();
                     }
                     continue;
                 }
@@ -558,7 +636,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 .checked_sub(frames)
                 .ok_or("resident original frame allowance overflow")?;
             if let Some(guard) = progress {
-                guard.advance_completed_file(index + 1);
+                guard.record_completed_file();
             }
             continue;
         }
@@ -625,7 +703,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 .map_err(|e| e.to_string())?;
         }
         if let Some(guard) = progress {
-            guard.advance_completed_file(index + 1);
+            guard.record_completed_file();
         }
     }
     if is_cancelled() {
