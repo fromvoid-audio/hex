@@ -326,6 +326,9 @@ impl RawPackageModule {
         &self,
         index: u32,
     ) -> Result<AbiParameterDescriptor, AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
         if index >= self.lease.descriptor.parameter_count {
             return Err(AbiStatus::InvalidArg);
         }
@@ -393,6 +396,9 @@ impl RawPackageInstance {
     }
 
     pub(crate) fn set_state(&mut self, bytes: &[u8]) -> Result<(), AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
         let f = self
             .lease
             .vtable
@@ -402,8 +408,14 @@ impl RawPackageInstance {
         if len > self.lease.descriptor.max_state_bytes {
             return Err(AbiStatus::InvalidState);
         }
-        // SAFETY: `self.ptr` is live and `bytes` is borrowed for the duration of the call.
-        let status = AbiStatus::from_i32(unsafe { f(self.ptr, bytes.as_ptr(), len) });
+        let ptr = if bytes.is_empty() {
+            std::ptr::null()
+        } else {
+            bytes.as_ptr()
+        };
+        // SAFETY: `self.ptr` is live and `bytes` is borrowed for the duration of the call
+        // (or null when empty).
+        let status = AbiStatus::from_i32(unsafe { f(self.ptr, ptr, len) });
         if status == AbiStatus::Ok {
             Ok(())
         } else {
@@ -412,6 +424,9 @@ impl RawPackageInstance {
     }
 
     pub(crate) fn get_state(&self, out: &mut [u8]) -> Result<usize, AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
         let f = self
             .lease
             .vtable
@@ -422,9 +437,14 @@ impl RawPackageInstance {
             .min(self.lease.descriptor.max_state_bytes as usize);
         let cap = u32::try_from(bounded_cap).map_err(|_| AbiStatus::InvalidArg)?;
         let mut written = 0u32;
-        // SAFETY: `self.ptr` is live and `out[..bounded_cap]` is mutably borrowed for the call.
-        let status =
-            AbiStatus::from_i32(unsafe { f(self.ptr, out.as_mut_ptr(), cap, &mut written) });
+        let ptr = if out.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            out.as_mut_ptr()
+        };
+        // SAFETY: `self.ptr` is live and `out[..bounded_cap]` is mutably borrowed for the call
+        // (or null when empty).
+        let status = AbiStatus::from_i32(unsafe { f(self.ptr, ptr, cap, &mut written) });
         if status != AbiStatus::Ok {
             return Err(status);
         }
@@ -579,9 +599,21 @@ impl RawPackageInstance {
                 return Err(err);
             }
             let (ptr, expected_layout, actual_frames) = match src.pcm {
-                BorrowedAbiPcm::Mono(slice) => (slice.as_ptr(), RESOURCE_LAYOUT_MONO, slice.len()),
+                BorrowedAbiPcm::Mono(slice) => (
+                    if slice.is_empty() {
+                        std::ptr::null()
+                    } else {
+                        slice.as_ptr()
+                    },
+                    RESOURCE_LAYOUT_MONO,
+                    slice.len(),
+                ),
                 BorrowedAbiPcm::Stereo(slice) => (
-                    slice.as_ptr().cast::<f32>(),
+                    if slice.is_empty() {
+                        std::ptr::null()
+                    } else {
+                        slice.as_ptr().cast::<f32>()
+                    },
                     RESOURCE_LAYOUT_STEREO_INTERLEAVED,
                     slice.len(),
                 ),
@@ -909,5 +941,122 @@ mod tests {
             );
         }
         assert_eq!(CREATE_CALLS.load(Ordering::SeqCst), before_creates);
+    }
+
+    #[test]
+    fn realtime_callback_refuses_descriptor_and_state_and_empty_slices_pass_null() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        static PARAM_DESC_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static SET_STATE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static GET_STATE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static SET_STATE_GOT_NULL: AtomicBool = AtomicBool::new(false);
+        static GET_STATE_GOT_NULL: AtomicBool = AtomicBool::new(false);
+
+        unsafe extern "C" fn test_param_desc(
+            _index: u32,
+            _out: *mut AbiParameterDescriptor,
+        ) -> i32 {
+            PARAM_DESC_CALLS.fetch_add(1, Ordering::SeqCst);
+            AbiStatus::Ok as i32
+        }
+        unsafe extern "C" fn test_set_state(_inst: *mut c_void, bytes: *const u8, len: u32) -> i32 {
+            SET_STATE_CALLS.fetch_add(1, Ordering::SeqCst);
+            if len == 0 && bytes.is_null() {
+                SET_STATE_GOT_NULL.store(true, Ordering::SeqCst);
+            }
+            AbiStatus::Ok as i32
+        }
+        unsafe extern "C" fn test_get_state(
+            _inst: *const c_void,
+            out: *mut u8,
+            cap: u32,
+            written: *mut u32,
+        ) -> i32 {
+            GET_STATE_CALLS.fetch_add(1, Ordering::SeqCst);
+            if cap == 0 && out.is_null() {
+                GET_STATE_GOT_NULL.store(true, Ordering::SeqCst);
+            }
+            // SAFETY: `written` is valid non-null out-parameter from `get_state`.
+            unsafe { *written = 0 };
+            AbiStatus::Ok as i32
+        }
+        unsafe extern "C" fn test_destroy(_inst: *mut c_void) {}
+
+        let lease = Arc::new(LibraryLease {
+            raw: std::ptr::null_mut(),
+            vtable: AbiVtableV1 {
+                struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
+                abi_version: PACKAGE_ABI_VERSION_V1,
+                describe: None,
+                parameter_descriptor: Some(test_param_desc),
+                create: None,
+                destroy: Some(test_destroy),
+                set_state: Some(test_set_state),
+                get_state: Some(test_get_state),
+                process: None,
+            },
+            resource_vtable: None,
+            descriptor: AbiDescriptor {
+                struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
+                magic: 0,
+                abi_version: PACKAGE_ABI_VERSION_V1,
+                device_kind: 0,
+                state_version: 0,
+                ui_version: 0,
+                package_major: 0,
+                package_minor: 0,
+                package_patch: 0,
+                reserved0: 0,
+                capabilities: 0,
+                reported_latency_frames: 0,
+                tail_frames: 0,
+                parameter_count: 1,
+                max_state_bytes: 64,
+                type_id_len: 0,
+                reserved1: 0,
+                type_id: [0; 128],
+            },
+        });
+        let module = RawPackageModule {
+            lease: Arc::clone(&lease),
+        };
+        let mut instance = RawPackageInstance {
+            lease,
+            ptr: std::ptr::dangling_mut::<c_void>(),
+            sample_rate: 48_000,
+        };
+
+        let before_desc = PARAM_DESC_CALLS.load(Ordering::SeqCst);
+        let before_set = SET_STATE_CALLS.load(Ordering::SeqCst);
+        let before_get = GET_STATE_CALLS.load(Ordering::SeqCst);
+        {
+            let _rt = hex_lattice_contract::enter_realtime_callback();
+            assert_eq!(
+                module.parameter_descriptor(0).err(),
+                Some(AbiStatus::InvalidState)
+            );
+            assert_eq!(instance.set_state(&[]).err(), Some(AbiStatus::InvalidState));
+            assert_eq!(
+                instance.get_state(&mut []).err(),
+                Some(AbiStatus::InvalidState)
+            );
+        }
+        assert_eq!(PARAM_DESC_CALLS.load(Ordering::SeqCst), before_desc);
+        assert_eq!(SET_STATE_CALLS.load(Ordering::SeqCst), before_set);
+        assert_eq!(GET_STATE_CALLS.load(Ordering::SeqCst), before_get);
+
+        SET_STATE_GOT_NULL.store(false, Ordering::SeqCst);
+        GET_STATE_GOT_NULL.store(false, Ordering::SeqCst);
+        assert_eq!(instance.set_state(&[]), Ok(()));
+        assert_eq!(instance.get_state(&mut []), Ok(0));
+        assert!(
+            SET_STATE_GOT_NULL.load(Ordering::SeqCst),
+            "empty set_state slice must pass null pointer"
+        );
+        assert!(
+            GET_STATE_GOT_NULL.load(Ordering::SeqCst),
+            "empty get_state slice must pass null pointer"
+        );
     }
 }

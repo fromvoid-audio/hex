@@ -70,6 +70,22 @@ pub(super) fn param_value_to_f32(
     })
 }
 
+pub(super) fn param_value_from_f32(desc: ParameterDescriptor, value: f32) -> ParameterValue {
+    match desc.kind {
+        ParameterKind::Float { .. } => ParameterValue::Float(value),
+        ParameterKind::Bool => ParameterValue::Bool(value >= 0.5),
+        ParameterKind::Choice { labels } => {
+            let max_index = labels.len().saturating_sub(1);
+            let idx = if value.is_finite() && value >= 0.0 {
+                (value.round() as usize).min(max_index) as u32
+            } else {
+                0
+            };
+            ParameterValue::Choice(idx)
+        }
+    }
+}
+
 pub(super) fn abi_param_to_descriptor(
     raw: &AbiParameterDescriptor,
 ) -> Result<(ParameterDescriptor, String), DeviceContractError> {

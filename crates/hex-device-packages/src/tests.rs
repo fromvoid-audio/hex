@@ -1319,3 +1319,76 @@ fn instrument_accepts_96_semitone_bend_and_tracks_mid_chunk_note_off_tail() {
         }
     }
 }
+
+#[test]
+fn dense_same_sample_midi_overflow_preserves_note_off_and_active_occurrences() {
+    let tmp = TempDir::new("dense_midi_overflow");
+    let dylib = compile_fixture(&tmp, "sine", "sine_v1.c");
+    let def =
+        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x55; 32]).unwrap();
+    let id = NativeDeviceMetadata::type_id(&def);
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let state = reg.default_state(id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = reg
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let mut rt = factory.create_runtime();
+
+    // Start one active voice in block 1.
+    let mut b1 = [[0.0f32; 2]; 16];
+    let start = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    rt.process_block(&start, &mut b1, &EMPTY_DEVICE_RESOURCES);
+    assert!(!rt.is_quiescent());
+
+    // Block 2: > PACKAGE_ABI_MAX_NOTE_EVENTS events at sample_offset 0:
+    // flood with CC events, followed by the NoteOff for occurrence 1 AND an overflow NoteOn.
+    // The NoteOff must still be delivered (not starved by CC flood) and the overflow NoteOn
+    // must NOT desync active_occurrences when dropped for capacity.
+    let cap = PACKAGE_ABI_MAX_NOTE_EVENTS as usize;
+    let mut burst = Vec::with_capacity(cap + 8);
+    for i in 0..cap {
+        burst.push(NativeInstrumentEvent::ControlChange {
+            frame_offset: 0,
+            cc: 1,
+            value: (i % 128) as u8,
+        });
+    }
+    burst.push(NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    });
+    burst.push(NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 2,
+        pitch: 64,
+        velocity: 100,
+    });
+    let mut b2 = [[0.0f32; 2]; 16];
+    rt.process_block(&burst, &mut b2, &EMPTY_DEVICE_RESOURCES);
+
+    // Drain any release tail; if NoteOff was delivered AND overflow NoteOn did not pollute
+    // active_occurrences, the runtime must reach quiescent cleanly.
+    let mut drain = [[0.0f32; 2]; 256];
+    for _ in 0..8 {
+        rt.process_block(&[], &mut drain, &EMPTY_DEVICE_RESOURCES);
+    }
+    assert!(
+        rt.is_quiescent(),
+        "active voice NoteOff must not be starved and overflow NoteOn must not desync active_occurrences"
+    );
+}
