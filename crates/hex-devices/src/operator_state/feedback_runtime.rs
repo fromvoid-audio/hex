@@ -949,4 +949,42 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn direct_preflight_rejects_out_of_range_midi_payloads() {
+        let rt = factory(0.4).create_runtime();
+        let occ = std::num::NonZeroU64::new(1).unwrap();
+        for ev in [
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 128,
+                value: 0,
+            },
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 1,
+                value: 128,
+            },
+            NativeInstrumentEvent::PitchBend {
+                frame_offset: 0,
+                value: 8_192,
+            },
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: occ,
+                cents: 9_601,
+            },
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: occ,
+                value: 128,
+            },
+        ] {
+            assert_eq!(
+                rt.preflight_events(&[ev], 16, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+                Err(NativeInstrumentRuntimeError::InvalidEventBatch),
+                "OperatorFeedbackRuntime preflight must reject {ev:?}"
+            );
+        }
+    }
 }

@@ -386,10 +386,26 @@ impl<const N: usize> Runtime<N> {
             NativeInstrumentEvent::NotePressure { .. } => {
                 return Err(Error::UnsupportedNotePressure);
             }
-            NativeInstrumentEvent::ControlChange { .. }
-            | NativeInstrumentEvent::PitchBend { .. }
-            | NativeInstrumentEvent::NotePitchBend { .. }
-            | NativeInstrumentEvent::NoteTimbre { .. } => {}
+            NativeInstrumentEvent::ControlChange { cc, value, .. } => {
+                if cc > 127 || value > 127 {
+                    return Err(Error::InvalidEventBatch);
+                }
+            }
+            NativeInstrumentEvent::PitchBend { value, .. } => {
+                if !(-8192..=8191).contains(&value) {
+                    return Err(Error::InvalidEventBatch);
+                }
+            }
+            NativeInstrumentEvent::NotePitchBend { cents, .. } => {
+                if !(-9_600..=9_600).contains(&cents) {
+                    return Err(Error::InvalidEventBatch);
+                }
+            }
+            NativeInstrumentEvent::NoteTimbre { value, .. } => {
+                if value > 127 {
+                    return Err(Error::InvalidEventBatch);
+                }
+            }
             NativeInstrumentEvent::Expression { .. } => return Err(Error::InvalidEventBatch),
             NativeInstrumentEvent::NoteOn {
                 occurrence_id,
@@ -859,5 +875,43 @@ mod tests {
                 .preflight_events(&high, 1, &hex_lattice::EMPTY_DEVICE_RESOURCES)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn direct_preflight_rejects_out_of_range_midi_payloads() {
+        let rt = factory(true, 4, true).create_runtime();
+        let occ = std::num::NonZeroU64::new(1).unwrap();
+        for ev in [
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 128,
+                value: 0,
+            },
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 1,
+                value: 128,
+            },
+            NativeInstrumentEvent::PitchBend {
+                frame_offset: 0,
+                value: -8_193,
+            },
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: occ,
+                cents: -9_601,
+            },
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: occ,
+                value: 128,
+            },
+        ] {
+            assert_eq!(
+                rt.preflight_events(&[ev], 16, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+                Err(Error::InvalidEventBatch),
+                "OperatorLfoRuntime preflight must reject {ev:?}"
+            );
+        }
     }
 }

@@ -142,18 +142,23 @@ impl Runtime {
                     Self::retarget_all_voice_steps(config, voices, value);
                 }
             }
-            NativeInstrumentEvent::Expression { expression, .. } => match expression {
-                hex_lattice::NativeInstrumentExpression::PitchBend(value) => {
-                    if *channel_pitch_bend != value {
-                        *channel_pitch_bend = value;
-                        Self::retarget_all_voice_steps(config, voices, value);
+            NativeInstrumentEvent::Expression { expression, .. } => {
+                if !expression.is_valid() {
+                    return Err(Error::InvalidEventBatch);
+                }
+                match expression {
+                    hex_lattice::NativeInstrumentExpression::PitchBend(value) => {
+                        if *channel_pitch_bend != value {
+                            *channel_pitch_bend = value;
+                            Self::retarget_all_voice_steps(config, voices, value);
+                        }
                     }
+                    hex_lattice::NativeInstrumentExpression::ModWheel(value) => {
+                        *cc_timbre = value;
+                    }
+                    hex_lattice::NativeInstrumentExpression::ChannelPressure(_) => {}
                 }
-                hex_lattice::NativeInstrumentExpression::ModWheel(value) => {
-                    *cc_timbre = value;
-                }
-                hex_lattice::NativeInstrumentExpression::ChannelPressure(_) => {}
-            },
+            }
         }
         Ok(())
     }

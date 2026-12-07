@@ -905,4 +905,17 @@ mod tests {
         assert!(whole.committed_is_quiescent());
         assert!(split.committed_is_quiescent());
     }
+
+    #[test]
+    fn history_copy_rejects_mismatched_sample_rate() {
+        let p48 =
+            PreparedNoteLengthMidiProcessor::new(NoteLengthSettings::default(), 48_000).unwrap();
+        let p44 =
+            PreparedNoteLengthMidiProcessor::new(NoteLengthSettings::default(), 44_100).unwrap();
+        let rt48 = p48.create_runtime();
+        let rt48_same = p48.create_runtime();
+        let rt44 = p44.create_runtime();
+        assert!(rt48_same.can_copy_history_from(rt48.as_ref()));
+        assert!(!rt44.can_copy_history_from(rt48.as_ref()));
+    }
 }

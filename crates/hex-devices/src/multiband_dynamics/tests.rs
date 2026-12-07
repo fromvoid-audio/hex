@@ -352,3 +352,23 @@ fn max_release_and_time_scale_reach_quiescence_within_declared_tail() {
     );
     assert_eq!(silence[max_tail - 1], [0.0, 0.0]);
 }
+
+#[test]
+fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
+    let state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
+    let prepared = MultibandDynamicsDefinition::prepare_owned(&state, 8_000, &[]).unwrap();
+    let hex_lattice::OutputTail::Finite { max_tail_frames } = prepared.output_tail() else {
+        panic!("expected finite tail");
+    };
+    let mut rt = prepared.create_runtime();
+    let mut burst = sine_block(750.0, 0.8, 128, 8_000);
+    rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+    assert!(!rt.is_quiescent());
+
+    let mut neg_zero = vec![[-0.0_f32, -0.0_f32]; max_tail_frames as usize];
+    rt.process_block(&mut neg_zero, &EMPTY_DEVICE_RESOURCES);
+    assert!(
+        rt.is_quiescent(),
+        "negative zero (-0.0) silence must advance quiescence countdown"
+    );
+}

@@ -1461,3 +1461,93 @@ fn steady_sustain_fast_path_matches_scalar_and_handles_reordered_resources() {
     }
     assert!(out_ordered.iter().flatten().any(|&s| s.abs() > 1e-3));
 }
+
+#[test]
+fn multisample_fast_path_and_slow_path_share_exact_multiplicative_position_law() {
+    // Non-dyadic step (e.g. 44_100 / 48_000 = 0.91875 or pitched ratio) where repeated
+    // `pos += step` drifts from `start_pos + step * n`. Verify fast path and slow path
+    // (triggered via unity occurrence gain) agree bit-for-bit on every frame and voice EOF.
+    let pcm: Vec<f32> = (0..1024).map(|i| (i as f32) / 1024.0).collect();
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let views = [DeviceResourceView {
+        slot: s1,
+        identity: identity(1, 1),
+        sample_rate: 44_100,
+        pcm: DeviceResourcePcm::Mono(&pcm),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = TuningTable::default();
+    let state = MultisampleState {
+        gain: 1.0,
+        overlap_policy: ZoneOverlapPolicy::FirstMatch,
+        voice_limit: 4,
+        zones: vec![KeyZoneSpec {
+            slot: s1,
+            low_key: 0,
+            high_key: 127,
+            low_velocity: 1,
+            high_velocity: 127,
+            root_key: 60,
+            detune_cents: 17.0,
+            gain: 1.0,
+            release_seconds: 0.0,
+        }],
+    }
+    .to_native_with_assets(vec![ref_for(1, 1)])
+    .unwrap();
+    let factory = MULTISAMPLE_DEFINITION
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate: 48_000,
+                tuning: &tuning,
+                resources: &resources,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    let mut fast = factory.create_runtime();
+    let mut slow = factory.create_runtime();
+    let note_on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 61,
+        velocity: 127,
+    }];
+    let unity = [hex_lattice::NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, 1, 0).unwrap()];
+
+    // Render 512 frames (well inside source, exercises fast-path), then 700 frames past EOF.
+    let mut fast_a = vec![[0.0_f32; 2]; 512];
+    let mut slow_a = vec![[0.0_f32; 2]; 512];
+    fast.preflight_events(&note_on, 512, &resources).unwrap();
+    fast.process_block(&note_on, &mut fast_a, &resources);
+    slow.preflight_events(&note_on, 512, &resources).unwrap();
+    slow.preflight_occurrence_gains(&note_on, &unity).unwrap();
+    slow.process_block_with_clock_and_occurrence_gains(
+        &note_on,
+        &mut slow_a,
+        None,
+        &unity,
+        &resources,
+    );
+    for (i, (a, b)) in fast_a.iter().zip(&slow_a).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "fast vs slow mismatch at frame {i}"
+        );
+    }
+
+    let mut fast_b = vec![[0.0_f32; 2]; 700];
+    let mut slow_b = vec![[0.0_f32; 2]; 700];
+    fast.preflight_events(&[], 700, &resources).unwrap();
+    fast.process_block(&[], &mut fast_b, &resources);
+    slow.preflight_events(&[], 700, &resources).unwrap();
+    slow.process_block(&[], &mut slow_b, &resources);
+    assert_eq!(fast_b, slow_b);
+    assert!(fast.is_quiescent());
+    assert!(slow.is_quiescent());
+}

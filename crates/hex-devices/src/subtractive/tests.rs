@@ -840,3 +840,37 @@ fn retarget_preserves_latched_release_start_amp_when_envelope_changes_mid_releas
         "already-releasing voice must keep its latched release_start_amp across ADSR retarget"
     );
 }
+
+#[test]
+fn direct_preflight_rejects_invalid_expression_payloads() {
+    let state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let rt = factory.create_runtime();
+    for ev in [
+        NativeInstrumentEvent::Expression {
+            frame_offset: 0,
+            expression: hex_lattice::NativeInstrumentExpression::PitchBend(-9_000),
+        },
+        NativeInstrumentEvent::Expression {
+            frame_offset: 0,
+            expression: hex_lattice::NativeInstrumentExpression::ModWheel(128),
+        },
+    ] {
+        assert_eq!(
+            rt.preflight_events(&[ev], 16, &EMPTY_DEVICE_RESOURCES),
+            Err(hex_lattice::NativeInstrumentRuntimeError::InvalidEventBatch),
+            "Subtractive preflight must reject invalid expression {ev:?}"
+        );
+    }
+}

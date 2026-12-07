@@ -129,7 +129,7 @@ impl ChorusRuntime {
             return;
         }
 
-        let silent = frame[0].to_bits() == 0 && frame[1].to_bits() == 0;
+        let silent = frame[0] == 0.0 && frame[1] == 0.0;
         if silent && s.is_quiescent() {
             return;
         }

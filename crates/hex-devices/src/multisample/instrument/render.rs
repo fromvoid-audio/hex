@@ -93,25 +93,26 @@ impl MultisampleInstrumentRuntime {
         if voice.gate_age.is_none() && gain_entry.is_none() && !acc.is_empty() {
             let scale = ((zone_gain * vel) * master_gain) * midi_gain;
             let n = acc.len();
-            let mut pos = voice.position;
-            let last_pos = pos + step * ((n - 1) as f64);
-            let next_pos = pos + step * (n as f64);
+            let start_pos = voice.position;
+            let last_pos = start_pos + step * ((n - 1) as f64);
+            let next_pos = start_pos + step * (n as f64);
             match pcm {
                 DeviceResourcePcm::Stereo(stereo)
-                    if pos >= 0.0
+                    if start_pos >= 0.0
                         && step >= 0.0
                         && next_pos < source_frames_f64
                         && last_pos < (stereo.len().saturating_sub(1)) as f64 =>
                 {
                     let max_idx = (last_pos.floor() as usize).min(stereo.len().saturating_sub(2));
                     let slice = &stereo[..max_idx + 2];
+                    let mut frame_index = 0_usize;
                     let mut chunks = acc.chunks_exact_mut(4);
                     for chunk in &mut chunks {
-                        let p0 = pos;
-                        let p1 = p0 + step;
-                        let p2 = p1 + step;
-                        let p3 = p2 + step;
-                        pos = p3 + step;
+                        let p0 = start_pos + step * (frame_index as f64);
+                        let p1 = start_pos + step * ((frame_index + 1) as f64);
+                        let p2 = start_pos + step * ((frame_index + 2) as f64);
+                        let p3 = start_pos + step * ((frame_index + 3) as f64);
+                        frame_index += 4;
 
                         let f0 = p0.floor();
                         let f1 = p1.floor();
@@ -155,6 +156,8 @@ impl MultisampleInstrumentRuntime {
                             (f64::from(a3[1]) + (f64::from(b3[1]) - f64::from(a3[1])) * r3) * scale;
                     }
                     for dst in chunks.into_remainder() {
+                        let pos = start_pos + step * (frame_index as f64);
+                        frame_index += 1;
                         let floor = pos.floor();
                         let idx = (floor as usize).min(max_idx);
                         let frac = pos - floor;
@@ -164,27 +167,27 @@ impl MultisampleInstrumentRuntime {
                         let s1 = f64::from(a[1]) + (f64::from(b[1]) - f64::from(a[1])) * frac;
                         dst[0] += s0 * scale;
                         dst[1] += s1 * scale;
-                        pos += step;
                     }
-                    voice.position = pos;
+                    voice.position = next_pos;
                     voice.age = voice.age.saturating_add(n as u64);
-                    return true;
+                    return voice.position < source_frames_f64;
                 }
                 DeviceResourcePcm::Mono(mono)
-                    if pos >= 0.0
+                    if start_pos >= 0.0
                         && step >= 0.0
                         && next_pos < source_frames_f64
                         && last_pos < (mono.len().saturating_sub(1)) as f64 =>
                 {
                     let max_idx = (last_pos.floor() as usize).min(mono.len().saturating_sub(2));
                     let slice = &mono[..max_idx + 2];
+                    let mut frame_index = 0_usize;
                     let mut chunks = acc.chunks_exact_mut(4);
                     for chunk in &mut chunks {
-                        let p0 = pos;
-                        let p1 = p0 + step;
-                        let p2 = p1 + step;
-                        let p3 = p2 + step;
-                        pos = p3 + step;
+                        let p0 = start_pos + step * (frame_index as f64);
+                        let p1 = start_pos + step * ((frame_index + 1) as f64);
+                        let p2 = start_pos + step * ((frame_index + 2) as f64);
+                        let p3 = start_pos + step * ((frame_index + 3) as f64);
+                        frame_index += 4;
 
                         let f0 = p0.floor();
                         let f1 = p1.floor();
@@ -225,6 +228,8 @@ impl MultisampleInstrumentRuntime {
                         chunk[3][1] += o3;
                     }
                     for dst in chunks.into_remainder() {
+                        let pos = start_pos + step * (frame_index as f64);
+                        frame_index += 1;
                         let floor = pos.floor();
                         let idx = (floor as usize).min(max_idx);
                         let frac = pos - floor;
@@ -233,22 +238,23 @@ impl MultisampleInstrumentRuntime {
                         let out = (a + (b - a) * frac) * scale;
                         dst[0] += out;
                         dst[1] += out;
-                        pos += step;
                     }
-                    voice.position = pos;
+                    voice.position = next_pos;
                     voice.age = voice.age.saturating_add(n as u64);
-                    return true;
+                    return voice.position < source_frames_f64;
                 }
                 _ => {}
             }
         }
 
+        let start_pos = voice.position;
         match pcm {
             DeviceResourcePcm::Stereo(stereo) => {
                 for (i, dst) in acc.iter_mut().enumerate() {
+                    let pos = start_pos + step * (i as f64);
                     let env = Self::voice_env(voice);
-                    if env > 0.0 && voice.position < source_frames_f64 {
-                        let sample = interpolate_stereo(stereo, voice.position);
+                    if env > 0.0 && pos < source_frames_f64 {
+                        let sample = interpolate_stereo(stereo, pos);
                         let extra_gain = gain_entry
                             .map_or(1.0, |entry| entry.value_at_offset((chunk_start + i) as u64));
                         let scale = env * zone_gain * vel * master_gain * midi_gain * extra_gain;
@@ -256,7 +262,7 @@ impl MultisampleInstrumentRuntime {
                         dst[1] += sample[1] * scale;
                     }
                     voice.age = voice.age.saturating_add(1);
-                    voice.position += step;
+                    voice.position = start_pos + step * ((i + 1) as f64);
                     if voice.position >= source_frames_f64
                         || voice
                             .gate_age
@@ -268,9 +274,10 @@ impl MultisampleInstrumentRuntime {
             }
             DeviceResourcePcm::Mono(mono) => {
                 for (i, dst) in acc.iter_mut().enumerate() {
+                    let pos = start_pos + step * (i as f64);
                     let env = Self::voice_env(voice);
-                    if env > 0.0 && voice.position < source_frames_f64 {
-                        let sample = interpolate_mono(mono, voice.position);
+                    if env > 0.0 && pos < source_frames_f64 {
+                        let sample = interpolate_mono(mono, pos);
                         let extra_gain = gain_entry
                             .map_or(1.0, |entry| entry.value_at_offset((chunk_start + i) as u64));
                         let scale = env * zone_gain * vel * master_gain * midi_gain * extra_gain;
@@ -278,7 +285,7 @@ impl MultisampleInstrumentRuntime {
                         dst[1] += sample[1] * scale;
                     }
                     voice.age = voice.age.saturating_add(1);
-                    voice.position += step;
+                    voice.position = start_pos + step * ((i + 1) as f64);
                     if voice.position >= source_frames_f64
                         || voice
                             .gate_age
