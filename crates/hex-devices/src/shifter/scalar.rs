@@ -212,9 +212,10 @@ impl ShifterScalar {
             && self.dry_wet.is_settled()
     }
 
-    pub(super) fn is_quiescent(&self, tail_limit: u32) -> bool {
-        (self.silent_frames >= tail_limit
-            || (self.pitch_valid == 0 && self.delay_valid == 0 && self.freq_shifter.is_quiescent()))
+    pub(super) fn is_quiescent(&self) -> bool {
+        self.pitch_valid == 0
+            && self.delay_valid == 0
+            && self.freq_shifter.is_quiescent()
             && self.tone_state == [0.0; 2]
             && self.env_level == 0.0
     }

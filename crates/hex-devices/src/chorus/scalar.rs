@@ -123,10 +123,8 @@ impl ChorusScalar {
         (self.width_sin, self.width_cos)
     }
 
-    pub(super) fn is_quiescent(&self, tail_limit: u32) -> bool {
-        (self.valid == 0 || self.silent_frames >= tail_limit)
-            && self.hpf_state == [0.0; 2]
-            && self.warmth_state == [0.0; 2]
+    pub(super) fn is_quiescent(&self) -> bool {
+        self.valid == 0 && self.hpf_state == [0.0; 2] && self.warmth_state == [0.0; 2]
     }
 
     pub(super) fn retarget(&mut self, next: ChorusSettings, ramp_frames: u32) {

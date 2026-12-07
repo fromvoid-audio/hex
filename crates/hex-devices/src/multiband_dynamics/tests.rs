@@ -278,3 +278,77 @@ fn copy_history_preserves_steady_automated_discrete_settings() {
         .unwrap();
     assert_eq!(out_orig, out_copy);
 }
+
+#[test]
+fn upward_to_downward_transition_uses_attack_time_not_release() {
+    let mut state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
+    for (param, val) in [
+        (parameter::MID_BELOW_THRESH, ParameterValue::Float(-20.0)),
+        (parameter::MID_BELOW_RATIO, ParameterValue::Float(4.0)),
+        (parameter::MID_ABOVE_THRESH, ParameterValue::Float(-12.0)),
+        (parameter::MID_ABOVE_RATIO, ParameterValue::Float(8.0)),
+        (parameter::MID_ATTACK, ParameterValue::Float(1.0)),
+        (parameter::MID_RELEASE, ParameterValue::Float(2_000.0)),
+    ] {
+        state = MULTIBAND_DYNAMICS_DEFINITION
+            .patch_parameter(&state, param, val)
+            .unwrap();
+    }
+    let prepared = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let mut rt = prepared.create_runtime();
+
+    // Establish strong positive upward boost with a quiet mid-band tone.
+    let mut quiet = sine_block(750.0, 0.02, 9_600, 48_000);
+    rt.process_block(&mut quiet, &EMPTY_DEVICE_RESOURCES);
+    let quiet_gain_db =
+        20.0 * (rms_tail(&quiet, 4_800) / 0.02_f64 * std::f64::consts::SQRT_2).log10();
+    assert!(
+        quiet_gain_db > 3.0,
+        "expected upward boost prior to loud transient, got {quiet_gain_db:.2} dB"
+    );
+
+    // Immediately switch to a loud mid-band tone: fast 1 ms attack must pull gain below 0 dB
+    // within 20 ms instead of decaying at the 2000 ms release time constant.
+    let loud_in = sine_block(750.0, 0.9, 1_440, 48_000);
+    let mut loud_out = loud_in.clone();
+    rt.process_block(&mut loud_out, &EMPTY_DEVICE_RESOURCES);
+    let loud_gain_db = 20.0 * (rms_tail(&loud_out, 480) / rms_tail(&loud_in, 480)).log10();
+    assert!(
+        loud_gain_db < -3.0,
+        "expected fast downward attack after upward boost, got {loud_gain_db:.2} dB"
+    );
+}
+
+#[test]
+fn max_release_and_time_scale_reach_quiescence_within_declared_tail() {
+    let mut state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
+    for (param, val) in [
+        (parameter::MID_ABOVE_THRESH, ParameterValue::Float(-24.0)),
+        (parameter::MID_ABOVE_RATIO, ParameterValue::Float(8.0)),
+        (parameter::MID_ATTACK, ParameterValue::Float(1.0)),
+        (parameter::MID_RELEASE, ParameterValue::Float(2_000.0)),
+        (parameter::TIME, ParameterValue::Float(10.0)),
+    ] {
+        state = MULTIBAND_DYNAMICS_DEFINITION
+            .patch_parameter(&state, param, val)
+            .unwrap();
+    }
+    let prepared = MultibandDynamicsDefinition::prepare_owned(&state, 8_000, &[]).unwrap();
+    let max_tail = match prepared.output_tail() {
+        hex_lattice::OutputTail::Finite { max_tail_frames } => max_tail_frames as usize,
+        other => panic!("expected finite tail, got {other:?}"),
+    };
+    let mut rt = prepared.create_runtime();
+
+    let mut burst = sine_block(750.0, 0.9, 512, 8_000);
+    rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+    assert!(!rt.is_quiescent());
+
+    let mut silence = vec![[0.0_f32; 2]; max_tail];
+    rt.process_block(&mut silence, &EMPTY_DEVICE_RESOURCES);
+    assert!(
+        rt.is_quiescent(),
+        "multiband dynamics must become quiescent at declared OutputTail::Finite ceiling ({max_tail} frames)"
+    );
+    assert_eq!(silence[max_tail - 1], [0.0, 0.0]);
+}

@@ -103,14 +103,13 @@ impl ShifterRuntime {
         }
 
         let silent = frame[0].to_bits() == 0 && frame[1].to_bits() == 0;
+        if silent && s.is_quiescent() {
+            return;
+        }
         if silent {
             s.silent_frames = s.silent_frames.saturating_add(1).min(self.tail_limit);
         } else {
             s.silent_frames = 0;
-        }
-
-        if silent && s.is_quiescent(self.tail_limit) {
-            return;
         }
 
         // Envelope follower (peak detector with independent attack/release).

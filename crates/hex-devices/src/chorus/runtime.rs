@@ -130,14 +130,13 @@ impl ChorusRuntime {
         }
 
         let silent = frame[0].to_bits() == 0 && frame[1].to_bits() == 0;
+        if silent && s.is_quiescent() {
+            return;
+        }
         if silent {
             s.silent_frames = s.silent_frames.saturating_add(1).min(self.tail_limit);
         } else {
             s.silent_frames = 0;
-        }
-
-        if silent && s.is_quiescent(self.tail_limit) {
-            return;
         }
 
         let len = self.ring.len();
@@ -504,13 +503,13 @@ impl OwnedProcessorRuntime for ChorusRuntime {
     }
     fn committed_is_quiescent(&self) -> bool {
         if self.direct_commit {
-            self.speculative.is_quiescent(self.tail_limit)
+            self.speculative.is_quiescent()
         } else {
-            self.primary.is_quiescent(self.tail_limit)
+            self.primary.is_quiescent()
         }
     }
     fn speculative_is_quiescent(&self) -> bool {
-        self.speculative.is_quiescent(self.tail_limit)
+        self.speculative.is_quiescent()
     }
     fn can_inherit_from(&self, old: &dyn OwnedProcessorRuntime) -> bool {
         old.as_any()

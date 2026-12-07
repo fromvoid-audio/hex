@@ -476,3 +476,55 @@ fn extreme_finite_input_with_feedback_never_poisons_delay_ring() {
     rt.commit_block();
     assert!(follow_up.iter().flatten().all(|s| s.is_finite()));
 }
+
+#[test]
+fn quiescence_at_tail_limit_flushes_ring_and_prevents_stale_echo_resurrection() {
+    let base = CHORUS_DEFINITION.default_state().unwrap();
+    let state = patch(
+        &patch(&base, parameter::FEEDBACK, 0.75),
+        parameter::DRY_WET,
+        1.0,
+    );
+    let factory = ChorusDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let OutputTail::Finite { max_tail_frames } = factory.output_tail() else {
+        panic!("expected finite tail");
+    };
+    let mut rt = factory.create_runtime().unwrap();
+
+    // Fill the feedback ring with loud audio, then drain the declared tail in blocks so the
+    // final block hits `tail_limit` and must flush the ring rather than returning early.
+    let mut burst = vec![[0.9_f32, -0.9_f32]; 256];
+    rt.begin_block();
+    rt.process_block(&mut burst, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+
+    let mut remaining = max_tail_frames as usize;
+    let mut buf = vec![[0.0_f32; 2]; 1_024];
+    while remaining > 0 {
+        let n = remaining.min(buf.len());
+        buf[..n].fill([0.0; 2]);
+        rt.begin_block();
+        rt.process_block(&mut buf[..n], &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        remaining -= n;
+    }
+    assert!(rt.committed_is_quiescent());
+
+    // Wake with a tiny impulse at 100% wet: before the chorus delay (~10+ ms) elapses,
+    // output must remain silent rather than resurrecting un-flushed pre-silence ring energy.
+    let mut wake = vec![[0.0_f32; 2]; 64];
+    wake[0] = [1e-4, 1e-4];
+    rt.begin_block();
+    rt.process_block(&mut wake, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    let peak = wake
+        .iter()
+        .flatten()
+        .map(|s| s.abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        peak < 1e-5,
+        "quiescent chorus ring must be flushed before resuming; leaked peak={peak}"
+    );
+}
