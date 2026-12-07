@@ -4,7 +4,7 @@ use gpui::{Context, Window};
 
 impl EditorView {
     /// Plain L/W remain musical notes while typing is enabled and retain the
-    /// existing Session toggle. Command-L toggles the active transport loop.
+    /// existing Session toggle. Command-L and Command-W toggle the active transport loop.
     pub(super) fn loop_selection_key(&mut self, window: &Window, cx: &Context<Self>) {
         if self.recording.computer_keyboard.enabled || !self.loop_shortcut_clear() {
             return;
