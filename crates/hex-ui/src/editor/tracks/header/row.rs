@@ -194,6 +194,7 @@ impl EditorView {
                 })
                 .child(content),
         );
+        self.ensure_group_mute_index(state);
         clip_area = clip_area.children(self.group_output_mute_lane_overlays(
             state,
             track,

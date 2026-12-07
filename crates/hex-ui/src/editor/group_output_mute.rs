@@ -192,30 +192,79 @@ fn subtract_mute_ranges(
     result
 }
 
+/// Per-revision index of group tracks to their slice positions in `Project::tracks()`,
+/// populated only when at least one group track has authored `group_output_mutes`.
+/// Turns per-row ancestor lookup from `O(T * depth)` linear scans into `O(depth)`
+/// (or `O(1)` with zero allocations when no group output mutes exist).
+pub(in crate::editor) struct GroupMuteAncestorIndex {
+    group_indices: std::collections::HashMap<TrackId, usize>,
+}
+
+impl GroupMuteAncestorIndex {
+    pub(in crate::editor) fn build(project: &Project) -> Self {
+        let tracks = project.tracks();
+        if !tracks
+            .iter()
+            .any(|track| !track.group_output_mutes().is_empty())
+        {
+            return Self {
+                group_indices: std::collections::HashMap::new(),
+            };
+        }
+        let mut group_indices = std::collections::HashMap::new();
+        for (index, track) in tracks.iter().enumerate() {
+            if track.is_group() {
+                group_indices.insert(track.id(), index);
+            }
+        }
+        Self { group_indices }
+    }
+
+    pub(in crate::editor) fn has_any_mutes(&self) -> bool {
+        !self.group_indices.is_empty()
+    }
+
+    pub(super) fn inherited_for(
+        &self,
+        project: &Project,
+        track: &Track,
+    ) -> Vec<GroupOutputMuteRange> {
+        if self.group_indices.is_empty() || track.parent_group().is_none() {
+            return Vec::new();
+        }
+        let tracks = project.tracks();
+        let mut collected = Vec::new();
+        let mut parent = track.parent_group();
+        let mut depth = 0;
+        while let Some(group_id) = parent
+            && depth < MAX_GROUP_DEPTH
+        {
+            depth += 1;
+            let Some(&idx) = self.group_indices.get(&group_id) else {
+                break;
+            };
+            let Some(group) = tracks.get(idx) else {
+                break;
+            };
+            collected.extend_from_slice(group.group_output_mutes());
+            parent = group.parent_group();
+        }
+        if collected.is_empty() {
+            return collected;
+        }
+        let merged = merge_mute_ranges(collected);
+        subtract_mute_ranges(&merged, track.group_output_mutes())
+    }
+}
+
 /// Collect the merged `group_output_mutes` inherited from any enclosing ancestor
 /// group(s), excluding intervals already owned directly by `track`.
+#[cfg(test)]
 pub(super) fn inherited_group_output_mutes(
     project: &Project,
     track: &Track,
 ) -> Vec<GroupOutputMuteRange> {
-    let mut collected = Vec::new();
-    let mut parent = track.parent_group();
-    let mut depth = 0;
-    while let Some(group_id) = parent
-        && depth < MAX_GROUP_DEPTH
-    {
-        depth += 1;
-        let Some(group) = project.track(group_id) else {
-            break;
-        };
-        collected.extend_from_slice(group.group_output_mutes());
-        parent = group.parent_group();
-    }
-    if collected.is_empty() {
-        return collected;
-    }
-    let merged = merge_mute_ranges(collected);
-    subtract_mute_ranges(&merged, track.group_output_mutes())
+    GroupMuteAncestorIndex::build(project).inherited_for(project, track)
 }
 
 /// Project authored half-open mute ranges onto the current Arrangement viewport.
@@ -359,6 +408,20 @@ fn build_mute_span_overlay(
 }
 
 impl EditorView {
+    pub(in crate::editor) fn ensure_group_mute_index(&mut self, state: &ViewState) {
+        let key = (self.project_generation, state.revision);
+        if self
+            .timeline_caches
+            .group_mute_index
+            .as_ref()
+            .is_some_and(|(gen_id, rev, _)| (*gen_id, *rev) == key)
+        {
+            return;
+        }
+        let index = GroupMuteAncestorIndex::build(&state.project);
+        self.timeline_caches.group_mute_index = Some((key.0, key.1, index));
+    }
+
     /// Passive overlays marking authored `group_output_mutes` on the owning
     /// group head lane and across its expanded descendant rows using the shared
     /// muted clip surface and diagonal hatch language.
@@ -372,7 +435,20 @@ impl EditorView {
     ) -> Vec<AnyElement> {
         let active_theme = theme.active_theme();
         let own = track.group_output_mutes();
-        let inherited = inherited_group_output_mutes(&state.project, track);
+        let key = (self.project_generation, state.revision);
+        let inherited = match self.timeline_caches.group_mute_index.as_ref() {
+            Some((gen_id, rev, index)) if (*gen_id, *rev) == key => {
+                if !index.has_any_mutes() {
+                    if own.is_empty() {
+                        return Vec::new();
+                    }
+                    Vec::new()
+                } else {
+                    index.inherited_for(&state.project, track)
+                }
+            }
+            _ => GroupMuteAncestorIndex::build(&state.project).inherited_for(&state.project, track),
+        };
         if own.is_empty() && inherited.is_empty() {
             return Vec::new();
         }

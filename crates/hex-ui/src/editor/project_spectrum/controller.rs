@@ -38,48 +38,61 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_project_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
-        let ids = self.project_spectrum_ids();
+        let expanded = self.device_panel.project_spectrum.expanded
+            && !self.persistence.opening_project
+            && !self.device_panel.sample_recorder.visible;
+        if !expanded {
+            if let Some(audio) = self.audio.as_mut()
+                && audio.control.project_spectrum_desired().is_some()
+            {
+                let _ = audio.control.project_spectrum_clear();
+            }
+            if !self.device_panel.project_spectrum.options.frozen
+                && self.device_panel.project_spectrum.result.is_none()
+                && self.device_panel.project_spectrum.output_identity.is_none()
+            {
+                return false;
+            }
+        }
+        let ids = if expanded || self.device_panel.project_spectrum.options.frozen {
+            self.project_spectrum_ids()
+        } else {
+            Vec::new()
+        };
         let generation = self.project_generation;
         let floor = self.state.as_ref().and_then(|state| {
             self.audio_pub
                 .audio_admission
                 .published_audio_revision(generation, state.revision)
         });
-        let expanded = self.device_panel.project_spectrum.expanded
-            && !self.persistence.opening_project
-            && !self.device_panel.sample_recorder.visible;
         let mut result = None;
         let mut output_identity = None;
-        if let Some(audio) = self.audio.as_mut() {
+        if expanded && let Some(audio) = self.audio.as_mut() {
             let desired = audio.control.project_spectrum_desired();
             let same = desired.is_some_and(|s| {
                 s.generation == generation
                     && s.tracks() == ids
                     && s.sample_rate_hz == audio.sample_rate
             });
-            if !expanded {
+            if !same {
+                // Clear old identity immediately while a new canonical
+                // revision is still waiting for its real audio publication.
                 let _ = audio.control.project_spectrum_clear();
-            } else {
-                if !same {
-                    // Clear old identity immediately while a new canonical
-                    // revision is still waiting for its real audio publication.
-                    let _ = audio.control.project_spectrum_clear();
-                    self.device_panel.project_spectrum.clear_max_peak();
-                    if let Some(floor) = floor {
-                        let _ = audio.control.project_spectrum_select(
-                            &ids,
-                            generation,
-                            floor,
-                            audio.sample_rate,
-                        );
-                    }
+                self.device_panel.project_spectrum.clear_max_peak();
+                if let Some(floor) = floor {
+                    let _ = audio.control.project_spectrum_select(
+                        &ids,
+                        generation,
+                        floor,
+                        audio.sample_rate,
+                    );
                 }
-                result = audio.control.project_spectrum_latest().filter(|r| {
-                    r.selection.generation == generation
-                        && r.selection.tracks() == ids
-                        && r.selection.sample_rate_hz == audio.sample_rate
-                });
             }
+            result = audio.control.project_spectrum_latest().filter(|r| {
+                r.selection.generation == generation
+                    && r.selection.tracks() == ids
+                    && r.selection.sample_rate_hz == audio.sample_rate
+            });
         }
         if result.is_some() {
             output_identity = self
