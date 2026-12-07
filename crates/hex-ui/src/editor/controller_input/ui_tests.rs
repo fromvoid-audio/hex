@@ -1218,3 +1218,108 @@ fn settings_modal_selector_popup_accepts_mouse_clicks_under_modal_mouse(
         assert!(view.settings.theme.open);
     });
 }
+
+#[gpui::test]
+fn cached_child_deferred_popup_keeps_clicks_after_outer_modal_reprepaints(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{
+        AnyView, AppContext, Context, Entity, InteractiveElement, IntoElement, Modifiers,
+        ParentElement, Render, StyleRefinement, Styled, Window, deferred, div, point,
+    };
+
+    struct CachedDeferredChild {
+        renders: usize,
+        clicks: usize,
+    }
+
+    impl Render for CachedDeferredChild {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            div().size_full().child(
+                deferred(
+                    div()
+                        .id("cached-deferred-popup")
+                        .debug_selector(|| "cached-deferred-popup".to_string())
+                        .absolute()
+                        .left(px(40.0))
+                        .top(px(40.0))
+                        .w(px(120.0))
+                        .h(px(40.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.clicks += 1;
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+                .with_priority(10),
+            )
+        }
+    }
+
+    struct OuterModalHost {
+        tick: usize,
+        child: Entity<CachedDeferredChild>,
+    }
+
+    impl Render for OuterModalHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let mut style = StyleRefinement::default();
+            style.size.width = Some(px(200.0).into());
+            style.size.height = Some(px(200.0).into());
+            div().size_full().child(
+                div()
+                    .modal_mouse()
+                    .id("outer-modal-host")
+                    .size_full()
+                    .child(format!("tick-{}", self.tick))
+                    .child(AnyView::from(self.child.clone()).cached(style)),
+            )
+        }
+    }
+
+    let child = cx.new(|_| CachedDeferredChild {
+        renders: 0,
+        clicks: 0,
+    });
+    let child_for_host = child.clone();
+    let handle = cx.add_window(|_, _| OuterModalHost {
+        tick: 0,
+        child: child_for_host,
+    });
+    let mut visual = gpui::VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    assert_eq!(child.read_with(&visual, |c, _| c.renders), 1);
+
+    // Re-render and re-prepaint the outer modal_mouse host while keeping the
+    // cached child view clean so `Window::reuse_prepaint` replays its DeferredDraw.
+    handle
+        .update(&mut visual, |host, _, cx| {
+            host.tick += 1;
+            cx.notify();
+        })
+        .expect("update outer modal");
+    visual.run_until_parked();
+    assert_eq!(
+        child.read_with(&visual, |c, _| c.renders),
+        1,
+        "child view must stay cached and hit Window::reuse_prepaint"
+    );
+
+    let popup = visual
+        .debug_bounds("cached-deferred-popup")
+        .expect("reused deferred popup must stay rendered");
+    let click_at = point(popup.origin.x + px(12.0), popup.origin.y + px(12.0));
+    visual.simulate_mouse_down(click_at, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(click_at, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    assert_eq!(
+        child.read_with(&visual, |c, _| c.clicks),
+        1,
+        "clicks on a cached child's deferred popup must still dispatch after outer modal_mouse re-prepaints"
+    );
+}

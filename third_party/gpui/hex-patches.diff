@@ -1,4 +1,4 @@
-diff --git a/curr/src/accessibility.rs b/src/accessibility.rs
+diff --git a/src/accessibility.rs b/src/accessibility.rs
 new file mode 100644
 index 0000000..8a02144
 --- /dev/null
@@ -2216,7 +2216,7 @@ index dafe623..9d1b56a 100644
  impl ExternalPaths {
      /// Convert this collection of paths into a slice.
      pub fn paths(&self) -> &[PathBuf] {
-diff --git a/curr/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
+diff --git a/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
 new file mode 100644
 index 0000000..cc321d8
 --- /dev/null
@@ -3316,7 +3316,7 @@ index fa9d018..e7252ad 100644
          modifiers,
          touch_phase: TouchPhase::default(),
      }
-diff --git a/curr/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
+diff --git a/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
 new file mode 100644
 index 0000000..7a26c90
 --- /dev/null
@@ -7067,7 +7067,7 @@ index 2179717..0b9d92e 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..968568c 100644
+index 6d74a0e..29805b4 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -53,6 +53,9 @@ use util::post_inc;
@@ -7663,23 +7663,48 @@ index 6d74a0e..968568c 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -2260,6 +2537,7 @@ impl Window {
+@@ -2260,20 +2537,30 @@ impl Window {
              self.next_frame.focus = self.focus;
          }
  
 +        let active_modal = self.modal_mouse_prepaint_stack.last().copied();
++        let reused_hitboxes =
++            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
          self.next_frame.deferred_draws.extend(
              self.rendered_frame.deferred_draws
                  [range.start.deferred_draws_index..range.end.deferred_draws_index]
-@@ -2267,6 +2545,7 @@ impl Window {
-                 .map(|deferred_draw| DeferredDraw {
-                     current_view: deferred_draw.current_view,
-                     parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-+                    modal_mouse_owner: deferred_draw.modal_mouse_owner.or(active_modal),
-                     element_id_stack: deferred_draw.element_id_stack.clone(),
-                     text_style_stack: deferred_draw.text_style_stack.clone(),
-                     priority: deferred_draw.priority,
-@@ -2282,15 +2561,66 @@ impl Window {
+                 .iter()
+-                .map(|deferred_draw| DeferredDraw {
+-                    current_view: deferred_draw.current_view,
+-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+-                    element_id_stack: deferred_draw.element_id_stack.clone(),
+-                    text_style_stack: deferred_draw.text_style_stack.clone(),
+-                    priority: deferred_draw.priority,
+-                    element: None,
+-                    absolute_offset: deferred_draw.absolute_offset,
+-                    prepaint_range: deferred_draw.prepaint_range.clone(),
+-                    paint_range: deferred_draw.paint_range.clone(),
++                .map(|deferred_draw| {
++                    let modal_mouse_owner = match deferred_draw.modal_mouse_owner {
++                        Some(owner) if reused_hitboxes.iter().any(|h| h.id == owner) => Some(owner),
++                        _ => active_modal,
++                    };
++                    DeferredDraw {
++                        current_view: deferred_draw.current_view,
++                        parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
++                        modal_mouse_owner,
++                        element_id_stack: deferred_draw.element_id_stack.clone(),
++                        text_style_stack: deferred_draw.text_style_stack.clone(),
++                        priority: deferred_draw.priority,
++                        element: None,
++                        absolute_offset: deferred_draw.absolute_offset,
++                        prepaint_range: deferred_draw.prepaint_range.clone(),
++                        paint_range: deferred_draw.paint_range.clone(),
++                    }
+                 }),
+         );
+     }
+@@ -2282,15 +2569,66 @@ impl Window {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -7746,7 +7771,7 @@ index 6d74a0e..968568c 100644
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -2458,6 +2788,9 @@ impl Window {
+@@ -2458,6 +2796,9 @@ impl Window {
          let index = self.prepaint_index();
          let result = f(self);
          if result.is_err() {
@@ -7756,7 +7781,7 @@ index 6d74a0e..968568c 100644
              self.next_frame.hitboxes.truncate(index.hitboxes_index);
              self.next_frame
                  .tooltip_requests
-@@ -2547,6 +2880,13 @@ impl Window {
+@@ -2547,6 +2888,13 @@ impl Window {
          self.element_opacity
      }
  
@@ -7770,7 +7795,7 @@ index 6d74a0e..968568c 100644
      /// Obtain the current content mask. This method should only be called during element drawing.
      pub fn content_mask(&self) -> ContentMask<Pixels> {
          self.invalidator.debug_assert_paint_or_prepaint();
-@@ -2764,6 +3104,7 @@ impl Window {
+@@ -2764,6 +3112,7 @@ impl Window {
          self.next_frame.deferred_draws.push(DeferredDraw {
              current_view: self.current_view(),
              parent_node,
@@ -7778,7 +7803,7 @@ index 6d74a0e..968568c 100644
              element_id_stack: self.element_id_stack.clone(),
              text_style_stack: self.text_style_stack.clone(),
              priority,
-@@ -2800,6 +3141,26 @@ impl Window {
+@@ -2800,6 +3149,26 @@ impl Window {
          result
      }
  
@@ -7805,7 +7830,7 @@ index 6d74a0e..968568c 100644
      /// Paint one or more drop shadows into the scene for the next frame at the current z-index.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
-@@ -2952,6 +3313,31 @@ impl Window {
+@@ -2952,6 +3321,31 @@ impl Window {
          glyph_id: GlyphId,
          font_size: Pixels,
          color: Hsla,
@@ -7837,7 +7862,7 @@ index 6d74a0e..968568c 100644
      ) -> Result<()> {
          self.invalidator.debug_assert_paint();
  
-@@ -2986,6 +3372,15 @@ impl Window {
+@@ -2986,6 +3380,15 @@ impl Window {
                  size: tile.bounds.size.map(Into::into),
              };
              let content_mask = self.content_mask().scale(scale_factor);
@@ -7853,7 +7878,7 @@ index 6d74a0e..968568c 100644
              self.next_frame.scene.insert_primitive(MonochromeSprite {
                  order: 0,
                  pad: 0,
-@@ -2993,7 +3388,7 @@ impl Window {
+@@ -2993,7 +3396,7 @@ impl Window {
                  content_mask,
                  color: color.opacity(element_opacity),
                  tile,
@@ -7862,7 +7887,7 @@ index 6d74a0e..968568c 100644
              });
          }
          Ok(())
-@@ -3413,6 +3808,57 @@ impl Window {
+@@ -3413,6 +3816,57 @@ impl Window {
          }
      }
  
@@ -7920,7 +7945,7 @@ index 6d74a0e..968568c 100644
      /// Register a mouse event listener on the window for the next frame. The type of event
      /// is determined by the first parameter of the given listener. When the next frame is rendered
      /// the listener will be cleared.
-@@ -3524,14 +3970,28 @@ impl Window {
+@@ -3524,14 +3978,28 @@ impl Window {
          subscription
      }
  
@@ -7956,7 +7981,7 @@ index 6d74a0e..968568c 100644
          }
      }
  
-@@ -3576,6 +4036,188 @@ impl Window {
+@@ -3576,6 +4044,188 @@ impl Window {
              .unwrap_or_else(|| action.name().to_string())
      }
  
@@ -8145,7 +8170,7 @@ index 6d74a0e..968568c 100644
      /// Dispatch a mouse or keyboard event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -3585,6 +4227,63 @@ impl Window {
+@@ -3585,6 +4235,63 @@ impl Window {
          // Handlers may set this to true by calling `prevent_default`.
          self.default_prevented = false;
  
@@ -8209,7 +8234,7 @@ index 6d74a0e..968568c 100644
          let event = match event {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
-@@ -3633,7 +4332,7 @@ impl Window {
+@@ -3633,7 +4340,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -8218,7 +8243,7 @@ index 6d74a0e..968568c 100644
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -3641,7 +4340,7 @@ impl Window {
+@@ -3641,7 +4348,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -8227,7 +8252,7 @@ index 6d74a0e..968568c 100644
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -3650,37 +4349,100 @@ impl Window {
+@@ -3650,37 +4357,100 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -8331,7 +8356,7 @@ index 6d74a0e..968568c 100644
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
              self.handle_inspector_mouse_event(event, cx);
-@@ -3688,25 +4450,57 @@ impl Window {
+@@ -3688,25 +4458,57 @@ impl Window {
              return;
          }
  
@@ -8399,7 +8424,7 @@ index 6d74a0e..968568c 100644
                  }
              }
          }
-@@ -4448,6 +5242,12 @@ impl Window {
+@@ -4448,6 +5250,12 @@ impl Window {
          false
      }
  
@@ -8412,7 +8437,7 @@ index 6d74a0e..968568c 100644
      /// Executes the provided function with mutable access to an inspector state.
      #[cfg(any(feature = "inspector", debug_assertions))]
      pub fn with_inspector_state<T: 'static, R>(
-@@ -5101,3 +5901,45 @@ pub fn outline(
+@@ -5101,3 +5909,45 @@ pub fn outline(
          border_style,
      }
  }

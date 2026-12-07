@@ -2538,21 +2538,29 @@ impl Window {
         }
 
         let active_modal = self.modal_mouse_prepaint_stack.last().copied();
+        let reused_hitboxes =
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
                 .iter()
-                .map(|deferred_draw| DeferredDraw {
-                    current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-                    modal_mouse_owner: deferred_draw.modal_mouse_owner.or(active_modal),
-                    element_id_stack: deferred_draw.element_id_stack.clone(),
-                    text_style_stack: deferred_draw.text_style_stack.clone(),
-                    priority: deferred_draw.priority,
-                    element: None,
-                    absolute_offset: deferred_draw.absolute_offset,
-                    prepaint_range: deferred_draw.prepaint_range.clone(),
-                    paint_range: deferred_draw.paint_range.clone(),
+                .map(|deferred_draw| {
+                    let modal_mouse_owner = match deferred_draw.modal_mouse_owner {
+                        Some(owner) if reused_hitboxes.iter().any(|h| h.id == owner) => Some(owner),
+                        _ => active_modal,
+                    };
+                    DeferredDraw {
+                        current_view: deferred_draw.current_view,
+                        parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                        modal_mouse_owner,
+                        element_id_stack: deferred_draw.element_id_stack.clone(),
+                        text_style_stack: deferred_draw.text_style_stack.clone(),
+                        priority: deferred_draw.priority,
+                        element: None,
+                        absolute_offset: deferred_draw.absolute_offset,
+                        prepaint_range: deferred_draw.prepaint_range.clone(),
+                        paint_range: deferred_draw.paint_range.clone(),
+                    }
                 }),
         );
     }
