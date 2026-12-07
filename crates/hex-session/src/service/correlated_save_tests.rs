@@ -176,3 +176,108 @@ fn invalid_correlation_does_not_admit_non_save_requests() {
         )) if matches!(*request, Request::Undo)
     ));
 }
+
+#[test]
+fn correlated_save_succeeds_after_committing_active_device_and_tuning_gestures() {
+    use crate::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
+    use crate::tuning_gesture::{TuningGestureKey, TuningGestureRequest};
+
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    let _ = next(&service);
+    service
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
+        .unwrap();
+    let added = next(&service);
+    let track = added.state.project.tracks()[0].id();
+
+    // 1. Active device gesture (TrackGain) committed by correlated SaveNew.
+    let key = GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::device_gesture(GestureRequest::Begin {
+            key,
+            target: GestureTarget::TrackGain { track },
+        }))
+        .unwrap();
+    assert!(next(&service).gesture_ack.unwrap().accepted);
+    service
+        .submit(Request::device_gesture(GestureRequest::Change {
+            key,
+            sequence: 1,
+            value: ParameterValue::Float(0.65),
+        }))
+        .unwrap();
+    let preview = next(&service);
+    assert!(preview.gesture_ack.unwrap().accepted);
+    assert_eq!(preview.state.revision, added.state.revision);
+
+    let save_id = SaveCorrelation {
+        request_id: 10,
+        project_generation: 0,
+        revision: added.state.revision,
+    };
+    let path1 = files.0.join("device-gesture-save.hex");
+    service
+        .submit_correlated_save(Request::SaveNew(path1.clone()), save_id)
+        .unwrap();
+    let saved = next(&service);
+    assert!(
+        saved.save_complete && saved.error.is_none(),
+        "correlated save after device gesture commit failed: {:?}",
+        saved.error
+    );
+    assert_eq!(saved.save_correlation, Some(save_id));
+    assert!(!saved.state.unsaved);
+    assert!(saved.state.revision > added.state.revision);
+    assert!((saved.state.project.track(track).unwrap().gain() - 0.65).abs() < 1e-6);
+    assert!(path1.exists());
+
+    // 2. Active tuning gesture committed by correlated SaveCurrent.
+    let tkey = TuningGestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::TuningGesture(TuningGestureRequest::Begin {
+            key: tkey,
+        }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+    let custom_tuning =
+        hex_tuning::ProjectTuning::new(true, hex_tuning::Scale::equal(19), Default::default())
+            .unwrap();
+    service
+        .submit(Request::TuningGesture(TuningGestureRequest::Change {
+            key: tkey,
+            sequence: 1,
+            tuning: custom_tuning,
+        }))
+        .unwrap();
+    let tpreview = next(&service);
+    assert!(tpreview.tuning_gesture_ack.unwrap().accepted);
+
+    let save_id2 = SaveCorrelation {
+        request_id: 11,
+        project_generation: 0,
+        revision: saved.state.revision,
+    };
+    service
+        .submit_correlated_save(Request::SaveCurrent, save_id2)
+        .unwrap();
+    let saved2 = next(&service);
+    assert!(
+        saved2.save_complete && saved2.error.is_none(),
+        "correlated save after tuning gesture commit failed: {:?}",
+        saved2.error
+    );
+    assert_eq!(saved2.save_correlation, Some(save_id2));
+    assert!(!saved2.state.unsaved);
+    assert_eq!(saved2.state.project.tuning(), custom_tuning);
+}

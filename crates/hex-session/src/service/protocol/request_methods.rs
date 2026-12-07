@@ -131,7 +131,13 @@ impl Request {
                 | Request::BounceArrangement { .. }
                 | Request::ConvertClip { .. }
                 | Request::RemoveClipSilence { .. }
-                | Request::TuningLibrary { .. }
+                | Request::TuningLibrary {
+                    operation: crate::tuning_gesture::TuningLibraryOperation::Save { .. }
+                        | crate::tuning_gesture::TuningLibraryOperation::Load { .. }
+                        | crate::tuning_gesture::TuningLibraryOperation::Import { .. }
+                        | crate::tuning_gesture::TuningLibraryOperation::Export { .. },
+                    ..
+                }
         )
     }
 

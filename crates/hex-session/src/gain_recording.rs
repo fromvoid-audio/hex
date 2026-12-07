@@ -45,7 +45,9 @@ pub fn finish_take(
         return Err("gain take exceeds its event bound");
     }
     let first = events[0];
-    let loop_region = project.loop_region().filter(|region| region.enabled());
+    let loop_region = project
+        .loop_region()
+        .filter(|region| region.enabled() && first.content_frame < region.end());
     let position = |delta: u64| -> Result<(u64, u64), &'static str> {
         advance(first.content_frame, first.loop_pass, delta, loop_region)
     };
@@ -250,7 +252,9 @@ pub fn finish_mixer_take(
         return Err("mixer take exceeds its event bound");
     }
     let first = events[0];
-    let loop_region = project.loop_region().filter(|region| region.enabled());
+    let loop_region = project
+        .loop_region()
+        .filter(|region| region.enabled() && first.content_frame < region.end());
     let position = |delta: u64| -> Result<(u64, u64), &'static str> {
         advance(first.content_frame, first.loop_pass, delta, loop_region)
     };
@@ -550,5 +554,75 @@ mod mixer_take_tests {
         assert_eq!(send_points.len(), 2);
         assert_eq!(send_points[0].value, 1.25);
         assert_eq!(send_points[1].value, 0.0);
+    }
+
+    #[test]
+    fn finish_take_and_finish_mixer_take_accept_linear_takes_past_enabled_loop_end() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48_000,
+                enabled: true,
+            }))
+            .unwrap();
+
+        let events = [
+            AppliedGain {
+                sequence: 1,
+                performance_frame: 96_000,
+                content_frame: 96_000,
+                loop_pass: 0,
+                gain: 0.6,
+            },
+            AppliedGain {
+                sequence: 2,
+                performance_frame: 108_000,
+                content_frame: 108_000,
+                loop_pass: 0,
+                gain: 0.8,
+            },
+        ];
+        let end = GainTakeEnd {
+            performance_frame: 120_000,
+            content_frame: 120_000,
+            loop_pass: 0,
+        };
+        let context = GainTouchContext {
+            recording_epoch: 1,
+            project_generation: 0,
+            canonical_revision: 1,
+            audio_revision: 1,
+            transport_epoch: 1,
+            gesture_epoch: 1,
+            gesture_serial: 1,
+            sample_rate: 48_000,
+            loop_pass: 0,
+        };
+        let spans = finish_take(editor.project(), track, 0, context, &events, end).unwrap();
+        assert_eq!(spans.len(), 1);
+
+        let mixer_events = [AppliedGain {
+            gain: -0.4,
+            ..events[0]
+        }];
+        let mixer_points = finish_mixer_take(
+            editor.project(),
+            track,
+            MixerLaneTarget::Balance,
+            48_000,
+            &mixer_events,
+            end,
+        )
+        .unwrap();
+        assert!(!mixer_points.is_empty());
     }
 }

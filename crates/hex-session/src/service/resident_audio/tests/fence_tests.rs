@@ -714,3 +714,224 @@ fn cancelled_pending_stopped_restore_reports_cancellation_without_error() {
     assert!(edited.stopped_playback_restore_cancelled);
     assert_eq!(cancelled.load(Ordering::Acquire), 1);
 }
+
+#[test]
+fn undo_during_active_gesture_after_section_edit_succeeds_without_fence_conflict() {
+    use crate::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
+    use hex_project::{BeatTime, Created};
+
+    let observed = Arc::new(Observed::default());
+    let begun = Arc::new(AtomicUsize::new(0));
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
+    let sink = StalledFence {
+        inner: OfflineSink {
+            observed: Arc::clone(&observed),
+            pending: None,
+        },
+        remaining: Arc::new(AtomicUsize::new(0)),
+        begun: Arc::clone(&begun),
+        cancelled: Arc::new(AtomicUsize::new(0)),
+    };
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        2_000_000,
+        None,
+        Box::new(sink),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 128,
+                root_rows: 128,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 2_000_000,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("worker event")
+    };
+    let _ = receive();
+
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
+        .unwrap();
+    let added = receive();
+    let track = added.state.project.tracks()[0].id();
+
+    // Add a section and duplicate it so the top of Undo requires stopped section publication.
+    service
+        .submit(Request::EditArrangementSection {
+            project_generation: 0,
+            revision: added.state.revision,
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
+                name: "verse".into(),
+                color: hex_project::ElementColor::Rose,
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(4).unwrap(),
+            }),
+        })
+        .unwrap();
+    let sec_ev = receive();
+    let Some(Created::ArrangementSection(section)) = sec_ev.created else {
+        panic!("expected section");
+    };
+    service
+        .submit(Request::EditArrangementSection {
+            project_generation: 0,
+            revision: sec_ev.state.revision,
+            command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                section,
+            )),
+        })
+        .unwrap();
+    let dup_ev = receive();
+    assert!(dup_ev.error.is_none(), "{:?}", dup_ev.error);
+
+    // Begin + change a device gesture while the top of Undo is that stopped section edit.
+    let key = GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::device_gesture(GestureRequest::Begin {
+            key,
+            target: GestureTarget::TrackGain { track },
+        }))
+        .unwrap();
+    assert!(receive().gesture_ack.unwrap().accepted);
+    service
+        .submit(Request::device_gesture(GestureRequest::Change {
+            key,
+            sequence: 1,
+            value: ParameterValue::Float(0.4),
+        }))
+        .unwrap();
+    assert!(receive().gesture_ack.unwrap().accepted);
+
+    // Undo commits the gesture and undoes the gesture cleanly without acquiring a conflicting stopped fence.
+    service.submit(Request::Undo).unwrap();
+    let undone = receive();
+    assert!(
+        undone.error.is_none(),
+        "Undo during active gesture after section edit must not self-conflict: {:?}",
+        undone.error
+    );
+    assert!((undone.state.project.track(track).unwrap().gain() - 1.0).abs() < 1e-6);
+    assert_eq!(
+        undone.state.project.arrangement_sections().len(),
+        dup_ev.state.project.arrangement_sections().len()
+    );
+}
+
+#[test]
+fn resident_recording_prepare_helpers_preserve_sibling_recording_targets() {
+    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId};
+
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
+    let mut session = Session::new(48_000, 16, 8_000_000)
+        .unwrap()
+        .with_native_reservation(crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 128,
+                root_rows: 128,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 2_000_000,
+        })
+        .unwrap();
+    let Created::Track(track) = session
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "track".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let state =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let Created::Device(device) = session
+        .editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("utility");
+    };
+    let param_target = hex_engine::native_parameter_input_target(
+        session.project(),
+        device,
+        DeviceAutomationTarget::HostInputGain,
+    )
+    .unwrap();
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 0,
+        editor_revision: 1,
+    };
+    let observed = Arc::new(Observed::default());
+    let mut sink = OfflineSink {
+        observed,
+        pending: None,
+    };
+    let admission = crate::service::sampler_export::Admission::default();
+    let base = session
+        .publish_resident_snapshot(context, &mut sink, admission, None)
+        .unwrap();
+
+    // 1. Arm gain recording, then arm native parameter recording -> must preserve gain_recording_track.
+    let with_gain = session
+        .prepare_resident_gain_recording(track, context, &mut sink, admission, &base)
+        .unwrap();
+    assert_eq!(with_gain.prepared.gain_recording_track(), Some(track));
+
+    let with_both = session
+        .prepare_resident_native_parameter_recording(
+            Some(param_target),
+            context,
+            &mut sink,
+            admission,
+            &with_gain,
+        )
+        .unwrap();
+    assert_eq!(with_both.prepared.gain_recording_track(), Some(track));
+    assert_eq!(
+        with_both.prepared.native_parameter_input_target(),
+        Some(param_target)
+    );
+
+    // 2. Re-preparing automation record tracks preserves both targets.
+    let refreshed = session
+        .prepare_resident_automation_record_tracks(context, &mut sink, admission, &with_both)
+        .unwrap();
+    assert_eq!(refreshed.prepared.gain_recording_track(), Some(track));
+    assert_eq!(
+        refreshed.prepared.native_parameter_input_target(),
+        Some(param_target)
+    );
+
+    // 3. Re-preparing gain recording preserves native_parameter_input_target.
+    let rearmed_gain = session
+        .prepare_resident_gain_recording(track, context, &mut sink, admission, &refreshed)
+        .unwrap();
+    assert_eq!(rearmed_gain.prepared.gain_recording_track(), Some(track));
+    assert_eq!(
+        rearmed_gain.prepared.native_parameter_input_target(),
+        Some(param_target)
+    );
+}

@@ -1642,3 +1642,131 @@ fn device_insert_poll_loop_exits_immediately_on_shutdown_or_events_closed() {
         );
     }
 }
+
+#[test]
+fn plugin_state_restore_continuation_defers_during_active_gestures_unless_stale() {
+    struct RestoreReadySink {
+        ready: Option<hex_engine::AudioSourceContext>,
+    }
+    impl WorkerAudioSink for RestoreReadySink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn restart_audio(&mut self, _: u64, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) {}
+        fn plugin_state_restore_ready(&self) -> Option<hex_engine::AudioSourceContext> {
+            self.ready
+        }
+        fn close(&mut self) {}
+    }
+
+    let current = hex_engine::AudioSourceContext {
+        project_generation: 2,
+        editor_revision: 5,
+    };
+    let stale = hex_engine::AudioSourceContext {
+        project_generation: 1,
+        editor_revision: 5,
+    };
+
+    // 1. Same-generation restore is deferred while either device or tuning gesture is active
+    //    (so submitting a request wins and shutdown exits without dispatching ContinuePluginStateRestore).
+    for (dev_active, tun_active) in [(true, false), (false, true)] {
+        let (tx, _rx) = mpsc::sync_channel(4);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let mut events = WorkerEvents::new(
+            tx,
+            Arc::clone(&shutdown),
+            Some(Box::new(RestoreReadySink {
+                ready: Some(current),
+            })),
+        );
+        let (req_tx, req_rx) = mpsc::channel();
+        // Close the request sender so try_recv sees Disconnected immediately if restore is skipped.
+        drop(req_tx);
+        let doc_intent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut recording_barrier = super::recording_barrier::State::default();
+        let next = events.next_request_with_control_poll(
+            ControlPollContext {
+                requests: &req_rx,
+                document_intent: &doc_intent,
+                recording_barrier: &mut recording_barrier,
+                bounded: true,
+                plugin_effect: None,
+                device_gesture_active: dev_active,
+                tuning_gesture_active: tun_active,
+                device_insert: None,
+                stopped_restore: None,
+                context: current,
+            },
+            |_, _| ControlPoll::default(),
+        );
+        assert!(
+            next.is_none(),
+            "active gesture must defer non-stale ContinuePluginStateRestore"
+        );
+    }
+
+    // 2. Once gestures finish, same-generation restore dispatches ContinuePluginStateRestore.
+    let (tx, _rx) = mpsc::sync_channel(4);
+    let mut events = WorkerEvents::new(
+        tx,
+        Arc::new(AtomicBool::new(false)),
+        Some(Box::new(RestoreReadySink {
+            ready: Some(current),
+        })),
+    );
+    let (_req_tx, req_rx) = mpsc::channel();
+    let doc_intent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut recording_barrier = super::recording_barrier::State::default();
+    let next = events.next_request_with_control_poll(
+        ControlPollContext {
+            requests: &req_rx,
+            document_intent: &doc_intent,
+            recording_barrier: &mut recording_barrier,
+            bounded: true,
+            plugin_effect: None,
+            device_gesture_active: false,
+            tuning_gesture_active: false,
+            device_insert: None,
+            stopped_restore: None,
+            context: current,
+        },
+        |_, _| ControlPoll::default(),
+    );
+    assert!(matches!(
+        next.map(|q| q.request),
+        Some(Request::ContinuePluginStateRestore)
+    ));
+
+    // 3. Stale generation dispatches immediately even while a gesture is active.
+    let (tx, _rx) = mpsc::sync_channel(4);
+    let mut events = WorkerEvents::new(
+        tx,
+        Arc::new(AtomicBool::new(false)),
+        Some(Box::new(RestoreReadySink { ready: Some(stale) })),
+    );
+    let (_req_tx, req_rx) = mpsc::channel();
+    let next_stale = events.next_request_with_control_poll(
+        ControlPollContext {
+            requests: &req_rx,
+            document_intent: &doc_intent,
+            recording_barrier: &mut recording_barrier,
+            bounded: true,
+            plugin_effect: None,
+            device_gesture_active: true,
+            tuning_gesture_active: false,
+            device_insert: None,
+            stopped_restore: None,
+            context: current,
+        },
+        |_, _| ControlPoll::default(),
+    );
+    assert!(matches!(
+        next_stale.map(|q| q.request),
+        Some(Request::ContinuePluginStateRestore)
+    ));
+}

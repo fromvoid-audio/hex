@@ -402,16 +402,20 @@ impl Session {
         result
     }
 
-    pub(in crate::service) fn prepare_resident_gain_recording(
+    fn prepare_with_recording_targets(
         &self,
-        track: hex_project::TrackId,
+        gain_recording: Option<hex_project::TrackId>,
+        native_parameter_input: Option<hex_engine::NativeParameterInputTarget>,
         context: hex_engine::AudioSourceContext,
         sink: &mut dyn WorkerAudioSink,
         admission: sampler_export::Admission<'_>,
         current: &Snapshot,
     ) -> Result<Snapshot, SessionError> {
-        let mut inputs = self.resident_seek_inputs(admission, Some(current), None)?;
-        inputs.stopped_history = true;
+        let inputs = Inputs {
+            native_parameter_input,
+            stopped_history: true,
+            ..self.resident_seek_inputs(admission, Some(current), None)?
+        };
         let result = (|| {
             let media = self.media_bank();
             let mut snapshot = inputs.prepare_with_gain(
@@ -424,7 +428,7 @@ impl Session {
                     waveforms: &self.audio_clip_waveforms,
                 },
                 PrepareOptions {
-                    gain_recording: Some(track),
+                    gain_recording,
                     ..PrepareOptions::default()
                 },
                 context,
@@ -435,6 +439,25 @@ impl Session {
         sink.finish_resident_effect_edit(context, result.is_ok());
         result
     }
+
+    pub(in crate::service) fn prepare_resident_gain_recording(
+        &self,
+        track: hex_project::TrackId,
+        context: hex_engine::AudioSourceContext,
+        sink: &mut dyn WorkerAudioSink,
+        admission: sampler_export::Admission<'_>,
+        current: &Snapshot,
+    ) -> Result<Snapshot, SessionError> {
+        self.prepare_with_recording_targets(
+            Some(track),
+            current.prepared.native_parameter_input_target(),
+            context,
+            sink,
+            admission,
+            current,
+        )
+    }
+
     pub(in crate::service) fn prepare_resident_native_parameter_recording(
         &self,
         input: Option<hex_engine::NativeParameterInputTarget>,
@@ -443,18 +466,14 @@ impl Session {
         admission: sampler_export::Admission<'_>,
         current: &Snapshot,
     ) -> Result<Snapshot, SessionError> {
-        let inputs = Inputs {
-            native_parameter_input: input,
-            stopped_history: true,
-            ..self.resident_seek_inputs(admission, Some(current), None)?
-        };
-        let result = (|| {
-            let mut snapshot = inputs.prepare_for_session(self.project(), self, sink, context)?;
-            inputs.publish(&mut snapshot, self.project(), sink, context)?;
-            Ok(snapshot)
-        })();
-        sink.finish_resident_effect_edit(context, result.is_ok());
-        result
+        self.prepare_with_recording_targets(
+            current.prepared.gain_recording_track(),
+            input,
+            context,
+            sink,
+            admission,
+            current,
+        )
     }
 
     pub(in crate::service) fn prepare_resident_automation_record_tracks(
@@ -464,18 +483,14 @@ impl Session {
         admission: sampler_export::Admission<'_>,
         current: &Snapshot,
     ) -> Result<Snapshot, SessionError> {
-        let inputs = Inputs {
-            native_parameter_input: current.prepared.native_parameter_input_target(),
-            stopped_history: true,
-            ..self.resident_seek_inputs(admission, Some(current), None)?
-        };
-        let result = (|| {
-            let mut snapshot = inputs.prepare_for_session(self.project(), self, sink, context)?;
-            inputs.publish(&mut snapshot, self.project(), sink, context)?;
-            Ok(snapshot)
-        })();
-        sink.finish_resident_effect_edit(context, result.is_ok());
-        result
+        self.prepare_with_recording_targets(
+            current.prepared.gain_recording_track(),
+            current.prepared.native_parameter_input_target(),
+            context,
+            sink,
+            admission,
+            current,
+        )
     }
 
     pub(in crate::service) fn bounce_history_snapshot(

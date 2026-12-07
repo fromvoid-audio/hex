@@ -621,3 +621,155 @@ fn reference_audition_continues_during_device_parameter_preview() {
     playback.render(&mut frames).unwrap();
     assert!(frames.iter().any(|frame| frame[0] != 0.0));
 }
+
+#[test]
+fn undo_and_redo_during_active_gesture_after_rate_change_do_not_trigger_project_replacement() {
+    use crate::tuning_gesture::{TuningGestureKey, TuningGestureRequest as Gesture};
+
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    let initial = next(&service);
+    assert_eq!(initial.state.project.sample_rate(), 48_000);
+
+    // Change project sample rate to 44_100 so top of Undo is a sample-rate change.
+    service
+        .submit(Request::ChangeProjectSampleRate {
+            project_generation: 0,
+            revision: initial.state.revision,
+            choice: crate::service::ProjectSampleRate::Fixed(44_100),
+        })
+        .unwrap();
+    let changed = next(&service);
+    assert!(changed.error.is_none(), "{:?}", changed.error);
+    assert!(changed.project_replaced);
+    assert_eq!(changed.state.project.sample_rate(), 44_100);
+
+    // Begin + change a tuning gesture, then submit Undo: must commit and undo ONLY the gesture
+    // without replacing the project or reverting sample rate to 48_000.
+    let key1 = TuningGestureKey {
+        generation: 1,
+        token: 1,
+    };
+    service
+        .submit(Request::TuningGesture(Gesture::Begin { key: key1 }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+    service
+        .submit(Request::TuningGesture(Gesture::Change {
+            key: key1,
+            sequence: 1,
+            tuning: tuning(432.0),
+        }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+
+    service.submit(Request::Undo).unwrap();
+    let undone = next(&service);
+    assert!(undone.error.is_none(), "{:?}", undone.error);
+    assert!(
+        !undone.project_replaced,
+        "Undo of just-committed gesture must not trigger project_rate::replace"
+    );
+    assert_eq!(undone.state.project.sample_rate(), 44_100);
+    assert_eq!(undone.state.project.tuning(), ProjectTuning::default());
+
+    // Now undo the actual rate change back to 48_000 so Redo holds the 44_100 rate change.
+    service.submit(Request::Undo).unwrap();
+    let back_48 = next(&service);
+    assert!(back_48.error.is_none(), "{:?}", back_48.error);
+    assert!(back_48.project_replaced);
+    assert_eq!(back_48.state.project.sample_rate(), 48_000);
+
+    // Start a new tuning gesture while Redo holds the 44_100 rate change, then submit Redo.
+    // Committing the gesture clears Redo; Redo must NOT run `project_rate::replace`.
+    let key2 = TuningGestureKey {
+        generation: 2,
+        token: 2,
+    };
+    service
+        .submit(Request::TuningGesture(Gesture::Begin { key: key2 }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+    service
+        .submit(Request::TuningGesture(Gesture::Change {
+            key: key2,
+            sequence: 1,
+            tuning: tuning(435.0),
+        }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+
+    service.submit(Request::Redo).unwrap();
+    let redone = next(&service);
+    assert!(redone.error.is_none(), "{:?}", redone.error);
+    assert!(!redone.project_replaced);
+    assert_eq!(redone.state.project.sample_rate(), 48_000);
+    assert_eq!(redone.state.project.tuning(), tuning(435.0));
+}
+
+#[test]
+fn read_only_and_stale_tuning_library_requests_preserve_active_tuning_gesture() {
+    use crate::tuning_gesture::{TuningGestureKey, TuningGestureRequest as Gesture};
+
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    let initial = next(&service);
+    let key = TuningGestureKey {
+        generation: 0,
+        token: 1,
+    };
+    service
+        .submit(Request::TuningGesture(Gesture::Begin { key }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+    service
+        .submit(Request::TuningGesture(Gesture::Change {
+            key,
+            sequence: 1,
+            tuning: tuning(432.0),
+        }))
+        .unwrap();
+    assert!(next(&service).tuning_gesture_ack.unwrap().accepted);
+
+    // 1. Read-only `List` must NOT commit the active tuning gesture.
+    service
+        .submit(Request::TuningLibrary {
+            project_generation: 0,
+            revision: initial.state.revision,
+            operation_id: 1,
+            operation: TuningLibraryOperation::List,
+        })
+        .unwrap();
+    let listed = next(&service);
+    assert!(listed.error.is_none());
+    assert_eq!(listed.state.revision, initial.state.revision);
+    assert_eq!(listed.state.project.tuning(), ProjectTuning::default());
+
+    // 2. Stale `Save` (wrong revision) must refuse BEFORE gesture finalization without committing.
+    service
+        .submit(Request::TuningLibrary {
+            project_generation: 0,
+            revision: initial.state.revision + 99,
+            operation_id: 2,
+            operation: TuningLibraryOperation::Save {
+                slot: 0,
+                name: "stale".into(),
+            },
+        })
+        .unwrap();
+    let refused = next(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.revision, initial.state.revision);
+    assert_eq!(refused.state.project.tuning(), ProjectTuning::default());
+
+    // 3. The original tuning gesture must still be live and commit cleanly afterward.
+    service
+        .submit(Request::TuningGesture(Gesture::Commit {
+            key,
+            sequence: 2,
+            tuning: tuning(432.0),
+        }))
+        .unwrap();
+    let committed = next(&service);
+    assert!(committed.error.is_none(), "{:?}", committed.error);
+    assert!(committed.tuning_gesture_ack.unwrap().accepted);
+    assert_eq!(committed.state.project.tuning(), tuning(432.0));
+}
