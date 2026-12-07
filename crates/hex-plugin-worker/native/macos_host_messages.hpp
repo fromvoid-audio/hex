@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <new>
 #include <pthread.h>
@@ -148,7 +149,15 @@ public:
         if(diagnostics && !attributes) diagnostics->messages.fetch_add(1,std::memory_order_relaxed);
         return true;
     }
-    uint32 PLUGIN_API addRef() override { return ++references; }
+    uint32 PLUGIN_API addRef() override {
+        uint32 current=references.load(std::memory_order_acquire);
+        while (current>0 && current<std::numeric_limits<uint32>::max()) {
+            if (references.compare_exchange_weak(
+                    current,current+1,std::memory_order_acq_rel,std::memory_order_acquire))
+                return current+1;
+        }
+        return current;
+    }
     uint32 PLUGIN_API release() override {
         uint32 current=references.load(std::memory_order_acquire);
         while (current>0) {

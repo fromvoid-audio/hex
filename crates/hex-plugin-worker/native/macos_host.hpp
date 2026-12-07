@@ -44,6 +44,8 @@ class Host final : public IHostApplication, public IComponentHandler, public ICo
     std::atomic<uint64> editor_admission_sequence{0};
     std::atomic<CFRunLoopRef> main_wake_runloop{nullptr};
     std::atomic<CFRunLoopSourceRef> main_wake_source{nullptr};
+    CFRunLoopRef retained_wake_runloop=nullptr;
+    CFRunLoopSourceRef retained_wake_source=nullptr;
     const bool advertises_editor_groups;
     int16 midi_mapping_channels;
     bool controller_maps_midi=false;
@@ -119,6 +121,10 @@ public:
           advertises_editor_groups(editor_groups),midi_mapping_channels(instrument?16:0) {
         if (messages) for (auto& message:*messages)
             message.bind(static_cast<IHostApplication*>(this),trace_messages?&message_trace:nullptr);
+    }
+    ~Host() {
+        if (retained_wake_source) CFRelease(retained_wake_source);
+        if (retained_wake_runloop) CFRelease(retained_wake_runloop);
     }
     const HostMessageDiagnostics& message_diagnostics() const { return message_trace; }
     uint32 reference_count() const {
@@ -330,6 +336,16 @@ public:
         return terminal==GroupEnd?kResultOk:kResultFalse;
     }
     void set_main_wake(CFRunLoopRef runloop, CFRunLoopSourceRef source) {
+        if (source && source != retained_wake_source) {
+            CFRetain(source);
+            if (retained_wake_source) CFRelease(retained_wake_source);
+            retained_wake_source = source;
+        }
+        if (runloop && runloop != retained_wake_runloop) {
+            CFRetain(runloop);
+            if (retained_wake_runloop) CFRelease(retained_wake_runloop);
+            retained_wake_runloop = runloop;
+        }
         main_wake_source.store(source, std::memory_order_release);
         main_wake_runloop.store(runloop, std::memory_order_release);
     }
