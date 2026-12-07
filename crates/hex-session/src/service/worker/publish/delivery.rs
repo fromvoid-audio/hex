@@ -10,6 +10,7 @@ impl WorkerLoop {
     ) -> PendingDelivery {
         let RequestMeta {
             request_document_intent: _,
+            open_token: _,
             suppress_request_complete: _,
             revision_before_request,
             save_correlation,

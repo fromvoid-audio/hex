@@ -22,8 +22,8 @@ pub(super) use documents::{
     ImportPlayback, PreparedDocumentReplacement, adopt_document_snapshot,
     can_retry_replacement_file_backed, decode_relinks, import_file, import_frame_allowance,
     open_document, open_document_with_file_backing, prepare_bounce_import, prepare_document_media,
-    prepare_document_replacement, prepare_import, prepare_import_playback, prepare_private_export,
-    relink_files,
+    prepare_document_replacement, prepare_document_replacement_with_cancel, prepare_import,
+    prepare_import_playback, prepare_private_export, relink_files,
 };
 pub(super) use publish::{
     execute_command, execute_command_timed, execute_command_with_originals, execute_paste_command,
@@ -144,6 +144,7 @@ pub(super) struct OpenDocumentSpec<'a> {
     pub(super) relinks: &'a BTreeMap<hex_project::AssetId, PathBuf>,
     pub(super) mode: DocumentAudioMode,
     pub(super) reservation: Option<SourcePlanReservation>,
+    pub(super) progress: Option<&'a open_progress::ProjectOpenGuard>,
 }
 
 /// Build an export-only graph from captured live plug-in state and private

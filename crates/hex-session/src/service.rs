@@ -139,8 +139,10 @@ pub use plugin_parameters::{
 };
 pub use plugin_state_save::{PluginStateCapture, PluginStateCaptureInput};
 pub mod diagnostics;
+mod open_progress;
 mod request_cancellation;
 mod save_status;
+pub use open_progress::{PROJECT_OPEN_CANCELLED, ProjectOpenProgress, ProjectOpenStage};
 pub use plugin_effect::{
     NativeDeviceState, PluginEffectCompletion, PluginEffectControl, PluginEffectDestination,
     PluginEffectInsertion, PluginEffectPreparation, PluginEffectPreparationState,

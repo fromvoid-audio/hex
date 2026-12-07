@@ -7,6 +7,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
     match request {
         Request::NewWithAudioMode { mode, reservation } => {
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
+            let open_guard = match ctx
+                .worker
+                .io
+                .open_progress
+                .begin(ctx.meta.open_token, &ctx.worker.doc.session.shutdown)
+            {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    ctx.outcome.error = Some(reason.into());
+                    return ControlFlow::Continue(());
+                }
+            };
+            open_guard.set_stage(ProjectOpenStage::PreparingAudio);
             let candidate = Session::new_with_audio_mode_in_overview_domain(
                 ctx.worker
                     .io
@@ -50,7 +63,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_preview.as_ref(),
             );
             match candidate.and_then(|candidate| {
-                let prepared = resident_audio::prepare_document_replacement(
+                let prepared = resident_audio::prepare_document_replacement_with_cancel(
                     &candidate,
                     &ctx.worker.doc.session,
                     hex_engine::AudioSourceContext {
@@ -60,6 +73,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     &mut ctx.worker.io.events,
                     ctx.worker.media.resident_snapshot.as_ref(),
                     admission,
+                    Some(open_guard.cancel_flag()),
                 )?;
                 Ok((candidate, prepared))
             }) {
@@ -80,7 +94,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.outcome.canonical.replacement_sources = Some(prepared.sources);
                     ctx.outcome.status = Some("new project".into());
                 }
-                Err(reason) => ctx.outcome.error = Some(reason),
+                Err(reason) => {
+                    ctx.outcome.error = Some(
+                        if open_guard.is_cancelled(&ctx.worker.doc.session.shutdown) {
+                            PROJECT_OPEN_CANCELLED.into()
+                        } else {
+                            reason
+                        },
+                    );
+                }
             }
         }
 
@@ -88,6 +110,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::OpenWith { .. }
         | Request::OpenWithAudioMode { .. }) => {
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
+            let open_guard = match ctx
+                .worker
+                .io
+                .open_progress
+                .begin(ctx.meta.open_token, &ctx.worker.doc.session.shutdown)
+            {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    ctx.outcome.error = Some(reason.into());
+                    return ControlFlow::Continue(());
+                }
+            };
             let (source, relinks, mode, reservation) = match request {
                 Request::Open(path) => (
                     ProjectSource::Saved(path),
@@ -125,6 +159,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 relinks: &relinks,
                 mode,
                 reservation,
+                progress: Some(&open_guard),
             };
             let candidate = resident_audio::open_document(
                 &ctx.worker.doc.session,
@@ -136,23 +171,29 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_snapshot.as_ref(),
             );
             let prepared_open = candidate.and_then(|(candidate, base, document, dirty)| {
+                if open_guard.is_cancelled(&ctx.worker.doc.session.shutdown) {
+                    return Err(PROJECT_OPEN_CANCELLED.into());
+                }
+                open_guard.set_stage(ProjectOpenStage::PreparingAudio);
                 let context = hex_engine::AudioSourceContext {
                     project_generation: ctx.worker.doc.project_generation,
                     editor_revision: ctx.worker.doc.revision,
                 };
-                match resident_audio::prepare_document_replacement(
+                match resident_audio::prepare_document_replacement_with_cancel(
                     &candidate,
                     &ctx.worker.doc.session,
                     context,
                     &mut ctx.worker.io.events,
                     ctx.worker.media.resident_snapshot.as_ref(),
                     admission,
+                    Some(open_guard.cancel_flag()),
                 ) {
                     Ok(snapshot) => Ok((candidate, base, document, dirty, snapshot)),
                     Err(reason)
-                        if resident_audio::can_retry_replacement_file_backed(
-                            &candidate, &reason,
-                        ) =>
+                        if !open_guard.is_cancelled(&ctx.worker.doc.session.shutdown)
+                            && resident_audio::can_retry_replacement_file_backed(
+                                &candidate, &reason,
+                            ) =>
                     {
                         drop(candidate);
                         let (candidate, base, document, dirty) =
@@ -166,13 +207,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 ctx.worker.media.resident_snapshot.as_ref(),
                                 true,
                             )?;
-                        let snapshot = resident_audio::prepare_document_replacement(
+                        if open_guard.is_cancelled(&ctx.worker.doc.session.shutdown) {
+                            return Err(PROJECT_OPEN_CANCELLED.into());
+                        }
+                        open_guard.set_stage(ProjectOpenStage::PreparingAudio);
+                        let snapshot = resident_audio::prepare_document_replacement_with_cancel(
                             &candidate,
                             &ctx.worker.doc.session,
                             context,
                             &mut ctx.worker.io.events,
                             ctx.worker.media.resident_snapshot.as_ref(),
                             admission,
+                            Some(open_guard.cancel_flag()),
                         )?;
                         Ok((candidate, base, document, dirty, snapshot))
                     }
@@ -202,7 +248,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .into(),
                     );
                 }
-                Err(reason) => ctx.outcome.error = Some(reason),
+                Err(reason) => {
+                    ctx.outcome.error = Some(
+                        if open_guard.is_cancelled(&ctx.worker.doc.session.shutdown) {
+                            PROJECT_OPEN_CANCELLED.into()
+                        } else {
+                            reason
+                        },
+                    );
+                }
             }
         }
 

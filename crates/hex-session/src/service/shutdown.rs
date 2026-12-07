@@ -46,6 +46,7 @@ impl Service {
     /// without delaying shutdown or modifying staged files.
     pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ShutdownError> {
         self.shutdown.store(true, Ordering::Release);
+        self.open_progress.cancel_for_shutdown();
         // Disconnect wakes a worker blocked in its idle request receive; cancel
         // any admitted bounce controls and notify all condvar signals so any
         // bounded backpressure/fence wait exits immediately.

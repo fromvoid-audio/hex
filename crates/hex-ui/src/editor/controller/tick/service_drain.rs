@@ -198,7 +198,10 @@ impl EditorView {
             self.cancel_open_after_save();
             visible_change = true;
         }
-        if std::mem::take(&mut self.persistence.opening_project) {
+        if std::mem::take(&mut self.persistence.opening_project)
+            || self.persistence.open_progress.is_some()
+        {
+            self.persistence.open_progress = None;
             visible_change = true;
         }
         let target_gain_before = self.active_target_gain_db().map(f32::to_bits);

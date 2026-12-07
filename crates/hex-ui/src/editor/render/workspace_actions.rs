@@ -300,6 +300,11 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            if view.cancel_project_open() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if view.cancel_bounce() {
                 cx.stop_propagation();
                 cx.notify();

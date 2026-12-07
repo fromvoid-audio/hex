@@ -202,6 +202,7 @@ impl WorkerLoop {
             queued.publication_waited,
         );
         let request_document_intent = queued.document_intent;
+        let open_token = queued.open_token;
         let save_correlation = queued.save_correlation;
         let defaults_directory = queued.native_device_defaults;
         let defaults_root = defaults_directory.as_deref().map(PathBuf::as_path);
@@ -359,6 +360,7 @@ impl WorkerLoop {
             RequestExecution {
                 meta: RequestMeta {
                     request_document_intent,
+                    open_token,
                     suppress_request_complete: queued.suppress_request_complete,
                     revision_before_request,
                     save_correlation,

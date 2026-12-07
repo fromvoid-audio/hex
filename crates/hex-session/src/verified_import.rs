@@ -314,21 +314,22 @@ impl Session {
     pub(crate) fn verify_import(&self, path: PathBuf) -> Result<VerifiedAudioFile, SessionError> {
         self.verify_import_with_pending(path, &[], || false)
     }
-    /// Verify a saved asset's file, binding its saved conversion law so the
-    /// verified facts match the asset and streamed output reproduces it.
-    pub(crate) fn verify_asset(
+    /// Verify a saved asset's file with cooperative cancellation and progress callbacks.
+    pub(crate) fn verify_asset_with_progress(
         &self,
         path: PathBuf,
         asset: &hex_project::Asset,
         previous: Option<&VerifiedAudioFile>,
+        canceled: impl FnMut() -> bool,
+        progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
     ) -> Result<VerifiedAudioFile, SessionError> {
         self.verify_with(
             path,
             &[],
             Some(asset.conversion_version()),
             previous,
-            || false,
-            |_, _, _| {},
+            canceled,
+            progress,
         )
     }
     pub(crate) fn verify_import_with_pending(

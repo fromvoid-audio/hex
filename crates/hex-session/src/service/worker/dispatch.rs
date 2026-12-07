@@ -16,6 +16,7 @@ impl WorkerLoop {
             track_switch_views,
             arrangement_edit_views,
             clip_audition,
+            open_progress,
             worker_diagnostics,
             core,
         } = self;
@@ -318,6 +319,7 @@ impl WorkerLoop {
                         export_lane,
                         native_automation_take,
                         plugin_recording,
+                        open_progress: &open_progress,
                         adopted_device_draft: &adopted_device_draft,
                     },
                 },
@@ -505,6 +507,7 @@ impl WorkerLoop {
             track_switch_views,
             arrangement_edit_views,
             clip_audition,
+            open_progress,
             worker_diagnostics,
             core: WorkerLoopCore {
                 doc: CoreDocumentState {
