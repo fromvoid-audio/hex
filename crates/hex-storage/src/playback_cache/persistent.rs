@@ -50,19 +50,41 @@ fn name(key: PlaybackKey) -> String {
     name.push_str(".pcm");
     name
 }
+const SEAL_DOMAIN: &[u8] = b"hex-prepared-seal-v2\0";
+
+fn seal_digest(
+    name: &str,
+    volume: &[u8; 32],
+    ino: u64,
+    ctime: i64,
+    ctime_nsec: i64,
+    len: u64,
+) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(SEAL_DOMAIN);
+    h.update(name);
+    h.update(volume);
+    h.update(ino.to_le_bytes());
+    h.update(ctime.to_le_bytes());
+    h.update(ctime_nsec.to_le_bytes());
+    h.update(len.to_le_bytes());
+    h.finalize().into()
+}
+
 fn stamp(file: &File, name: &str) -> io::Result<[u8; 32]> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut h = Sha256::new();
-    h.update(name);
-    h.update(meta.dev().to_le_bytes());
-    h.update(meta.ino().to_le_bytes());
-    h.update(meta.ctime().to_le_bytes());
-    h.update(meta.ctime_nsec().to_le_bytes());
-    h.update(meta.len().to_le_bytes());
-    Ok(h.finalize().into())
+    let volume = crate::volume_identity::for_fd(file)?;
+    Ok(seal_digest(
+        name,
+        &volume,
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        meta.len(),
+    ))
 }
 fn regular(path: &Path) -> io::Result<File> {
     let f = OpenOptions::new()
@@ -531,5 +553,40 @@ mod tests {
             .expect("explicit unlock must release flock despite inherited fd");
         next.unlock().unwrap();
         drop(inherited);
+    }
+
+    #[test]
+    fn seal_digest_binds_volume_identity_and_file_metadata() {
+        let vol_a = [0xaa; 32];
+        let vol_b = [0xbb; 32];
+        let base = seal_digest("entry.pcm", &vol_a, 42, 1_796_584_633, 500, 1024);
+        assert_eq!(
+            base,
+            seal_digest("entry.pcm", &vol_a, 42, 1_796_584_633, 500, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("entry.pcm", &vol_b, 42, 1_796_584_633, 500, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("other.pcm", &vol_a, 42, 1_796_584_633, 500, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("entry.pcm", &vol_a, 43, 1_796_584_633, 500, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("entry.pcm", &vol_a, 42, 1_796_584_634, 500, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("entry.pcm", &vol_a, 42, 1_796_584_633, 501, 1024)
+        );
+        assert_ne!(
+            base,
+            seal_digest("entry.pcm", &vol_a, 42, 1_796_584_633, 500, 2048)
+        );
     }
 }
