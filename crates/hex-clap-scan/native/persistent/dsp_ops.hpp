@@ -321,6 +321,14 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
             break;
           }
           session.log_lifecycle("flush params main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_PROCESS_FAULT, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.f64(session.read_primary_gain());
           write_ok(expected_gen, op_gen, opcode, body);
@@ -351,6 +359,14 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
             break;
           }
           session.log_lifecycle("state save main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_STATE_SAVE_FAILED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(session.frame_clock, 8);
           body.blob(session.stream.bytes);
@@ -392,6 +408,14 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
           session.frame_clock = restore_clock;
           session.drained_frames = 0;
           session.log_lifecycle("state load main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_STATE_LOAD_REFUSED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(session.frame_clock, 8);
           body.f64(session.read_primary_gain());

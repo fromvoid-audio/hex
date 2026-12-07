@@ -111,12 +111,21 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "plugin gui->create returned false");
             break;
           }
+          struct GuiCreateGuard {
+            Session* session;
+            bool committed = false;
+            ~GuiCreateGuard() {
+              if (!committed && session && session->gui && session->gui->destroy &&
+                  session->plugin) {
+                session->gui->destroy(session->plugin);
+              }
+            }
+          } gui_guard{&session};
           uint32_t w = 0;
           uint32_t h = 0;
           bool got_size = session.gui->get_size(session.plugin, &w, &h);
           if (!got_size || w < GUI_MIN_DIM || w > GUI_MAX_DIM || h < GUI_MIN_DIM ||
               h > GUI_MAX_DIM) {
-            session.gui->destroy(session.plugin);
             session.log_lifecycle("gui create invalid size rollback main");
             write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
                         "plugin reported invalid GUI dimensions");
@@ -140,6 +149,7 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
           session.last_gui_gen = gui_gen;
           session.active_gui_gen = gui_gen;
           session.gui_created = true;
+          gui_guard.committed = true;
           session.gui_visible = false;
           session.gui_parent_attached = false;
           session.gui_parent_token = 0;
@@ -160,6 +170,14 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
             session.host.gui_events.clear();
           }
           session.log_lifecycle("gui create main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+              break;
+            }
+          }
 
           Writer body;
           body.u(gui_gen, 8);
@@ -204,6 +222,14 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
           }
           session.gui_scale = scale;
           session.log_lifecycle("gui set_scale main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(gui_gen, 8);
           body.f64(scale);
@@ -271,6 +297,14 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
             session.host.gui_height = final_h;
           }
           session.log_lifecycle("gui set_size main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(gui_gen, 8);
           body.u(final_w, 4);
@@ -321,6 +355,14 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
             session.host.gui_parent_attached = true;
           }
           session.log_lifecycle("gui set_parent main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(gui_gen, 8);
           write_ok(expected_gen, op_gen, opcode, body);
@@ -399,6 +441,14 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
           }
           session.gui_visible = false;
           session.log_lifecycle("gui hide main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           body.u(gui_gen, 8);
           write_ok(expected_gen, op_gen, opcode, body);
