@@ -2,10 +2,27 @@
 //! for steady-state compensated block routing.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WaveOwnerKind {
+    Inline,
+    PureNative,
+    Hybrid,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StagedWaveMode {
+    None,
+    /// Single-pass pure-native wave currently waiting in `WaveExecutor` for reclamation.
+    Parallel,
+    /// Multi-pass hybrid wave whose staged owners have completed all effect stages
+    /// into their scratch slices and only need post-fader/return finishing in order.
+    HybridFinished,
+}
+
 pub(super) struct StagedWave {
     pub(super) slots: [Option<usize>; crate::wave_executor::MAX_WAVE_TASKS],
     pub(super) owners: [Option<crate::signal_graph::Owner>; crate::wave_executor::MAX_WAVE_TASKS],
-    pub(super) used_parallel: bool,
+    pub(super) mode: StagedWaveMode,
 }
 
 impl StagedWave {
@@ -14,7 +31,7 @@ impl StagedWave {
         Self {
             slots: [None; crate::wave_executor::MAX_WAVE_TASKS],
             owners: [None; crate::wave_executor::MAX_WAVE_TASKS],
-            used_parallel: false,
+            mode: StagedWaveMode::None,
         }
     }
 }
@@ -23,7 +40,7 @@ pub(super) struct ParallelWaveCall<'a, P: MediaPages + ?Sized> {
     pub(super) owner_wave: crate::signal_graph::OwnerWave,
     pub(super) pages: Option<&'a mut P>,
     pub(super) inputs: RenderBlockInputs<'a>,
-    pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+    pub(super) stage: ForeignRenderStage<'a>,
 }
 
 impl SessionPlayback {
@@ -37,25 +54,26 @@ impl SessionPlayback {
             owner_wave,
             mut pages,
             inputs,
-            external,
+            stage,
         } = call;
-        let scratch = &mut *io.scratch;
+        let ForeignRenderStage { foreign, external } = stage;
         let observer = &*io.observer;
-        let wave = &mut *io.wave;
-        let return_written_mask = &mut *io.return_written_mask;
-        let mut staged = StagedWave::none();
-        let min_tasks = wave
+        let min_tasks = io
+            .wave
             .as_deref()
             .map_or(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS, |exec| {
                 exec.min_parallel_tasks().max(2)
             });
+        let mut staged = StagedWave::none();
         let wave_len = owner_wave.end - owner_wave.start;
         if !(min_tasks..=crate::wave_executor::MAX_WAVE_TASKS).contains(&wave_len) {
             return Ok(staged);
         }
 
-        let mut eligible = [false; crate::wave_executor::MAX_WAVE_TASKS];
-        let mut eligible_count = 0usize;
+        let mut kinds = [WaveOwnerKind::Inline; crate::wave_executor::MAX_WAVE_TASKS];
+        let mut owners = [None; crate::wave_executor::MAX_WAVE_TASKS];
+        let mut pure_count = 0usize;
+        let mut hybrid_count = 0usize;
         let mut base_max_delay = 0usize;
         let mut high_delays = [0u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS];
         let mut high_delay_count = 0usize;
@@ -107,7 +125,7 @@ impl SessionPlayback {
                     *base_max_delay = (*base_max_delay).max(local_base);
                     true
                 };
-            for (local, is_eligible) in eligible.iter_mut().enumerate().take(wave_len) {
+            for local in 0..wave_len {
                 let owner = if let Some(pm) = self.aux_routers.processor_midi_router.as_deref() {
                     *pm.owner_order
                         .get(owner_wave.start + local)
@@ -117,7 +135,9 @@ impl SessionPlayback {
                 };
                 match owner {
                     crate::signal_graph::Owner::Track(index) => {
-                        if !precompute.track_static_eligible(index)
+                        let is_pure = precompute.track_static_eligible(index);
+                        let is_hybrid = precompute.track_hybrid_eligible(index);
+                        if (!is_pure && !is_hybrid)
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
                             || self
@@ -164,15 +184,23 @@ impl SessionPlayback {
                                 &mut base_max_delay,
                             );
                         if delays_ok {
-                            *is_eligible = true;
-                            eligible_count += 1;
+                            owners[local] = Some(owner);
+                            if is_hybrid {
+                                kinds[local] = WaveOwnerKind::Hybrid;
+                                hybrid_count += 1;
+                            } else {
+                                kinds[local] = WaveOwnerKind::PureNative;
+                                pure_count += 1;
+                            }
                             if external.is_some() && precompute.track_has_scalar_automation(index) {
                                 wave_uses_external = true;
                             }
                         }
                     }
                     crate::signal_graph::Owner::Return(index) => {
-                        if !precompute.return_static_eligible(index) {
+                        let is_pure = precompute.return_static_eligible(index);
+                        let is_hybrid = precompute.return_hybrid_eligible(index);
+                        if !is_pure && !is_hybrid {
                             continue;
                         }
                         let bus_id = self.revision.arrangement().return_buses()[index].id.value();
@@ -194,8 +222,14 @@ impl SessionPlayback {
                                 &mut base_max_delay,
                             );
                         if delays_ok {
-                            *is_eligible = true;
-                            eligible_count += 1;
+                            owners[local] = Some(owner);
+                            if is_hybrid {
+                                kinds[local] = WaveOwnerKind::Hybrid;
+                                hybrid_count += 1;
+                            } else {
+                                kinds[local] = WaveOwnerKind::PureNative;
+                                pure_count += 1;
+                            }
                             if external.is_some() && precompute.return_has_scalar_automation(index)
                             {
                                 wave_uses_external = true;
@@ -206,9 +240,32 @@ impl SessionPlayback {
             }
         }
 
-        if eligible_count < min_tasks {
+        if pure_count + hybrid_count < min_tasks {
             return Ok(staged);
         }
+        if hybrid_count > 0 {
+            return self.execute_hybrid_parallel_wave(
+                hybrid_wave::HybridWavePlan {
+                    kinds,
+                    owners,
+                    wave_len,
+                    min_tasks,
+                    base_max_delay,
+                    high_delays,
+                    high_delay_count,
+                    wave_uses_external,
+                },
+                ctx,
+                pages,
+                inputs,
+                ForeignRenderStage { foreign, external },
+                io,
+            );
+        }
+
+        let scratch = &mut *io.scratch;
+        let wave = &mut *io.wave;
+        let return_written_mask = &mut *io.return_written_mask;
         let Some(exec) = wave.as_deref_mut() else {
             return Ok(staged);
         };
@@ -233,17 +290,11 @@ impl SessionPlayback {
         }
 
         let mut prep_err: Option<SessionPlaybackError> = None;
-        for (local, &is_eligible) in eligible.iter().enumerate().take(wave_len) {
-            if !is_eligible {
+        for (local, &kind) in kinds.iter().enumerate().take(wave_len) {
+            if kind != WaveOwnerKind::PureNative {
                 continue;
             }
-            let Some(owner) = (if let Some(pm) = self.aux_routers.processor_midi_router.as_deref() {
-                pm.owner_order.get(owner_wave.start + local).copied()
-            } else {
-                self.compensation
-                    .as_ref()
-                    .map(|c| c.graph.owner_order[owner_wave.start + local])
-            }) else {
+            let Some(owner) = owners[local] else {
                 prep_err = Some(SessionPlaybackError::DeviceRuntime);
                 break;
             };
@@ -303,7 +354,7 @@ impl SessionPlayback {
         }
 
         exec.execute_staged();
-        staged.used_parallel = true;
+        staged.mode = StagedWaveMode::Parallel;
         Ok(staged)
     }
 
