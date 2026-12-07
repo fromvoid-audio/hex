@@ -202,17 +202,32 @@ impl InstalledInstrumentRuntime {
                     }
                 }
             }
+            let batch_end = ev_cursor + midi_at_sample;
+            let mut remaining_note_offs = events[ev_cursor..batch_end]
+                .iter()
+                .filter(|ev| matches!(ev, NativeInstrumentEvent::NoteOff { .. }))
+                .count();
             for _ in 0..midi_at_sample {
                 let ev = events[ev_cursor];
                 ev_cursor += 1;
+                let is_note_off = matches!(ev, NativeInstrumentEvent::NoteOff { .. });
+                if is_note_off {
+                    remaining_note_offs = remaining_note_offs.saturating_sub(1);
+                }
+                let has_capacity = if is_note_off {
+                    note_count < self.note_scratch.len()
+                } else {
+                    note_count.saturating_add(remaining_note_offs) < self.note_scratch.len()
+                };
+                if !has_capacity {
+                    continue;
+                }
                 if let Some(abi_ev) = self.translate_event(ev, local_offset) {
-                    if matches!(ev, NativeInstrumentEvent::NoteOff { .. }) {
+                    if is_note_off {
                         tail_start_offset_in_seg = local_offset as usize;
                     }
-                    if note_count < self.note_scratch.len() {
-                        self.note_scratch[note_count] = abi_ev;
-                        note_count += 1;
-                    }
+                    self.note_scratch[note_count] = abi_ev;
+                    note_count += 1;
                 }
             }
         }
@@ -264,7 +279,10 @@ impl InstrumentParameterRuntime for InstalledInstrumentRuntime {
             return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
         }
         for (idx, slot) in output.iter_mut().enumerate() {
-            *slot = Some(ParameterValue::Float(self.current_values[idx]));
+            *slot = Some(param_value_from_f32(
+                self.param_descriptors[idx],
+                self.current_values[idx],
+            ));
         }
         Ok(())
     }
@@ -449,5 +467,85 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_targets_preserves_bool_choice_and_float_parameter_kinds() {
+        const CHOICES: &[&str] = &["sine", "saw", "square"];
+        let mut descriptors = [ParameterDescriptor {
+            id: ParameterId::from_static(1),
+            label: ParameterLabel::from_static("unused"),
+            kind: ParameterKind::Float {
+                min: 0.0,
+                max: 1.0,
+                unit: None,
+            },
+            default: ParameterValue::Float(0.0),
+            presentation: ParameterPresentation::Linear,
+        }; PACKAGE_ABI_MAX_PARAMS as usize];
+        descriptors[0] = ParameterDescriptor {
+            id: ParameterId::from_static(1),
+            label: ParameterLabel::from_static("gain"),
+            kind: ParameterKind::Float {
+                min: 0.0,
+                max: 2.0,
+                unit: None,
+            },
+            default: ParameterValue::Float(1.0),
+            presentation: ParameterPresentation::Linear,
+        };
+        descriptors[1] = ParameterDescriptor {
+            id: ParameterId::from_static(2),
+            label: ParameterLabel::from_static("mute"),
+            kind: ParameterKind::Bool,
+            default: ParameterValue::Bool(false),
+            presentation: ParameterPresentation::Linear,
+        };
+        descriptors[2] = ParameterDescriptor {
+            id: ParameterId::from_static(3),
+            label: ParameterLabel::from_static("wave"),
+            kind: ParameterKind::Choice { labels: CHOICES },
+            default: ParameterValue::Choice(0),
+            presentation: ParameterPresentation::Linear,
+        };
+        let mut base_values = [0.0f32; PACKAGE_ABI_MAX_PARAMS as usize];
+        base_values[0] = 1.25;
+        base_values[1] = 1.0;
+        base_values[2] = 2.0;
+
+        let mut rt = InstalledInstrumentRuntime::new(InstrumentRuntimeInit {
+            instance: None,
+            faulted: false,
+            capabilities: hex_lattice_contract::package_abi::CAP_INSTRUMENT | CAP_PARAMETER_EVENTS,
+            max_release_tail_frames: 0,
+            required_resource_count: 0,
+            param_count: 3,
+            param_descriptors: descriptors,
+            base_values,
+            note_detune_cents: [0.0; 128],
+        });
+
+        let mut out = [None; 3];
+        rt.copy_targets(&mut out).unwrap();
+        assert_eq!(
+            out,
+            [
+                Some(ParameterValue::Float(1.25)),
+                Some(ParameterValue::Bool(true)),
+                Some(ParameterValue::Choice(2)),
+            ]
+        );
+
+        // Edge cases: Bool(false) and Choice clamped to valid range.
+        rt.current_values[1] = 0.0;
+        rt.current_values[2] = 99.0;
+        rt.copy_targets(&mut out).unwrap();
+        assert_eq!(out[1], Some(ParameterValue::Bool(false)));
+        assert_eq!(out[2], Some(ParameterValue::Choice(2)));
     }
 }
