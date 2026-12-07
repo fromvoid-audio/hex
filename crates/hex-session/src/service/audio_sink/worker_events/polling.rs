@@ -255,7 +255,7 @@ impl WorkerEvents {
             {
                 return Some(request);
             }
-            if let Some(gesture) = control.gesture
+            if let Some((gesture, _)) = control.gesture
                 && let Some(request) = recording_barrier.continuation(gesture)
             {
                 return Some(request);
@@ -342,11 +342,11 @@ impl WorkerEvents {
                     document_intent,
                 ));
             }
-            if let Some(gesture) = control_pending.gesture {
-                return Some(QueuedRequest::continuation(
-                    Request::device_gesture(gesture),
-                    document_intent,
-                ));
+            if let Some((gesture, synthesized)) = control_pending.gesture {
+                let mut queued =
+                    QueuedRequest::continuation(Request::device_gesture(gesture), document_intent);
+                queued.suppress_request_complete = synthesized;
+                return Some(queued);
             }
             if self
                 .audio

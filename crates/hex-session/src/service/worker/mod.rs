@@ -171,6 +171,7 @@ pub(super) struct AsyncLaneCompletions {
     pub(super) plugin_effect_complete: Vec<PluginEffectCompletion>,
     pub(super) sampler_edit_complete: Option<u64>,
     pub(super) stopped_playback_restore_complete: bool,
+    pub(super) stopped_playback_restore_cancelled: bool,
 }
 
 /// Builtin/staged device-insert proposal, confirmation, and completion fields.
@@ -399,6 +400,7 @@ struct WorkerLoopCore {
 /// Per-request metadata carried across admission, source resolution, barrier, dispatch, and publication.
 pub(super) struct RequestMeta {
     pub(super) request_document_intent: u64,
+    pub(super) suppress_request_complete: bool,
     pub(super) revision_before_request: u64,
     pub(super) save_correlation: Option<SaveCorrelation>,
     pub(super) defaults_directory: Option<Arc<PathBuf>>,

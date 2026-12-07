@@ -14,6 +14,7 @@ struct CanonicalPublication {
 
 struct PendingDelivery {
     outcome: audio_sink::PendingOutcome,
+    extra_outcomes: Vec<audio_sink::PendingOutcome>,
     export_job: Option<ExportJob>,
     export_completion: Option<ExportEvent>,
 }
@@ -28,11 +29,17 @@ impl WorkerLoop {
     fn deliver_outcome_and_exports(&mut self, pending: PendingDelivery) -> bool {
         let PendingDelivery {
             outcome,
+            extra_outcomes,
             export_job,
             export_completion,
         } = pending;
         if !self.deliver_outcome(outcome) {
             return false;
+        }
+        for extra in extra_outcomes {
+            if !self.deliver_outcome(extra) {
+                return false;
+            }
         }
         let mut sent_export = false;
         if let Some(job) = export_job

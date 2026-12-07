@@ -131,7 +131,7 @@ pub(in crate::service) struct PendingOutcome {
 #[derive(Default)]
 pub(in crate::service) struct ControlPoll {
     pub pending: bool,
-    pub gesture: Option<GestureRequest>,
+    pub gesture: Option<(GestureRequest, bool)>,
     pub editor_take: Option<u64>,
     pub recovery_ready: bool,
     pub editor_replay_ready: bool,

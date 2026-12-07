@@ -643,14 +643,15 @@ pub(super) fn refuse_request(
         });
     }
     if let Request::PrepareTuningAudition { input, .. } = request {
+        input.cancel();
         outcome.payload =
             OutcomePayload::LiveInput(LiveInputOutcome::TuningAudition(Arc::clone(input)));
     }
     if let Request::PrepareLiveExpression { input, .. } = request {
-        outcome.payload = OutcomePayload::LiveInput(LiveInputOutcome::LiveExpression {
-            input: Arc::clone(input),
-            note_only: false,
-        });
+        input.cancel();
+    }
+    if let Request::BounceArrangement { control, .. } = request {
+        control.cancel();
     }
     if let Request::RestorePlayback { generation } = request {
         outcome.payload = OutcomePayload::LiveInput(LiveInputOutcome::RestorePlayback {
@@ -875,5 +876,85 @@ mod tests {
             mon_rx.try_recv().unwrap(),
             Err(ref msg) if msg == "sampler unavailable"
         ));
+
+        // H12: PrepareTuningAudition refusal cancels input and reports receipt;
+        // PrepareLiveExpression refusal cancels input without emitting LiveExpression.
+        let audition = Arc::new(hex_engine::tuning_audition::TuningAuditionInput::new(1));
+        let mut out = blank_outcome();
+        refuse_request(
+            &Request::PrepareTuningAudition {
+                revision: 7,
+                input: Arc::clone(&audition),
+            },
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(audition.is_cancelled());
+        assert!(matches!(
+            out.payload,
+            OutcomePayload::LiveInput(LiveInputOutcome::TuningAudition(_))
+        ));
+
+        let device_id = match session
+            .command(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: track_id,
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        {
+            hex_project::Created::Device(id) => id,
+            other => panic!("expected device id, got {other:?}"),
+        };
+        let expression = Arc::new(hex_engine::live_expression::LiveExpressionInput::new(
+            1, track_id, device_id,
+        ));
+        let mut out = blank_outcome();
+        refuse_request(
+            &Request::PrepareLiveExpression {
+                revision: 7,
+                input: Arc::clone(&expression),
+            },
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(expression.is_cancelled());
+        assert!(matches!(out.payload, OutcomePayload::None));
+
+        // L3: BounceArrangement refusal cancels its ExportControl so pending_bounces reclaims it.
+        let bounce_control = hex_export::ExportControl::default();
+        assert!(!bounce_control.is_finished());
+        let mut out = blank_outcome();
+        refuse_request(
+            &Request::BounceArrangement {
+                project_generation: 1,
+                revision: 7,
+                target: hex_project::BounceTarget::Track(track_id),
+                in_place: true,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                control: bounce_control.clone(),
+            },
+            "barrier".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(bounce_control.is_cancelled());
+        assert!(bounce_control.is_finished());
     }
 }

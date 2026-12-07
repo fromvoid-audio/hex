@@ -359,6 +359,7 @@ impl WorkerLoop {
             RequestExecution {
                 meta: RequestMeta {
                     request_document_intent,
+                    suppress_request_complete: queued.suppress_request_complete,
                     revision_before_request,
                     save_correlation,
                     defaults_directory,
