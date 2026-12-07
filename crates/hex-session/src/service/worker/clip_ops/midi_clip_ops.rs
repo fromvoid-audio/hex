@@ -439,12 +439,19 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             stop_frame,
             ..
         } => {
+            let effective_revision = super::super::reconcile_barrier_revision(
+                expected_revision,
+                ctx.meta.revision_before_request,
+                ctx.worker.doc.revision,
+            );
             if expected_generation != ctx.worker.doc.project_generation
-                || expected_revision != ctx.worker.doc.revision
+                || effective_revision != ctx.worker.doc.revision
             {
                 ctx.outcome.error =
                     Some("midi take refused · project changed; take retained".into());
-            } else if ctx.worker.devices.device_gesture.snapshot().is_some() {
+            } else if ctx.worker.devices.device_gesture.snapshot().is_some()
+                || ctx.worker.devices.tuning_gesture.snapshot().is_some()
+            {
                 ctx.outcome.error =
                     Some("midi take refused · device edit is still applying".into());
             } else {

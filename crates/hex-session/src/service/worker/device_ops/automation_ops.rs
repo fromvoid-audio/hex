@@ -410,9 +410,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             "finish the current automation take before changing its arm",
                         ));
                     }
-                    if ctx.worker.devices.device_gesture.snapshot().is_some() {
+                    if ctx.worker.devices.device_gesture.snapshot().is_some()
+                        || ctx.worker.devices.tuning_gesture.snapshot().is_some()
+                    {
                         return Err(SessionError::Invalid(
-                            "automation arm refused · device edit is still applying",
+                            "automation arm refused · active gesture is still applying",
                         ));
                     }
                     if !ctx.worker.io.events.resident_publication_enabled()
@@ -492,15 +494,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         } => {
             if expected_generation != ctx.worker.doc.project_generation
                 || expected_revision != ctx.worker.doc.revision
+                || ctx.worker.io.native_automation_take.busy()
+                || ctx.worker.devices.device_gesture.snapshot().is_some()
+                || ctx.worker.devices.tuning_gesture.snapshot().is_some()
             {
                 return ControlFlow::Continue(());
             }
+            let previous = ctx.worker.doc.session.automation_record_tracks().to_vec();
             if !ctx.worker.doc.session.set_automation_record_tracks(tracks) {
                 return ControlFlow::Continue(());
             }
-            if ctx.worker.io.native_automation_take.busy()
-                || ctx.worker.devices.device_gesture.snapshot().is_some()
-                || !ctx.worker.io.events.resident_publication_enabled()
+            if !ctx.worker.io.events.resident_publication_enabled()
                 || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
                     || ctx.worker.media.resident_snapshot.is_some())
             {
@@ -541,6 +545,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                 }
                 Err(reason) => {
+                    ctx.worker.doc.session.set_automation_record_tracks(previous);
                     ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
                         &reason.to_string(),
                     ));

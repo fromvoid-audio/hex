@@ -233,16 +233,20 @@ impl GeneratedRoots {
                 return Ok(Some(path.to_path_buf()));
             }
         }
+        let canonical_source = source.canonicalize().ok();
         for (root, category) in [
             (self.bounce.as_deref(), "bounces"),
             (self.default_bounce.as_deref(), "bounces"),
             (self.takes.as_deref(), "recorded"),
         ] {
-            if let Some(root) = root
-                && let Ok(relative) = source.strip_prefix(root)
-                && !relative.as_os_str().is_empty()
-            {
-                return Ok(Some(Path::new(category).join(relative)));
+            if let Some(root) = root {
+                for candidate in std::iter::once(source).chain(canonical_source.as_deref()) {
+                    if let Ok(relative) = candidate.strip_prefix(root)
+                        && !relative.as_os_str().is_empty()
+                    {
+                        return Ok(Some(Path::new(category).join(relative)));
+                    }
+                }
             }
         }
         Ok(None)
@@ -286,7 +290,11 @@ pub fn sample_take_root(document: Option<&Path>) -> Result<PathBuf, String> {
     }
     let recovery = recovery::untitled_recovery_path()?;
     app_root(&recovery)
-        .map(|root| root.join("sample-takes"))
+        .map(|root| {
+            let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            let takes = base.join("sample-takes");
+            takes.canonicalize().unwrap_or(takes)
+        })
         .ok_or("sample take storage is unavailable".into())
 }
 

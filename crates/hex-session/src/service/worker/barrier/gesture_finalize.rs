@@ -203,6 +203,13 @@ impl WorkerLoop {
             } if *captured != project_generation || *captured_revision != revision => {
                 Some("project changed · sample rate request cancelled".into())
             }
+            Request::CommitMidiTake {
+                project_generation: expected_generation,
+                revision: expected_revision,
+                ..
+            } if *expected_generation != project_generation || *expected_revision != revision => {
+                Some("midi take refused · project changed; take retained".into())
+            }
             _ => None,
         });
         if barrier_failure.is_none() {

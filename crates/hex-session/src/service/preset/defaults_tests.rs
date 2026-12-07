@@ -52,7 +52,7 @@ fn worker_default_roundtrip_and_replacement_preserve_project_history_and_playbac
                 root: root.0.clone(),
             };
             assert!(super::super::stopped_arrangement::served_during_lease(
-                &request
+                &request, false
             ));
             service.submit(request).unwrap();
             let saved = event(&service);

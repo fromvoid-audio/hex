@@ -42,6 +42,7 @@ struct Active {
     editor_start_error: Option<String>,
     interrupted: bool,
     sealing: bool,
+    restore_requested: bool,
     outcome: Option<Result<Step, String>>,
     deadline: Option<Instant>,
 }
@@ -435,8 +436,17 @@ impl State {
             .filter(|(request, _)| {
                 self.active.as_ref().is_none_or(|active| {
                     active.key != request.key()
-                        || active.outcome.is_some()
-                        || (!active.sealing && active.pending.is_none())
+                        || match &active.outcome {
+                            Some(Ok(_)) => true,
+                            Some(Err(_)) => {
+                                !active.restore_requested
+                                    || active.ended
+                                    || active
+                                        .deadline
+                                        .is_some_and(|deadline| Instant::now() >= deadline)
+                            }
+                            None => !active.sealing && active.pending.is_none(),
+                        }
                 })
             })
             .cloned()

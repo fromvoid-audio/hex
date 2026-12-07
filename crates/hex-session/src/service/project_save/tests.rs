@@ -298,3 +298,31 @@ fn sample_classification_rechecks_markers_for_each_save_image() {
     fs::write(marker, b"invalid").unwrap();
     assert!(classify().is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn generated_roots_relative_collects_symlinked_take_paths() {
+    use std::os::unix::fs::symlink;
+
+    let files = Files::new();
+    let real_app = files.0.join("real-support");
+    let takes = real_app.join("sample-takes/take-01");
+    fs::create_dir_all(&takes).unwrap();
+    let real_wav = takes.join("take.wav");
+    fs::write(&real_wav, b"wav").unwrap();
+
+    let linked_app = files.0.join("link-support");
+    symlink(&real_app, &linked_app).unwrap();
+    let symlinked_wav = linked_app.join("sample-takes/take-01/take.wav");
+
+    let mut roots = super::GeneratedRoots {
+        markers: Default::default(),
+        bounce: None,
+        default_bounce: None,
+        takes: Some(real_app.join("sample-takes").canonicalize().unwrap()),
+    };
+    assert_eq!(
+        roots.relative(&symlinked_wav).unwrap(),
+        Some(PathBuf::from("recorded/take-01/take.wav"))
+    );
+}

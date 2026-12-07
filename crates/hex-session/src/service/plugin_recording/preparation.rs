@@ -71,43 +71,56 @@ impl Preparation<'_> {
                 .as_ref()
                 .is_some_and(|active| active.ended)
             {
-                let snapshot = snapshot(operation);
-                let Some(initial) = snapshot.plugin_value else {
-                    return Some(Err(SessionError::Invalid(
-                        "plugin recording value is unavailable",
-                    )));
-                };
-                let device = match snapshot.target {
-                    crate::device_gesture::GestureTarget::PluginParameter { device, .. } => device,
-                    _ => {
+                let already_requested = self
+                    .state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.restore_requested);
+                if !already_requested {
+                    let snapshot = snapshot(operation);
+                    let Some(initial) = snapshot.plugin_value else {
                         return Some(Err(SessionError::Invalid(
-                            "plugin recording target changed",
+                            "plugin recording value is unavailable",
                         )));
+                    };
+                    let device = match snapshot.target {
+                        crate::device_gesture::GestureTarget::PluginParameter {
+                            device, ..
+                        } => device,
+                        _ => {
+                            return Some(Err(SessionError::Invalid(
+                                "plugin recording target changed",
+                            )));
+                        }
+                    };
+                    let Some(device) = session.project().device(device) else {
+                        return Some(Err(SessionError::PluginSourceLost(
+                            "plugin recording device changed".into(),
+                        )));
+                    };
+                    let class = observation_class(session, snapshot);
+                    let result =
+                        sink.prepare_plugin_parameter_gesture(PluginParameterGestureInput {
+                            context,
+                            operation: PluginGesturePreparation::Restore { snapshot, initial },
+                            canonical_state: device.state(),
+                            reading_class: class,
+                            isolated_class: class,
+                            confirm_delivery: true,
+                            record_touch: true,
+                            instrument: session
+                                .project()
+                                .native_sources()
+                                .iter()
+                                .any(|source| source.instrument().id() == device.id()),
+                        });
+                    if let Some(active) = self.state.active.as_mut() {
+                        active.restore_requested = true;
                     }
-                };
-                let Some(device) = session.project().device(device) else {
-                    return Some(Err(SessionError::PluginSourceLost(
-                        "plugin recording device changed".into(),
-                    )));
-                };
-                let class = observation_class(session, snapshot);
-                let result = sink.prepare_plugin_parameter_gesture(PluginParameterGestureInput {
-                    context,
-                    operation: PluginGesturePreparation::Restore { snapshot, initial },
-                    canonical_state: device.state(),
-                    reading_class: class,
-                    isolated_class: class,
-                    confirm_delivery: true,
-                    record_touch: true,
-                    instrument: session
-                        .project()
-                        .native_sources()
-                        .iter()
-                        .any(|source| source.instrument().id() == device.id()),
-                });
-                self.retain_failed_observations(context, sink);
-                if let Err(PluginParameterGestureError::SourceLost(reason)) = result {
-                    return Some(Err(SessionError::PluginSourceLost(reason)));
+                    self.retain_failed_observations(context, sink);
+                    if let Err(PluginParameterGestureError::SourceLost(reason)) = result {
+                        return Some(Err(SessionError::PluginSourceLost(reason)));
+                    }
                 }
                 if !self
                     .state
@@ -279,6 +292,7 @@ impl Preparation<'_> {
             editor_start_error: None,
             interrupted: false,
             sealing: false,
+            restore_requested: false,
             outcome: None,
             deadline: None,
         });

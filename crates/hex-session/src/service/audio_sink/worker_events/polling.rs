@@ -67,6 +67,7 @@ impl WorkerEvents {
         &mut self,
         requests: &Receiver<QueuedRequest>,
         document_intent: &Arc<std::sync::atomic::AtomicU64>,
+        gesture_active: bool,
     ) -> Option<QueuedRequest> {
         loop {
             let wake_seq = self.worker_wake_signal.snapshot();
@@ -79,6 +80,7 @@ impl WorkerEvents {
             if let Some(request) = self.stopped_fence.next(
                 sink,
                 shutdown,
+                gesture_active,
                 |parked| parked.document_intent != intent,
                 || requests.try_recv().ok(),
             ) {
@@ -264,7 +266,11 @@ impl WorkerEvents {
                 .wait_since(wake_seq, super::super::recording_barrier::POLL);
         }
         if self.stopped_fence.active()
-            && let Some(request) = self.next_request_while_fenced(requests, document_intent)
+            && let Some(request) = self.next_request_while_fenced(
+                requests,
+                document_intent,
+                device_gesture_active || tuning_gesture_active,
+            )
         {
             return Some(request);
         }
