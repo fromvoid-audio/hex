@@ -1,5 +1,5 @@
 diff --git a/src/host/coreaudio/macos/device.rs b/src/host/coreaudio/macos/device.rs
-index 94028d7..b38ac1c 100644
+index 94028d7..165acf9 100644
 --- a/src/host/coreaudio/macos/device.rs
 +++ b/src/host/coreaudio/macos/device.rs
 @@ -1,11 +1,12 @@
@@ -10,7 +10,7 @@ index 94028d7..b38ac1c 100644
      ptr::{null, NonNull},
      sync::{
 -        atomic::{AtomicUsize, Ordering},
-+        atomic::{AtomicU64, AtomicUsize, Ordering},
++        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
          mpsc::{channel, RecvTimeoutError},
 -        Arc, Mutex,
 +        Arc, Mutex, OnceLock,
@@ -76,7 +76,7 @@ index 94028d7..b38ac1c 100644
  };
  
  /// Try to find a matching physical stream format on the device and apply it.
-@@ -363,6 +373,41 @@ pub struct Device {
+@@ -363,6 +373,72 @@ pub struct Device {
      pub(crate) is_default_output: bool,
  }
  
@@ -113,12 +113,43 @@ index 94028d7..b38ac1c 100644
 +        super::super::forward_device_disconnect(&callback);
 +        assert_eq!(observed.load(Ordering::Relaxed), 1);
 +    }
++
++    #[test]
++    fn output_route_listener_does_not_leak_semaphore_tokens() {
++        if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
++            let sem = super::super::WorkerSemaphore::new().expect("semaphore");
++            let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
++        }
++        let listener = super::OutputRouteListener {
++            token: 0,
++            system_registered: false,
++            watched_device: None,
++            device_props: [false; 2],
++        };
++        let mut seen = listener.generation();
++        // Simulate repeated HAL notifications and teardowns with no blocked waiter.
++        for _ in 0..32 {
++            super::ROUTE_CHANGE_GENERATION.fetch_add(1, Ordering::SeqCst);
++            super::signal_route_waiters();
++            super::OutputRouteListener::wake_waiters();
++        }
++        assert!(listener.wait_for_change(&mut seen, std::time::Duration::from_millis(1)));
++        // Subsequent idle waits must block for the full timeout instead of spinning
++        // on leaked Mach semaphore tokens.
++        let started = std::time::Instant::now();
++        let changed = listener.wait_for_change(&mut seen, std::time::Duration::from_millis(20));
++        let elapsed = started.elapsed();
++        assert!(
++            changed || elapsed >= std::time::Duration::from_millis(12),
++            "leaked semaphore token caused immediate zero-wait return after {elapsed:?}"
++        );
++    }
 +}
 +
  impl Device {
      /// Construct a new device given its ID.
      /// Useful for constructing hidden devices.
-@@ -707,6 +752,7 @@ impl Device {
+@@ -707,6 +783,7 @@ impl Device {
          E: FnMut(Error) + Send + 'static,
      {
          crate::validate_stream_config(&config)?;
@@ -126,7 +157,7 @@ index 94028d7..b38ac1c 100644
  
          // Input is not automatically rerouted, so its buffer depth is constant and its timestamp monotonic.
  
-@@ -753,8 +799,7 @@ impl Device {
+@@ -753,8 +830,7 @@ impl Device {
              effective_device_id,
          )?;
  
@@ -136,7 +167,7 @@ index 94028d7..b38ac1c 100644
  
          // Register the callback that is being called by coreaudio whenever it needs data to be
          // fed to the audio buffer.
-@@ -776,18 +821,13 @@ impl Device {
+@@ -776,18 +852,13 @@ impl Device {
              let len = data_byte_size as usize / bytes_per_channel;
              let data = Data::from_parts(data, len, sample_format);
  
@@ -158,7 +189,7 @@ index 94028d7..b38ac1c 100644
              let timestamp = InputStreamTimestamp { callback, capture };
  
              let info = InputCallbackInfo { timestamp };
-@@ -801,8 +841,9 @@ impl Device {
+@@ -801,8 +872,9 @@ impl Device {
  
          let inner_arc = Arc::new(Mutex::new(StreamInner {
              playing: false,
@@ -169,7 +200,7 @@ index 94028d7..b38ac1c 100644
              _loopback_device: loopback_aggregate,
          }));
          let weak_inner = Arc::downgrade(&inner_arc);
-@@ -816,42 +857,96 @@ impl Device {
+@@ -816,42 +888,96 @@ impl Device {
          Ok(stream)
      }
  
@@ -283,7 +314,7 @@ index 94028d7..b38ac1c 100644
          };
          let mut audio_unit = audio_unit_from_device(self, mode)?;
  
-@@ -868,9 +963,28 @@ impl Device {
+@@ -868,9 +994,28 @@ impl Device {
              element,
              self.audio_device_id,
          )?;
@@ -313,7 +344,7 @@ index 94028d7..b38ac1c 100644
  
          // Register the callback that is being called by coreaudio whenever it needs data to be
          // fed to the audio buffer.
-@@ -878,11 +992,22 @@ impl Device {
+@@ -878,11 +1023,22 @@ impl Device {
              setup_callback_vars(&audio_unit, config, sample_format, Scope::Output);
  
          // A DefaultOutput unit auto-reroutes to a new device without rebuilding the stream,
@@ -340,7 +371,7 @@ index 94028d7..b38ac1c 100644
  
          type Args = render_callback::Args<data::Raw>;
          audio_unit.set_render_callback(move |args: Args| unsafe {
-@@ -903,21 +1028,15 @@ impl Device {
+@@ -903,21 +1059,15 @@ impl Device {
  
              let mut data = Data::from_parts(data, len, sample_format);
  
@@ -371,7 +402,7 @@ index 94028d7..b38ac1c 100644
              let timestamp = OutputStreamTimestamp { callback, playback };
  
              let info = OutputCallbackInfo { timestamp };
-@@ -929,19 +1048,33 @@ impl Device {
+@@ -929,19 +1079,33 @@ impl Device {
          // Initialize here so CoreAudio allocates its internal buffers for the actual format.
          audio_unit.initialize()?;
  
@@ -408,7 +439,7 @@ index 94028d7..b38ac1c 100644
              )?)
          } else {
              Box::new(DisconnectManager::new(
-@@ -952,10 +1085,1419 @@ impl Device {
+@@ -952,10 +1116,1445 @@ impl Device {
          };
          let stream = Stream::new(inner_arc, monitor);
          stream.signal_ready();
@@ -798,7 +829,32 @@ index 94028d7..b38ac1c 100644
 +
 +static ROUTE_CHANGE_GENERATION: AtomicU64 = AtomicU64::new(0);
 +static ROUTE_CHANGE_SEMAPHORE: OnceLock<super::WorkerSemaphore> = OnceLock::new();
++static ROUTE_SEMAPHORE_PENDING: AtomicBool = AtomicBool::new(false);
 +static ROUTE_LISTENER_TOKEN: AtomicUsize = AtomicUsize::new(1);
++
++fn signal_route_waiters() {
++    if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
++        // Wake every currently blocked waiter without adding surplus tokens.
++        sem.signal_all();
++        // Deposit at most one coalesced token so a waiter racing between its
++        // generation check and `wait_timeout` cannot miss the wakeup.
++        if !ROUTE_SEMAPHORE_PENDING.swap(true, Ordering::SeqCst) {
++            sem.signal();
++        }
++    }
++}
++
++fn drain_route_semaphore_tokens(sem: &super::WorkerSemaphore) {
++    if ROUTE_SEMAPHORE_PENDING.swap(false, Ordering::SeqCst) {
++        // Drain any coalesced token (bounded to avoid spinning under continuous
++        // external HAL notifications).
++        for _ in 0..8 {
++            if !sem.wait_timeout(Duration::ZERO) {
++                break;
++            }
++        }
++    }
++}
 +
 +unsafe extern "C-unwind" fn notify_route_hal_change(
 +    _: AudioObjectID,
@@ -807,10 +863,7 @@ index 94028d7..b38ac1c 100644
 +    _: *mut c_void,
 +) -> i32 {
 +    ROUTE_CHANGE_GENERATION.fetch_add(1, Ordering::SeqCst);
-+    if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
-+        sem.signal_all();
-+        sem.signal();
-+    }
++    signal_route_waiters();
 +    0
 +}
 +
@@ -913,7 +966,14 @@ index 94028d7..b38ac1c 100644
 +            return true;
 +        }
 +        if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
++            drain_route_semaphore_tokens(sem);
++            let recheck = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
++            if recheck != *seen {
++                *seen = recheck;
++                return true;
++            }
 +            let _ = sem.wait_timeout(timeout);
++            drain_route_semaphore_tokens(sem);
 +        }
 +        let after = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
 +        if after != *seen {
@@ -926,10 +986,7 @@ index 94028d7..b38ac1c 100644
 +    /// Wake any control threads blocked in [`Self::wait_for_change`] (for
 +    /// example during watch teardown).
 +    pub fn wake_waiters() {
-+        if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
-+            sem.signal_all();
-+            sem.signal();
-+        }
++        signal_route_waiters();
 +    }
 +
 +    fn clear_device_listeners(&mut self) {
