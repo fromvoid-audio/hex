@@ -158,6 +158,8 @@ spinning across Mach time-constraint computation budgets.
 `kAudioHardwarePropertyDefaultOutputDevice` on `kAudioObjectSystemObject` and
 to `kAudioDevicePropertyNominalSampleRate` and `kAudioDevicePropertyDeviceIsAlive`
 on the current default output device. Its HAL callback updates only a `'static`
-generation counter and signals a `'static` `WorkerSemaphore`, avoiding raw
-pointer userdata and eliminating 500 ms route-polling lag while remaining safe
-across hot-unplugs and repeated retire/re-register cycles.
+generation counter and signals a `'static` `WorkerSemaphore` via a coalescing
+`AtomicBool` gate (draining at most one coalesced token in `wait_for_change` so
+repeated HAL notifications and watch teardowns never leak Mach semaphore tokens),
+avoiding raw pointer userdata and eliminating 500 ms route-polling lag while
+remaining safe across hot-unplugs and repeated retire/re-register cycles.
