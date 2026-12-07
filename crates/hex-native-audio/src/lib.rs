@@ -7,7 +7,7 @@
 //! # Dependencies
 //! Uses `hex-session`, `hex-audio`, `hex-engine`, `hex-stream`, `hex-media`,
 //! `hex-export`, `hex-diagnostics`, `hex-plugin-catalog`, `hex-preferences`,
-//! and `hex-ui`'s editor-audio trait/event contracts at their existing
+//! and `hex-editor-backend`'s editor-audio trait/event contracts at their existing
 //! boundaries. Injects `hex-export` with independently verified control-worker
 //! stream pages for offline output. Reads `hex-plugin-catalog`'s copied source
 //! metadata at `hex-preferences`' existing application-support location;

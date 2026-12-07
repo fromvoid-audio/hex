@@ -106,9 +106,7 @@ impl Custody {
             (None, None) => Stage::Live(None),
             (Some(actual), Some(expected)) if actual == expected => Stage::Live(Some(actual)),
             _ => {
-                return Err(NativeControlError::failed(
-                    "native edit observation mode differs",
-                ));
+                return Err(NativeControlError::EditObservationModeDiffers);
             }
         };
         cell.retiring_edits = Some(Drain {
@@ -281,11 +279,7 @@ impl Custody {
                         Box::new(batch),
                     ))
                 }
-                Err(NativeControlError::Failed(ref reason))
-                    if reason == "native edit source is not live" =>
-                {
-                    Ok(Progress::Pending)
-                }
+                Err(NativeControlError::EditSourceNotLive) => Ok(Progress::Pending),
                 Err(reason) => Err(reason),
             };
         }

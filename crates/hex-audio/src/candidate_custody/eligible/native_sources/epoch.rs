@@ -50,9 +50,7 @@ impl Custody {
                 || cell.cleanup_error.is_some()
                 || cell.disposal.is_some()
             {
-                return Err(NativeControlError::failed(
-                    "native epoch requires original graph and endpoint return",
-                ));
+                return Err(NativeControlError::EpochRequiresOriginalGraphReturn);
             }
             let Some(Owner::Effect(effect)) = cell.owner.as_ref() else {
                 return Err(NativeControlError::failed(
@@ -69,9 +67,7 @@ impl Custody {
                 ));
             }
             if effect.parameter_change_pending()? {
-                return Err(NativeControlError::failed(
-                    "native epoch requires parameter input terminal",
-                ));
+                return Err(NativeControlError::EpochRequiresParameterInputTerminal);
             }
             match editor_reservation {
                 None if !slot.retiring_edit_reserved => {}

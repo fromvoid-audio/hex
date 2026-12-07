@@ -16,7 +16,10 @@ fn fenced_quantum_requires_its_current_uninterrupted_graph_fence() {
     physical_block::<256>(&mut f);
     let mut committed = None;
     f.data.owner_mut().unwrap().run(|callback, _| {
-        committed = callback.plugins.native_sources.test_committed_frames(f.binding);
+        committed = callback
+            .plugins
+            .native_sources
+            .test_committed_frames(f.binding);
     });
     replacement::wait_for_blocks(
         &f.control.native_candidate_root(),
@@ -303,9 +306,9 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
             {
                 Ok(request) => break request,
                 Err(
-                crate::prepared::NativeControlError::PreparationBusy
-                | crate::prepared::NativeControlError::ParameterMailboxBusy,
-            ) => {}
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 Err(error) => panic!("input admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -345,15 +348,13 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             match f.control.quiesce_native_source_preparation(old, old.graph) {
-                Err(crate::prepared::NativeControlError::Failed(ref reason))
-                    if reason == "native epoch requires parameter input terminal" =>
-                {
+                Err(crate::prepared::NativeControlError::EpochRequiresParameterInputTerminal) => {
                     break;
                 }
                 Err(
-                crate::prepared::NativeControlError::PreparationBusy
-                | crate::prepared::NativeControlError::ParameterMailboxBusy,
-            ) => {}
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 other => panic!("pending input must block rebinding: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -378,7 +379,7 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
             {
                 Ok(NativeWorkerParameterProgress::Withdrawn) => break,
                 Ok(NativeWorkerParameterProgress::Pending)
-            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 other => panic!("queued input must be withdrawn after actual stop: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -446,9 +447,9 @@ fn actual_ordinary_track_return_main_host_input_changes_pcm_without_claiming_can
             {
                 Ok(request) => break request,
                 Err(
-                crate::prepared::NativeControlError::PreparationBusy
-                | crate::prepared::NativeControlError::ParameterMailboxBusy,
-            ) => {}
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 Err(error) => panic!("original source host-input admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -488,7 +489,7 @@ fn actual_ordinary_track_return_main_host_input_changes_pcm_without_claiming_can
             {
                 Ok(NativeWorkerParameterProgress::Processed(value)) => break value,
                 Ok(NativeWorkerParameterProgress::Pending)
-            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 other => panic!("original source host-input terminal: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -628,9 +629,9 @@ fn actual_ordinary_hold_requires_the_matching_applied_output_and_restores_read()
             {
                 Ok(token) => break token,
                 Err(
-                crate::prepared::NativeControlError::PreparationBusy
-                | crate::prepared::NativeControlError::ParameterMailboxBusy,
-            ) => {}
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 Err(reason) => panic!("hold refused: {reason}"),
             }
             assert!(Instant::now() < until);
@@ -972,9 +973,9 @@ fn guarded_editor_write_on_installed_source_preserves_conflicts_and_captures_app
                 .begin_native_capture_after_guarded_write_on_control(f.binding, &token)
             {
                 Err(
-                crate::prepared::NativeControlError::PreparationBusy
-                | crate::prepared::NativeControlError::CaptureMailboxBusy,
-            ) => {}
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::CaptureMailboxBusy,
+                ) => {}
                 result => break result,
             }
             assert!(Instant::now() < until);

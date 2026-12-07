@@ -60,9 +60,7 @@ fn continue_stopped_read(
     stopped: impl FnOnce(bool) -> Result<StoppedEditProgress, NativeControlError>,
 ) -> Result<Option<RecoveryEdits>, NativeControlError> {
     match (live, pending) {
-        (Err(NativeControlError::Failed(ref reason)), Some(pending))
-            if reason == "native edit source is not live" =>
-        {
+        (Err(NativeControlError::EditSourceNotLive), Some(pending)) => {
             match stopped(pending.recovery)? {
                 StoppedEditProgress::Pending => Ok(None),
                 StoppedEditProgress::Completed(batch) => Ok(Some(*batch)),
@@ -271,9 +269,7 @@ impl Plugins {
             control.poll_native_source_stopped_edits_on_control(source.binding, mode)
         });
         let result = match (result, pending_read, read) {
-            (Err(NativeControlError::Failed(ref reason)), None, EditorRead::IdleSave { epoch })
-                if reason == "native edit source is not live" =>
-            {
+            (Err(NativeControlError::EditSourceNotLive), None, EditorRead::IdleSave { epoch }) => {
                 control
                     .poll_native_source_joined_idle_edits_on_control(
                         source.binding,
@@ -291,19 +287,7 @@ impl Plugins {
                 });
                 batch
             }
-            Err(NativeControlError::Failed(reason))
-                if matches!(
-                    reason.as_ref(),
-                    "native stopped edit worker failed"
-                        | "native stopped edit read failed"
-                        | "native stopped edit source differs"
-                        | "native stopped edit owner missing"
-                        | "native stopped edit read was not admitted"
-                        | "native edit observation mode differs"
-                        | "native edit result custody differs"
-                        | "native edit mailbox failed"
-                ) =>
-            {
+            Err(reason) if reason.is_stopped_edit_failure() => {
                 source.edit_recovery = None;
                 if let Some(log) = &self.diagnostics {
                     let _ = log.record_typed(hex_diagnostics::Level::Warn, hex_diagnostics::Category::Audio,
@@ -775,7 +759,7 @@ mod tests {
         };
         let latency = std::num::NonZeroU64::new(9).unwrap();
         let received = continue_stopped_read(
-            Err(NativeControlError::failed("native edit source is not live")),
+            Err(NativeControlError::EditSourceNotLive),
             Some(read),
             |mode| {
                 assert!(mode);
@@ -790,7 +774,7 @@ mod tests {
         assert_eq!(received.pending_latency_restart, Some(latency));
         assert!(
             continue_stopped_read(
-                Err(NativeControlError::failed("native edit source is not live")),
+                Err(NativeControlError::EditSourceNotLive),
                 None,
                 |_| panic!("no admitted read")
             )
@@ -806,14 +790,11 @@ mod tests {
         );
         assert!(matches!(
             continue_stopped_read(
-                Err(NativeControlError::failed("native edit source is not live")),
+                Err(NativeControlError::EditSourceNotLive),
                 Some(read),
-                |_| Err(NativeControlError::failed(
-                    "native stopped edit worker failed"
-                ))
+                |_| Err(NativeControlError::StoppedEditWorkerFailed)
             ),
-            Err(NativeControlError::Failed(reason))
-                if reason == "native stopped edit worker failed"
+            Err(NativeControlError::StoppedEditWorkerFailed)
         ));
     }
 }

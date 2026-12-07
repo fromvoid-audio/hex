@@ -60,9 +60,7 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     let other_until = Instant::now() + Duration::from_secs(2);
     loop {
         match other.poll_stopped_edits_on_control(true) {
-            Err(crate::prepared::NativeControlError::Failed(ref reason))
-                if reason == "native stopped edit read was not admitted" =>
-            {
+            Err(crate::prepared::NativeControlError::StoppedEditReadNotAdmitted) => {
                 break;
             }
             Err(
@@ -146,8 +144,7 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     drop(mailbox);
     assert!(matches!(
         owner.poll_stopped_edits_on_control(false),
-        Err(crate::prepared::NativeControlError::Failed(ref reason))
-            if reason == "native edit observation mode differs"
+        Err(crate::prepared::NativeControlError::EditObservationModeDiffers)
     ));
     while !owner.reaper.is_finished() {
         assert!(Instant::now() < until, "original worker did not stop");
@@ -197,13 +194,11 @@ fn stopped_worker_reports_failed_admitted_edit_read() {
     ));
     assert!(matches!(
         owner.poll_stopped_edits_on_control(true),
-        Err(crate::prepared::NativeControlError::Failed(ref reason))
-            if reason == "native stopped edit worker failed"
+        Err(crate::prepared::NativeControlError::StoppedEditWorkerFailed)
     ));
     assert!(matches!(
         owner.poll_stopped_edits_on_control(true),
-        Err(crate::prepared::NativeControlError::Failed(ref reason))
-            if reason == "native stopped edit read was not admitted"
+        Err(crate::prepared::NativeControlError::StoppedEditReadNotAdmitted)
     ));
     assert!(owner.retire_on_control().unwrap().failure.is_some());
 }
