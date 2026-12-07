@@ -42,6 +42,7 @@ pub mod temporaries;
 #[cfg(test)]
 pub(crate) mod test_temp;
 mod versions;
+mod volume_identity;
 pub mod wav_analysis;
 
 pub use decode::decode;

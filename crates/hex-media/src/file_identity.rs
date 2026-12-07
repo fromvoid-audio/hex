@@ -58,9 +58,13 @@ pub struct SourceFileIdentity {
 }
 
 impl SourceFileIdentity {
-    /// Local cache observation only. Disable persistent fast reuse on platforms
-    /// lacking inode and change time. The observation never replaces a digest.
-    pub fn analysis_stamp(self) -> Option<[u8; 56]> {
+    /// Persistent file-metadata observation for local WAV analysis reuse.
+    ///
+    /// Omits `st_dev` because macOS (and removable/FUSE mounts on Linux)
+    /// reassign device numbers across reboots and remounts; persistent cache
+    /// stores bind mount-stable volume identity separately. Disabled on
+    /// platforms lacking inode and change time. Never replaces a digest.
+    pub fn analysis_stamp(self) -> Option<[u8; 48]> {
         #[cfg(unix)]
         {
             let time = self.modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
@@ -68,12 +72,11 @@ impl SourceFileIdentity {
                 self.len,
                 time.as_secs(),
                 u64::from(time.subsec_nanos()),
-                self.stamp.device,
                 self.stamp.inode,
                 self.stamp.ctime as u64,
                 self.stamp.ctime_nsec as u64,
             ];
-            let mut out = [0; 56];
+            let mut out = [0; 48];
             for (dst, value) in out.chunks_exact_mut(8).zip(fields) {
                 dst.copy_from_slice(&value.to_le_bytes());
             }
@@ -326,5 +329,71 @@ mod tests {
             stable_identity(no_mtime, no_mtime, 44).expect("stable"),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn analysis_stamp_is_invariant_across_ephemeral_device_number_changes() {
+        let time = SystemTime::UNIX_EPOCH + Duration::new(1_796_584_633, 649_040_700);
+        let base = SourceFileIdentity {
+            len: 113_685_568,
+            modified: time,
+            stamp: UnixStamp {
+                device: 0x0100_0017,
+                inode: 7_722_780,
+                ctime: 1_796_584_633,
+                ctime_nsec: 649_040_700,
+            },
+        };
+        let remounted = SourceFileIdentity {
+            stamp: UnixStamp {
+                device: 0x0100_001b,
+                ..base.stamp
+            },
+            ..base
+        };
+        // In-process identity still distinguishes different st_dev values.
+        assert_ne!(base, remounted);
+        // Persistent analysis stamp must stay identical across remounts/reboots.
+        assert_eq!(base.analysis_stamp(), remounted.analysis_stamp());
+
+        let diff_len = SourceFileIdentity {
+            len: base.len + 1,
+            ..base
+        };
+        let diff_mtime = SourceFileIdentity {
+            modified: time + Duration::from_nanos(1),
+            ..base
+        };
+        let diff_inode = SourceFileIdentity {
+            stamp: UnixStamp {
+                inode: base.stamp.inode + 1,
+                ..base.stamp
+            },
+            ..base
+        };
+        let diff_ctime = SourceFileIdentity {
+            stamp: UnixStamp {
+                ctime: base.stamp.ctime + 1,
+                ..base.stamp
+            },
+            ..base
+        };
+        let diff_ctime_nsec = SourceFileIdentity {
+            stamp: UnixStamp {
+                ctime_nsec: base.stamp.ctime_nsec + 1,
+                ..base.stamp
+            },
+            ..base
+        };
+        for mutated in [
+            diff_len,
+            diff_mtime,
+            diff_inode,
+            diff_ctime,
+            diff_ctime_nsec,
+        ] {
+            assert_ne!(base.analysis_stamp(), mutated.analysis_stamp());
+        }
     }
 }

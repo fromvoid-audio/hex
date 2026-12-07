@@ -11,8 +11,26 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HEXWAV01";
+const RECEIPT_DOMAIN: &[u8] = b"hex-wav-receipt-v2\0";
 const READ_BLOCK_BYTES: usize = 256 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024 + 2 * 1024 * 1024;
+
+fn receipt_id(volume: &[u8; 32], stamp: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(RECEIPT_DOMAIN);
+    h.update(volume);
+    h.update(stamp);
+    h.finalize().into()
+}
+
+fn content_hasher(volume: &[u8; 32], stamp: &[u8]) -> Sha256 {
+    let mut h = Sha256::new();
+    h.update(RECEIPT_DOMAIN);
+    h.update(volume);
+    h.update(stamp);
+    h.update(MAGIC);
+    h
+}
 
 pub fn cache_directory() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
@@ -97,7 +115,8 @@ pub fn load(
     if cancel() {
         return None;
     }
-    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let volume = crate::volume_identity::for_path(source).ok()?;
+    let id = receipt_id(&volume, stamp);
     let record = receipts(dir, &id).find_map(|p| stored_receipt(&p).filter(|r| r[..32] == id))?;
     let limit = limit.min(MAX_BYTES).checked_add(MAGIC.len())?;
     let (mut file, size) = regular(&adjacent(source), limit).ok()?;
@@ -111,9 +130,7 @@ pub fn load(
     // length during the read, reject the cache without growing the buffer.
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(payload_len).ok()?;
-    let mut h = Sha256::new();
-    h.update(stamp);
-    h.update(MAGIC);
+    let mut h = content_hasher(&volume, stamp);
     while bytes.len() < payload_len {
         if cancel() {
             return None;
@@ -138,16 +155,15 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     if bytes.len() > MAX_BYTES {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let volume = crate::volume_identity::for_path(source)?;
     let path = adjacent(source);
     fs::create_dir_all(dir)?;
     // Keep ownership of this sidecar until its matching receipt is installed.
     let _publication = publish_sidecar(&path, bytes)?;
-    let mut h = Sha256::new();
-    h.update(stamp);
-    h.update(MAGIC);
+    let mut h = content_hasher(&volume, stamp);
     h.update(bytes);
     let mut seal = tempfile::NamedTempFile::new_in(dir)?;
-    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let id = receipt_id(&volume, stamp);
     seal.write_all(&id)?;
     seal.write_all(&h.finalize())?;
     let mut vacancies = Vec::new();
@@ -330,10 +346,11 @@ mod tests {
     fn colliding_stems_reopen_together() {
         let d = tempfile::tempdir().unwrap();
         let private = d.path().join("receipts");
+        let volume = crate::volume_identity::for_path(d.path()).unwrap();
         let mut buckets = std::collections::BTreeMap::<u16, Vec<u32>>::new();
         let stamps = (0..8192u32)
             .find_map(|stamp| {
-                let hash = Sha256::digest(stamp.to_le_bytes());
+                let hash = receipt_id(&volume, &stamp.to_le_bytes());
                 let slot = u16::from_be_bytes([hash[0], hash[1]]) >> 6;
                 let hits = buckets.entry(slot).or_default();
                 hits.push(stamp);
@@ -366,7 +383,8 @@ mod tests {
         let private = d.path().join("receipts");
         fs::create_dir(&private).unwrap();
         let stamp = b"new source";
-        let id: [u8; 32] = Sha256::digest(stamp).into();
+        let volume = crate::volume_identity::for_path(d.path()).unwrap();
+        let id = receipt_id(&volume, stamp);
         let selected = usize::from(id[2]) % 4;
         for (i, slot) in receipts(&private, &id).enumerate() {
             fs::write(slot, [i as u8; 64]).unwrap();
@@ -424,5 +442,14 @@ mod tests {
         assert!(publish(&private, &wav, b"other", b"new").is_err());
         assert_eq!(fs::read(adjacent(&wav)).unwrap(), b"somebody else's file");
         assert_eq!(fs::read(wav).unwrap(), b"original");
+    }
+
+    #[test]
+    fn receipt_id_separates_distinct_volumes_for_identical_file_stamps() {
+        let stamp = b"identical-inode-len-mtime-ctime";
+        let vol_a = [0x11; 32];
+        let vol_b = [0x22; 32];
+        assert_ne!(receipt_id(&vol_a, stamp), receipt_id(&vol_b, stamp));
+        assert_eq!(receipt_id(&vol_a, stamp), receipt_id(&vol_a, stamp));
     }
 }
