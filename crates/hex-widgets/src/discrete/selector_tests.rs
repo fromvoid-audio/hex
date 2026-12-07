@@ -644,3 +644,54 @@ fn release_pointer_capture_clears_dial_drag_and_open_popup_without_change(cx: &m
     assert!(!dropdown.read_with(cx, |s, _| s.is_open()));
     assert_eq!(dropdown.read_with(cx, |s, _| s.selected()), 1);
 }
+
+#[gpui::test]
+fn compact_dial_escape_cancels_active_drag_and_propagates_when_idle(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            HostShortcut,
+            Some("selector_test_host"),
+        )]);
+    });
+    let (handle, dial, root) = fixture(cx, SelectorAppearance::CompactDial);
+    root.update(cx, |r, cx| {
+        r.height = 64.0;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("choice-knob").unwrap();
+    visual.simulate_mouse_down(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    visual.simulate_mouse_move(
+        bounds.center() + gpui::point(px(0.0), px(-30.0)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(dial.read_with(cx, |s, _| s.dial_press.is_some()));
+
+    // Escape during active CompactDial drag cancels the drag without invoking host Escape.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(dial.read_with(cx, |s, _| s.dial_press.is_none()));
+    assert_eq!(dial.read_with(cx, |s, _| s.selected()), 0);
+    assert_eq!(
+        root.read_with(cx, |r, _| r.host_shortcuts),
+        0,
+        "Escape during active CompactDial drag must not leak to host action"
+    );
+
+    // Escape while focused and idle propagates to host Escape.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.host_shortcuts),
+        1,
+        "idle Escape on CompactDial must propagate to host action"
+    );
+}

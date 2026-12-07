@@ -47,11 +47,14 @@ impl gpui::Render for ResponseGraph {
             .w_full()
             .h_full()
             .track_focus(&self.focus)
+            .key_context(if self.backspace_removal {
+                "hex_response_graph hex_response_graph_remove"
+            } else {
+                "hex_response_graph"
+            })
+            .on_action(cx.listener(Self::cancel_pointer))
             .when(self.backspace_removal, |graph| {
-                graph
-                    .key_context("hex_response_graph_remove")
-                    .on_action(cx.listener(Self::remove_selected))
-                    .on_action(cx.listener(Self::cancel_pointer))
+                graph.on_action(cx.listener(Self::remove_selected))
             })
             .on_key_down(cx.listener(Self::key_down))
             .cursor(if self.drag.is_some() {

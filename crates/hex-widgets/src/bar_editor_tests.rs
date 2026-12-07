@@ -219,3 +219,81 @@ fn release_pointer_capture_clears_drag_without_cancel(cx: &mut TestAppContext) {
             .all(|event| event.phase != BarEditorPhase::Cancel)
     );
 }
+
+#[gpui::test]
+fn escape_cancels_active_bar_drag_and_propagates_when_idle(cx: &mut TestAppContext) {
+    gpui::actions!(bar_escape_host, [HostEscape]);
+    struct EscapeHost {
+        bars: Entity<BarEditor>,
+        host_escapes: usize,
+    }
+    impl Render for EscapeHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("bar_escape_host")
+                .on_action(cx.listener(|host, _: &HostEscape, _, cx| {
+                    host.host_escapes += 1;
+                    cx.stop_propagation();
+                }))
+                .child(div().w(px(320.0)).h(px(80.0)).child(self.bars.clone()))
+        }
+    }
+
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            HostEscape,
+            Some("bar_escape_host"),
+        )]);
+    });
+    cx.update(bind_bar_editor_keys);
+
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let (bars, host) = cx
+        .update_window(handle, |_, window, cx| {
+            let bars = cx.new(|cx| BarEditor::new(cx, "bars-esc", crate::tests::STYLE));
+            bars.update(cx, |bars, cx| bars.set_values([0.5; 64], 8, cx).unwrap());
+            let host = window.replace_root(cx, |_, _| EscapeHost {
+                bars: bars.clone(),
+                host_escapes: 0,
+            });
+            (bars, host)
+        })
+        .unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let _sub = cx
+        .update(|app| app.subscribe(&bars, move |_, event, _| captured.borrow_mut().push(*event)));
+
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("bars-esc").unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(bars.read_with(cx, |b, _| b.drag.is_some()));
+
+    // Escape during drag cancels the BarEditor drag without triggering host Escape.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(bars.read_with(cx, |b, _| b.drag.is_none()));
+    assert_eq!(
+        events.borrow().last().map(|e| e.phase),
+        Some(BarEditorPhase::Cancel)
+    );
+    assert_eq!(
+        host.read_with(cx, |h, _| h.host_escapes),
+        0,
+        "Escape during active BarEditor drag must not leak to host action"
+    );
+
+    // Idle Escape propagates to host Escape.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(
+        host.read_with(cx, |h, _| h.host_escapes),
+        1,
+        "idle Escape on BarEditor must propagate to host action"
+    );
+}

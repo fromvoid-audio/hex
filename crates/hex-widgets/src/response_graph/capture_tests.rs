@@ -495,3 +495,103 @@ fn release_pointer_capture_clears_drag_marquee_and_scroll_without_cancel(cx: &mu
             .contains(&ResponseGraphScrollPhase::Cancel)
     );
 }
+
+#[gpui::test]
+fn escape_cancels_active_drag_without_backspace_removal_and_propagates_when_idle(
+    cx: &mut TestAppContext,
+) {
+    gpui::actions!(graph_escape_host, [HostEscape]);
+    struct EscapeHost {
+        graph: Entity<ResponseGraph>,
+        host_escapes: usize,
+    }
+    impl Render for EscapeHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("graph_escape_host")
+                .on_action(cx.listener(|host, _: &HostEscape, _, cx| {
+                    host.host_escapes += 1;
+                    cx.stop_propagation();
+                }))
+                .child(self.graph.clone())
+        }
+    }
+
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            HostEscape,
+            Some("graph_escape_host"),
+        )]);
+    });
+    cx.update(super::bind_response_graph_keys);
+
+    let bootstrap = cx.add_window(|_, _| gpui::Empty);
+    let handle = *bootstrap;
+    let (graph, host) = cx
+        .update_window(handle, |_, window, cx| {
+            let graph = cx.new(|cx| {
+                let mut g = ResponseGraph::new(cx, "non-eq-graph", crate::tests::STYLE);
+                g.set_editable(true, cx);
+                let mut model = g.model.clone();
+                model.nodes = vec![ResponseGraphNode {
+                    accent: None,
+                    id: 1,
+                    position: [0.5, 0.5],
+                    enabled: true,
+                    selected: true,
+                }];
+                g.set_model(model, crate::tests::STYLE, cx).unwrap();
+                g
+            });
+            let host = window.replace_root(cx, |_, _| EscapeHost {
+                graph: graph.clone(),
+                host_escapes: 0,
+            });
+            (graph, host)
+        })
+        .unwrap();
+    let phases = Rc::new(RefCell::new(Vec::new()));
+    let target = phases.clone();
+    let _sub = cx.update(|cx| {
+        cx.subscribe(&graph, move |_, event: &ResponseGraphEvent, _| {
+            target.borrow_mut().push(event.phase);
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(440.), px(150.)));
+    visual.run_until_parked();
+    assert!(!graph.read_with(cx, |g, _| g.backspace_removal));
+
+    let bounds = graph.read_with(cx, |g, _| g.plot_bounds().unwrap());
+    let start = bounds.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + point(px(16.0), px(-8.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.drag.is_some()));
+
+    // Escape during drag cancels the graph drag without invoking host Escape.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.drag.is_none()));
+    assert_eq!(phases.borrow().last(), Some(&ResponseGraphPhase::Cancel));
+    assert_eq!(
+        host.read_with(cx, |h, _| h.host_escapes),
+        0,
+        "Escape during non-EQ ResponseGraph drag must not leak to host action"
+    );
+
+    // Idle Escape propagates to host.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(
+        host.read_with(cx, |h, _| h.host_escapes),
+        1,
+        "idle Escape on ResponseGraph must propagate to host action"
+    );
+}

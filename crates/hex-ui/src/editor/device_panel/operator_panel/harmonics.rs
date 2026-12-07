@@ -584,9 +584,15 @@ fn tool_action(view: &mut EditorView, key: Key, index: usize, cx: &mut Context<E
         return;
     };
     match view.begin_device_snapshot_gesture(key.0, snapshot) {
-        Ok(_) => {
-            let _ = view.device_panel.gesture.finish_snapshot(snapshot);
-        }
+        Ok(_) => match view.device_panel.gesture.finish_snapshot(snapshot) {
+            Ok(()) => {
+                view.pump_device_gesture();
+            }
+            Err(error) => {
+                let _ = view.cancel_device_gesture();
+                view.device_panel.message = Some(error.into());
+            }
+        },
         Err(error) => view.device_panel.message = Some(error.into()),
     }
     cx.notify();
