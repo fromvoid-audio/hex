@@ -13,6 +13,7 @@ struct Write {
     command: Command,
     before_audio: Option<Clip>,
     prefix: BeatTime,
+    stretch: Option<crate::MidiClipStretch>,
 }
 pub(crate) struct Plan {
     writes: Vec<Write>,
@@ -113,6 +114,37 @@ fn propagate_midi(
             source.loop_end = shift(source.loop_end)?;
             *volume = volume.shifted(write.prefix, next.source_length)?;
         }
+        if let Some(stretch) = write.stretch {
+            let source_start = stretch.scale(source.source_start)?;
+            let loop_start = stretch.scale(source.loop_start)?;
+            let loop_end = stretch.scale(source.loop_end)?;
+            crate::midi::validate_source_boundary(
+                next.source_length,
+                source_start,
+                loop_start,
+                loop_end,
+                source.looping(),
+                source.one_shot_boundary(),
+            )?;
+            let scaled_volume = crate::MidiClipVolume::new(
+                volume
+                    .points()
+                    .iter()
+                    .map(|point| {
+                        Ok(crate::MidiClipVolumePoint {
+                            beat: stretch.scale(point.beat)?,
+                            ..*point
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Invalid>>()?,
+                next.source_length,
+            )?
+            .with_clip_gain(volume.clip_gain());
+            source.source_start = source_start;
+            source.loop_start = loop_start;
+            source.loop_end = loop_end;
+            *volume = scaled_volume;
+        }
         source.content = Arc::clone(next);
         Ok(())
     };
@@ -133,7 +165,7 @@ fn propagate_midi(
         }
     }
     // Validate the complete aggregate once all peers have their new coordinates.
-    if write.prefix != BeatTime::ZERO {
+    if write.prefix != BeatTime::ZERO || write.stretch.is_some() {
         project.validate_midi_volumes()?;
     }
     Ok(())
@@ -219,6 +251,7 @@ impl Plan {
                             command: edit.audio_command(project, clip)?,
                             before_audio: project.clip(clip).cloned(),
                             prefix: BeatTime::ZERO,
+                            stretch: None,
                         });
                     }
                 }
@@ -261,12 +294,23 @@ impl Plan {
                         }
                         _ => BeatTime::ZERO,
                     };
+                    let stretch = match command.as_midi() {
+                        Some(MidiCommand::StretchMidiClipEdge { edge, beat, .. }) => {
+                            let target = project
+                                .midi_clip(clip)
+                                .ok_or(Invalid("alias stretch member missing"))?;
+                            let preview = target.preview_edge_stretch(*edge, *beat)?;
+                            (preview.length() != target.length()).then_some(preview)
+                        }
+                        _ => None,
+                    };
                     writes.push(Write {
                         source,
                         clip,
                         command: command.clone(),
                         before_audio: project.clip(clip).cloned(),
                         prefix,
+                        stretch,
                     });
                 }
             }

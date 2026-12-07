@@ -189,6 +189,10 @@ impl Editor {
         let mut candidate = (*self.project).clone();
         if let Some((warp, new_track_gain)) = arrangement_import {
             results = candidate.apply_audio_imports(commands, warp, new_track_gain)?;
+            if candidate.has_clip_aliases() {
+                crate::clip_alias_commands::prune(&mut candidate);
+                candidate.validate_aliases()?;
+            }
         } else {
             let mut alias_changed = false;
             for mut command in commands {
@@ -243,6 +247,10 @@ impl Editor {
                 snapshot.next_id = self.project.next_id;
                 if snapshot.apply_audio_imports(commands.clone(), warp, gain)? != results {
                     return Err(E::from(Invalid("audio import history identities changed")));
+                }
+                if snapshot.has_clip_aliases() {
+                    crate::clip_alias_commands::prune(&mut snapshot);
+                    snapshot.validate_aliases()?;
                 }
                 snapshot.sync_auto_first_section()?;
                 replacements.push(Arc::new(snapshot));

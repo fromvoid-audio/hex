@@ -26,13 +26,14 @@ pub(crate) fn edit_with_source_extent(
     edit_bounded(project, clip_id, remove, insert, Some(length))
 }
 
-/// Range authoring retains silent destination time as well as note ends. The
-/// caller has checked the complete extent before entering atomic batch admission.
-/// Empty growth changes only extent; empty/no-growth remains a true no-op.
-pub(crate) fn edit_range(
+/// Range authoring retains silent destination time as well as note ends and
+/// per-note MPE expression. The caller has checked the complete extent before
+/// entering atomic batch admission. Empty growth changes only extent;
+/// empty/no-growth remains a true no-op.
+pub(crate) fn edit_range_expressive(
     project: &mut Project,
     clip_id: ClipId,
-    insert: Vec<MidiNoteInsert>,
+    insert: Vec<crate::MidiExpressiveNoteInsert>,
     length: BeatTime,
 ) -> Result<Created, Invalid> {
     let old = project
@@ -47,7 +48,37 @@ pub(crate) fn edit_range(
         }
         return Ok(Created::None);
     }
-    edit_bounded(project, clip_id, Vec::new(), insert, Some(length))
+    if insert.len() > MAX_NOTES {
+        return Err(Invalid("midi note batch exceeds note limit"));
+    }
+    for note in &insert {
+        note.expression.validate()?;
+        crate::midi::validate_note_expression_points(&note.expression_points, note.duration)?;
+    }
+    apply_notes(
+        project,
+        clip_id,
+        Vec::new(),
+        insert,
+        Some(length),
+        |note| MidiNoteInsert {
+            active: note.active,
+            start: note.start,
+            duration: note.duration,
+            pitch: note.pitch,
+            channel: note.channel,
+            velocity: note.velocity,
+        },
+        |mut note, duration| {
+            if duration < note.duration {
+                note.expression_points.truncate(
+                    note.expression_points
+                        .partition_point(|p| p.offset <= duration),
+                );
+            }
+            (note.expression, note.expression_points)
+        },
+    )
 }
 
 /// Checked extent calculation shared with the closed MIDI history proof.
