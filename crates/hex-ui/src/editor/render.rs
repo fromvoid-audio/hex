@@ -146,6 +146,10 @@ impl Render for EditorView {
             "hex_controller_input"
         } else if self.interaction.context_menu.is_some() {
             "hex_context_menu"
+        } else if self.tracks.io.menu.is_some() {
+            "hex_track_io_menu"
+        } else if self.session_grid.send_menu_track.is_some() {
+            "hex_send_menu"
         } else if self.project_tempo_editing(cx) {
             "hex_project_tempo_editor hex_text_editing"
         } else if self.gain_numeric_editing(cx) || self.clip_numeric_editing(cx) {

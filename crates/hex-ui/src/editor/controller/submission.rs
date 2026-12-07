@@ -59,6 +59,7 @@ pub(super) struct PendingKinds {
     browser_insertion: bool,
     project_rate: bool,
     project_target_gain: bool,
+    project_tempo: bool,
 }
 
 impl PendingKinds {
@@ -143,6 +144,9 @@ impl PendingKinds {
         }
         if self.project_target_gain {
             visit(PendingEditCategory::ProjectTargetGain);
+        }
+        if self.project_tempo {
+            visit(PendingEditCategory::ProjectTempo);
         }
     }
 }
@@ -230,6 +234,11 @@ impl EditorView {
                     .is_some_and(|flight| flight.matches(request)),
                 project_rate: self.settings.project_rate.matches(request),
                 project_target_gain: self.settings.project_target_gain.matches(request),
+                project_tempo: self
+                    .pending_edits
+                    .pending_project_tempo
+                    .as_ref()
+                    .is_some_and(|pending| pending.matches(request)),
             },
             import_intent: ImportIntent::capture(request),
         }
@@ -281,6 +290,11 @@ impl EditorView {
             self.settings
                 .project_target_gain
                 .submitted(self.worker_requests_pending);
+        }
+        if kinds.project_tempo
+            && let Some(pending) = &mut self.pending_edits.pending_project_tempo
+        {
+            pending.submitted(self.worker_requests_pending);
         }
         if kinds.sample_drop {
             self.sample_drop_submitted();
@@ -600,6 +614,9 @@ impl EditorView {
         }
         if kinds.project_target_gain {
             visible |= self.settings.project_target_gain.retire_pending();
+        }
+        if kinds.project_tempo {
+            visible |= self.pending_edits.pending_project_tempo.take().is_some();
         }
         visible
     }

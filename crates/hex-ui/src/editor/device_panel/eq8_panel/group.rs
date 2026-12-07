@@ -15,9 +15,9 @@ struct Origin {
     y: f32,
     q: bool,
 }
-pub(super) struct Drag {
+pub(in crate::editor::device_panel) struct Drag {
     key: GestureKey,
-    node: u32,
+    pub(in crate::editor::device_panel) node: u32,
     origin: [f32; 2],
     rate: u32,
     bands: Vec<Origin>,
@@ -96,7 +96,20 @@ fn snapshot(
     DeviceParameterSnapshot::new(&entries).map_err(|_| "eq8 group parameters unavailable")
 }
 
-pub(super) fn event(
+fn live_group_drag_matches(view: &EditorView, device: DeviceId, key: GestureKey) -> bool {
+    !view.device_panel.gesture.has_pending_terminal()
+        && view
+            .device_panel
+            .gesture
+            .snapshot()
+            .is_some_and(|snapshot| {
+                snapshot.key == key
+                    && snapshot.key.generation == view.project_generation
+                    && snapshot.target == GestureTarget::DeviceParameterSnapshot { device }
+            })
+}
+
+pub(in crate::editor::device_panel) fn event(
     view: &mut EditorView,
     device: DeviceId,
     mask: u8,
@@ -104,6 +117,16 @@ pub(super) fn event(
     cx: &Context<EditorView>,
 ) {
     if event.phase == Phase::Begin {
+        // Never wipe an active, non-terminal group drag on a nested Begin.
+        if let Some(active_key) = view
+            .device_panel
+            .eq8_graphs
+            .get(&device)
+            .and_then(|control| control.group_drag.as_ref().map(|drag| drag.key))
+            && live_group_drag_matches(view, device, active_key)
+        {
+            return;
+        }
         if let Some(control) = view.device_panel.eq8_graphs.get_mut(&device) {
             control.group_drag = None;
         }
@@ -183,6 +206,23 @@ pub(super) fn event(
         }
         return;
     }
+    let Some((plan_key, plan_node)) = view
+        .device_panel
+        .eq8_graphs
+        .get(&device)
+        .and_then(|c| c.group_drag.as_ref().map(|plan| (plan.key, plan.node)))
+    else {
+        return;
+    };
+    if !live_group_drag_matches(view, device, plan_key) {
+        if let Some(control) = view.device_panel.eq8_graphs.get_mut(&device) {
+            control.group_drag = None;
+        }
+        return;
+    }
+    if event.node_id != plan_node {
+        return;
+    }
     let Some(mut plan) = view
         .device_panel
         .eq8_graphs
@@ -191,16 +231,6 @@ pub(super) fn event(
     else {
         return;
     };
-    if event.node_id != plan.node
-        || !view.device_panel.gesture.snapshot().is_some_and(|s| {
-            s.key == plan.key
-                && s.key.generation == view.project_generation
-                && s.target == GestureTarget::DeviceParameterSnapshot { device }
-        })
-        || view.device_panel.gesture.has_pending_terminal()
-    {
-        return;
-    }
     let delta = [
         event.position[0] - plan.origin[0],
         event.position[1] - plan.origin[1],

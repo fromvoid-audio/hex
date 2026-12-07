@@ -253,6 +253,20 @@ impl EditorView {
                 }
             }),
         )
+        .on_action(
+            cx.trace(|view, _: &hex_widgets::NumericEscape, window, cx| {
+                // Reached only when the focused NumericControl was idle and propagated Escape.
+                if view.settings.theme.open {
+                    view.cancel_theme_settings(window, cx);
+                    cx.stop_propagation();
+                } else if view.settings.tuning.open {
+                    view.close_tuning(window, cx);
+                    cx.stop_propagation();
+                } else {
+                    view.handle_cancel_drag_or_stop(window, cx);
+                }
+            }),
+        )
         .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
             view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
             cx.notify();
@@ -279,119 +293,7 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CancelDragOrStop, window, cx| {
-            if view.cancel_focal_for_escape(window, cx) {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_modulation_target_drag() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.device_panel.pending_plugin_effect.is_some() {
-                view.cancel_plugin_effect();
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_eq_creation() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_project_open() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_bounce() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            view.cancel_duplicate_chain();
-            let send_menu_closed = view.session_grid.send_menu_track.take().is_some();
-            if send_menu_closed {
-                super::super::device_panel::retire_removed_send_controls(view, cx);
-            }
-            if super::super::device_panel::cancel_sampler_boundary(view)
-                | view.cancel_audio_loop_gesture()
-                | view.cancel_loop_rail_gesture()
-                | view.cancel_locked_play_start_drag()
-                | view.timeline_nav.locators.cancel_drag()
-                | view.project_spectrum_splitter_event(
-                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
-                    window,
-                    cx,
-                )
-                | view.clip_detail_splitter_event(
-                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
-                    window,
-                    cx,
-                )
-                | view.console_mixer_splitter_event(
-                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
-                    window,
-                    cx,
-                )
-                | view.cancel_trim_gesture(cx)
-                | view.cancel_track_resize(cx)
-                | view.cancel_track_reorder()
-                | view.tracks.io.menu.take().is_some()
-                | send_menu_closed
-            {
-                cx.stop_active_drag(window);
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_active_browser_audio_drag() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.interaction.active_fade_drag.take().is_some() {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.cancel_audio_batch(cx) {
-                cx.stop_propagation();
-                return;
-            }
-            view.cancel_scrub();
-            let gain_canceled = view.cancel_gain_draft(cx);
-            if view.midi_editor.focus.is_focused(window) {
-                view.cancel_midi_audition();
-            }
-            let midi_canceled = view.cancel_midi_note_gesture();
-            let time_selection_canceled = view.cancel_time_selection_gesture()
-                | view.cancel_clip_paint()
-                | view.cancel_section_pointer();
-            let selection_cleared = if !midi_canceled && view.midi_editor.focus.is_focused(window) {
-                view.midi_editor.selection.clear() | view.clear_midi_time_selection()
-            } else {
-                false
-            };
-            let drag_stopped = cx.stop_active_drag(window);
-            let device_drag_stopped = view.cancel_active_native_device_drag();
-            let pan_canceled =
-                view.cancel_arrangement_pan() | view.device_panel.navigation.cancel();
-            if drag_stopped {
-                view.retire_active_clip_drag();
-            }
-            if !gain_canceled
-                && !midi_canceled
-                && !selection_cleared
-                && !time_selection_canceled
-                && !drag_stopped
-                && !device_drag_stopped
-                && !pan_canceled
-            {
-                view.stop_from_escape();
-            }
-            cx.notify();
+            view.handle_cancel_drag_or_stop(window, cx);
         }))
         .on_action(cx.trace(|view, _: &SelectAllMidiNotes, _, cx| {
             view.select_all_midi_notes();
@@ -480,5 +382,120 @@ impl EditorView {
         .on_action(cx.trace(|view, _: &Redo, _, cx| {
             view.history_action(SessionRequest::Redo, cx);
         }))
+    }
+
+    fn handle_cancel_drag_or_stop(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.cancel_focal_for_escape(window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_modulation_target_drag() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.device_panel.pending_plugin_effect.is_some() {
+            self.cancel_plugin_effect();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_eq_creation() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_project_open() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_bounce() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        self.cancel_duplicate_chain();
+        let send_menu_closed = self.session_grid.send_menu_track.take().is_some();
+        if send_menu_closed {
+            super::super::device_panel::retire_removed_send_controls(self, cx);
+        }
+        if super::super::device_panel::cancel_sampler_boundary(self)
+            | self.cancel_audio_loop_gesture()
+            | self.cancel_loop_rail_gesture()
+            | self.cancel_locked_play_start_drag()
+            | self.timeline_nav.locators.cancel_drag()
+            | self.project_spectrum_splitter_event(
+                hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                window,
+                cx,
+            )
+            | self.clip_detail_splitter_event(
+                hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                window,
+                cx,
+            )
+            | self.console_mixer_splitter_event(
+                hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                window,
+                cx,
+            )
+            | self.cancel_trim_gesture(cx)
+            | self.cancel_track_resize(cx)
+            | self.cancel_track_reorder()
+            | self.tracks.io.menu.take().is_some()
+            | send_menu_closed
+        {
+            cx.stop_active_drag(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_active_browser_audio_drag() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.interaction.active_fade_drag.take().is_some() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_audio_batch(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        self.cancel_scrub();
+        let gain_canceled = self.cancel_gain_draft(cx);
+        if self.midi_editor.focus.is_focused(window) {
+            self.cancel_midi_audition();
+        }
+        let midi_canceled = self.cancel_midi_note_gesture();
+        let time_selection_canceled = self.cancel_time_selection_gesture()
+            | self.cancel_clip_paint()
+            | self.cancel_section_pointer();
+        let selection_cleared = if !midi_canceled && self.midi_editor.focus.is_focused(window) {
+            self.midi_editor.selection.clear() | self.clear_midi_time_selection()
+        } else {
+            false
+        };
+        let drag_stopped = cx.stop_active_drag(window);
+        let device_drag_stopped = self.cancel_active_native_device_drag();
+        let pan_canceled = self.cancel_arrangement_pan() | self.device_panel.navigation.cancel();
+        if drag_stopped {
+            self.retire_active_clip_drag();
+        }
+        if !gain_canceled
+            && !midi_canceled
+            && !selection_cleared
+            && !time_selection_canceled
+            && !drag_stopped
+            && !device_drag_stopped
+            && !pan_canceled
+        {
+            self.stop_from_escape();
+        }
+        cx.notify();
     }
 }

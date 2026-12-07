@@ -55,6 +55,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some("hex_editor && !hex_mark_menu && !hex_text_input"),
         ),
         escape_binding(),
+        KeyBinding::new("escape", CancelDragOrStop, Some("hex_track_io_menu")),
+        KeyBinding::new("escape", CancelDragOrStop, Some("hex_send_menu")),
         KeyBinding::new("t", AddTrack, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-alt-b", ToggleBrowser, None),
         KeyBinding::new("cmd-f", SearchBrowser, None),

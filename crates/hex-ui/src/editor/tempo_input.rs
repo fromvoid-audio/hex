@@ -12,10 +12,55 @@ use hex_widgets::{
 mod value;
 use value::tempo_value;
 
+pub(in crate::editor) struct PendingProjectTempo {
+    tempo: hex_project::Tempo,
+    receipt: super::pending_edit::Receipt,
+}
+
+impl PendingProjectTempo {
+    pub(in crate::editor) fn new(tempo: hex_project::Tempo, generation: u64) -> Self {
+        Self {
+            tempo,
+            receipt: super::pending_edit::Receipt::new(generation),
+        }
+    }
+
+    pub(in crate::editor) fn tempo(&self) -> hex_project::Tempo {
+        self.tempo
+    }
+
+    pub(in crate::editor) fn matches(&self, request: &Request) -> bool {
+        self.receipt.is_queued()
+            && matches!(
+                request,
+                Request::Edit(cmd)
+                    if matches!(
+                        cmd.as_track(),
+                        Some(hex_project::TrackCommand::SetProjectTempo { tempo })
+                            if *tempo == self.tempo
+                    )
+            )
+    }
+
+    pub(in crate::editor) fn submitted(&mut self, pending_count: usize) {
+        self.receipt.submitted(pending_count);
+    }
+
+    pub(in crate::editor) fn observe(
+        &mut self,
+        generation: u64,
+        event: &hex_session::service::Event,
+    ) -> bool {
+        self.receipt
+            .observe(generation, event.project_replaced, event.request_complete)
+            != super::pending_edit::Disposition::Waiting
+    }
+}
+
 pub(super) struct Binding {
     generation: u64,
     revision: u64,
-    entity: Entity<NumericControl>,
+    pub(super) entity: Entity<NumericControl>,
     _subscription: Subscription,
     _observation: Subscription,
 }
@@ -77,7 +122,12 @@ impl EditorView {
         if replace && let Some(binding) = tempo_control.take() {
             binding.entity.update(cx, |numeric, cx| numeric.cancel(cx));
         }
-        let tempo = state.project.tempo_map().tempo_at(BeatTime::ZERO);
+        let tempo = self
+            .pending_edits
+            .pending_project_tempo
+            .as_ref()
+            .map(PendingProjectTempo::tempo)
+            .unwrap_or_else(|| state.project.tempo_map().tempo_at(BeatTime::ZERO));
         let value = f64::from(tempo.micro_bpm()) / 1_000_000.0;
         let enabled = !self.edit_pending();
         let replaces_points = state.project.tempo_map().points().len() > 1;
@@ -138,9 +188,13 @@ impl EditorView {
                     }) {
                         return;
                     }
-                    view.enqueue(Request::Edit(Command::from(
+                    view.pending_edits.pending_project_tempo =
+                        Some(PendingProjectTempo::new(tempo, view.project_generation));
+                    if !view.enqueue(Request::Edit(Command::from(
                         hex_project::TrackCommand::SetProjectTempo { tempo },
-                    )));
+                    ))) {
+                        view.pending_edits.pending_project_tempo = None;
+                    }
                     cx.notify();
                 });
             let observation = cx.observe(&entity, |_, _, cx| cx.notify());

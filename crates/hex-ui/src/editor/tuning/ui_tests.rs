@@ -522,3 +522,100 @@ fn tuning_overlay_occludes_arrangement_clicks_and_double_clicks(cx: &mut TestApp
         assert!(view.arrangement_view_change_available(cx));
     });
 }
+
+#[gpui::test]
+fn tuning_idle_numeric_escape_closes_modal_and_header_undo_redo_use_history_action(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let project = hex_project::Project::new(48_000).unwrap();
+    let (handle, editor) =
+        crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.), px(800.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Open Tuning modal and focus an idle NumericControl inside Tuning.
+    visual.update(|_, cx| {
+        editor.update(cx, |view, cx| {
+            view.settings.tuning.open = true;
+            view.sync_tuning(cx);
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        let numeric = editor
+            .read(cx)
+            .settings
+            .tuning
+            .controls
+            .values()
+            .next()
+            .expect("tuning numeric control")
+            .entity
+            .clone();
+        numeric.read(cx).focus_handle(cx).focus(window);
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.settings.tuning.open,
+            "Escape on an idle Tuning NumericControl must close the Tuning modal"
+        );
+    });
+
+    // Reopen Tuning, commit a tuning change (enable tuning), open a local draft, and click Undo/Redo header buttons.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.settings.tuning.open = true;
+            view.settings.tuning.focus.focus(window);
+            view.sync_tuning(cx);
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    let enable = visual
+        .debug_bounds("tuning-enable")
+        .expect("tuning enable button")
+        .center();
+    visual.simulate_click(enable, gpui::Modifiers::default());
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.state.as_ref().unwrap().project.tuning().enabled());
+    });
+
+    // Start a local tempo text draft before clicking Tuning header Undo:
+    // routing through history_action() must cancel the local draft and undo cleanly.
+    let undo_btn = visual
+        .debug_bounds("tuning-undo")
+        .expect("tuning undo button")
+        .center();
+    visual.simulate_click(undo_btn, gpui::Modifiers::default());
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.state.as_ref().unwrap().project.tuning().enabled(),
+            "Tuning Undo button must undo the tuning change"
+        );
+    });
+
+    let redo_btn = visual
+        .debug_bounds("tuning-redo")
+        .expect("tuning redo button")
+        .center();
+    visual.simulate_click(redo_btn, gpui::Modifiers::default());
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state.as_ref().unwrap().project.tuning().enabled(),
+            "Tuning Redo button must redo the tuning change"
+        );
+    });
+}
