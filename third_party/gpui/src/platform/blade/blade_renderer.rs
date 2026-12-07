@@ -651,7 +651,137 @@ impl BladeRenderer {
             self.surface.acquire_frame()
         };
         self.command_encoder.init_texture(frame.texture());
+        self.encode_scene(scene, frame.texture_view());
 
+        self.command_encoder.present(frame);
+        let sync_point = self.gpu.submit(&mut self.command_encoder);
+
+        profiling::scope!("finish");
+        self.instance_belt.flush(&sync_point);
+        self.atlas.after_frame(&sync_point);
+
+        self.wait_for_gpu();
+        self.last_sync_point = Some(sync_point);
+    }
+
+    pub fn render_to_rgba(&mut self, scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
+        self.wait_for_gpu();
+        let width = self.surface_config.size.width;
+        let height = self.surface_config.size.height;
+        if width == 0 || height == 0 {
+            return Err("cannot capture zero-sized GPU surface".into());
+        }
+        let format = self.surface.info().format;
+        let unaligned_row = width
+            .checked_mul(4)
+            .ok_or_else(|| "capture row size overflow".to_owned())?;
+        let bytes_per_row = unaligned_row
+            .checked_add(255)
+            .map(|value| value & !255)
+            .ok_or_else(|| "aligned capture row size overflow".to_owned())?;
+        let total_bytes = u64::from(bytes_per_row)
+            .checked_mul(u64::from(height))
+            .ok_or_else(|| "capture buffer size overflow".to_owned())?;
+        let extent = gpu::Extent {
+            width,
+            height,
+            depth: 1,
+        };
+
+        let target_texture = self.gpu.create_texture(gpu::TextureDesc {
+            name: "capture target",
+            format,
+            size: extent,
+            array_layer_count: 1,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            usage: gpu::TextureUsage::TARGET | gpu::TextureUsage::COPY,
+            external: None,
+        });
+        let target_view = self.gpu.create_texture_view(
+            target_texture,
+            gpu::TextureViewDesc {
+                name: "capture target view",
+                format,
+                dimension: gpu::ViewDimension::D2,
+                subresources: &gpu::TextureSubresources::default(),
+            },
+        );
+        let readback_buffer = self.gpu.create_buffer(gpu::BufferDesc {
+            name: "capture readback",
+            size: total_bytes,
+            memory: gpu::Memory::Shared,
+        });
+
+        self.command_encoder.start();
+        self.atlas.before_frame(&mut self.command_encoder);
+        self.command_encoder.init_texture(target_texture);
+        self.encode_scene(scene, target_view);
+        {
+            let mut transfer = self.command_encoder.transfer("capture readback");
+            transfer.copy_texture_to_buffer(
+                gpu::TexturePiece {
+                    texture: target_texture,
+                    mip_level: 0,
+                    array_layer: 0,
+                    origin: [0, 0, 0],
+                },
+                gpu::BufferPiece {
+                    buffer: readback_buffer,
+                    offset: 0,
+                },
+                bytes_per_row,
+                extent,
+            );
+        }
+
+        let sync_point = self.gpu.submit(&mut self.command_encoder);
+        self.instance_belt.flush(&sync_point);
+        self.atlas.after_frame(&sync_point);
+        self.gpu.wait_for(&sync_point, !0);
+        self.last_sync_point = None;
+
+        let bgra = matches!(
+            format,
+            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let mut rgba = Vec::with_capacity(
+            usize::try_from(u64::from(unaligned_row) * u64::from(height))
+                .map_err(|_| "capture pixel vector overflow".to_owned())?,
+        );
+        let raw_ptr = readback_buffer.data();
+        if raw_ptr.is_null() {
+            self.gpu.destroy_buffer(readback_buffer);
+            self.gpu.destroy_texture_view(target_view);
+            self.gpu.destroy_texture(target_texture);
+            return Err("capture readback buffer mapped null".into());
+        }
+        // SAFETY: `wait_for` has completed GPU writes to `readback_buffer`, which
+        // was allocated with `total_bytes` in `Memory::Shared` host-readable memory.
+        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes as usize) };
+        let row_stride = bytes_per_row as usize;
+        let row_bytes = unaligned_row as usize;
+        for y in 0..(height as usize) {
+            let row = &mapped[y * row_stride..y * row_stride + row_bytes];
+            if bgra {
+                for px in row.chunks_exact(4) {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                }
+            } else {
+                for px in row.chunks_exact(4) {
+                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+        }
+
+        self.gpu.destroy_buffer(readback_buffer);
+        self.gpu.destroy_texture_view(target_view);
+        self.gpu.destroy_texture(target_texture);
+        Ok((width, height, rgba))
+    }
+
+    fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
         let globals = GlobalParams {
             viewport_size: [
                 self.surface_config.size.width as f32,
@@ -668,7 +798,7 @@ impl BladeRenderer {
             "main",
             gpu::RenderTargetSet {
                 colors: &[gpu::RenderTarget {
-                    view: frame.texture_view(),
+                    view: target_view,
                     init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
                     finish_op: gpu::FinishOp::Store,
                 }],
@@ -718,7 +848,7 @@ impl BladeRenderer {
                         "main",
                         gpu::RenderTargetSet {
                             colors: &[gpu::RenderTarget {
-                                view: frame.texture_view(),
+                                view: target_view,
                                 init_op: gpu::InitOp::Load,
                                 finish_op: gpu::FinishOp::Store,
                             }],
@@ -907,16 +1037,6 @@ impl BladeRenderer {
             }
         }
         drop(pass);
-
-        self.command_encoder.present(frame);
-        let sync_point = self.gpu.submit(&mut self.command_encoder);
-
-        profiling::scope!("finish");
-        self.instance_belt.flush(&sync_point);
-        self.atlas.after_frame(&sync_point);
-
-        self.wait_for_gpu();
-        self.last_sync_point = Some(sync_point);
     }
 }
 

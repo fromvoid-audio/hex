@@ -605,3 +605,15 @@ draws. `Window::transact` also checkpoints and rolls back
 autoscroll retries never duplicate `AccessibilityId`s or invalidate `AnyView`
 caches. Confined to `src/accessibility.rs`, `src/elements/div.rs`, and
 `src/window.rs`.
+
+7 December offscreen Metal GPU frame capture (release screenshot automation):
+`BladeRenderer::draw` delegates scene encoding to `encode_scene` and adds
+`BladeRenderer::render_to_rgba`, which renders the exact GPUI `Scene` into a
+temporary `TARGET | COPY` texture, copies it into a 256-byte-aligned
+`Memory::Shared` readback buffer, waits for GPU completion, swizzles BGRA to
+RGBA8, and destroys all temporary GPU resources before returning. Exposed via
+`PlatformWindow::capture_rgba` (implemented on macOS Blade windows) and
+`Window::capture_frame_rgba` so automated release screenshot capture renders
+exact GPU frames without requiring macOS Screen Recording permissions or an
+unlocked display session. Confined to `src/platform/blade/blade_renderer.rs`,
+`src/platform/mac/window.rs`, `src/platform.rs`, and `src/window.rs`.

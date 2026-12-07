@@ -44,6 +44,9 @@ mod test_temp;
 #[cfg(feature = "ui-test-support")]
 mod test_wait;
 pub use editor::parse_package_ui_json;
+pub use editor::screenshot_showcase::{
+    ScreenshotShowcaseConfig, ScreenshotShowcaseView, open as open_screenshot_showcase,
+};
 pub use editor_backend::{
     EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState,
     PluginEditorRetirementIssue,

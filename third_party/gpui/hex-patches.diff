@@ -1,6 +1,6 @@
-diff --git a/src/accessibility.rs b/src/accessibility.rs
+diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/accessibility.rs b/src/accessibility.rs
 new file mode 100644
-index 0000000..8a02144
+index 000000000..8a02144aa
 --- /dev/null
 +++ b/src/accessibility.rs
 @@ -0,0 +1,268 @@
@@ -272,14 +272,77 @@ index 0000000..8a02144
 +    /// Typed payload, revalidated against current semantics.
 +    pub action: AccessibilityAction,
 +}
+diff --git a/src/app.rs b/src/app.rs
+index d4bd77981..9664246fb 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -591,0 +592 @@ pub struct App {
++    should_quit_handler: Option<Box<dyn FnMut(&mut App)>>,
+@@ -594,0 +596,8 @@ impl App {
++    /// Install the application asset source in deterministic test contexts.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn use_test_assets(&mut self, assets: impl AssetSource) {
++        let assets = Arc::new(assets);
++        self.asset_source = assets.clone();
++        self.svg_renderer = SvgRenderer::new(assets);
++    }
++
+@@ -662,0 +672 @@ impl App {
++                should_quit_handler: None,
+@@ -692,0 +703,14 @@ impl App {
++        platform.on_should_quit(Box::new({
++            let cx = app.clone();
++            move || {
++                let mut cx = cx.borrow_mut();
++                let Some(mut handler) = cx.should_quit_handler.take() else {
++                    return false;
++                };
++                cx.update(|cx| handler(cx));
++                // A handler installed while this one ran replaces it.
++                cx.should_quit_handler.get_or_insert(handler);
++                true
++            }
++        }));
++
+@@ -752,0 +777,20 @@ impl App {
++    /// Hex patch: handle the platform's request to terminate (macOS
++    /// `applicationShouldTerminate:` from Dock Quit, logout, restart, shutdown
++    /// or [`App::quit`]). While a handler is installed the platform defers
++    /// termination; the handler, or work it starts, must answer exactly once
++    /// with [`App::reply_to_quit`]. Replaces any previous handler. Without a
++    /// handler the platform terminates immediately, as upstream GPUI does.
++    /// [`App::quit`] also reaches this handler, so a handler should reply
++    /// `true` at once when the user has already confirmed quitting.
++    pub fn on_should_quit(&mut self, handler: impl FnMut(&mut App) + 'static) {
++        self.should_quit_handler = Some(Box::new(handler));
++    }
++
++    /// Hex patch: answer a termination request deferred by [`App::on_should_quit`]:
++    /// `true` terminates, `false` cancels. Ignored when no request is pending.
++    /// On macOS the reply is delivered on a later main run-loop turn, outside any
++    /// App borrow, because terminating runs the quit observers synchronously.
++    pub fn reply_to_quit(&self, terminate: bool) {
++        self.platform.reply_to_quit(terminate);
++    }
++
+@@ -1122,0 +1167,10 @@ impl App {
++    /// Select paths, optionally starting in an exact native directory.
++    /// Platforms without a directory override retain their ordinary picker.
++    pub fn prompt_for_paths_with_directory(
++        &self,
++        options: PathPromptOptions,
++        directory: Option<&Path>,
++    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
++        self.platform.prompt_for_paths_with_directory(options, directory)
++    }
++
+@@ -1374,0 +1429 @@ impl App {
++                window.cancel_pointer_capture(cx);
 diff --git a/src/app/test_context.rs b/src/app/test_context.rs
-index d974823..b90e034 100644
+index d97482339..b90e0347f 100644
 --- a/src/app/test_context.rs
 +++ b/src/app/test_context.rs
-@@ -120,6 +120,24 @@ impl AppContext for TestAppContext {
- }
- 
- impl TestAppContext {
+@@ -122,0 +123,18 @@ impl TestAppContext {
 +    /// Verify private draw-order queries against an independent linear scan.
 +    /// Test support only; no native graphics or public scene API.
 +    pub fn verify_draw_order_queries(&self) -> std::result::Result<(), String> {
@@ -298,13 +361,7 @@ index d974823..b90e034 100644
 +        self.test_platform.cursor_style()
 +    }
 +
-     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
-     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
-         let arc_dispatcher = Arc::new(dispatcher.clone());
-@@ -142,6 +160,24 @@ impl TestAppContext {
-         }
-     }
- 
+@@ -144,0 +163,18 @@ impl TestAppContext {
 +    /// Opt into real macOS font registration and shaping for a disposable test.
 +    /// Call before opening any window. This retains the deterministic test
 +    /// platform and never creates an OS window or changes system font settings.
@@ -323,13 +380,7 @@ index d974823..b90e034 100644
 +        Ok(())
 +    }
 +
-     /// Create a single TestAppContext, for non-multi-client tests
-     pub fn single() -> Self {
-         let dispatcher = TestDispatcher::new(StdRng::seed_from_u64(0));
-@@ -305,6 +341,56 @@ impl TestAppContext {
-         self.test_platform.simulate_new_path_selection(select_path);
-     }
- 
+@@ -307,0 +344,50 @@ impl TestAppContext {
 +    /// Whether the test platform has an outstanding Open picker request.
 +    pub fn did_prompt_for_paths(&self) -> bool {
 +        self.test_platform.did_prompt_for_paths()
@@ -380,13 +431,7 @@ index d974823..b90e034 100644
 +        crate::MacPlatform::picker_directory_url_for_test(directory)
 +    }
 +
-     /// Simulates clicking a button in an platform-level alert dialog.
-     #[track_caller]
-     pub fn simulate_prompt_answer(&self, button: &str) {
-@@ -663,6 +749,17 @@ impl<V> Entity<V> {
- use derive_more::{Deref, DerefMut};
- 
- use super::{Context, Entity};
+@@ -665,0 +752,11 @@ use super::{Context, Entity};
 +/// One tessellated path triangle in a completed test scene, including its replay mask.
 +/// This is geometry evidence, not antialiased framebuffer readback.
 +pub struct RenderedPathTriangle {
@@ -398,13 +443,7 @@ index d974823..b90e034 100644
 +    pub vertices: [crate::Point<crate::ScaledPixels>; 3],
 +}
 +
- #[derive(Deref, DerefMut, Clone)]
- /// A VisualTestContext is the test-equivalent of a `Window` and `App`. It allows you to
- /// run window-specific test code. It can be dereferenced to a `TextAppContext`.
-@@ -675,6 +772,209 @@ pub struct VisualTestContext {
- }
- 
- impl VisualTestContext {
+@@ -677,0 +775,203 @@ impl VisualTestContext {
 +    /// Read path meshes whose complete bounds match the selected element.
 +    /// Reads the completed scene, including retained replay, without drawing a frame.
 +    pub fn rendered_path_triangles(&mut self, selector: &'static str) -> Vec<RenderedPathTriangle> {
@@ -608,145 +647,24 @@ index d974823..b90e034 100644
 +        })
 +    }
 +
-     /// Provides a `Window` and `App` for the duration of the closure.
-     pub fn update<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-         self.cx
-diff --git a/src/app.rs b/src/app.rs
-index d4bd779..9664246 100644
---- a/src/app.rs
-+++ b/src/app.rs
-@@ -589,9 +589,18 @@ pub struct App {
-     #[cfg(any(test, feature = "test-support", debug_assertions))]
-     pub(crate) name: Option<&'static str>,
-     quitting: bool,
-+    should_quit_handler: Option<Box<dyn FnMut(&mut App)>>,
- }
- 
- impl App {
-+    /// Install the application asset source in deterministic test contexts.
-+    #[cfg(any(test, feature = "test-support"))]
-+    pub fn use_test_assets(&mut self, assets: impl AssetSource) {
-+        let assets = Arc::new(assets);
-+        self.asset_source = assets.clone();
-+        self.svg_renderer = SvgRenderer::new(assets);
-+    }
-+
-     #[allow(clippy::new_ret_no_self)]
-     pub(crate) fn new_app(
-         platform: Rc<dyn Platform>,
-@@ -660,6 +669,7 @@ impl App {
-                 #[cfg(any(feature = "inspector", debug_assertions))]
-                 inspector_element_registry: InspectorElementRegistry::default(),
-                 quitting: false,
-+                should_quit_handler: None,
- 
-                 #[cfg(any(test, feature = "test-support", debug_assertions))]
-                 name: None,
-@@ -690,6 +700,20 @@ impl App {
-             }
-         }));
- 
-+        platform.on_should_quit(Box::new({
-+            let cx = app.clone();
-+            move || {
-+                let mut cx = cx.borrow_mut();
-+                let Some(mut handler) = cx.should_quit_handler.take() else {
-+                    return false;
-+                };
-+                cx.update(|cx| handler(cx));
-+                // A handler installed while this one ran replaces it.
-+                cx.should_quit_handler.get_or_insert(handler);
-+                true
-+            }
-+        }));
-+
-         app
-     }
- 
-@@ -750,6 +774,26 @@ impl App {
-         self.platform.quit();
-     }
- 
-+    /// Hex patch: handle the platform's request to terminate (macOS
-+    /// `applicationShouldTerminate:` from Dock Quit, logout, restart, shutdown
-+    /// or [`App::quit`]). While a handler is installed the platform defers
-+    /// termination; the handler, or work it starts, must answer exactly once
-+    /// with [`App::reply_to_quit`]. Replaces any previous handler. Without a
-+    /// handler the platform terminates immediately, as upstream GPUI does.
-+    /// [`App::quit`] also reaches this handler, so a handler should reply
-+    /// `true` at once when the user has already confirmed quitting.
-+    pub fn on_should_quit(&mut self, handler: impl FnMut(&mut App) + 'static) {
-+        self.should_quit_handler = Some(Box::new(handler));
-+    }
-+
-+    /// Hex patch: answer a termination request deferred by [`App::on_should_quit`]:
-+    /// `true` terminates, `false` cancels. Ignored when no request is pending.
-+    /// On macOS the reply is delivered on a later main run-loop turn, outside any
-+    /// App borrow, because terminating runs the quit observers synchronously.
-+    pub fn reply_to_quit(&self, terminate: bool) {
-+        self.platform.reply_to_quit(terminate);
-+    }
-+
-     /// Schedules all windows in the application to be redrawn. This can be called
-     /// multiple times in an update cycle and still result in a single redraw.
-     pub fn refresh_windows(&mut self) {
-@@ -1120,6 +1164,16 @@ impl App {
-         self.platform.prompt_for_paths(options)
-     }
- 
-+    /// Select paths, optionally starting in an exact native directory.
-+    /// Platforms without a directory override retain their ordinary picker.
-+    pub fn prompt_for_paths_with_directory(
-+        &self,
-+        options: PathPromptOptions,
-+        directory: Option<&Path>,
-+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
-+        self.platform.prompt_for_paths_with_directory(options, directory)
-+    }
-+
-     /// Displays a platform modal for selecting a new path where a file can be saved.
-     ///
-     /// The provided directory will be used to set the initial location.
-@@ -1372,6 +1426,7 @@ impl App {
-             cx.window_update_stack.pop();
- 
-             if window.removed {
-+                window.cancel_pointer_capture(cx);
-                 cx.window_handles.remove(&id);
-                 cx.windows.remove(id);
- 
 diff --git a/src/bounds_tree.rs b/src/bounds_tree.rs
-index a96bfe5..128b0df 100644
+index a96bfe55b..128b0df71 100644
 --- a/src/bounds_tree.rs
 +++ b/src/bounds_tree.rs
-@@ -1,6 +1,5 @@
+@@ -1 +1 @@
 -use crate::{Bounds, Half};
 +use crate::{Bounds, Half, Point};
- use std::{
+@@ -3 +2,0 @@ use std::{
 -    cmp,
-     fmt::Debug,
-     ops::{Add, Sub},
- };
-@@ -13,6 +12,9 @@ where
-     root: Option<usize>,
-     nodes: Vec<Node<U>>,
-     stack: Vec<usize>,
+@@ -15,0 +15,3 @@ where
 +    group_members: Vec<(TreeBounds<U>, u32)>,
 +    last_leaf: Option<usize>,
 +    last_path: Vec<usize>,
- }
- 
- impl<U> BoundsTree<U>
-@@ -30,155 +32,309 @@ where
-         self.root = None;
-         self.nodes.clear();
-         self.stack.clear();
+@@ -32,0 +35,3 @@ where
 +        self.group_members.clear();
 +        self.last_leaf = None;
 +        self.last_path.clear();
-     }
- 
-     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
+@@ -36,6 +41,2 @@ where
 -        // If the tree is empty, make the root the new leaf.
 -        if self.root.is_none() {
 -            let new_node = self.push_leaf(new_bounds, 1);
@@ -755,7 +673,7 @@ index a96bfe5..128b0df 100644
 -        }
 +        self.insert_with_order(new_bounds, None)
 +    }
- 
+@@ -43,14 +44,10 @@ where
 -        // Search for the best place to add the new leaf based on heuristics.
 -        let mut max_intersecting_ordering = 0;
 -        let mut index = self.root.unwrap();
@@ -780,7 +698,7 @@ index a96bfe5..128b0df 100644
 +        self.insert_with_order(bounds, Some(ceiling));
 +        Some(base)
 +    }
- 
+@@ -58,16 +55,23 @@ where
 -            // Descend to the best-fit child, based on which one would increase
 -            // the surface area the least. This attempts to keep the tree balanced
 -            // in terms of surface area. If there is an intersection with the other child,
@@ -820,24 +738,15 @@ index a96bfe5..128b0df 100644
 +                    }
 +                    *max_order = next;
 +                }
-             }
+@@ -74,0 +79 @@ where
 +            return next;
-         }
+@@ -75,0 +81,2 @@ where
 +        self.last_leaf = None;
 +        self.last_path.clear();
- 
+@@ -77,3 +84,10 @@ where
 -        // We've found a leaf ('index' now refers to a leaf node).
 -        // We'll insert a new parent node above the leaf and attach our new leaf to it.
 -        let sibling = index;
--
--        // Check for collision with the located leaf node
--        let Node::Leaf {
--            bounds: sibling_bounds,
--            order: sibling_ordering,
--            ..
--        } = &self.nodes[index]
--        else {
--            unreachable!();
 +        let Some(index) = self.placement_leaf(&bounds) else {
 +            let order = reserved.unwrap_or(1);
 +            let leaf = self.push_leaf(bounds, order);
@@ -847,20 +756,16 @@ index a96bfe5..128b0df 100644
 +                self.last_leaf = Some(leaf);
 +            }
 +            return order;
-         };
--        if sibling_bounds.intersects(&new_bounds) {
--            max_intersecting_ordering = cmp::max(max_intersecting_ordering, *sibling_ordering);
--        }
--
--        let ordering = max_intersecting_ordering + 1;
--        let new_node = self.push_leaf(new_bounds, ordering);
--        let new_parent = self.push_internal(sibling, new_node);
- 
--        // If there was an old parent, we need to update its children indices.
--        if let Some(old_parent) = self.stack.last().copied() {
--            let Node::Internal { left, right, .. } = &mut self.nodes[old_parent] else {
--                unreachable!();
--            };
++        };
+@@ -81,8 +95,33 @@ where
+-        // Check for collision with the located leaf node
+-        let Node::Leaf {
+-            bounds: sibling_bounds,
+-            order: sibling_ordering,
+-            ..
+-        } = &self.nodes[index]
+-        else {
+-            unreachable!();
 +        let mut order = 0;
 +        if reserved.is_none() {
 +            order = self.find_order(index, &bounds, order);
@@ -894,16 +799,28 @@ index a96bfe5..128b0df 100644
 +                self.last_path.push(parent);
 +            }
 +            leaf
-+        };
+@@ -90,2 +129,5 @@ where
+-        if sibling_bounds.intersects(&new_bounds) {
+-            max_intersecting_ordering = cmp::max(max_intersecting_ordering, *sibling_ordering);
 +        let rotated = self.rebalance_placement();
 +        if reserved.is_none() && nonempty && !rotated {
 +            self.last_leaf = Some(target_leaf);
 +        } else {
 +            self.last_path.clear();
-+        }
+@@ -92,0 +135,2 @@ where
 +        order
 +    }
- 
+@@ -94,14 +138,20 @@ where
+-        let ordering = max_intersecting_ordering + 1;
+-        let new_node = self.push_leaf(new_bounds, ordering);
+-        let new_parent = self.push_internal(sibling, new_node);
+-
+-        // If there was an old parent, we need to update its children indices.
+-        if let Some(old_parent) = self.stack.last().copied() {
+-            let Node::Internal { left, right, .. } = &mut self.nodes[old_parent] else {
+-                unreachable!();
+-            };
+-
 -            if *left == sibling {
 -                *left = new_parent;
 -            } else {
@@ -928,7 +845,7 @@ index a96bfe5..128b0df 100644
 +                    local_max = *rank;
 +                    covered_by_prior_member = covered_by_prior_member || member.contains(&rect);
 +                }
-             }
+@@ -108,0 +159,30 @@ where
 +            // The earlier containing member already follows every older leaf
 +            // that can overlap this rectangle. Require intersection as well:
 +            // rounded-flat bounds can contain each other without overlapping.
@@ -959,7 +876,7 @@ index a96bfe5..128b0df 100644
 +        });
 +        if let Some(index) = path {
 +            self.attach(leaf, index);
-         } else {
+@@ -110,2 +190,13 @@ where
 -            // If the old parent was the root, the new parent is the new root.
 -            self.root = Some(new_parent);
 +            self.root = Some(leaf);
@@ -975,10 +892,10 @@ index a96bfe5..128b0df 100644
 +            let left_cost = bounds.union(self.nodes[left].bounds()).half_perimeter();
 +            let right_cost = bounds.union(self.nodes[right].bounds()).half_perimeter();
 +            index = if left_cost < right_cost { left } else { right };
-         }
+@@ -112,0 +204,2 @@ where
 +        Some(index)
 +    }
- 
+@@ -114,6 +207,4 @@ where
 -        for node_index in self.stack.drain(..).rev() {
 -            let Node::Internal {
 -                max_order: max_ordering,
@@ -989,22 +906,21 @@ index a96bfe5..128b0df 100644
 +        let parent = self.push_internal(index, leaf);
 +        if let Some(&ancestor) = self.stack.last() {
 +            let Node::Internal { left, right, .. } = &mut self.nodes[ancestor] else {
-                 unreachable!()
-             };
+@@ -122,2 +213,4 @@ where
 -            if *max_ordering >= ordering {
 -                break;
 +            if *left == index {
 +                *left = parent;
 +            } else {
 +                *right = parent;
-             }
+@@ -125 +218,2 @@ where
 -            *max_ordering = ordering;
 +        } else {
 +            self.root = Some(parent);
-         }
+@@ -126,0 +221,2 @@ where
 +        parent
 +    }
- 
+@@ -128 +224,6 @@ where
 -        ordering
 +    fn rebalance_placement(&mut self) -> bool {
 +        let mut rotated = false;
@@ -1012,8 +928,7 @@ index a96bfe5..128b0df 100644
 +            rotated |= self.rebalance(parent);
 +        }
 +        rotated
-     }
- 
+@@ -131,9 +232,15 @@ where
 -    fn find_max_ordering(&self, index: usize, bounds: &Bounds<U>, mut max_ordering: u32) -> u32 {
 -        match &self.nodes[index] {
 -            Node::Leaf {
@@ -1038,9 +953,9 @@ index a96bfe5..128b0df 100644
 +                    if bounds.intersects(member) {
 +                        return *member_order;
 +                    }
-                 }
+@@ -140,0 +248 @@ where
 +                order
-             }
+@@ -142,13 +250,6 @@ where
 -            Node::Internal {
 -                left,
 -                right,
@@ -1060,7 +975,7 @@ index a96bfe5..128b0df 100644
 +                let (first, second) =
 +                    if self.nodes[left].max_ordering() > self.nodes[right].max_ordering() {
 +                        (left, right)
-                     } else {
+@@ -156,3 +257,5 @@ where
 -                        max_ordering = self.find_max_ordering(*right, bounds, max_ordering);
 -                        max_ordering = self.find_max_ordering(*left, bounds, max_ordering);
 -                    }
@@ -1069,20 +984,14 @@ index a96bfe5..128b0df 100644
 +                order = self.find_order(first, bounds, order);
 +                if order < self.nodes[second].max_ordering() {
 +                    order = self.find_order(second, bounds, order);
-                 }
+@@ -159,0 +263 @@ where
 +                order
-             }
-         }
+@@ -162 +265,0 @@ where
 -        max_ordering
-     }
- 
+@@ -165 +268 @@ where
 -    fn push_leaf(&mut self, bounds: Bounds<U>, order: u32) -> usize {
 +    fn push_leaf(&mut self, bounds: TreeBounds<U>, order: u32) -> usize {
-         self.nodes.push(Node::Leaf { bounds, order });
-         self.nodes.len() - 1
-     }
- 
-     fn push_internal(&mut self, left: usize, right: usize) -> usize {
+@@ -171,6 +274,8 @@ where
 -        let left_node = &self.nodes[left];
 -        let right_node = &self.nodes[right];
 -        let new_bounds = left_node.bounds().union(right_node.bounds());
@@ -1097,8 +1006,7 @@ index a96bfe5..128b0df 100644
 +        let a = &self.nodes[left];
 +        let b = &self.nodes[right];
 +        Node::Internal {
-             left,
-             right,
+@@ -179,3 +284,54 @@ where
 -            max_order: max_ordering,
 -        });
 -        self.nodes.len() - 1
@@ -1156,20 +1064,14 @@ index a96bfe5..128b0df 100644
 +            self.set_internal(index, left, right);
 +            false
 +        }
-     }
- }
- 
-@@ -191,24 +347,73 @@ where
-             root: None,
-             nodes: Vec::new(),
-             stack: Vec::new(),
+@@ -193,0 +350,27 @@ where
 +            group_members: Vec::new(),
 +            last_leaf: None,
 +            last_path: Vec::new(),
-         }
-     }
- }
- 
++        }
++    }
++}
++
 +// Stored corners keep child coverage exact across rotations.
 +#[derive(Debug, Clone, PartialEq)]
 +struct TreeBounds<U: Clone + Debug + Default + PartialEq> {
@@ -1190,8 +1092,7 @@ index a96bfe5..128b0df 100644
 +        Self {
 +            min: self.min.min(&other.min),
 +            max: self.max.max(&other.max),
-+        }
-+    }
+@@ -195,0 +379,15 @@ where
 +    fn intersects(&self, other: &Self) -> bool {
 +        self.min.x < other.max.x
 +            && self.max.x > other.min.x
@@ -1207,42 +1108,25 @@ index a96bfe5..128b0df 100644
 +    fn half_perimeter(&self) -> U {
 +        (self.max.x.clone() - self.min.x.clone()) + (self.max.y.clone() - self.min.y.clone())
 +    }
-+}
-+
- #[derive(Debug, Clone)]
- enum Node<U>
- where
-     U: Clone + Debug + Default + PartialEq,
- {
-     Leaf {
+@@ -204 +402 @@ where
 -        bounds: Bounds<U>,
 +        bounds: TreeBounds<U>,
-         order: u32,
-     },
+@@ -206,0 +405,6 @@ where
 +    Group {
 +        bounds: TreeBounds<U>,
 +        start: usize,
 +        end: usize,
 +        max_order: u32,
 +    },
-     Internal {
-         left: usize,
-         right: usize,
+@@ -210 +414 @@ where
 -        bounds: Bounds<U>,
 +        bounds: TreeBounds<U>,
-         max_order: u32,
+@@ -211,0 +416 @@ where
 +        height: usize,
-     },
- }
- 
-@@ -216,10 +421,17 @@ impl<U> Node<U>
- where
-     U: Clone + Debug + Default + PartialEq,
- {
+@@ -219 +424 @@ where
 -    fn bounds(&self) -> &Bounds<U> {
 +    fn bounds(&self) -> &TreeBounds<U> {
-         match self {
-             Node::Leaf { bounds, .. } => bounds,
+@@ -222 +427,8 @@ where
 -            Node::Internal { bounds, .. } => bounds,
 +            Node::Group { bounds, .. } | Node::Internal { bounds, .. } => bounds,
 +        }
@@ -1252,13 +1136,7 @@ index a96bfe5..128b0df 100644
 +        match self {
 +            Self::Leaf { .. } | Self::Group { .. } => 0,
 +            Self::Internal { height, .. } => *height,
-         }
-     }
- 
-@@ -228,11 +440,329 @@ where
-             Node::Leaf {
-                 order: ordering, ..
-             } => *ordering,
+@@ -231,4 +443,321 @@ where
 -            Node::Internal {
 -                max_order: max_ordering,
 -                ..
@@ -1584,47 +1462,29 @@ index a96bfe5..128b0df 100644
 +                    burst_leaves.push((b, actual));
 +                }
 +            }
-         }
+@@ -235,0 +765 @@ where
 +        Ok(())
-     }
- }
- 
 diff --git a/src/element.rs b/src/element.rs
-index a3fc626..a5778d6 100644
+index a3fc6269f..a5778d64f 100644
 --- a/src/element.rs
 +++ b/src/element.rs
-@@ -272,8 +272,13 @@ impl<C: RenderOnce> IntoElement for Component<C> {
- }
- 
- /// A globally unique identifier for an element, used to track state across frames.
+@@ -274,0 +275,5 @@ impl<C: RenderOnce> IntoElement for Component<C> {
 +///
 +/// Keep short paths inline without carrying 32 entries through every draw phase
 +/// and state-map operation. Longer paths spill into SmallVec's existing dynamic
 +/// storage: this is not a depth limit. Equality, hashing and display retain the
 +/// entire ordered path. Window's active and deferred stacks use the same capacity.
- #[derive(Deref, DerefMut, Default, Debug, Eq, PartialEq, Hash)]
+@@ -276 +281 @@ impl<C: RenderOnce> IntoElement for Component<C> {
 -pub struct GlobalElementId(pub(crate) SmallVec<[ElementId; 32]>);
 +pub struct GlobalElementId(pub(crate) SmallVec<[ElementId; 8]>);
- 
- impl Display for GlobalElementId {
-     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 diff --git a/src/elements/div.rs b/src/elements/div.rs
-index 4d4e176..6085ff9 100644
+index 4d4e17691..6085ff990 100644
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -44,7 +44,7 @@ use util::ResultExt;
- 
- use super::ImageCacheProvider;
- 
+@@ -47 +47 @@ use super::ImageCacheProvider;
 -const DRAG_THRESHOLD: f64 = 2.;
 +use crate::window::POINTER_DRAG_THRESHOLD;
- const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
- const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
- 
-@@ -505,16 +505,39 @@ impl Interactivity {
-         T: 'static,
-         W: 'static + Render,
-     {
+@@ -507,0 +508,28 @@ impl Interactivity {
 +        let value = Arc::new(value);
 +        self.bind_drag_start(Box::new(move |_, offset, window, cx| {
 +            let ghost = constructor(&value, offset, window, cx).into();
@@ -1653,11 +1513,10 @@ index 4d4e176..6085ff9 100644
 +    }
 +
 +    fn bind_drag_start(&mut self, listener: DragListener) {
-         debug_assert!(
-             self.drag_listener.is_none(),
+@@ -510 +538 @@ impl Interactivity {
 -            "calling on_drag more than once on the same element is not supported"
 +            "binding more than one drag source on the same element is not supported"
-         );
+@@ -512,6 +540 @@ impl Interactivity {
 -        self.drag_listener = Some((
 -            Arc::new(value),
 -            Box::new(move |value, offset, window, cx| {
@@ -1665,13 +1524,7 @@ index 4d4e176..6085ff9 100644
 -            }),
 -        ));
 +        self.drag_listener = Some(listener);
-     }
- 
-     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
-@@ -1143,6 +1166,21 @@ pub trait StatefulInteractiveElement: InteractiveElement {
-         self
-     }
- 
+@@ -1145,0 +1169,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
 +    /// See [`Interactivity::on_drag_from_press`].
 +    fn on_drag_from_press<T: 'static, W: 'static + Render>(
 +        mut self,
@@ -1687,13 +1540,7 @@ index 4d4e176..6085ff9 100644
 +        self
 +    }
 +
-     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
-     /// passed to the callback is true when the hover starts and false when it ends.
-     /// The fluent API equivalent to [`Interactivity::on_hover`]
-@@ -1194,8 +1232,14 @@ pub(crate) type ScrollWheelListener =
- 
- pub(crate) type ClickListener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
- 
+@@ -1197,2 +1235,8 @@ pub(crate) type ClickListener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) +
 -pub(crate) type DragListener =
 -    Box<dyn Fn(&dyn Any, Point<Pixels>, &mut Window, &mut App) -> AnyView + 'static>;
 +pub(crate) type DragListener = Box<
@@ -1704,32 +1551,18 @@ index 4d4e176..6085ff9 100644
 +        &mut App,
 +    ) -> Option<(Arc<dyn Any>, AnyView)>,
 +>;
- 
- type DropListener = Box<dyn Fn(&dyn Any, &mut Window, &mut App) + 'static>;
- 
-@@ -1225,7 +1269,9 @@ pub fn div() -> Div {
-         interactivity: Interactivity::new(),
-         children: SmallVec::default(),
-         prepaint_listener: None,
+@@ -1227,0 +1272 @@ pub fn div() -> Div {
 +        accessibility: None,
-         image_cache: None,
+@@ -1228,0 +1274 @@ pub fn div() -> Div {
 +        modal_mouse: false,
-     }
- }
- 
-@@ -1234,10 +1280,35 @@ pub struct Div {
-     interactivity: Interactivity,
-     children: SmallVec<[StackSafe<AnyElement>; 2]>,
-     prepaint_listener: Option<Box<dyn Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static>>,
+@@ -1236,0 +1283,4 @@ pub struct Div {
 +    accessibility: Option<(
 +        crate::AccessibilityDescriptor,
 +        crate::accessibility::AccessibilityCallback,
 +    )>,
-     image_cache: Option<Box<dyn ImageCacheProvider>>,
+@@ -1237,0 +1288 @@ pub struct Div {
 +    modal_mouse: bool,
- }
- 
- impl Div {
+@@ -1240,0 +1292,20 @@ impl Div {
 +    /// Restrict window mouse dispatch to this full-window modal and its directly painted
 +    /// descendants. This also excludes raw capture-phase listeners and retires pointer
 +    /// captures outside the modal.
@@ -1750,35 +1583,19 @@ index 4d4e176..6085ff9 100644
 +        self
 +    }
 +
-     /// Add a listener to be called when the children of this `Div` are prepainted.
-     /// This allows you to store the [`Bounds`] of the children for later use.
-     pub fn on_children_prepainted(
-@@ -1363,14 +1434,19 @@ impl Element for Div {
-             0
-         });
- 
+@@ -1366,2 +1436,0 @@ impl Element for Div {
 -        let mut child_min = point(Pixels::MAX, Pixels::MAX);
 -        let mut child_max = Point::default();
-         if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
-             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
-         }
+@@ -1370,0 +1440,5 @@ impl Element for Div {
 +        #[cfg(any(feature = "inspector", debug_assertions))]
 +        let needs_inspector_content_size = inspector_id.is_some() && window.has_active_inspector();
 +        #[cfg(not(any(feature = "inspector", debug_assertions)))]
 +        let needs_inspector_content_size = false;
 +
-         let content_size = if request_layout.child_layout_ids.is_empty() {
-             bounds.size
-         } else if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
+@@ -1373,0 +1448,2 @@ impl Element for Div {
 +            let mut child_min = point(Pixels::MAX, Pixels::MAX);
 +            let mut child_max = Point::default();
-             let mut state = scroll_handle.0.borrow_mut();
-             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
-             for child_layout_id in &request_layout.child_layout_ids {
-@@ -1380,7 +1456,12 @@ impl Element for Div {
-                 state.child_bounds.push(child_bounds);
-             }
-             (child_max - child_min).into()
+@@ -1383 +1459,6 @@ impl Element for Div {
 -        } else {
 +        } else if has_prepaint_listener
 +            || self.interactivity.scroll_offset.is_some()
@@ -1786,25 +1603,13 @@ index 4d4e176..6085ff9 100644
 +        {
 +            let mut child_min = point(Pixels::MAX, Pixels::MAX);
 +            let mut child_max = Point::default();
-             for child_layout_id in &request_layout.child_layout_ids {
-                 let child_bounds = window.layout_bounds(*child_layout_id);
-                 child_min = child_min.min(&child_bounds.origin);
-@@ -1391,6 +1472,11 @@ impl Element for Div {
-                 }
-             }
-             (child_max - child_min).into()
+@@ -1393,0 +1475,5 @@ impl Element for Div {
 +        } else {
 +            // Passive non-scrolling container with no prepaint listener or active
 +            // inspector: skip the unobserved parent extent fold; each child still
 +            // resolves its own layout bounds once during its own prepaint.
 +            bounds.size
-         };
- 
-         if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
-@@ -1410,10 +1496,28 @@ impl Element for Div {
-                     return hitbox;
-                 }
- 
+@@ -1413,3 +1499,10 @@ impl Element for Div {
 -                window.with_element_offset(scroll_offset, |window| {
 -                    for child in &mut self.children {
 -                        child.prepaint(window, cx);
@@ -1818,7 +1623,7 @@ index 4d4e176..6085ff9 100644
 +                            },
 +                            callback.clone(),
 +                        );
-                     }
+@@ -1416,0 +1510,11 @@ impl Element for Div {
 +                }
 +                let modal_hitbox = self
 +                    .modal_mouse
@@ -1830,18 +1635,12 @@ index 4d4e176..6085ff9 100644
 +                            child.prepaint(window, cx);
 +                        }
 +                    });
-                 });
- 
-                 if let Some(listener) = self.prepaint_listener.as_ref() {
-@@ -1441,25 +1545,31 @@ impl Element for Div {
-             .as_mut()
-             .map(|provider| provider.provide(window, cx));
- 
+@@ -1443,0 +1548,4 @@ impl Element for Div {
 +        let modal_hitbox = self
 +            .modal_mouse
 +            .then(|| hitbox.as_ref().map(|hitbox| hitbox.id))
 +            .flatten();
-         window.with_image_cache(image_cache, |window| {
+@@ -1445,12 +1553,13 @@ impl Element for Div {
 -            self.interactivity.paint(
 -                global_id,
 -                inspector_id,
@@ -1867,7 +1666,7 @@ index 4d4e176..6085ff9 100644
 +                        if style.display == Display::None {
 +                            return;
 +                        }
- 
+@@ -1458,5 +1567,6 @@ impl Element for Div {
 -                    for child in &mut self.children {
 -                        child.paint(window, cx);
 -                    }
@@ -1879,22 +1678,10 @@ index 4d4e176..6085ff9 100644
 +                    },
 +                )
 +            });
-         });
-     }
- }
-@@ -1517,7 +1627,7 @@ pub struct Interactivity {
-     pub(crate) drop_listeners: Vec<(TypeId, DropListener)>,
-     pub(crate) can_drop_predicate: Option<CanDropPredicate>,
-     pub(crate) click_listeners: Vec<ClickListener>,
+@@ -1520 +1630 @@ pub struct Interactivity {
 -    pub(crate) drag_listener: Option<(Arc<dyn Any>, DragListener)>,
 +    pub(crate) drag_listener: Option<DragListener>,
-     pub(crate) hover_listener: Option<Box<dyn Fn(&bool, &mut Window, &mut App)>>,
-     pub(crate) tooltip_builder: Option<TooltipBuilder>,
-     pub(crate) window_control: Option<WindowControlArea>,
-@@ -1787,6 +1897,26 @@ impl Interactivity {
-         cx: &mut App,
-         f: impl FnOnce(&Style, &mut Window, &mut App),
-     ) {
+@@ -1789,0 +1900,20 @@ impl Interactivity {
 +        if self.hover_style.is_some()
 +            || self.group_hover_style.is_some()
 +            || self.hover_listener.is_some()
@@ -1915,43 +1702,25 @@ index 4d4e176..6085ff9 100644
 +                painted_hover,
 +            );
 +        }
-         self.hovered = hitbox.map(|hitbox| hitbox.is_hovered(window));
-         window.with_optional_element_state::<InteractiveElementState, _>(
-             global_id,
-@@ -1842,7 +1972,7 @@ impl Interactivity {
-                                             }
- 
-                                             if let Some(group) = self.group.clone() {
+@@ -1845 +1975 @@ impl Interactivity {
 -                                                GroupHitboxes::push(group, hitbox.id, cx);
 +                                                GroupHitboxes::push(group, hitbox, cx);
-                                             }
- 
-                                             if let Some(area) = self.window_control {
-@@ -2085,6 +2215,10 @@ impl Interactivity {
-         let drop_listeners = mem::take(&mut self.drop_listeners);
-         let click_listeners = mem::take(&mut self.click_listeners);
-         let can_drop_predicate = mem::take(&mut self.can_drop_predicate);
+@@ -2087,0 +2218,4 @@ impl Interactivity {
 +        let tracks_pointer_click = !click_listeners.is_empty()
 +            || drag_listener.is_some()
 +            || self.active_style.is_some()
 +            || self.group_active_style.is_some();
- 
-         if !drop_listeners.is_empty() {
-             let hitbox = hitbox.clone();
-@@ -2156,16 +2290,22 @@ impl Interactivity {
-                         let mut pending_mouse_down = pending_mouse_down.borrow_mut();
-                         if let Some(mouse_down) = pending_mouse_down.clone()
-                             && !cx.has_active_drag()
+@@ -2159,2 +2293,3 @@ impl Interactivity {
 -                            && (event.position - mouse_down.position).magnitude() > DRAG_THRESHOLD
 -                            && let Some((drag_value, drag_listener)) = drag_listener.take()
 +                            && (event.position - mouse_down.position).magnitude()
 +                                > POINTER_DRAG_THRESHOLD
 +                            && let Some(drag_listener) = drag_listener.take()
-                         {
+@@ -2162 +2297,2 @@ impl Interactivity {
 -                            *clicked_state.borrow_mut() = ElementClickedState::default();
 +                            let previous_click =
 +                                clicked_state.replace(ElementClickedState::default());
-                             let cursor_offset = event.position - hitbox.origin;
+@@ -2164,2 +2300,6 @@ impl Interactivity {
 -                            let drag =
 -                                (drag_listener)(drag_value.as_ref(), cursor_offset, window, cx);
 +                            let Some((value, view)) =
@@ -1960,63 +1729,33 @@ index 4d4e176..6085ff9 100644
 +                                clicked_state.replace(previous_click);
 +                                return;
 +                            };
-                             cx.active_drag = Some(AnyDrag {
+@@ -2167,2 +2307,2 @@ impl Interactivity {
 -                                view: drag,
 -                                value: drag_value,
 +                                view,
 +                                value,
-                                 cursor_offset,
-                                 cursor_style: drag_cursor_style,
-                             });
-@@ -2258,12 +2398,10 @@ impl Interactivity {
-                     .get_or_insert_with(Default::default)
-                     .clone();
- 
+@@ -2261,4 +2401 @@ impl Interactivity {
 -                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
 -                    if phase != DispatchPhase::Bubble {
 -                        return;
 -                    }
 +                window.on_pointer_hover_change(move |window, cx| {
-                     let is_hovered = has_mouse_down.borrow().is_none()
-                         && !cx.has_active_drag()
+@@ -2266,0 +2404 @@ impl Interactivity {
 +                        && !window.is_pointer_dragging()
-                         && hitbox.is_hovered(window);
-                     let mut was_hovered = was_hovered.borrow_mut();
- 
-@@ -2272,6 +2410,9 @@ impl Interactivity {
-                         drop(was_hovered);
- 
-                         hover_listener(&is_hovered, window, cx);
+@@ -2274,0 +2413,3 @@ impl Interactivity {
 +                        true
 +                    } else {
 +                        false
-                     }
-                 });
-             }
-@@ -2295,14 +2436,17 @@ impl Interactivity {
-                     let pending_mouse_down = pending_mouse_down.clone();
-                     let source_bounds = hitbox.bounds;
-                     move |window: &Window| {
+@@ -2298 +2439,2 @@ impl Interactivity {
 -                        pending_mouse_down.borrow().is_none()
 +                        !window.is_pointer_dragging()
 +                            && pending_mouse_down.borrow().is_none()
-                             && source_bounds.contains(&window.mouse_position())
-                     }
-                 });
-                 let check_is_hovered = Rc::new({
-                     let hitbox = hitbox.clone();
-                     move |window: &Window| {
+@@ -2305 +2447,3 @@ impl Interactivity {
 -                        pending_mouse_down.borrow().is_none() && hitbox.is_hovered(window)
 +                        !window.is_pointer_dragging()
 +                            && pending_mouse_down.borrow().is_none()
 +                            && hitbox.is_hovered(window)
-                     }
-                 });
-                 register_tooltip_mouse_handlers(
-@@ -2319,6 +2463,27 @@ impl Interactivity {
-                 .clicked_state
-                 .get_or_insert_with(Default::default)
-                 .clone();
+@@ -2321,0 +2466,21 @@ impl Interactivity {
 +            if tracks_pointer_click {
 +                let pending = element_state.pending_mouse_down.clone();
 +                let clicked = active_state.clone();
@@ -2038,74 +1777,39 @@ index 4d4e176..6085ff9 100644
 +                    had_press || was_clicked
 +                });
 +            }
-             if active_state.borrow().is_clicked() {
-                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _cx| {
-                     if phase == DispatchPhase::Capture {
-@@ -2495,7 +2660,7 @@ impl Interactivity {
-         }
- 
-         if let Some(hitbox) = hitbox {
+@@ -2498 +2663 @@ impl Interactivity {
 -            if !cx.has_active_drag() {
 +            if !cx.has_active_drag() && !window.is_pointer_dragging() {
-                 if let Some(group_hover) = self.group_hover_style.as_ref()
-                     && let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx)
-                     && group_hitbox_id.is_hovered(window)
-@@ -2756,6 +2921,12 @@ fn handle_tooltip_mouse_move(
-                 async move |cx| {
-                     cx.background_executor().timer(TOOLTIP_SHOW_DELAY).await;
-                     cx.update(|window, cx| {
+@@ -2758,0 +2924,6 @@ fn handle_tooltip_mouse_move(
 +                        // A capture listener can consume movement before this
 +                        // pending tooltip receives its cancellation event.
 +                        if window.is_pointer_dragging() {
 +                            active_tooltip.borrow_mut().take();
 +                            return;
 +                        }
-                         let new_tooltip =
-                             build_tooltip(window, cx).map(|(view, tooltip_is_hoverable)| {
-                                 let active_tooltip = active_tooltip.clone();
-@@ -2872,26 +3043,34 @@ fn handle_tooltip_check_visible_and_update(
-     active_tooltip.borrow().is_some()
- }
- 
+@@ -2874,0 +3046,4 @@ fn handle_tooltip_check_visible_and_update(
 +// Bounds are conservative invalidation metadata only. Style calculation still
 +// uses the current group's actual hitbox and ordinary occlusion rules.
 +type GroupHitboxDependency = (HitboxId, Bounds<Pixels>);
 +
- #[derive(Default)]
+@@ -2876 +3051 @@ fn handle_tooltip_check_visible_and_update(
 -pub(crate) struct GroupHitboxes(HashMap<SharedString, SmallVec<[HitboxId; 1]>>);
 +pub(crate) struct GroupHitboxes(HashMap<SharedString, SmallVec<[GroupHitboxDependency; 1]>>);
- 
- impl Global for GroupHitboxes {}
- 
- impl GroupHitboxes {
-     pub fn get(name: &SharedString, cx: &mut App) -> Option<HitboxId> {
+@@ -2881,0 +3057,4 @@ impl GroupHitboxes {
 +        Self::dependency(name, cx).map(|(id, _)| id)
 +    }
 +
 +    fn dependency(name: &SharedString, cx: &mut App) -> Option<GroupHitboxDependency> {
-         cx.default_global::<Self>()
-             .0
-             .get(name)
-             .and_then(|bounds_stack| bounds_stack.last())
+@@ -2886 +3065 @@ impl GroupHitboxes {
 -            .cloned()
 +            .copied()
-     }
- 
+@@ -2889 +3068 @@ impl GroupHitboxes {
 -    pub fn push(name: SharedString, hitbox_id: HitboxId, cx: &mut App) {
 +    pub fn push(name: SharedString, hitbox: &Hitbox, cx: &mut App) {
-         cx.default_global::<Self>()
-             .0
-             .entry(name)
-             .or_default()
+@@ -2894 +3073 @@ impl GroupHitboxes {
 -            .push(hitbox_id);
 +            .push((hitbox.id, hitbox.bounds.intersect(&hitbox.content_mask.bounds)));
-     }
- 
-     pub fn pop(name: &SharedString, cx: &mut App) {
-@@ -2904,6 +3083,18 @@ pub struct Stateful<E> {
-     pub(crate) element: E,
- }
- 
+@@ -2906,0 +3086,12 @@ pub struct Stateful<E> {
 +impl Stateful<Div> {
 +    /// Attach native semantics to this stateful control without changing its layout.
 +    pub fn accessibility(
@@ -2118,39 +1822,21 @@ index 4d4e176..6085ff9 100644
 +    }
 +}
 +
- impl<E> Styled for Stateful<E>
- where
-     E: Styled,
 diff --git a/src/gpui.rs b/src/gpui.rs
-index 805dbbd..79bf062 100644
+index 805dbbdfe..79bf062e2 100644
 --- a/src/gpui.rs
 +++ b/src/gpui.rs
-@@ -6,6 +6,8 @@
- 
- extern crate self as gpui;
- 
+@@ -8,0 +9,2 @@ extern crate self as gpui;
 +mod accessibility;
 +pub use accessibility::*;
- #[macro_use]
- mod action;
- mod app;
 diff --git a/src/interactive.rs b/src/interactive.rs
-index dafe623..9d1b56a 100644
+index dafe623df..9d1b56a26 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
-@@ -86,6 +86,8 @@ pub enum TouchPhase {
-     Moved,
-     /// The touch phase has ended
-     Ended,
+@@ -88,0 +89,2 @@ pub enum TouchPhase {
 +    /// The platform cancelled the physical gesture.
 +    Cancelled,
- }
- 
- /// A mouse down event from the platform
-@@ -361,6 +363,22 @@ impl MouseMoveEvent {
- /// A mouse wheel event from the platform
- #[derive(Clone, Debug, Default)]
- pub struct ScrollWheelEvent {
+@@ -363,0 +366,16 @@ pub struct ScrollWheelEvent {
 +    /// True when the platform inverted device scroll direction for user preferences.
 +    /// Raw `delta` remains suitable for ordinary content scrolling.
 +    pub direction_inverted_from_device: bool,
@@ -2167,13 +1853,7 @@ index dafe623..9d1b56a 100644
 +    /// scrolling must use `delta`, not this optional parameter-input metadata.
 +    pub wheel_ticks: Option<Point<f32>>,
 +
-     /// The position of the mouse on the window.
-     pub position: Point<Pixels>,
- 
-@@ -374,6 +392,31 @@ pub struct ScrollWheelEvent {
-     pub touch_phase: TouchPhase,
- }
- 
+@@ -376,0 +395,25 @@ pub struct ScrollWheelEvent {
 +impl ScrollWheelEvent {
 +    /// Opt-in physical detents, with user-preference inversion undone once.
 +    pub fn physical_wheel_ticks(&self) -> Option<Point<f32>> {
@@ -2199,13 +1879,7 @@ index dafe623..9d1b56a 100644
 +    }
 +}
 +
- impl Sealed for ScrollWheelEvent {}
- impl InputEvent for ScrollWheelEvent {
-     fn to_platform_input(self) -> PlatformInput {
-@@ -496,6 +539,13 @@ impl Deref for MouseExitEvent {
- #[derive(Debug, Clone, Default)]
- pub struct ExternalPaths(pub(crate) SmallVec<[PathBuf; 2]>);
- 
+@@ -498,0 +542,7 @@ pub struct ExternalPaths(pub(crate) SmallVec<[PathBuf; 2]>);
 +#[cfg(feature = "test-support")]
 +impl From<Vec<PathBuf>> for ExternalPaths {
 +    fn from(paths: Vec<PathBuf>) -> Self {
@@ -2213,12 +1887,70 @@ index dafe623..9d1b56a 100644
 +    }
 +}
 +
- impl ExternalPaths {
-     /// Convert this collection of paths into a slice.
-     pub fn paths(&self) -> &[PathBuf] {
-diff --git a/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
+diff --git a/src/platform.rs b/src/platform.rs
+index 047a00554..63b74237d 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -0,0 +1,2 @@
++#[cfg(any(target_os = "macos", test))]
++mod accessibility_bridge;
+@@ -221,0 +224,7 @@ pub(crate) trait Platform: 'static {
++    fn prompt_for_paths_with_directory(
++        &self,
++        options: PathPromptOptions,
++        _directory: Option<&Path>,
++    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
++        self.prompt_for_paths(options)
++    }
+@@ -231,0 +241,8 @@ pub(crate) trait Platform: 'static {
++    /// Hex patch: consulted when the OS asks whether the app may terminate.
++    /// The callback returns true when it defers the answer to
++    /// [`Platform::reply_to_quit`]; false terminates immediately. Platforms
++    /// without such a request ignore the callback.
++    fn on_should_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
++    /// Hex patch: answer a request deferred by the `on_should_quit` callback.
++    /// Ignored when no request is pending.
++    fn reply_to_quit(&self, _terminate: bool) {}
+@@ -491,0 +509,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
++    fn publish_accessibility(&self, _nodes: Vec<crate::AccessibilityNode>, _refused: bool) {}
++    /// Revoke before accepted close callbacks or UI-owned resources are released.
++    fn revoke_accessibility(&self) {}
++    fn on_accessibility_action(
++        &self,
++        _callback: Box<dyn FnMut(crate::AccessibilityRequest) -> bool>,
++    ) {
++    }
+@@ -500,0 +526,3 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
++    fn capture_rgba(&self, _scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
++        Err("offscreen GPU frame capture is unsupported on this platform".into())
++    }
+@@ -1228,0 +1257 @@ impl Default for WindowOptions {
++                hide_native_window_controls: Default::default(),
+@@ -1257,0 +1287,4 @@ pub struct TitlebarOptions {
++
++    /// Hide the standard macOS close, minimize, and zoom buttons.
++    /// This does not change the native titlebar or window movement/resizing flags.
++    pub hide_native_window_controls: bool,
+@@ -1411,0 +1445,4 @@ pub enum CursorStyle {
++    /// A persistent invisible cursor for a window-scoped pointer adjustment.
++    /// macOS uses a transparent image, without changing NSCursor hide counts.
++    Hidden,
++
+@@ -1439,0 +1477,6 @@ pub enum CursorStyle {
++    /// A bracket cursor for trimming an item from its left edge.
++    ResizeLeftBracket,
++
++    /// A bracket cursor for trimming an item from its right edge.
++    ResizeRightBracket,
++
+@@ -1443,0 +1487,4 @@ pub enum CursorStyle {
++    /// Repeat/loop editing cursor. macOS caches original circular-arrow artwork;
++    /// other platforms retain a horizontal resize fallback.
++    Loop,
++
+diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
 new file mode 100644
-index 0000000..cc321d8
+index 000000000..cc321d859
 --- /dev/null
 +++ b/src/platform/accessibility_bridge.rs
 @@ -0,0 +1,288 @@
@@ -2511,54 +2243,194 @@ index 0000000..cc321d8
 +    }
 +}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc..82bb47c 100644
+index d00fbdc7f..18c04a805 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
-@@ -551,8 +551,10 @@ impl BladeRenderer {
-     }
- 
-     #[cfg(target_os = "macos")]
+@@ -554,2 +554,4 @@ impl BladeRenderer {
 -    pub fn layer(&self) -> metal::MetalLayer {
 -        unsafe { foreign_types::ForeignType::from_ptr(self.layer_ptr()) }
 +    pub fn layer(&self) -> &metal::MetalLayerRef {
 +        // SAFETY: Surface retains this CAMetalLayer for the lifetime of self.
 +        // The pointer does not transfer ownership to the caller.
 +        unsafe { foreign_types::ForeignTypeRef::from_ptr(self.layer_ptr()) }
-     }
- 
-     #[cfg(target_os = "macos")]
+@@ -651,0 +654 @@ impl BladeRenderer {
++        self.encode_scene(scene, frame.texture_view());
+@@ -652,0 +656,129 @@ impl BladeRenderer {
++        self.command_encoder.present(frame);
++        let sync_point = self.gpu.submit(&mut self.command_encoder);
++
++        profiling::scope!("finish");
++        self.instance_belt.flush(&sync_point);
++        self.atlas.after_frame(&sync_point);
++
++        self.wait_for_gpu();
++        self.last_sync_point = Some(sync_point);
++    }
++
++    pub fn render_to_rgba(&mut self, scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
++        self.wait_for_gpu();
++        let width = self.surface_config.size.width;
++        let height = self.surface_config.size.height;
++        if width == 0 || height == 0 {
++            return Err("cannot capture zero-sized GPU surface".into());
++        }
++        let format = self.surface.info().format;
++        let unaligned_row = width
++            .checked_mul(4)
++            .ok_or_else(|| "capture row size overflow".to_owned())?;
++        let bytes_per_row = unaligned_row
++            .checked_add(255)
++            .map(|value| value & !255)
++            .ok_or_else(|| "aligned capture row size overflow".to_owned())?;
++        let total_bytes = u64::from(bytes_per_row)
++            .checked_mul(u64::from(height))
++            .ok_or_else(|| "capture buffer size overflow".to_owned())?;
++        let extent = gpu::Extent {
++            width,
++            height,
++            depth: 1,
++        };
++
++        let target_texture = self.gpu.create_texture(gpu::TextureDesc {
++            name: "capture target",
++            format,
++            size: extent,
++            array_layer_count: 1,
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: gpu::TextureDimension::D2,
++            usage: gpu::TextureUsage::TARGET | gpu::TextureUsage::COPY,
++            external: None,
++        });
++        let target_view = self.gpu.create_texture_view(
++            target_texture,
++            gpu::TextureViewDesc {
++                name: "capture target view",
++                format,
++                dimension: gpu::ViewDimension::D2,
++                subresources: &gpu::TextureSubresources::default(),
++            },
++        );
++        let readback_buffer = self.gpu.create_buffer(gpu::BufferDesc {
++            name: "capture readback",
++            size: total_bytes,
++            memory: gpu::Memory::Shared,
++        });
++
++        self.command_encoder.start();
++        self.atlas.before_frame(&mut self.command_encoder);
++        self.command_encoder.init_texture(target_texture);
++        self.encode_scene(scene, target_view);
++        {
++            let mut transfer = self.command_encoder.transfer("capture readback");
++            transfer.copy_texture_to_buffer(
++                gpu::TexturePiece {
++                    texture: target_texture,
++                    mip_level: 0,
++                    array_layer: 0,
++                    origin: [0, 0, 0],
++                },
++                gpu::BufferPiece {
++                    buffer: readback_buffer,
++                    offset: 0,
++                },
++                bytes_per_row,
++                extent,
++            );
++        }
++
++        let sync_point = self.gpu.submit(&mut self.command_encoder);
++        self.instance_belt.flush(&sync_point);
++        self.atlas.after_frame(&sync_point);
++        self.gpu.wait_for(&sync_point, !0);
++        self.last_sync_point = None;
++
++        let bgra = matches!(
++            format,
++            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
++        );
++        let mut rgba = Vec::with_capacity(
++            usize::try_from(u64::from(unaligned_row) * u64::from(height))
++                .map_err(|_| "capture pixel vector overflow".to_owned())?,
++        );
++        let raw_ptr = readback_buffer.data();
++        if raw_ptr.is_null() {
++            self.gpu.destroy_buffer(readback_buffer);
++            self.gpu.destroy_texture_view(target_view);
++            self.gpu.destroy_texture(target_texture);
++            return Err("capture readback buffer mapped null".into());
++        }
++        // SAFETY: `wait_for` has completed GPU writes to `readback_buffer`, which
++        // was allocated with `total_bytes` in `Memory::Shared` host-readable memory.
++        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes as usize) };
++        let row_stride = bytes_per_row as usize;
++        let row_bytes = unaligned_row as usize;
++        for y in 0..(height as usize) {
++            let row = &mapped[y * row_stride..y * row_stride + row_bytes];
++            if bgra {
++                for px in row.chunks_exact(4) {
++                    rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
++                }
++            } else {
++                for px in row.chunks_exact(4) {
++                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
++                }
++            }
++        }
++
++        self.gpu.destroy_buffer(readback_buffer);
++        self.gpu.destroy_texture_view(target_view);
++        self.gpu.destroy_texture(target_texture);
++        Ok((width, height, rgba))
++    }
++
++    fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
+@@ -669 +801 @@ impl BladeRenderer {
+-                    view: frame.texture_view(),
++                    view: target_view,
+@@ -719 +851 @@ impl BladeRenderer {
+-                                view: frame.texture_view(),
++                                view: target_view,
+@@ -908,10 +1039,0 @@ impl BladeRenderer {
+-
+-        self.command_encoder.present(frame);
+-        let sync_point = self.gpu.submit(&mut self.command_encoder);
+-
+-        profiling::scope!("finish");
+-        self.instance_belt.flush(&sync_point);
+-        self.atlas.after_frame(&sync_point);
+-
+-        self.wait_for_gpu();
+-        self.last_sync_point = Some(sync_point);
 diff --git a/src/platform/linux/platform.rs b/src/platform/linux/platform.rs
-index 322f5d7..ba74f97 100644
+index 322f5d761..ba74f9790 100644
 --- a/src/platform/linux/platform.rs
 +++ b/src/platform/linux/platform.rs
-@@ -702,7 +702,7 @@ impl CursorStyle {
-         // Based on cursor names from chromium:
-         // https://github.com/chromium/chromium/blob/d3069cf9c973dc3627fa75f64085c6a86c8f41bf/ui/base/cursor/cursor_factory.cc#L113
-         match self {
+@@ -705 +705 @@ impl CursorStyle {
 -            CursorStyle::Arrow => &[DEFAULT_CURSOR_ICON_NAME],
 +            CursorStyle::Hidden | CursorStyle::Arrow => &[DEFAULT_CURSOR_ICON_NAME],
-             CursorStyle::IBeam => &["text", "xterm"],
-             CursorStyle::Crosshair => &["crosshair", "cross"],
-             CursorStyle::ClosedHand => &["closedhand", "grabbing", "hand2"],
-@@ -710,7 +710,9 @@ impl CursorStyle {
-             CursorStyle::PointingHand => &["pointer", "hand", "hand2"],
-             CursorStyle::ResizeLeft => &["w-resize", "left_side"],
-             CursorStyle::ResizeRight => &["e-resize", "right_side"],
+@@ -713 +713,3 @@ impl CursorStyle {
 -            CursorStyle::ResizeLeftRight => &["ew-resize", "sb_h_double_arrow"],
 +            CursorStyle::ResizeLeftBracket => &["w-resize", "left_side"],
 +            CursorStyle::ResizeRightBracket => &["e-resize", "right_side"],
 +            CursorStyle::ResizeLeftRight | CursorStyle::Loop => &["ew-resize", "sb_h_double_arrow"],
-             CursorStyle::ResizeUp => &["n-resize", "top_side"],
-             CursorStyle::ResizeDown => &["s-resize", "bottom_side"],
-             CursorStyle::ResizeUpDown => &["sb_v_double_arrow", "ns-resize"],
+diff --git a/src/platform/linux/wayland.rs b/src/platform/linux/wayland.rs
+index 487bc9f38..504c60cd4 100644
+--- a/src/platform/linux/wayland.rs
++++ b/src/platform/linux/wayland.rs
+@@ -17 +17 @@ impl CursorStyle {
+-            CursorStyle::Arrow => Shape::Default,
++            CursorStyle::Hidden | CursorStyle::Arrow => Shape::Default,
+@@ -25 +25,3 @@ impl CursorStyle {
+-            CursorStyle::ResizeLeftRight => Shape::EwResize,
++            CursorStyle::ResizeLeftBracket => Shape::WResize,
++            CursorStyle::ResizeRightBracket => Shape::EResize,
++            CursorStyle::ResizeLeftRight | CursorStyle::Loop => Shape::EwResize,
 diff --git a/src/platform/linux/wayland/client.rs b/src/platform/linux/wayland/client.rs
-index 1ebdda3..9bf8b27 100644
+index 1ebdda3a2..9bf8b2741 100644
 --- a/src/platform/linux/wayland/client.rs
 +++ b/src/platform/linux/wayland/client.rs
-@@ -190,6 +190,256 @@ pub struct Output {
-     pub bounds: Bounds<DevicePixels>,
- }
- 
+@@ -192,0 +193,250 @@ pub struct Output {
 +// Axis metadata stays local to one wl_pointer.frame. Raw content accumulators
 +// retain their original arithmetic and routing; only optional parameter ticks
 +// are normalized per original axis before Shift can collapse both onto x.
@@ -2809,43 +2681,25 @@ index 1ebdda3..9bf8b27 100644
 +    }
 +}
 +
- pub(crate) struct WaylandClientState {
-     serial_tracker: SerialTracker,
-     globals: Globals,
-@@ -217,13 +467,8 @@ pub(crate) struct WaylandClientState {
-     repeat: KeyRepeat,
-     pub modifiers: Modifiers,
-     pub capslock: Capslock,
+@@ -220 +470 @@ pub(crate) struct WaylandClientState {
 -    axis_source: AxisSource,
 +    axis_frame: AxisFrame,
-     pub mouse_location: Option<Point<Pixels>>,
+@@ -222,5 +471,0 @@ pub(crate) struct WaylandClientState {
 -    continuous_scroll_delta: Option<Point<Pixels>>,
 -    discrete_scroll_delta: Option<Point<f32>>,
 -    vertical_modifier: f32,
 -    horizontal_modifier: f32,
 -    scroll_event_received: bool,
-     enter_token: Option<()>,
-     button_pressed: Option<MouseButton>,
-     mouse_focused_window: Option<WaylandWindowStatePtr>,
-@@ -596,13 +841,8 @@ impl WaylandClient {
-                 platform: false,
-             },
-             capslock: Capslock { on: false },
+@@ -599,2 +844 @@ impl WaylandClient {
 -            scroll_event_received: false,
 -            axis_source: AxisSource::Wheel,
 +            axis_frame: AxisFrame::default(),
-             mouse_location: None,
+@@ -602,4 +845,0 @@ impl WaylandClient {
 -            continuous_scroll_delta: None,
 -            discrete_scroll_delta: None,
 -            vertical_modifier: -1.0,
 -            horizontal_modifier: -1.0,
-             button_pressed: None,
-             mouse_focused_window: None,
-             keyboard_focused_window: None,
-@@ -1686,128 +1926,27 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
-                 }
-             }
- 
+@@ -1689,122 +1929,21 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
 -            // Axis Events
 -            wl_pointer::Event::AxisSource {
 -                axis_source: WEnum::Value(axis_source),
@@ -2989,13 +2843,7 @@ index 1ebdda3..9bf8b27 100644
 +                    });
 +                    drop(state);
 +                    window.handle_input(input);
-                 }
-             }
-             _ => {}
-@@ -2157,3 +2296,283 @@ impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, ()>
-         }
-     }
- }
+@@ -2159,0 +2299,280 @@ impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, ()>
 +
 +#[cfg(test)]
 +mod axis_frame_tests {
@@ -3276,49 +3124,18 @@ index 1ebdda3..9bf8b27 100644
 +        assert_eq!(finish(&mut f).1, Some(point(0.0, -0.25)));
 +    }
 +}
-diff --git a/src/platform/linux/wayland.rs b/src/platform/linux/wayland.rs
-index 487bc9f..504c60c 100644
---- a/src/platform/linux/wayland.rs
-+++ b/src/platform/linux/wayland.rs
-@@ -14,7 +14,7 @@ use crate::CursorStyle;
- impl CursorStyle {
-     pub(super) fn to_shape(self) -> Shape {
-         match self {
--            CursorStyle::Arrow => Shape::Default,
-+            CursorStyle::Hidden | CursorStyle::Arrow => Shape::Default,
-             CursorStyle::IBeam => Shape::Text,
-             CursorStyle::Crosshair => Shape::Crosshair,
-             CursorStyle::ClosedHand => Shape::Grabbing,
-@@ -22,7 +22,9 @@ impl CursorStyle {
-             CursorStyle::PointingHand => Shape::Pointer,
-             CursorStyle::ResizeLeft => Shape::WResize,
-             CursorStyle::ResizeRight => Shape::EResize,
--            CursorStyle::ResizeLeftRight => Shape::EwResize,
-+            CursorStyle::ResizeLeftBracket => Shape::WResize,
-+            CursorStyle::ResizeRightBracket => Shape::EResize,
-+            CursorStyle::ResizeLeftRight | CursorStyle::Loop => Shape::EwResize,
-             CursorStyle::ResizeUp => Shape::NResize,
-             CursorStyle::ResizeDown => Shape::SResize,
-             CursorStyle::ResizeUpDown => Shape::NsResize,
 diff --git a/src/platform/linux/x11/client.rs b/src/platform/linux/x11/client.rs
-index fa9d018..e7252ad 100644
+index fa9d0181c..e7252ada0 100644
 --- a/src/platform/linux/x11/client.rs
 +++ b/src/platform/linux/x11/client.rs
-@@ -2215,8 +2215,11 @@ fn make_scroll_wheel_event(
-         scroll_delta
-     };
-     crate::ScrollWheelEvent {
+@@ -2217,0 +2218,2 @@ fn make_scroll_wheel_event(
 +        direction_inverted_from_device: false,
 +        is_momentum: false,
-         position,
-         delta: ScrollDelta::Lines(delta),
+@@ -2219,0 +2222 @@ fn make_scroll_wheel_event(
 +        wheel_ticks: Some(delta.map(|lines| lines / SCROLL_LINES)),
-         modifiers,
-         touch_phase: TouchPhase::default(),
-     }
-diff --git a/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
+diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
 new file mode 100644
-index 0000000..7a26c90
+index 000000000..7a26c906f
 --- /dev/null
 +++ b/src/platform/mac/accessibility.rs
 @@ -0,0 +1,1049 @@
@@ -4372,93 +4189,46 @@ index 0000000..7a26c90
 +    }
 +}
 diff --git a/src/platform/mac/events.rs b/src/platform/mac/events.rs
-index 938db4b..d4db4a6 100644
+index 938db4b76..d4db4a629 100644
 --- a/src/platform/mac/events.rs
 +++ b/src/platform/mac/events.rs
-@@ -219,6 +219,7 @@ impl PlatformInput {
-                             TouchPhase::Started
-                         }
-                         NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
+@@ -221,0 +222 @@ impl PlatformInput {
 +                        NSEventPhase::NSEventPhaseCancelled => TouchPhase::Cancelled,
-                         _ => TouchPhase::Moved,
-                     };
- 
-@@ -233,7 +234,12 @@ impl PlatformInput {
-                         ScrollDelta::Lines(raw_data)
-                     };
- 
+@@ -235,0 +237,2 @@ impl PlatformInput {
 +                    let direction_inverted: cocoa::base::BOOL =
 +                        msg_send![native_event, isDirectionInvertedFromDevice];
-                     Self::ScrollWheel(ScrollWheelEvent {
+@@ -236,0 +240,3 @@ impl PlatformInput {
 +                        direction_inverted_from_device: direction_inverted == YES,
 +                        is_momentum: native_event.momentumPhase() != NSEventPhase::NSEventPhaseNone,
 +                        wheel_ticks: None,
-                         position: point(
-                             px(native_event.locationInWindow().x as f32),
-                             window_height - px(native_event.locationInWindow().y as f32),
 diff --git a/src/platform/mac/platform.rs b/src/platform/mac/platform.rs
-index ee393fb..5c12b7d 100644
+index ee393fbce..5c12b7d1c 100644
 --- a/src/platform/mac/platform.rs
 +++ b/src/platform/mac/platform.rs
-@@ -19,12 +19,12 @@ use cocoa::{
-         NSApplication, NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular,
-         NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSOpenPanel, NSPasteboard,
-         NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeRTFD, NSPasteboardTypeString,
+@@ -22 +22 @@ use cocoa::{
 -        NSPasteboardTypeTIFF, NSSavePanel, NSWindow,
 +        NSPasteboardTypeTIFF, NSImage, NSSavePanel, NSWindow,
-     },
-     base::{BOOL, NO, YES, id, nil, selector},
-     foundation::{
+@@ -26,2 +26,2 @@ use cocoa::{
 -        NSArray, NSAutoreleasePool, NSBundle, NSData, NSInteger, NSProcessInfo, NSRange, NSString,
 -        NSUInteger, NSURL,
 +        NSArray, NSAutoreleasePool, NSBundle, NSData, NSInteger, NSPoint, NSProcessInfo, NSRange, NSRect,
 +        NSSize, NSString, NSUInteger, NSURL,
-     },
- };
- use core_foundation::{
-@@ -35,6 +35,9 @@ use core_foundation::{
-     runloop::CFRunLoopRun,
-     string::{CFString, CFStringRef},
- };
+@@ -37,0 +38,3 @@ use core_foundation::{
 +use core_foundation_sys::runloop::{
 +    CFRunLoopGetMain, CFRunLoopRef, CFRunLoopWakeUp, kCFRunLoopCommonModes,
 +};
- use ctor::ctor;
- use futures::channel::oneshot;
- use itertools::Itertools;
-@@ -43,6 +46,7 @@ use objc::{
-     declare::ClassDecl,
-     msg_send,
-     runtime::{Class, Object, Sel},
+@@ -45,0 +49 @@ use objc::{
 +    rc::StrongPtr,
-     sel, sel_impl,
- };
- use parking_lot::Mutex;
-@@ -50,7 +54,7 @@ use ptr::null_mut;
- use std::{
-     cell::Cell,
-     convert::TryInto,
+@@ -53 +57 @@ use std::{
 -    ffi::{CStr, OsStr, c_void},
 +    ffi::{CStr, CString, OsStr, c_void},
-     os::{raw::c_char, unix::ffi::OsStrExt},
-     path::{Path, PathBuf},
-     process::Command,
-@@ -62,6 +66,11 @@ use std::{
- use strum::IntoEnumIterator;
- use util::ResultExt;
- 
+@@ -64,0 +69,5 @@ use util::ResultExt;
 +#[link(name = "CoreFoundation", kind = "framework")]
 +unsafe extern "C" {
 +    fn CFRunLoopPerformBlock(run_loop: CFRunLoopRef, mode: CFTypeRef, block: *const c_void);
 +}
 +
- #[allow(non_upper_case_globals)]
- const NSUTF8StringEncoding: NSUInteger = 4;
- 
-@@ -69,6 +78,68 @@ const MAC_PLATFORM_IVAR: &str = "platform";
- static mut APP_CLASS: *const Class = ptr::null();
- static mut APP_DELEGATE_CLASS: *const Class = ptr::null();
- 
+@@ -71,0 +81,62 @@ static mut APP_DELEGATE_CLASS: *const Class = ptr::null();
 +/// A cached transparent cursor avoids NSCursor's process-wide hide count.
 +fn make_hidden_cursor() -> Option<StrongPtr> {
 +    unsafe {
@@ -4521,44 +4291,20 @@ index ee393fb..5c12b7d 100644
 +    }
 +}
 +
- #[ctor]
- unsafe fn build_classes() {
-     unsafe {
-@@ -94,6 +165,10 @@ unsafe fn build_classes() {
-                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
-                 should_handle_reopen as extern "C" fn(&mut Object, Sel, id, bool),
-             );
+@@ -96,0 +168,4 @@ unsafe fn build_classes() {
 +            decl.add_method(
 +                sel!(applicationShouldTerminate:),
 +                should_terminate as extern "C" fn(&mut Object, Sel, id) -> NSUInteger,
 +            );
-             decl.add_method(
-                 sel!(applicationWillTerminate:),
-                 will_terminate as extern "C" fn(&mut Object, Sel, id),
-@@ -168,6 +243,8 @@ pub(crate) struct MacPlatformState {
-     reopen: Option<Box<dyn FnMut()>>,
-     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
-     quit: Option<Box<dyn FnMut()>>,
+@@ -170,0 +246,2 @@ pub(crate) struct MacPlatformState {
 +    should_quit: Option<Box<dyn FnMut() -> bool>>,
 +    quit_request_pending: bool,
-     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
-     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
-     will_open_menu: Option<Box<dyn FnMut()>>,
-@@ -177,6 +254,10 @@ pub(crate) struct MacPlatformState {
-     dock_menu: Option<id>,
-     menus: Option<Vec<OwnedMenu>>,
-     keyboard_mapper: Rc<MacKeyboardMapper>,
+@@ -179,0 +257,4 @@ pub(crate) struct MacPlatformState {
 +    hidden_cursor: Option<StrongPtr>,
 +    resize_left_bracket_cursor: Option<StrongPtr>,
 +    resize_right_bracket_cursor: Option<StrongPtr>,
 +    loop_cursor: Option<StrongPtr>,
- }
- 
- impl Default for MacPlatform {
-@@ -186,6 +267,16 @@ impl Default for MacPlatform {
- }
- 
- impl MacPlatform {
+@@ -188,0 +270,10 @@ impl MacPlatform {
 +    #[cfg(any(test, feature = "test-support"))]
 +    pub(crate) fn picker_directory_url_for_test(directory: &Path) -> Result<PathBuf> {
 +        unsafe {
@@ -4569,45 +4315,21 @@ index ee393fb..5c12b7d 100644
 +        }
 +    }
 +
-     pub(crate) fn new(headless: bool) -> Self {
-         let dispatcher = Arc::new(MacDispatcher);
- 
-@@ -197,6 +288,11 @@ impl MacPlatform {
- 
-         let keyboard_layout = MacKeyboardLayout::new();
-         let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+@@ -199,0 +291,5 @@ impl MacPlatform {
 +        let (resize_left_bracket_cursor, resize_right_bracket_cursor) = if headless {
 +            (None, None)
 +        } else {
 +            (make_vector_cursor(LEFT_BRACKET_SVG), make_vector_cursor(RIGHT_BRACKET_SVG))
 +        };
- 
-         Self(Mutex::new(MacPlatformState {
-             headless,
-@@ -209,6 +305,8 @@ impl MacPlatform {
-             metadata_pasteboard_type: unsafe { ns_string("zed-metadata") },
-             reopen: None,
-             quit: None,
+@@ -211,0 +308,2 @@ impl MacPlatform {
 +            should_quit: None,
 +            quit_request_pending: false,
-             menu_command: None,
-             validate_menu_command: None,
-             will_open_menu: None,
-@@ -219,6 +317,10 @@ impl MacPlatform {
-             on_keyboard_layout_change: None,
-             menus: None,
-             keyboard_mapper,
+@@ -221,0 +320,4 @@ impl MacPlatform {
 +            hidden_cursor: if headless { None } else { make_hidden_cursor() },
 +            resize_left_bracket_cursor,
 +            resize_right_bracket_cursor,
 +            loop_cursor: if headless { None } else { make_vector_cursor(LOOP_SVG) },
-         }))
-     }
- 
-@@ -711,11 +813,29 @@ impl Platform for MacPlatform {
-         &self,
-         options: PathPromptOptions,
-     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+@@ -713,0 +816,9 @@ impl Platform for MacPlatform {
 +        self.prompt_for_paths_with_directory(options, None)
 +    }
 +
@@ -4617,11 +4339,7 @@ index ee393fb..5c12b7d 100644
 +        directory: Option<&Path>,
 +    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
 +        let directory = directory.map(Path::to_owned);
-         let (done_tx, done_rx) = oneshot::channel();
-         self.foreground_executor()
-             .spawn(async move {
-                 unsafe {
-                     let panel = NSOpenPanel::openPanel(nil);
+@@ -718,0 +830,9 @@ impl Platform for MacPlatform {
 +                    if let Some(directory) = directory {
 +                        match ns_directory_url(&directory) {
 +                            Ok(url) => panel.setDirectoryURL(url),
@@ -4631,13 +4349,7 @@ index ee393fb..5c12b7d 100644
 +                            }
 +                        }
 +                    }
-                     panel.setCanChooseDirectories_(options.directories.to_objc());
-                     panel.setCanChooseFiles_(options.files.to_objc());
-                     panel.setAllowsMultipleSelection_(options.multiple.to_objc());
-@@ -769,9 +889,13 @@ impl Platform for MacPlatform {
-             .spawn(async move {
-                 unsafe {
-                     let panel = NSSavePanel::savePanel(nil);
+@@ -772,3 +892,7 @@ impl Platform for MacPlatform {
 -                    let path = ns_string(directory.to_string_lossy().as_ref());
 -                    let url = NSURL::fileURLWithPath_isDirectory_(nil, path, true.to_objc());
 -                    panel.setDirectoryURL(url);
@@ -4648,13 +4360,7 @@ index ee393fb..5c12b7d 100644
 +                            return;
 +                        }
 +                    }
- 
-                     if let Some(suggested_name) = suggested_name {
-                         let name_string = ns_string(&suggested_name);
-@@ -875,6 +999,39 @@ impl Platform for MacPlatform {
-         self.0.lock().quit = Some(callback);
-     }
- 
+@@ -877,0 +1002,33 @@ impl Platform for MacPlatform {
 +    fn on_should_quit(&self, callback: Box<dyn FnMut() -> bool>) {
 +        self.0.lock().should_quit = Some(callback);
 +    }
@@ -4688,13 +4394,7 @@ index ee393fb..5c12b7d 100644
 +        }
 +    }
 +
-     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
-         self.0.lock().reopen = Some(callback);
-     }
-@@ -970,17 +1127,35 @@ impl Platform for MacPlatform {
-                 return;
-             }
- 
+@@ -973,2 +1130,18 @@ impl Platform for MacPlatform {
 -            let new_cursor: id = match style {
 -                CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
 +            let bracket_cursor = {
@@ -4715,34 +4415,16 @@ index ee393fb..5c12b7d 100644
 +            };
 +            let new_cursor: id = bracket_cursor.unwrap_or_else(|| match style {
 +                CursorStyle::Hidden | CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
-                 CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
-                 CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
-                 CursorStyle::ClosedHand => msg_send![class!(NSCursor), closedHandCursor],
-                 CursorStyle::OpenHand => msg_send![class!(NSCursor), openHandCursor],
-                 CursorStyle::PointingHand => msg_send![class!(NSCursor), pointingHandCursor],
+@@ -980 +1153 @@ impl Platform for MacPlatform {
 -                CursorStyle::ResizeLeftRight => msg_send![class!(NSCursor), resizeLeftRightCursor],
 +                CursorStyle::ResizeLeftRight | CursorStyle::Loop => msg_send![class!(NSCursor), resizeLeftRightCursor],
-                 CursorStyle::ResizeUpDown => msg_send![class!(NSCursor), resizeUpDownCursor],
-                 CursorStyle::ResizeLeft => msg_send![class!(NSCursor), resizeLeftCursor],
-                 CursorStyle::ResizeRight => msg_send![class!(NSCursor), resizeRightCursor],
+@@ -983,0 +1157,2 @@ impl Platform for MacPlatform {
 +                CursorStyle::ResizeLeftBracket => msg_send![class!(NSCursor), resizeLeftCursor],
 +                CursorStyle::ResizeRightBracket => msg_send![class!(NSCursor), resizeRightCursor],
-                 CursorStyle::ResizeColumn => msg_send![class!(NSCursor), resizeLeftRightCursor],
-                 CursorStyle::ResizeRow => msg_send![class!(NSCursor), resizeUpDownCursor],
-                 CursorStyle::ResizeUp => msg_send![class!(NSCursor), resizeUpCursor],
-@@ -1005,7 +1180,7 @@ impl Platform for MacPlatform {
-                 CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
-                 CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
-                 CursorStyle::None => unreachable!(),
+@@ -1008 +1183 @@ impl Platform for MacPlatform {
 -            };
 +            });
- 
-             let old_cursor: id = msg_send![class!(NSCursor), currentCursor];
-             if new_cursor != old_cursor {
-@@ -1418,6 +1593,36 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
-     }
- }
- 
+@@ -1420,0 +1596,30 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
 +// NSApplicationTerminateReply values.
 +const NS_TERMINATE_NOW: NSUInteger = 1;
 +const NS_TERMINATE_LATER: NSUInteger = 2;
@@ -4773,13 +4455,7 @@ index ee393fb..5c12b7d 100644
 +    }
 +}
 +
- extern "C" fn will_terminate(this: &mut Object, _: Sel, _: id) {
-     let platform = unsafe { get_mac_platform(this) };
-     let mut lock = platform.0.lock();
-@@ -1536,6 +1741,18 @@ unsafe fn ns_string(string: &str) -> id {
-     unsafe { NSString::alloc(nil).init_str(string).autorelease() }
- }
- 
+@@ -1538,0 +1744,12 @@ unsafe fn ns_string(string: &str) -> id {
 +// NSURL copies the filesystem representation; no lossy display conversion.
 +unsafe fn ns_directory_url(directory: &Path) -> Result<id> {
 +    let bytes = CString::new(directory.as_os_str().as_bytes())
@@ -4792,29 +4468,16 @@ index ee393fb..5c12b7d 100644
 +    Ok(url)
 +}
 +
- unsafe fn ns_url_to_path(url: id) -> Result<PathBuf> {
-     let path: *mut c_char = msg_send![url, fileSystemRepresentation];
-     anyhow::ensure!(!path.is_null(), "url is not a file path: {}", unsafe {
 diff --git a/src/platform/mac/window.rs b/src/platform/mac/window.rs
-index 95efffa..66255b4 100644
+index 95efffa3e..ee90c6b4c 100644
 --- a/src/platform/mac/window.rs
 +++ b/src/platform/mac/window.rs
-@@ -1,3 +1,5 @@
+@@ -0,0 +1,2 @@
 +#[path = "accessibility.rs"]
 +mod native_accessibility;
- use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
- use crate::{
-     AnyWindowHandle, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
-@@ -105,11 +107,21 @@ unsafe extern "C" {
- #[ctor]
- unsafe fn build_classes() {
-     unsafe {
+@@ -107,0 +110 @@ unsafe fn build_classes() {
 +        native_accessibility::initialize_class();
-         WINDOW_CLASS = build_window_class("GPUIWindow", class!(NSWindow));
-         PANEL_CLASS = build_window_class("GPUIPanel", class!(NSPanel));
-         VIEW_CLASS = {
-             let mut decl = ClassDecl::new("GPUIView", class!(NSView)).unwrap();
-             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+@@ -112,0 +116,9 @@ unsafe fn build_classes() {
 +            decl.add_ivar::<*mut c_void>(native_accessibility::DATA_IVAR);
 +            decl.add_method(
 +                sel!(accessibilityChildren),
@@ -4824,13 +4487,7 @@ index 95efffa..66255b4 100644
 +                sel!(accessibilityLabel),
 +                native_accessibility::root_label as extern "C" fn(&Object, Sel) -> id,
 +            );
-             unsafe {
-                 decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&Object, Sel));
- 
-@@ -161,6 +173,14 @@ unsafe fn build_classes() {
-                     sel!(mouseDragged:),
-                     handle_view_event as extern "C" fn(&Object, Sel, id),
-                 );
+@@ -163,0 +176,8 @@ unsafe fn build_classes() {
 +                decl.add_method(
 +                    sel!(rightMouseDragged:),
 +                    handle_view_event as extern "C" fn(&Object, Sel, id),
@@ -4839,37 +4496,13 @@ index 95efffa..66255b4 100644
 +                    sel!(otherMouseDragged:),
 +                    handle_view_event as extern "C" fn(&Object, Sel, id),
 +                );
-                 decl.add_method(
-                     sel!(scrollWheel:),
-                     handle_view_event as extern "C" fn(&Object, Sel, id),
-@@ -281,6 +301,7 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
-     unsafe {
-         let mut decl = ClassDecl::new(name, superclass).unwrap();
-         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+@@ -283,0 +304 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
 +        decl.add_ivar::<*mut c_void>(native_accessibility::DATA_IVAR);
-         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&Object, Sel));
- 
-         decl.add_method(
-@@ -386,6 +407,7 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
- }
- 
- struct MacWindowState {
+@@ -388,0 +410 @@ struct MacWindowState {
 +    accessibility: Option<Arc<native_accessibility::NativeBridge>>,
-     handle: AnyWindowHandle,
-     executor: ForegroundExecutor,
-     native_window: id,
-@@ -405,6 +427,7 @@ struct MacWindowState {
-     last_key_equivalent: Option<KeyDownEvent>,
-     synthetic_drag_counter: usize,
-     traffic_light_position: Option<Point<Pixels>>,
+@@ -407,0 +430 @@ struct MacWindowState {
 +    hide_native_window_controls: bool,
-     transparent_titlebar: bool,
-     previous_modifiers_changed_event: Option<PlatformInput>,
-     keystroke_for_do_command: Option<Keystroke>,
-@@ -423,6 +446,25 @@ struct MacWindowState {
- 
- impl MacWindowState {
-     fn move_traffic_light(&self) {
+@@ -425,0 +449,19 @@ impl MacWindowState {
 +        if self.hide_native_window_controls {
 +            unsafe {
 +                for button_kind in [
@@ -4889,30 +4522,13 @@ index 95efffa..66255b4 100644
 +            return;
 +        }
 +
-         if let Some(traffic_light_position) = self.traffic_light_position {
-             if self.is_fullscreen() {
-                 // Moving traffic lights while fullscreen doesn't work,
-@@ -704,12 +746,16 @@ impl MacWindow {
-                 should_close_callback: None,
-                 close_callback: None,
-                 appearance_changed_callback: None,
+@@ -706,0 +749 @@ impl MacWindow {
 +                accessibility: None,
-                 input_handler: None,
-                 last_key_equivalent: None,
-                 synthetic_drag_counter: 0,
-                 traffic_light_position: titlebar
-                     .as_ref()
-                     .and_then(|titlebar| titlebar.traffic_light_position),
+@@ -712,0 +756,3 @@ impl MacWindow {
 +                hide_native_window_controls: titlebar
 +                    .as_ref()
 +                    .is_some_and(|titlebar| titlebar.hide_native_window_controls),
-                 transparent_titlebar: titlebar
-                     .as_ref()
-                     .is_none_or(|titlebar| titlebar.appears_transparent),
-@@ -737,6 +783,14 @@ impl MacWindow {
-                 Arc::into_raw(window.0.clone()) as *const c_void,
-             );
- 
+@@ -739,0 +786,8 @@ impl MacWindow {
 +            if let Some(bridge) =
 +                native_accessibility::register(handle.window_id().as_u64(), native_view)
 +            {
@@ -4921,21 +4537,9 @@ index 95efffa..66255b4 100644
 +                window.0.lock().accessibility = Some(bridge);
 +            }
 +
-             if let Some(title) = titlebar
-                 .as_ref()
-                 .and_then(|t| t.title.as_ref().map(AsRef::as_ref))
-@@ -931,6 +985,7 @@ impl MacWindow {
- 
- impl Drop for MacWindow {
-     fn drop(&mut self) {
+@@ -933,0 +988 @@ impl Drop for MacWindow {
 +        self.revoke_accessibility();
-         let mut this = self.0.lock();
-         this.renderer.destroy();
-         let window = this.native_window;
-@@ -951,6 +1006,57 @@ impl Drop for MacWindow {
- }
- 
- impl PlatformWindow for MacWindow {
+@@ -953,0 +1009,51 @@ impl PlatformWindow for MacWindow {
 +    fn revoke_accessibility(&self) {
 +        let bridge = self.0.lock().accessibility.clone();
 +        if let Some(bridge) = bridge {
@@ -4987,86 +4591,51 @@ index 95efffa..66255b4 100644
 +        native_accessibility::publish(&bridge, nodes, frames, refused);
 +    }
 +
-     fn bounds(&self) -> Bounds<Pixels> {
-         self.0.as_ref().lock().bounds()
-     }
-@@ -1608,6 +1714,7 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
- 
- extern "C" fn dealloc_window(this: &Object, _: Sel) {
-     unsafe {
+@@ -1476,0 +1583,13 @@ impl PlatformWindow for MacWindow {
++    fn capture_rgba(&self, scene: &crate::Scene) -> Result<(u32, u32, Vec<u8>), String> {
++        #[cfg(feature = "macos-blade")]
++        {
++            let mut this = self.0.lock();
++            this.renderer.render_to_rgba(scene)
++        }
++        #[cfg(not(feature = "macos-blade"))]
++        {
++            let _ = scene;
++            Err("offscreen GPU frame capture requires the macos-blade feature".into())
++        }
++    }
++
+@@ -1610,0 +1730 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
 +        native_accessibility::detach(this);
-         drop_window_state(this);
-         let _: () = msg_send![super(this, class!(NSWindow)), dealloc];
-     }
-@@ -1615,6 +1722,7 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
- 
- extern "C" fn dealloc_view(this: &Object, _: Sel) {
-     unsafe {
+@@ -1617,0 +1738 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
 +        native_accessibility::detach(this);
-         drop_window_state(this);
-         let _: () = msg_send![super(this, class!(NSView)), dealloc];
-     }
-@@ -2056,6 +2164,7 @@ extern "C" fn window_should_close(this: &Object, _: Sel, _: id) -> BOOL {
- }
- 
- extern "C" fn close_window(this: &Object, _: Sel) {
+@@ -2058,0 +2180 @@ extern "C" fn close_window(this: &Object, _: Sel) {
 +    native_accessibility::revoke_object(this);
-     unsafe {
-         let close_callback = {
-             let window_state = get_window_state(this);
 diff --git a/src/platform/test/platform.rs b/src/platform/test/platform.rs
-index 15b9091..e962e7f 100644
+index 15b909199..e962e7f52 100644
 --- a/src/platform/test/platform.rs
 +++ b/src/platform/test/platform.rs
-@@ -10,7 +10,7 @@ use collections::VecDeque;
- use futures::channel::oneshot;
- use parking_lot::Mutex;
- use std::{
+@@ -13 +13 @@ use std::{
 -    cell::RefCell,
 +    cell::{Cell, RefCell},
-     path::{Path, PathBuf},
-     rc::{Rc, Weak},
-     sync::Arc,
-@@ -35,6 +35,9 @@ pub(crate) struct TestPlatform {
-     pub(crate) prompts: RefCell<TestPrompts>,
-     screen_capture_sources: RefCell<Vec<TestScreenCaptureSource>>,
-     pub opened_url: RefCell<Option<String>>,
+@@ -37,0 +38,3 @@ pub(crate) struct TestPlatform {
 +    should_quit: RefCell<Option<Box<dyn FnMut() -> bool>>>,
 +    quit_request_pending: Cell<bool>,
 +    quit_replies: RefCell<Vec<bool>>,
-     pub text_system: Arc<dyn PlatformTextSystem>,
-     #[cfg(target_os = "windows")]
-     bitmap_factory: std::mem::ManuallyDrop<IWICImagingFactory>,
-@@ -87,10 +90,15 @@ struct TestPrompt {
- #[derive(Default)]
- pub(crate) struct TestPrompts {
-     multiple_choice: VecDeque<TestPrompt>,
+@@ -90 +93,2 @@ pub(crate) struct TestPrompts {
 -    new_path: VecDeque<(PathBuf, oneshot::Sender<Result<Option<PathBuf>>>)>,
 +    new_path: VecDeque<(PathBuf, Option<String>, oneshot::Sender<Result<Option<PathBuf>>>)>,
 +    paths: VecDeque<(Option<PathBuf>, oneshot::Sender<Result<Option<Vec<PathBuf>>>>)>,
- }
- 
- impl TestPlatform {
+@@ -93,0 +98,4 @@ impl TestPlatform {
 +    pub(crate) fn cursor_style(&self) -> CursorStyle {
 +        *self.active_cursor.lock()
 +    }
 +
-     pub fn new(executor: BackgroundExecutor, foreground_executor: ForegroundExecutor) -> Rc<Self> {
-         #[cfg(target_os = "windows")]
-         let bitmap_factory = unsafe {
-@@ -117,17 +125,49 @@ impl TestPlatform {
-             current_primary_item: Mutex::new(None),
-             weak: weak.clone(),
-             opened_url: Default::default(),
+@@ -119,0 +128,3 @@ impl TestPlatform {
 +            should_quit: Default::default(),
 +            quit_request_pending: Cell::new(false),
 +            quit_replies: Default::default(),
-             #[cfg(target_os = "windows")]
-             bitmap_factory,
-             text_system,
-         })
-     }
- 
+@@ -125,0 +137,29 @@ impl TestPlatform {
 +    /// Deliver an OS termination request, as AppKit's
 +    /// `applicationShouldTerminate:` does. Returns true when the app deferred
 +    /// its answer to `reply_to_quit`, false for immediate termination.
@@ -5096,19 +4665,10 @@ index 15b9091..e962e7f 100644
 +        self.quit_replies.borrow().clone()
 +    }
 +
-     pub(crate) fn simulate_new_path_selection(
-         &self,
-         select_path: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>,
-     ) {
+@@ -130 +170 @@ impl TestPlatform {
 -        let (path, tx) = self
 +        let (path, _, tx) = self
-             .prompts
-             .borrow_mut()
-             .new_path
-@@ -155,6 +195,38 @@ impl TestPlatform {
-         prompt.tx.send(ix).ok();
-     }
- 
+@@ -157,0 +198,32 @@ impl TestPlatform {
 +    pub(crate) fn did_prompt_for_paths(&self) -> bool {
 +        !self.prompts.borrow().paths.is_empty()
 +    }
@@ -5141,13 +4701,7 @@ index 15b9091..e962e7f 100644
 +        tx.send(Err(anyhow::anyhow!(message.to_owned()))).ok();
 +    }
 +
-     pub(crate) fn has_pending_prompt(&self) -> bool {
-         !self.prompts.borrow().multiple_choice.is_empty()
-     }
-@@ -332,16 +404,27 @@ impl Platform for TestPlatform {
-     }
- 
-     fn prompt_for_paths(
+@@ -334,0 +407,7 @@ impl Platform for TestPlatform {
 +        &self,
 +        options: crate::PathPromptOptions,
 +    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
@@ -5155,8 +4709,7 @@ index 15b9091..e962e7f 100644
 +    }
 +
 +    fn prompt_for_paths_with_directory(
-         &self,
-         _options: crate::PathPromptOptions,
+@@ -337,2 +416,6 @@ impl Platform for TestPlatform {
 -    ) -> oneshot::Receiver<Result<Option<Vec<std::path::PathBuf>>>> {
 -        unimplemented!()
 +        directory: Option<&Path>,
@@ -5165,29 +4718,13 @@ index 15b9091..e962e7f 100644
 +        self.background_executor().set_waiting_hint(Some("PROMPT FOR OPEN PATHS".into()));
 +        self.prompts.borrow_mut().paths.push_back((directory.map(Path::to_owned), tx));
 +        rx
-     }
- 
-     fn prompt_for_new_path(
-         &self,
-         directory: &std::path::Path,
+@@ -344 +427 @@ impl Platform for TestPlatform {
 -        _suggested_name: Option<&str>,
 +        suggested_name: Option<&str>,
-     ) -> oneshot::Receiver<Result<Option<std::path::PathBuf>>> {
-         let (tx, rx) = oneshot::channel();
-         self.background_executor()
-@@ -349,7 +432,7 @@ impl Platform for TestPlatform {
-         self.prompts
-             .borrow_mut()
-             .new_path
+@@ -352 +435 @@ impl Platform for TestPlatform {
 -            .push_back((directory.to_path_buf(), tx));
 +            .push_back((directory.to_path_buf(), suggested_name.map(str::to_owned), tx));
-         rx
-     }
- 
-@@ -363,6 +446,16 @@ impl Platform for TestPlatform {
- 
-     fn on_quit(&self, _callback: Box<dyn FnMut()>) {}
- 
+@@ -365,0 +449,10 @@ impl Platform for TestPlatform {
 +    fn on_should_quit(&self, callback: Box<dyn FnMut() -> bool>) {
 +        *self.should_quit.borrow_mut() = Some(callback);
 +    }
@@ -5198,254 +4735,80 @@ index 15b9091..e962e7f 100644
 +        }
 +    }
 +
-     fn on_reopen(&self, _callback: Box<dyn FnMut()>) {
-         unimplemented!()
-     }
 diff --git a/src/platform/windows/events.rs b/src/platform/windows/events.rs
-index 9c10dce..57a344a 100644
+index 9c10dcec4..57a344a8b 100644
 --- a/src/platform/windows/events.rs
 +++ b/src/platform/windows/events.rs
-@@ -545,14 +545,16 @@ impl WindowsWindowInner {
-         };
-         drop(lock);
- 
+@@ -548,2 +548,2 @@ impl WindowsWindowInner {
 -        let wheel_distance =
 -            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
 +        let wheel_ticks = wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
 +        let wheel_distance = wheel_ticks * wheel_scroll_amount as f32;
-         let mut cursor_point = POINT {
-             x: lparam.signed_loword().into(),
-             y: lparam.signed_hiword().into(),
-         };
-         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-         let input = PlatformInput::ScrollWheel(ScrollWheelEvent {
+@@ -555,0 +556,2 @@ impl WindowsWindowInner {
 +            direction_inverted_from_device: false,
 +            is_momentum: false,
-             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-             delta: ScrollDelta::Lines(match modifiers.shift {
-                 true => Point {
-@@ -564,6 +566,11 @@ impl WindowsWindowInner {
-                     x: 0.0,
-                 },
-             }),
+@@ -566,0 +569,5 @@ impl WindowsWindowInner {
 +            wheel_ticks: Some(if modifiers.shift {
 +                Point { x: wheel_ticks, y: 0.0 }
 +            } else {
 +                Point { x: 0.0, y: wheel_ticks }
 +            }),
-             modifiers,
-             touch_phase: TouchPhase::Moved,
-         });
-@@ -591,19 +598,22 @@ impl WindowsWindowInner {
-             .wheel_scroll_chars;
-         drop(lock);
- 
+@@ -594,2 +601,2 @@ impl WindowsWindowInner {
 -        let wheel_distance =
 -            (-wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_chars as f32;
 +        let wheel_ticks = -wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
 +        let wheel_distance = wheel_ticks * wheel_scroll_chars as f32;
-         let mut cursor_point = POINT {
-             x: lparam.signed_loword().into(),
-             y: lparam.signed_hiword().into(),
-         };
-         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-         let event = PlatformInput::ScrollWheel(ScrollWheelEvent {
+@@ -601,0 +609,2 @@ impl WindowsWindowInner {
 +            direction_inverted_from_device: false,
 +            is_momentum: false,
-             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-             delta: ScrollDelta::Lines(Point {
-                 x: wheel_distance,
-                 y: 0.0,
-             }),
+@@ -606,0 +616 @@ impl WindowsWindowInner {
 +            wheel_ticks: Some(Point { x: wheel_ticks, y: 0.0 }),
-             modifiers: current_modifiers(),
-             touch_phase: TouchPhase::Moved,
-         });
 diff --git a/src/platform/windows/util.rs b/src/platform/windows/util.rs
-index af71dfe..c741c0d 100644
+index af71dfe4a..c741c0de8 100644
 --- a/src/platform/windows/util.rs
 +++ b/src/platform/windows/util.rs
-@@ -124,7 +124,10 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
-         CursorStyle::PointingHand | CursorStyle::DragLink => (&HAND, IDC_HAND),
-         CursorStyle::ResizeLeft
-         | CursorStyle::ResizeRight
+@@ -126,0 +127,2 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
 +        | CursorStyle::ResizeLeftBracket
 +        | CursorStyle::ResizeRightBracket
-         | CursorStyle::ResizeLeftRight
+@@ -127,0 +130 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
 +        | CursorStyle::Loop
-         | CursorStyle::ResizeColumn => (&SIZEWE, IDC_SIZEWE),
-         CursorStyle::ResizeUp
-         | CursorStyle::ResizeDown
-diff --git a/src/platform.rs b/src/platform.rs
-index 047a005..b9bcb3d 100644
---- a/src/platform.rs
-+++ b/src/platform.rs
-@@ -1,3 +1,5 @@
-+#[cfg(any(target_os = "macos", test))]
-+mod accessibility_bridge;
- mod app_menu;
- mod keyboard;
- mod keystroke;
-@@ -219,6 +221,13 @@ pub(crate) trait Platform: 'static {
-         &self,
-         options: PathPromptOptions,
-     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>>;
-+    fn prompt_for_paths_with_directory(
-+        &self,
-+        options: PathPromptOptions,
-+        _directory: Option<&Path>,
-+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
-+        self.prompt_for_paths(options)
-+    }
-     fn prompt_for_new_path(
-         &self,
-         directory: &Path,
-@@ -229,6 +238,14 @@ pub(crate) trait Platform: 'static {
-     fn open_with_system(&self, path: &Path);
- 
-     fn on_quit(&self, callback: Box<dyn FnMut()>);
-+    /// Hex patch: consulted when the OS asks whether the app may terminate.
-+    /// The callback returns true when it defers the answer to
-+    /// [`Platform::reply_to_quit`]; false terminates immediately. Platforms
-+    /// without such a request ignore the callback.
-+    fn on_should_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
-+    /// Hex patch: answer a request deferred by the `on_should_quit` callback.
-+    /// Ignored when no request is pending.
-+    fn reply_to_quit(&self, _terminate: bool) {}
-     fn on_reopen(&self, callback: Box<dyn FnMut()>);
- 
-     fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap);
-@@ -489,6 +506,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-     fn is_fullscreen(&self) -> bool;
-     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
-     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
-+    fn publish_accessibility(&self, _nodes: Vec<crate::AccessibilityNode>, _refused: bool) {}
-+    /// Revoke before accepted close callbacks or UI-owned resources are released.
-+    fn revoke_accessibility(&self) {}
-+    fn on_accessibility_action(
-+        &self,
-+        _callback: Box<dyn FnMut(crate::AccessibilityRequest) -> bool>,
-+    ) {
-+    }
-     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
-     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);
-     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>);
-@@ -1226,6 +1251,7 @@ impl Default for WindowOptions {
-                 title: Default::default(),
-                 appears_transparent: Default::default(),
-                 traffic_light_position: Default::default(),
-+                hide_native_window_controls: Default::default(),
-             }),
-             focus: true,
-             show: true,
-@@ -1255,6 +1281,10 @@ pub struct TitlebarOptions {
- 
-     /// The position of the macOS traffic light buttons
-     pub traffic_light_position: Option<Point<Pixels>>,
-+
-+    /// Hide the standard macOS close, minimize, and zoom buttons.
-+    /// This does not change the native titlebar or window movement/resizing flags.
-+    pub hide_native_window_controls: bool,
- }
- 
- /// The kind of window to create
-@@ -1409,6 +1439,10 @@ pub enum CursorStyle {
-     /// The default cursor
-     Arrow,
- 
-+    /// A persistent invisible cursor for a window-scoped pointer adjustment.
-+    /// macOS uses a transparent image, without changing NSCursor hide counts.
-+    Hidden,
-+
-     /// A text input cursor
-     /// corresponds to the CSS cursor value `text`
-     IBeam,
-@@ -1437,10 +1471,20 @@ pub enum CursorStyle {
-     /// corresponds to the CSS cursor value `e-resize`
-     ResizeRight,
- 
-+    /// A bracket cursor for trimming an item from its left edge.
-+    ResizeLeftBracket,
-+
-+    /// A bracket cursor for trimming an item from its right edge.
-+    ResizeRightBracket,
-+
-     /// A resize cursor to the left and right
-     /// corresponds to the CSS cursor value `ew-resize`
-     ResizeLeftRight,
- 
-+    /// Repeat/loop editing cursor. macOS caches original circular-arrow artwork;
-+    /// other platforms retain a horizontal resize fallback.
-+    Loop,
-+
-     /// A resize up cursor
-     /// corresponds to the CSS cursor value `n-resize`
-     ResizeUp,
 diff --git a/src/scene.rs b/src/scene.rs
-index 758d06e..8ab8b76 100644
+index 758d06e59..8ab8b7634 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -8,11 +8,13 @@ use crate::{
-     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-     Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
- };
+@@ -10,0 +11 @@ use crate::{
 +use smallvec::SmallVec;
- use std::{
-     fmt::Debug,
-     iter::Peekable,
+@@ -14 +15 @@ use std::{
 -    ops::{Add, Range, Sub},
 +    ops::{Add, Deref, Range, Sub},
-     slice,
+@@ -15,0 +17 @@ use std::{
 +    sync::Arc,
- };
- 
- #[allow(non_camel_case_types, unused)]
-@@ -20,11 +22,18 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
- 
- pub(crate) type DrawOrder = u32;
- 
+@@ -22,0 +25,2 @@ pub(crate) type DrawOrder = u32;
 +const MAX_ORDERED_GROUP_PRIMITIVES: usize = 16;
 +
- #[derive(Default)]
- pub(crate) struct Scene {
+@@ -25 +29,4 @@ pub(crate) struct Scene {
 -    pub(crate) paint_operations: Vec<PaintOperation>,
 +    paint_operations: Vec<PaintOperation>,
 +    // Sorted paint indices immediately after an outermost start or end.
 +    outer_layer_boundaries: Vec<usize>,
 +    unmatched_layer_end: Option<usize>,
-     primitive_bounds: BoundsTree<ScaledPixels>,
-     layer_stack: Vec<DrawOrder>,
+@@ -27,0 +35,2 @@ pub(crate) struct Scene {
 +    collecting_group: bool,
 +    group_primitives: Vec<(Primitive, Bounds<ScaledPixels>)>,
-     pub(crate) shadows: Vec<Shadow>,
-     pub(crate) quads: Vec<Quad>,
-     pub(crate) paths: Vec<Path<ScaledPixels>>,
-@@ -37,8 +46,12 @@ pub(crate) struct Scene {
- impl Scene {
-     pub fn clear(&mut self) {
-         self.paint_operations.clear();
+@@ -39,0 +49,2 @@ impl Scene {
 +        self.outer_layer_boundaries.clear();
 +        self.unmatched_layer_end = None;
-         self.primitive_bounds.clear();
-         self.layer_stack.clear();
+@@ -41,0 +53,2 @@ impl Scene {
 +        self.collecting_group = false;
 +        self.group_primitives.clear();
-         self.paths.clear();
-         self.shadows.clear();
-         self.quads.clear();
-@@ -49,36 +62,147 @@ impl Scene {
-     }
- 
-     pub fn len(&self) -> usize {
+@@ -52 +65 @@ impl Scene {
 -        self.paint_operations.len()
 +        self.paint_operations.len() + self.group_primitives.len()
-     }
- 
-     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+@@ -55,0 +69 @@ impl Scene {
 +        self.end_ordered_primitive_group();
-         let order = self.primitive_bounds.insert(bounds);
+@@ -56,0 +71 @@ impl Scene {
 +        let outermost = self.layer_stack.is_empty();
-         self.layer_stack.push(order);
+@@ -57,0 +73,13 @@ impl Scene {
 +        self.record_layer_start(bounds, outermost);
 +    }
 +
@@ -5459,34 +4822,25 @@ index 758d06e..8ab8b76 100644
 +    }
 +
 +    fn record_layer_start(&mut self, bounds: Bounds<ScaledPixels>, outermost: bool) {
-         self.paint_operations
-             .push(PaintOperation::StartLayer(bounds));
+@@ -59,0 +88,3 @@ impl Scene {
 +        if outermost {
 +            self.outer_layer_boundaries.push(self.len());
 +        }
-     }
- 
+@@ -62,2 +93 @@ impl Scene {
 -    pub fn pop_layer(&mut self) {
 -        self.layer_stack.pop();
 +    fn record_layer_end(&mut self, outermost: bool) {
-         self.paint_operations.push(PaintOperation::EndLayer);
+@@ -64,0 +95,3 @@ impl Scene {
 +        if outermost {
 +            self.outer_layer_boundaries.push(self.len());
 +        }
-     }
- 
-     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+@@ -68 +101 @@ impl Scene {
 -        let mut primitive = primitive.into();
 +        let primitive = primitive.into();
-         let clipped_bounds = primitive
+@@ -70 +103 @@ impl Scene {
 -            .bounds()
 +            .painted_bounds()
-             .intersect(&primitive.content_mask().bounds);
- 
-         if clipped_bounds.is_empty() {
-             return;
-         }
- 
+@@ -76,0 +110,51 @@ impl Scene {
 +        if self.collecting_group {
 +            if self.group_primitives.len() < MAX_ORDERED_GROUP_PRIMITIVES
 +                && finite_scene_bounds(&clipped_bounds)
@@ -5538,11 +4892,7 @@ index 758d06e..8ab8b76 100644
 +        primitive: Primitive,
 +        clipped_bounds: Bounds<ScaledPixels>,
 +    ) {
-         let order = self
-             .layer_stack
-             .last()
-             .copied()
-             .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
+@@ -81,0 +166,40 @@ impl Scene {
 +        self.append_primitive(primitive, order);
 +    }
 +
@@ -5583,13 +4933,7 @@ index 758d06e..8ab8b76 100644
 +    }
 +
 +    fn append_primitive(&mut self, mut primitive: Primitive, order: DrawOrder) {
-         match &mut primitive {
-             Primitive::Shadow(shadow) => {
-                 shadow.order = order;
-@@ -115,6 +239,130 @@ impl Scene {
-     }
- 
-     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+@@ -117,0 +242,124 @@ impl Scene {
 +        self.end_ordered_primitive_group();
 +        if self.try_bulk_replay(range.clone(), prev_scene) {
 +            return;
@@ -5714,21 +5058,9 @@ index 758d06e..8ab8b76 100644
 +    }
 +
 +    fn replay_legacy(&mut self, range: Range<usize>, prev_scene: &Scene) {
-         for operation in &prev_scene.paint_operations[range] {
-             match operation {
-                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
-@@ -125,6 +373,7 @@ impl Scene {
-     }
- 
-     pub fn finish(&mut self) {
+@@ -127,0 +376 @@ impl Scene {
 +        self.end_ordered_primitive_group();
-         self.shadows.sort_by_key(|shadow| shadow.order);
-         self.quads.sort_by_key(|quad| quad.order);
-         self.paths.sort_by_key(|path| path.order);
-@@ -170,6 +419,20 @@ impl Scene {
-     }
- }
- 
+@@ -172,0 +422,14 @@ impl Scene {
 +fn finite_scene_bounds(bounds: &Bounds<ScaledPixels>) -> bool {
 +    let values = [
 +        bounds.origin.x.0,
@@ -5743,13 +5075,7 @@ index 758d06e..8ab8b76 100644
 +        && bounds.size.height.0 >= 0.0
 +}
 +
- #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
- #[cfg_attr(
-     all(
-@@ -207,6 +470,17 @@ pub(crate) enum Primitive {
- }
- 
- impl Primitive {
+@@ -209,0 +473,11 @@ impl Primitive {
 +    fn order(&self) -> DrawOrder {
 +        match self {
 +            Primitive::Shadow(value) => value.order,
@@ -5761,13 +5087,7 @@ index 758d06e..8ab8b76 100644
 +            Primitive::Surface(value) => value.order,
 +        }
 +    }
-     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
-         match self {
-             Primitive::Shadow(shadow) => &shadow.bounds,
-@@ -219,6 +493,13 @@ impl Primitive {
-         }
-     }
- 
+@@ -221,0 +496,7 @@ impl Primitive {
 +    fn painted_bounds(&self) -> Bounds<ScaledPixels> {
 +        if let Self::MonochromeSprite(sprite) = self {
 +            return sprite.painted_bounds();
@@ -5775,13 +5095,7 @@ index 758d06e..8ab8b76 100644
 +        *self.bounds()
 +    }
 +
-     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
-         match self {
-             Primitive::Shadow(shadow) => &shadow.content_mask,
-@@ -628,6 +909,34 @@ pub(crate) struct MonochromeSprite {
-     pub transformation: TransformationMatrix,
- }
- 
+@@ -630,0 +912,28 @@ pub(crate) struct MonochromeSprite {
 +impl MonochromeSprite {
 +    pub(crate) fn painted_bounds(&self) -> Bounds<ScaledPixels> {
 +        if self.transformation == TransformationMatrix::unit() {
@@ -5810,13 +5124,7 @@ index 758d06e..8ab8b76 100644
 +    }
 +}
 +
- impl From<MonochromeSprite> for Primitive {
-     fn from(sprite: MonochromeSprite) -> Self {
-         Primitive::MonochromeSprite(sprite)
-@@ -671,6 +980,36 @@ impl From<PaintSurface> for Primitive {
- #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
- pub(crate) struct PathId(pub(crate) usize);
- 
+@@ -673,0 +983,30 @@ pub(crate) struct PathId(pub(crate) usize);
 +/// Mutable construction keeps a directly owned Vec; only finished scaled meshes
 +/// pay for sharing. Metadata remains in Path, separate from immutable vertex bytes.
 +#[derive(Clone)]
@@ -5847,32 +5155,14 @@ index 758d06e..8ab8b76 100644
 +    }
 +}
 +
- /// A line made up of a series of vertices and control points.
- #[derive(Clone, Debug)]
- pub struct Path<P: Clone + Debug + Default + PartialEq> {
-@@ -678,7 +1017,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
-     pub(crate) order: DrawOrder,
-     pub(crate) bounds: Bounds<P>,
-     pub(crate) content_mask: ContentMask<P>,
+@@ -681 +1020,2 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
 -    pub(crate) vertices: Vec<PathVertex<P>>,
 +    // Scaled Scene clones share mesh bytes; mutable construction stays owned.
 +    pub(crate) vertices: PathVertices<P>,
-     pub(crate) color: Background,
-     start: Point<P>,
-     current: Point<P>,
-@@ -691,7 +1031,7 @@ impl Path<Pixels> {
-         Self {
-             id: PathId(0),
-             order: DrawOrder::default(),
+@@ -694 +1034 @@ impl Path<Pixels> {
 -            vertices: Vec::new(),
 +            vertices: PathVertices::Owned(Vec::new()),
-             start,
-             current: start,
-             bounds: Bounds {
-@@ -711,11 +1051,8 @@ impl Path<Pixels> {
-             order: self.order,
-             bounds: self.bounds.scale(factor),
-             content_mask: self.content_mask.scale(factor),
+@@ -714,5 +1054,2 @@ impl Path<Pixels> {
 -            vertices: self
 -                .vertices
 -                .iter()
@@ -5880,35 +5170,17 @@ index 758d06e..8ab8b76 100644
 -                .collect(),
 +            vertices: PathVertices::Shared(Arc::new(self.vertices.iter()
 +                .map(|vertex| vertex.scale(factor)).collect())),
-             start: self.start.map(|start| start.scale(factor)),
-             current: self.current.scale(factor),
-             contour_count: self.contour_count,
-@@ -780,17 +1117,18 @@ impl Path<Pixels> {
-                 size: Default::default(),
-             });
- 
+@@ -783 +1120,2 @@ impl Path<Pixels> {
 -        self.vertices.push(PathVertex {
 +        let vertices = self.vertices.make_mut();
 +        vertices.push(PathVertex {
-             xy_position: xy.0,
-             st_position: st.0,
-             content_mask: Default::default(),
-         });
+@@ -788 +1126 @@ impl Path<Pixels> {
 -        self.vertices.push(PathVertex {
 +        vertices.push(PathVertex {
-             xy_position: xy.1,
-             st_position: st.1,
-             content_mask: Default::default(),
-         });
+@@ -793 +1131 @@ impl Path<Pixels> {
 -        self.vertices.push(PathVertex {
 +        vertices.push(PathVertex {
-             xy_position: xy.2,
-             st_position: st.2,
-             content_mask: Default::default(),
-@@ -831,3 +1169,991 @@ impl PathVertex<Pixels> {
-         }
-     }
- }
+@@ -833,0 +1172,988 @@ impl PathVertex<Pixels> {
 +
 +#[cfg(any(test, feature = "test-support"))]
 +pub(crate) fn verify_bulk_replay() -> Result<(), String> {
@@ -6898,102 +6170,45 @@ index 758d06e..8ab8b76 100644
 +    }
 +}
 diff --git a/src/taffy.rs b/src/taffy.rs
-index 29b4ce6..edd7848 100644
+index 29b4ce644..edd784808 100644
 --- a/src/taffy.rs
 +++ b/src/taffy.rs
-@@ -309,7 +309,7 @@ impl ToTaffy<taffy::style::Style> for Style {
-             unit: &Option<u16>,
-         ) -> Vec<taffy::GridTemplateComponent<T>> {
-             // grid-template-columns: repeat(<number>, minmax(0, 1fr));
+@@ -312 +312 @@ impl ToTaffy<taffy::style::Style> for Style {
 -            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0), fr(1.0))])])
 +            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0_f32), fr(1.0_f32))])])
-                 .unwrap_or_default()
-         }
- 
-diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index 189a3e8..581fcc1 100644
---- a/src/text_system/line.rs
-+++ b/src/text_system/line.rs
-@@ -34,7 +34,7 @@ pub struct ShapedLine {
-     pub(crate) layout: Arc<LineLayout>,
-     /// The text that was shaped for this line.
-     pub text: SharedString,
--    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
-+    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
- }
- 
- impl ShapedLine {
-@@ -114,7 +114,7 @@ pub struct WrappedLine {
-     pub(crate) layout: Arc<WrappedLineLayout>,
-     /// The text that was shaped for this line.
-     pub text: SharedString,
--    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
-+    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
- }
- 
- impl WrappedLine {
 diff --git a/src/text_system.rs b/src/text_system.rs
-index 85a3133..5b9520b 100644
+index 85a3133ca..5b9520b24 100644
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
-@@ -374,7 +374,7 @@ impl WindowTextSystem {
-             "text argument should not contain newlines"
-         );
- 
+@@ -377 +377 @@ impl WindowTextSystem {
 -        let mut decoration_runs = SmallVec::<[DecorationRun; 32]>::new();
 +        let mut decoration_runs = SmallVec::<[DecorationRun; 4]>::new();
-         for run in runs {
-             if let Some(last_run) = decoration_runs.last_mut()
-                 && last_run.color == run.color
-@@ -426,7 +426,7 @@ impl WindowTextSystem {
-             font_runs.clear();
-             let line_end = line_start + line_text.len();
- 
+@@ -429 +429 @@ impl WindowTextSystem {
 -            let mut decoration_runs = SmallVec::<[DecorationRun; 32]>::new();
 +            let mut decoration_runs = SmallVec::<[DecorationRun; 4]>::new();
-             let mut run_start = line_start;
-             while run_start < line_end {
-                 let Some(run) = runs.peek_mut() else {
+diff --git a/src/text_system/line.rs b/src/text_system/line.rs
+index 189a3e85c..581fcc10c 100644
+--- a/src/text_system/line.rs
++++ b/src/text_system/line.rs
+@@ -37 +37 @@ pub struct ShapedLine {
+-    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
++    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
+@@ -117 +117 @@ pub struct WrappedLine {
+-    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
++    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
 diff --git a/src/view.rs b/src/view.rs
-index 2179717..0b9d92e 100644
+index 217971792..0b9d92eb4 100644
 --- a/src/view.rs
 +++ b/src/view.rs
-@@ -14,6 +14,7 @@ use std::{any::TypeId, fmt, ops::Range};
- struct AnyViewState {
-     prepaint_range: Range<PrepaintStateIndex>,
-     paint_range: Range<PaintIndex>,
+@@ -16,0 +17 @@ struct AnyViewState {
 +    painted_frame: Option<u64>,
-     cache_key: ViewCacheKey,
-     accessed_entities: FxHashSet<EntityId>,
- }
-@@ -23,6 +24,7 @@ struct ViewCacheKey {
-     bounds: Bounds<Pixels>,
-     content_mask: ContentMask<Pixels>,
-     text_style: TextStyle,
+@@ -25,0 +27 @@ struct ViewCacheKey {
 +    epoch: u64,
- }
- 
- impl<V: Render> Element for Entity<V> {
-@@ -84,6 +86,7 @@ pub struct AnyView {
-     entity: AnyEntity,
-     render: fn(&AnyView, &mut Window, &mut App) -> AnyElement,
-     cached_style: Option<Rc<StyleRefinement>>,
+@@ -86,0 +89 @@ pub struct AnyView {
 +    cache_epoch: u64,
- }
- 
- impl<V: Render> From<Entity<V>> for AnyView {
-@@ -92,6 +95,7 @@ impl<V: Render> From<Entity<V>> for AnyView {
-             entity: value.into_any(),
-             render: any_view::render::<V>,
-             cached_style: None,
+@@ -94,0 +98 @@ impl<V: Render> From<Entity<V>> for AnyView {
 +            cache_epoch: 0,
-         }
-     }
- }
-@@ -100,8 +104,16 @@ impl AnyView {
-     /// Indicate that this view should be cached when using it as an element.
-     /// When using this method, the view's previous layout and paint will be recycled from the previous frame if [Context::notify] has not been called since it was rendered.
-     /// The one exception is when [Window::refresh] is called, in which case caching is ignored.
+@@ -103 +107,8 @@ impl AnyView {
 -    pub fn cached(mut self, style: StyleRefinement) -> Self {
 +    pub fn cached(self, style: StyleRefinement) -> Self {
 +        self.cached_with_epoch(style, 0)
@@ -7003,87 +6218,34 @@ index 2179717..0b9d92e 100644
 +    /// The epoch preserves view and element identity, including pending input state.
 +    /// Changing it does not schedule a frame; the caller must notify its owner.
 +    pub fn cached_with_epoch(mut self, style: StyleRefinement, epoch: u64) -> Self {
-         self.cached_style = Some(style.into());
+@@ -104,0 +116 @@ impl AnyView {
 +        self.cache_epoch = epoch;
-         self
-     }
- 
-@@ -122,6 +134,7 @@ impl AnyView {
-                 entity,
-                 render: self.render,
-                 cached_style: self.cached_style,
+@@ -124,0 +137 @@ impl AnyView {
 +                cache_epoch: self.cache_epoch,
-             }),
-         }
-     }
-@@ -206,9 +219,12 @@ impl Element for AnyView {
-                     let text_style = window.text_style();
- 
-                     if let Some(mut element_state) = element_state
+@@ -208,0 +222 @@ impl Element for AnyView {
 +                        && element_state.painted_frame == Some(window.rendered_frame.generation)
-                         && element_state.cache_key.bounds == bounds
-                         && element_state.cache_key.content_mask == content_mask
-                         && element_state.cache_key.text_style == text_style
+@@ -211,0 +226,2 @@ impl Element for AnyView {
 +                        && !window.rendered_frame.accessibility.invalid
 +                        && element_state.cache_key.epoch == self.cache_epoch
-                         && !window.dirty_views.contains(&self.entity_id())
-                         && !window.refreshing
-                     {
-@@ -218,6 +234,7 @@ impl Element for AnyView {
-                             .extend_accessed(&element_state.accessed_entities);
-                         let prepaint_end = window.prepaint_index();
-                         element_state.prepaint_range = prepaint_start..prepaint_end;
+@@ -220,0 +237 @@ impl Element for AnyView {
 +                        element_state.painted_frame = None;
- 
-                         return (None, element_state);
-                     }
-@@ -240,10 +257,12 @@ impl Element for AnyView {
-                             accessed_entities,
-                             prepaint_range: prepaint_start..prepaint_end,
-                             paint_range: PaintIndex::default()..PaintIndex::default(),
+@@ -242,0 +260 @@ impl Element for AnyView {
 +                            painted_frame: None,
-                             cache_key: ViewCacheKey {
-                                 bounds,
-                                 content_mask,
-                                 text_style,
+@@ -246,0 +265 @@ impl Element for AnyView {
 +                                epoch: self.cache_epoch,
-                             },
-                         },
-                     )
-@@ -282,6 +301,7 @@ impl Element for AnyView {
- 
-                         let paint_end = window.paint_index();
-                         element_state.paint_range = paint_start..paint_end;
+@@ -284,0 +304 @@ impl Element for AnyView {
 +                        element_state.painted_frame = Some(window.next_frame.generation);
- 
-                         ((), element_state)
-                     },
-@@ -323,6 +343,7 @@ impl AnyWeakView {
-             entity,
-             render: self.render,
-             cached_style: None,
+@@ -325,0 +346 @@ impl AnyWeakView {
 +            cache_epoch: 0,
-         })
-     }
- }
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..29805b4 100644
+index 6d74a0e11..c51dc5438 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -53,6 +53,9 @@ use util::post_inc;
- use util::{ResultExt, measure};
- use uuid::Uuid;
- 
+@@ -55,0 +56,3 @@ use uuid::Uuid;
 +/// Shared threshold for pointer hover suppression and typed drag initiation.
 +pub(crate) const POINTER_DRAG_THRESHOLD: f64 = 2.;
 +
- mod prompts;
- 
- use crate::util::atomic_incr_if_not_zero;
-@@ -462,6 +465,28 @@ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
- pub(crate) type AnyMouseListener =
-     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
- 
+@@ -464,0 +468,22 @@ pub(crate) type AnyMouseListener =
 +type CapturedMouseListener = Box<dyn FnMut(&dyn Any, &mut Window, &mut App)>;
 +
 +// One control-side lease. The owner must witness its live held gesture in paint;
@@ -7106,23 +6268,11 @@ index 6d74a0e..29805b4 100644
 +    painted_hover: bool,
 +}
 +
- #[derive(Clone)]
- pub(crate) struct CursorStyleRequest {
-     pub(crate) hitbox_id: Option<HitboxId>,
-@@ -656,7 +681,8 @@ pub(crate) struct DeferredDraw {
-     current_view: EntityId,
-     priority: usize,
-     parent_node: DispatchNodeId,
+@@ -659 +684,2 @@ pub(crate) struct DeferredDraw {
 -    element_id_stack: SmallVec<[ElementId; 32]>,
 +    modal_mouse_owner: Option<HitboxId>,
 +    element_id_stack: SmallVec<[ElementId; 8]>,
-     text_style_stack: Vec<TextStyleRefinement>,
-     element: Option<AnyElement>,
-     absolute_offset: Point<Pixels>,
-@@ -664,12 +690,25 @@ pub(crate) struct DeferredDraw {
-     paint_range: Range<PaintIndex>,
- }
- 
+@@ -666,0 +693,10 @@ pub(crate) struct DeferredDraw {
 +// A full-window modal owns the painted interval in both flat dispatch lists,
 +// plus any deferred popup/prompt subtrees painted after root_element.
 +struct ModalMouseScope {
@@ -7133,34 +6283,18 @@ index 6d74a0e..29805b4 100644
 +    extra_capture_owners: SmallVec<[Range<usize>; 2]>,
 +}
 +
- pub(crate) struct Frame {
+@@ -667,0 +704,2 @@ pub(crate) struct Frame {
 +    pub(crate) generation: u64,
 +    pub(crate) accessibility: crate::accessibility::AccessibilityFrame,
-     pub(crate) focus: Option<FocusId>,
-     pub(crate) window_active: bool,
-     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
-     accessed_element_states: Vec<(GlobalElementId, TypeId)>,
-     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+@@ -672,0 +711 @@ pub(crate) struct Frame {
 +    modal_mouse_scopes: Vec<ModalMouseScope>,
-     pub(crate) dispatch_tree: DispatchTree,
-     pub(crate) scene: Scene,
-     pub(crate) hitboxes: Vec<Hitbox>,
-@@ -678,8 +717,10 @@ pub(crate) struct Frame {
-     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
-     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
-     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+@@ -680,0 +720,2 @@ pub(crate) struct Frame {
 +    pointer_hover_observers: Vec<PointerHoverObserver>,
 +    pointer_capture_owners: Vec<EntityId>,
-     #[cfg(any(test, feature = "test-support"))]
+@@ -682 +723 @@ pub(crate) struct Frame {
 -    pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
 +    pub(crate) debug_bounds: DebugBounds,
-     #[cfg(any(feature = "inspector", debug_assertions))]
-     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
-     #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -687,8 +728,42 @@ pub(crate) struct Frame {
-     pub(crate) tab_stops: TabStopMap,
- }
- 
+@@ -689,0 +731,33 @@ pub(crate) struct Frame {
 +// Test selectors follow paint ordering, including cached and nested view replay.
 +// Retaining only the final map loses each cached view's insertion range and can
 +// incorrectly restore another view's later overwrite of the same selector.
@@ -7194,98 +6328,44 @@ index 6d74a0e..29805b4 100644
 +    }
 +}
 +
- #[derive(Clone, Default)]
- pub(crate) struct PrepaintStateIndex {
+@@ -691,0 +766 @@ pub(crate) struct PrepaintStateIndex {
 +    accessibility_checkpoint: crate::accessibility::AccessibilityCheckpoint,
-     hitboxes_index: usize,
-     tooltips_index: usize,
-     deferred_draws_index: usize,
-@@ -701,21 +776,29 @@ pub(crate) struct PrepaintStateIndex {
- pub(crate) struct PaintIndex {
-     scene_index: usize,
-     mouse_listeners_index: usize,
+@@ -703,0 +779 @@ pub(crate) struct PaintIndex {
 +    modal_mouse_scopes_index: usize,
-     input_handlers_index: usize,
-     cursor_styles_index: usize,
+@@ -705,0 +782,2 @@ pub(crate) struct PaintIndex {
 +    pointer_hover_observers_index: usize,
 +    pointer_capture_owners_index: usize,
-     accessed_element_states_index: usize,
-     tab_handle_index: usize,
-     line_layout_index: LineLayoutIndex,
+@@ -708,0 +787,2 @@ pub(crate) struct PaintIndex {
 +    #[cfg(any(test, feature = "test-support"))]
 +    debug_bounds_index: usize,
- }
- 
- impl Frame {
-     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
-         Frame {
+@@ -713,0 +794,2 @@ impl Frame {
 +            generation: 0,
 +            accessibility: Default::default(),
-             focus: None,
-             window_active: false,
-             element_states: FxHashMap::default(),
-             accessed_element_states: Vec::new(),
-             mouse_listeners: Vec::new(),
+@@ -718,0 +801 @@ impl Frame {
 +            modal_mouse_scopes: Vec::new(),
-             dispatch_tree,
-             scene: Scene::default(),
-             hitboxes: Vec::new(),
-@@ -724,9 +807,11 @@ impl Frame {
-             input_handlers: Vec::new(),
-             tooltip_requests: Vec::new(),
-             cursor_styles: Vec::new(),
+@@ -726,0 +810,2 @@ impl Frame {
 +            pointer_hover_observers: Vec::new(),
 +            pointer_capture_owners: Vec::new(),
- 
-             #[cfg(any(test, feature = "test-support"))]
+@@ -729 +814 @@ impl Frame {
 -            debug_bounds: FxHashMap::default(),
 +            debug_bounds: DebugBounds::default(),
- 
-             #[cfg(any(feature = "inspector", debug_assertions))]
-             next_inspector_instance_ids: FxHashMap::default(),
-@@ -738,20 +823,28 @@ impl Frame {
-     }
- 
-     pub(crate) fn clear(&mut self) {
+@@ -740,0 +826,2 @@ impl Frame {
 +        self.generation = 0;
 +        self.accessibility = Default::default();
-         self.element_states.clear();
-         self.accessed_element_states.clear();
-         self.mouse_listeners.clear();
+@@ -743,0 +831 @@ impl Frame {
 +        self.modal_mouse_scopes.clear();
-         self.dispatch_tree.clear();
-         self.scene.clear();
-         self.input_handlers.clear();
-         self.tooltip_requests.clear();
-         self.cursor_styles.clear();
+@@ -748,0 +837,2 @@ impl Frame {
 +        self.pointer_hover_observers.clear();
 +        self.pointer_capture_owners.clear();
-         self.hitboxes.clear();
-         self.window_control_hitboxes.clear();
-         self.deferred_draws.clear();
-         self.tab_stops.clear();
-         self.focus = None;
- 
+@@ -754,0 +845,3 @@ impl Frame {
 +        #[cfg(any(test, feature = "test-support"))]
 +        self.debug_bounds.clear();
 +
-         #[cfg(any(feature = "inspector", debug_assertions))]
-         {
-             self.next_inspector_instance_ids.clear();
-@@ -760,6 +853,9 @@ impl Frame {
-     }
- 
-     pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
+@@ -762,0 +856,3 @@ impl Frame {
 +        if let Some(capture) = &window.pointer_capture {
 +            return Some(capture.cursor);
 +        }
-         self.cursor_styles
-             .iter()
-             .rev()
-@@ -815,11 +911,21 @@ impl Frame {
-     }
- }
- 
+@@ -817,0 +914,9 @@ impl Frame {
 +// A frame-owned cursor override must restore even when its window is destroyed.
 +struct HiddenCursorRestore(Rc<dyn crate::Platform>);
 +
@@ -7295,47 +6375,19 @@ index 6d74a0e..29805b4 100644
 +    }
 +}
 +
- /// Holds the state for a specific window.
- pub struct Window {
-     pub(crate) handle: AnyWindowHandle,
-     pub(crate) invalidator: WindowInvalidator,
-     pub(crate) removed: bool,
+@@ -822,0 +928 @@ pub struct Window {
 +    hidden_cursor_restore: Option<HiddenCursorRestore>,
-     pub(crate) platform_window: Box<dyn PlatformWindow>,
-     display_id: Option<DisplayId>,
-     sprite_atlas: Arc<dyn PlatformAtlas>,
-@@ -833,7 +939,7 @@ pub struct Window {
-     pub(crate) viewport_size: Size<Pixels>,
-     layout_engine: Option<TaffyLayoutEngine>,
-     pub(crate) root: Option<AnyView>,
+@@ -836 +942 @@ pub struct Window {
 -    pub(crate) element_id_stack: SmallVec<[ElementId; 32]>,
 +    pub(crate) element_id_stack: SmallVec<[ElementId; 8]>,
-     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
-     pub(crate) rendered_entity_stack: Vec<EntityId>,
-     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
-@@ -853,6 +959,10 @@ pub struct Window {
-     default_prevented: bool,
-     mouse_position: Point<Pixels>,
-     mouse_hit_test: HitTest,
+@@ -855,0 +962,4 @@ pub struct Window {
 +    pointer_press: Option<(MouseButton, Point<Pixels>)>,
 +    pointer_dragging: bool,
 +    pointer_capture: Option<PointerCapture>,
 +    suppressed_pointer_ups: SmallVec<[MouseButton; 5]>,
-     modifiers: Modifiers,
-     capslock: Capslock,
-     scale_factor: f32,
-@@ -872,6 +982,7 @@ pub struct Window {
-     pub(crate) pending_input_observers: SubscriberSet<(), AnyObserver>,
-     prompt: Option<RenderablePromptHandle>,
-     pub(crate) client_inset: Option<Pixels>,
+@@ -874,0 +985 @@ pub struct Window {
 +    modal_mouse_prepaint_stack: Vec<HitboxId>,
-     #[cfg(any(feature = "inspector", debug_assertions))]
-     inspector: Option<Entity<Inspector>>,
- }
-@@ -1034,12 +1145,11 @@ impl Window {
-                         .log_err();
-                 }
- 
+@@ -1037,6 +1148,5 @@ impl Window {
 -                // Keep presenting the current scene for 1 extra second since the
 -                // last input to prevent the display from underclocking the refresh rate.
 -                let needs_present = request_frame_options.require_presentation
@@ -7347,42 +6399,24 @@ index 6d74a0e..29805b4 100644
 +                // Keep the display warm for one second after ordinary input.
 +                let keepalive = active.get()
 +                    && last_input_timestamp.get().elapsed() < Duration::from_secs(1);
- 
-                 if invalidator.is_dirty() || request_frame_options.force_render {
-                     measure("frame duration", || {
-@@ -1052,9 +1162,13 @@ impl Window {
-                             })
-                             .log_err();
-                     })
+@@ -1055 +1165 @@ impl Window {
 -                } else if needs_present {
 +                } else if presentation_required || keepalive {
-                     handle
+@@ -1057 +1167,5 @@ impl Window {
 -                        .update(&mut cx, |_, window, _| window.present())
 +                        .update(&mut cx, |_, window, _| {
 +                            if window.should_present_drawn_scene(presentation_required, keepalive) {
 +                                window.present();
 +                            }
 +                        })
-                         .log_err();
-                 }
- 
-@@ -1095,6 +1209,12 @@ impl Window {
-                 handle
-                     .update(&mut cx, |_, window, cx| {
-                         window.active.set(active);
+@@ -1097,0 +1212,6 @@ impl Window {
 +                        if !active {
 +                            window.cancel_pointer_capture(cx);
 +                            window.hidden_cursor_restore.take();
 +                            window.pointer_press = None;
 +                            window.pointer_dragging = false;
 +                        }
-                         window.modifiers = window.platform_window.modifiers();
-                         window.capslock = window.platform_window.capslock();
-                         window
-@@ -1121,11 +1241,27 @@ impl Window {
-                     .log_err();
-             }
-         }));
+@@ -1123,0 +1244,10 @@ impl Window {
 +        platform_window.on_accessibility_action({
 +            let mut cx = cx.to_async();
 +            Box::new(move |request: crate::AccessibilityRequest| {
@@ -7393,10 +6427,7 @@ index 6d74a0e..29805b4 100644
 +                    .unwrap_or(false)
 +            })
 +        });
-         platform_window.on_input({
-             let mut cx = cx.to_async();
-             Box::new(move |event| {
-                 handle
+@@ -1128 +1258,7 @@ impl Window {
 -                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
 +                    .update(&mut cx, |_, window, cx| {
 +                        // Finder may own keyboard focus throughout the native drag.
@@ -7405,40 +6436,16 @@ index 6d74a0e..29805b4 100644
 +                        }
 +                        window.dispatch_event(event, cx)
 +                    })
-                     .log_err()
-                     .unwrap_or(DispatchEventResult::default())
-             })
-@@ -1208,6 +1344,7 @@ impl Window {
-             handle,
-             invalidator,
-             removed: false,
+@@ -1210,0 +1347 @@ impl Window {
 +            hidden_cursor_restore: None,
-             platform_window,
-             display_id,
-             sprite_atlas,
-@@ -1236,6 +1373,10 @@ impl Window {
-             default_prevented: true,
-             mouse_position,
-             mouse_hit_test: HitTest::default(),
+@@ -1238,0 +1376,4 @@ impl Window {
 +            pointer_press: None,
 +            pointer_dragging: false,
 +            pointer_capture: None,
 +            suppressed_pointer_ups: SmallVec::new(),
-             modifiers,
-             capslock,
-             scale_factor,
-@@ -1256,6 +1397,7 @@ impl Window {
-             prompt: None,
-             client_inset: None,
-             image_cache_stack: Vec::new(),
+@@ -1258,0 +1400 @@ impl Window {
 +            modal_mouse_prepaint_stack: Vec::new(),
-             #[cfg(any(feature = "inspector", debug_assertions))]
-             inspector: None,
-         })
-@@ -1371,8 +1513,17 @@ impl Window {
-         }
-     }
- 
+@@ -1373,0 +1516,7 @@ impl Window {
 +    /// Whether this window currently owns an invisible cursor override.
 +    /// Test support only: this does not establish physical cursor appearance.
 +    #[cfg(any(test, feature = "test-support"))]
@@ -7446,17 +6453,10 @@ index 6d74a0e..29805b4 100644
 +        self.hidden_cursor_restore.is_some()
 +    }
 +
-     /// Close this window.
-     pub fn remove_window(&mut self) {
+@@ -1375,0 +1525,2 @@ impl Window {
 +        self.platform_window.revoke_accessibility();
 +        self.hidden_cursor_restore.take();
-         self.removed = true;
-     }
- 
-@@ -1908,6 +2059,61 @@ impl Window {
-         self.platform_window.completed_frame();
-     }
- 
+@@ -1910,0 +2062,55 @@ impl Window {
 +    /// Current bounded, actually mounted semantic nodes in rendered order.
 +    pub fn accessibility_nodes(&self) -> impl Iterator<Item = &crate::AccessibilityNode> {
 +        self.rendered_frame
@@ -7512,32 +6512,14 @@ index 6d74a0e..29805b4 100644
 +        })
 +    }
 +
-     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
-     /// the contents of the new [`Scene`], use [`Self::present`].
-     #[profiling::function]
-@@ -1922,6 +2128,7 @@ impl Window {
-         if let Some(input_handler) = self.platform_window.take_input_handler() {
-             self.rendered_frame.input_handlers.push(Some(input_handler));
-         }
+@@ -1924,0 +2131 @@ impl Window {
 +        self.next_frame.generation = self.rendered_frame.generation.wrapping_add(1);
-         self.draw_roots(cx);
-         self.dirty_views.clear();
-         self.next_frame.window_active = self.active.get();
-@@ -1941,6 +2148,10 @@ impl Window {
-         let previous_window_active = self.rendered_frame.window_active;
-         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-         self.next_frame.clear();
+@@ -1943,0 +2151,4 @@ impl Window {
 +        self.platform_window.publish_accessibility(
 +            self.accessibility_nodes().cloned().collect(),
 +            self.rendered_frame.accessibility.invalid,
 +        );
-         let current_focus_path = self.rendered_frame.focus_path();
-         let current_window_active = self.rendered_frame.window_active;
- 
-@@ -1975,6 +2186,31 @@ impl Window {
-         self.reset_cursor_style(cx);
-         self.refreshing = false;
-         self.invalidator.set_phase(DrawPhase::None);
+@@ -1977,0 +2189,25 @@ impl Window {
 +        let pointer_owners = &self.rendered_frame.pointer_capture_owners;
 +        let pointer_owner_active = |owner: &EntityId| match self
 +            .rendered_frame
@@ -7563,13 +6545,7 @@ index 6d74a0e..29805b4 100644
 +            self.cancel_pointer_capture(cx);
 +            self.reset_cursor_style(cx);
 +        }
-         self.needs_present.set(true);
- 
-         ArenaClearNeeded
-@@ -2003,6 +2239,14 @@ impl Window {
-         self.invalidator.replace_views(views);
-     }
- 
+@@ -2005,0 +2242,8 @@ impl Window {
 +    pub(crate) fn should_present_drawn_scene(&self, required: bool, keepalive: bool) -> bool {
 +        // Snapping and held previews can leave a scene unchanged across many
 +        // display requests. On macOS, skip optional drawable acquisition while
@@ -7578,48 +6554,32 @@ index 6d74a0e..29805b4 100644
 +            || (keepalive && (!cfg!(target_os = "macos") || !self.is_pointer_dragging()))
 +    }
 +
-     #[profiling::function]
-     fn present(&self) {
-         self.platform_window.draw(&self.rendered_frame.scene);
-@@ -2074,11 +2318,11 @@ impl Window {
-         self.paint_deferred_draws(&sorted_deferred_draws, cx);
- 
-         if let Some(mut prompt_element) = prompt_element {
+@@ -2012,0 +2257,9 @@ impl Window {
++    /// Render the current window scene directly to an offscreen RGBA8 buffer via
++    /// the platform GPU renderer without requiring WindowServer capture.
++    pub fn capture_frame_rgba(&mut self, cx: &mut App) -> Result<(u32, u32, Vec<u8>), String> {
++        let arena = self.draw(cx);
++        let result = self.platform_window.capture_rgba(&self.rendered_frame.scene);
++        arena.clear();
++        result
++    }
++
+@@ -2077 +2330 @@ impl Window {
 -            prompt_element.paint(self, cx);
 +            self.paint_in_topmost_modal_mouse_scope(|window| prompt_element.paint(window, cx));
-         } else if let Some(mut drag_element) = active_drag_element {
-             drag_element.paint(self, cx);
-         } else if let Some(mut tooltip_element) = tooltip_element {
+@@ -2081 +2334 @@ impl Window {
 -            tooltip_element.paint(self, cx);
 +            self.paint_in_topmost_modal_mouse_scope(|window| tooltip_element.paint(window, cx));
-         }
- 
-         #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -2086,6 +2330,11 @@ impl Window {
-     }
- 
-     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+@@ -2088,0 +2342,5 @@ impl Window {
 +        // Hoverable tooltips may otherwise retain themselves or wait through a
 +        // hide delay even after their source stops being eligible.
 +        if self.is_pointer_dragging() {
 +            return None;
 +        }
-         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
-         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
-             let Some(Some(tooltip_request)) = self
-@@ -2204,6 +2453,8 @@ impl Window {
-                 .set_active_node(deferred_draw.parent_node);
- 
-             let paint_start = self.paint_index();
+@@ -2206,0 +2465,2 @@ impl Window {
 +            let first_listener = self.next_frame.mouse_listeners.len();
 +            let first_owner = self.next_frame.pointer_capture_owners.len();
-             if let Some(element) = deferred_draw.element.as_mut() {
-                 self.with_rendered_view(deferred_draw.current_view, |window| {
-                     element.paint(window, cx);
-@@ -2213,6 +2464,23 @@ impl Window {
-             }
-             let paint_end = self.paint_index();
-             deferred_draw.paint_range = paint_start..paint_end;
+@@ -2215,0 +2476,17 @@ impl Window {
 +            let listener_range = first_listener..self.next_frame.mouse_listeners.len();
 +            let owner_range = first_owner..self.next_frame.pointer_capture_owners.len();
 +            if let Some(owner_hitbox) = deferred_draw.modal_mouse_owner
@@ -7637,21 +6597,9 @@ index 6d74a0e..29805b4 100644
 +                    scope.extra_capture_owners.push(owner_range);
 +                }
 +            }
-         }
-         self.next_frame.deferred_draws = deferred_draws;
-         self.element_id_stack.clear();
-@@ -2220,6 +2488,7 @@ impl Window {
- 
-     pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
-         PrepaintStateIndex {
+@@ -2222,0 +2500 @@ impl Window {
 +            accessibility_checkpoint: self.next_frame.accessibility.checkpoint(),
-             hitboxes_index: self.next_frame.hitboxes.len(),
-             tooltips_index: self.next_frame.tooltip_requests.len(),
-             deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -2230,6 +2499,14 @@ impl Window {
-     }
- 
-     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+@@ -2232,0 +2511,8 @@ impl Window {
 +        for (node, callback) in &self.rendered_frame.accessibility.nodes
 +            [range.start.accessibility_checkpoint.nodes..range.end.accessibility_checkpoint.nodes]
 +        {
@@ -7660,20 +6608,11 @@ index 6d74a0e..29805b4 100644
 +                .insert(node.clone(), callback.clone());
 +        }
 +        self.next_frame.accessibility.invalid |= self.rendered_frame.accessibility.invalid;
-         self.next_frame.hitboxes.extend(
-             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                 .iter()
-@@ -2260,20 +2537,30 @@ impl Window {
-             self.next_frame.focus = self.focus;
-         }
- 
+@@ -2262,0 +2549,3 @@ impl Window {
 +        let active_modal = self.modal_mouse_prepaint_stack.last().copied();
 +        let reused_hitboxes =
 +            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
-         self.next_frame.deferred_draws.extend(
-             self.rendered_frame.deferred_draws
-                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
-                 .iter()
+@@ -2267,10 +2556,17 @@ impl Window {
 -                .map(|deferred_draw| DeferredDraw {
 -                    current_view: deferred_draw.current_view,
 -                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
@@ -7701,27 +6640,15 @@ index 6d74a0e..29805b4 100644
 +                        prepaint_range: deferred_draw.prepaint_range.clone(),
 +                        paint_range: deferred_draw.paint_range.clone(),
 +                    }
-                 }),
-         );
-     }
-@@ -2282,15 +2569,66 @@ impl Window {
-         PaintIndex {
-             scene_index: self.next_frame.scene.len(),
-             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
+@@ -2284,0 +2581 @@ impl Window {
 +            modal_mouse_scopes_index: self.next_frame.modal_mouse_scopes.len(),
-             input_handlers_index: self.next_frame.input_handlers.len(),
-             cursor_styles_index: self.next_frame.cursor_styles.len(),
+@@ -2286,0 +2584,2 @@ impl Window {
 +            pointer_hover_observers_index: self.next_frame.pointer_hover_observers.len(),
 +            pointer_capture_owners_index: self.next_frame.pointer_capture_owners.len(),
-             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-             tab_handle_index: self.next_frame.tab_stops.paint_index(),
-             line_layout_index: self.text_system.layout_index(),
+@@ -2289,0 +2589,2 @@ impl Window {
 +            #[cfg(any(test, feature = "test-support"))]
 +            debug_bounds_index: self.next_frame.debug_bounds.insertion_history.len(),
-         }
-     }
- 
-     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+@@ -2293,0 +2595,46 @@ impl Window {
 +        #[cfg(any(test, feature = "test-support"))]
 +        self.next_frame.debug_bounds.replay(
 +            &self.rendered_frame.debug_bounds.insertion_history
@@ -7768,23 +6695,11 @@ index 6d74a0e..29805b4 100644
 +                    painted_hover: observer.painted_hover,
 +                }),
 +        );
-         self.next_frame.cursor_styles.extend(
-             self.rendered_frame.cursor_styles
-                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -2458,6 +2796,9 @@ impl Window {
-         let index = self.prepaint_index();
-         let result = f(self);
-         if result.is_err() {
+@@ -2460,0 +2808,3 @@ impl Window {
 +            self.next_frame
 +                .accessibility
 +                .rollback(index.accessibility_checkpoint);
-             self.next_frame.hitboxes.truncate(index.hitboxes_index);
-             self.next_frame
-                 .tooltip_requests
-@@ -2547,6 +2888,13 @@ impl Window {
-         self.element_opacity
-     }
- 
+@@ -2549,0 +2900,7 @@ impl Window {
 +    /// Whether the active element and its ancestors apply no opacity attenuation.
 +    /// Call during paint. Individual fills can still have their own transparency.
 +    pub fn is_paint_fully_opaque(&self) -> bool {
@@ -7792,21 +6707,9 @@ index 6d74a0e..29805b4 100644
 +        self.element_opacity() == 1.0
 +    }
 +
-     /// Obtain the current content mask. This method should only be called during element drawing.
-     pub fn content_mask(&self) -> ContentMask<Pixels> {
-         self.invalidator.debug_assert_paint_or_prepaint();
-@@ -2764,6 +3112,7 @@ impl Window {
-         self.next_frame.deferred_draws.push(DeferredDraw {
-             current_view: self.current_view(),
-             parent_node,
+@@ -2766,0 +3124 @@ impl Window {
 +            modal_mouse_owner: self.modal_mouse_prepaint_stack.last().copied(),
-             element_id_stack: self.element_id_stack.clone(),
-             text_style_stack: self.text_style_stack.clone(),
-             priority,
-@@ -2800,6 +3149,26 @@ impl Window {
-         result
-     }
- 
+@@ -2802,0 +3161,20 @@ impl Window {
 +    /// Record a test-support debug selector rectangle for a custom-painted
 +    /// surface that does not instantiate a separate `Div` per logical region.
 +    #[cfg(any(test, feature = "test-support"))]
@@ -7827,13 +6730,7 @@ index 6d74a0e..29805b4 100644
 +        result
 +    }
 +
-     /// Paint one or more drop shadows into the scene for the next frame at the current z-index.
-     ///
-     /// This method should only be called as part of the paint phase of element drawing.
-@@ -2952,6 +3321,31 @@ impl Window {
-         glyph_id: GlyphId,
-         font_size: Pixels,
-         color: Hsla,
+@@ -2954,0 +3333,25 @@ impl Window {
 +    ) -> Result<()> {
 +        self.paint_oriented_glyph(origin, font_id, glyph_id, font_size, color, false)
 +    }
@@ -7859,13 +6756,7 @@ index 6d74a0e..29805b4 100644
 +        font_size: Pixels,
 +        color: Hsla,
 +        vertical: bool,
-     ) -> Result<()> {
-         self.invalidator.debug_assert_paint();
- 
-@@ -2986,6 +3380,15 @@ impl Window {
-                 size: tile.bounds.size.map(Into::into),
-             };
-             let content_mask = self.content_mask().scale(scale_factor);
+@@ -2988,0 +3392,9 @@ impl Window {
 +            let transformation = if vertical {
 +                let Point { x, y } = glyph_origin;
 +                TransformationMatrix {
@@ -7875,22 +6766,10 @@ index 6d74a0e..29805b4 100644
 +            } else {
 +                TransformationMatrix::unit()
 +            };
-             self.next_frame.scene.insert_primitive(MonochromeSprite {
-                 order: 0,
-                 pad: 0,
-@@ -2993,7 +3396,7 @@ impl Window {
-                 content_mask,
-                 color: color.opacity(element_opacity),
-                 tile,
+@@ -2996 +3408 @@ impl Window {
 -                transformation: TransformationMatrix::unit(),
 +                transformation,
-             });
-         }
-         Ok(())
-@@ -3413,6 +3816,57 @@ impl Window {
-         }
-     }
- 
+@@ -3415,0 +3828,51 @@ impl Window {
 +    pub(crate) fn with_modal_mouse_prepaint(
 +        &mut self,
 +        modal_hitbox: Option<HitboxId>,
@@ -7942,13 +6821,7 @@ index 6d74a0e..29805b4 100644
 +        }
 +    }
 +
-     /// Register a mouse event listener on the window for the next frame. The type of event
-     /// is determined by the first parameter of the given listener. When the next frame is rendered
-     /// the listener will be cleared.
-@@ -3524,14 +3978,28 @@ impl Window {
-         subscription
-     }
- 
+@@ -3527,7 +3990,11 @@ impl Window {
 -    fn reset_cursor_style(&self, cx: &mut App) {
 -        // Set the cursor only if we're the active window.
 -        if self.is_window_hovered() {
@@ -7967,7 +6840,7 @@ index 6d74a0e..29805b4 100644
 +            if self.hidden_cursor_restore.is_none() {
 +                self.hidden_cursor_restore = Some(HiddenCursorRestore(cx.platform.clone()));
 +            }
-             cx.platform.set_cursor_style(style);
+@@ -3534,0 +4002,10 @@ impl Window {
 +        } else {
 +            self.hidden_cursor_restore.take();
 +            if self.is_window_hovered() {
@@ -7978,13 +6851,7 @@ index 6d74a0e..29805b4 100644
 +                        style
 +                    });
 +            }
-         }
-     }
- 
-@@ -3576,6 +4044,188 @@ impl Window {
-             .unwrap_or_else(|| action.name().to_string())
-     }
- 
+@@ -3578,0 +4056,182 @@ impl Window {
 +    /// Record a paint dependency on pressed-pointer hover state. Entries retain
 +    /// their insertion ranges through cached/deferred paint replay.
 +    pub(crate) fn observe_pointer_hover(
@@ -8167,13 +7034,7 @@ index 6d74a0e..29805b4 100644
 +        self.dispatch_event(event, cx);
 +    }
 +
-     /// Dispatch a mouse or keyboard event on the window.
-     #[profiling::function]
-     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -3585,6 +4235,63 @@ impl Window {
-         // Handlers may set this to true by calling `prevent_default`.
-         self.default_prevented = false;
- 
+@@ -3587,0 +4247,57 @@ impl Window {
 +        let was_dragging = self.is_pointer_dragging();
 +        // Retain isolation for the entire terminal event, even if cancellation
 +        // or the owner clears its lease while handling it.
@@ -8231,45 +7092,18 @@ index 6d74a0e..29805b4 100644
 +            }
 +            _ => {}
 +        }
-         let event = match event {
-             // Track the mouse position with our own state, since accessing the platform
-             // API for the mouse position can only occur on the main thread.
-@@ -3633,7 +4340,7 @@ impl Window {
-                     PlatformInput::MouseMove(MouseMoveEvent {
-                         position,
-                         pressed_button: Some(MouseButton::Left),
+@@ -3636 +4352 @@ impl Window {
 -                        modifiers: Modifiers::default(),
 +                        modifiers: self.modifiers,
-                     })
-                 }
-                 FileDropEvent::Pending { position } => {
-@@ -3641,7 +4348,7 @@ impl Window {
-                     PlatformInput::MouseMove(MouseMoveEvent {
-                         position,
-                         pressed_button: Some(MouseButton::Left),
+@@ -3644 +4360 @@ impl Window {
 -                        modifiers: Modifiers::default(),
 +                        modifiers: self.modifiers,
-                     })
-                 }
-                 FileDropEvent::Submit { position } => {
-@@ -3650,37 +4357,100 @@ impl Window {
-                     PlatformInput::MouseUp(MouseUpEvent {
-                         button: MouseButton::Left,
-                         position,
+@@ -3653 +4369 @@ impl Window {
 -                        modifiers: Modifiers::default(),
 +                        modifiers: self.modifiers,
-                         click_count: 1,
-                     })
-                 }
-                 FileDropEvent::Exited => {
-                     cx.active_drag.take();
+@@ -3658,0 +4375 @@ impl Window {
 +                    self.refresh();
-                     PlatformInput::FileDrop(FileDropEvent::Exited)
-                 }
-             },
-             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
-         };
- 
+@@ -3664,0 +4382,7 @@ impl Window {
 +        let pointer_hover_transition = was_dragging != self.is_pointer_dragging();
 +        let keyboard_hover_transition =
 +            event.keyboard_event().is_some() && pointer_hover_transition;
@@ -8277,7 +7111,7 @@ index 6d74a0e..29805b4 100644
 +            self.invalidate_pointer_hover();
 +            self.dispatch_pointer_hover(cx);
 +        }
-         if let Some(any_mouse_event) = event.mouse_event() {
+@@ -3666 +4390,6 @@ impl Window {
 -            self.dispatch_mouse_event(any_mouse_event, cx);
 +            self.dispatch_mouse_event(
 +                any_mouse_event,
@@ -8285,10 +7119,7 @@ index 6d74a0e..29805b4 100644
 +                isolated_mouse_event,
 +                cx,
 +            );
-         } else if let Some(any_key_event) = event.keyboard_event() {
-             self.dispatch_key_event(any_key_event, cx);
-         }
- 
+@@ -3670,0 +4400,38 @@ impl Window {
 +        if keyboard_hover_transition {
 +            self.dispatch_pointer_hover(cx);
 +            self.invalidate_pointer_hover();
@@ -8327,12 +7158,7 @@ index 6d74a0e..29805b4 100644
 +            self.reset_cursor_style(cx);
 +        }
 +
-         DispatchEventResult {
-             propagate: cx.propagate_event,
-             default_prevented: self.default_prevented,
-         }
-     }
- 
+@@ -3677 +4444,7 @@ impl Window {
 -    fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
 +    fn dispatch_mouse_event(
 +        &mut self,
@@ -8341,25 +7167,14 @@ index 6d74a0e..29805b4 100644
 +        isolated: bool,
 +        cx: &mut App,
 +    ) {
-         let hit_test = self.rendered_frame.hit_test(self.mouse_position());
-         if hit_test != self.mouse_hit_test {
-             self.mouse_hit_test = hit_test;
-             self.reset_cursor_style(cx);
-         }
- 
+@@ -3683,0 +4457,6 @@ impl Window {
 +        if hover_transition {
 +            // Use the updated hit test: both painted hover and newly eligible
 +            // hover must retire/restore even if capture consumes this event.
 +            self.invalidate_pointer_hover();
 +        }
 +
-         #[cfg(any(feature = "inspector", debug_assertions))]
-         if self.is_inspector_picking(cx) {
-             self.handle_inspector_mouse_event(event, cx);
-@@ -3688,25 +4458,57 @@ impl Window {
-             return;
-         }
- 
+@@ -3690,0 +4470,21 @@ impl Window {
 +        if event.is::<MouseMoveEvent>() {
 +            self.dispatch_pointer_hover(cx);
 +        }
@@ -8381,7 +7196,7 @@ index 6d74a0e..29805b4 100644
 +            return;
 +        }
 +
-         let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
+@@ -3691,0 +4492,7 @@ impl Window {
 +        let mut ranges: SmallVec<[Range<usize>; 4]> = SmallVec::new();
 +        if let Some(scope) = self.rendered_frame.modal_mouse_scopes.last() {
 +            ranges.push(scope.listeners.clone());
@@ -8389,9 +7204,7 @@ index 6d74a0e..29805b4 100644
 +        } else {
 +            ranges.push(0..mouse_listeners.len());
 +        }
- 
-         // Capture phase, events bubble from back to front. Handlers for this phase are used for
-         // special purposes, such as detecting events outside of a given Bounds.
+@@ -3695,5 +4502,7 @@ impl Window {
 -        for listener in &mut mouse_listeners {
 -            let listener = listener.as_mut().unwrap();
 -            listener(event, DispatchPhase::Capture, self, cx);
@@ -8404,11 +7217,7 @@ index 6d74a0e..29805b4 100644
 +                if !cx.propagate_event {
 +                    break 'capture;
 +                }
-             }
-         }
- 
-         // Bubble phase, where most normal handlers do their work.
-         if cx.propagate_event {
+@@ -3705,5 +4514,7 @@ impl Window {
 -            for listener in mouse_listeners.iter_mut().rev() {
 -                let listener = listener.as_mut().unwrap();
 -                listener(event, DispatchPhase::Bubble, self, cx);
@@ -8421,26 +7230,14 @@ index 6d74a0e..29805b4 100644
 +                    if !cx.propagate_event {
 +                        break 'bubble;
 +                    }
-                 }
-             }
-         }
-@@ -4448,6 +5250,12 @@ impl Window {
-         false
-     }
- 
+@@ -4450,0 +5262,6 @@ impl Window {
 +    /// Whether an active inspector is attached to this window.
 +    #[cfg(any(feature = "inspector", debug_assertions))]
 +    pub(crate) fn has_active_inspector(&self) -> bool {
 +        self.inspector.is_some()
 +    }
 +
-     /// Executes the provided function with mutable access to an inspector state.
-     #[cfg(any(feature = "inspector", debug_assertions))]
-     pub fn with_inspector_state<T: 'static, R>(
-@@ -5101,3 +5909,45 @@ pub fn outline(
-         border_style,
-     }
- }
+@@ -5103,0 +5921,42 @@ pub fn outline(
 +
 +impl Window {
 +    /// Paint two retained paths at a logical-pixel offset. Visible paths at least

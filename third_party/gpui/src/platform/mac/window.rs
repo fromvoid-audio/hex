@@ -1580,6 +1580,19 @@ impl PlatformWindow for MacWindow {
         this.renderer.draw(scene);
     }
 
+    fn capture_rgba(&self, scene: &crate::Scene) -> Result<(u32, u32, Vec<u8>), String> {
+        #[cfg(feature = "macos-blade")]
+        {
+            let mut this = self.0.lock();
+            this.renderer.render_to_rgba(scene)
+        }
+        #[cfg(not(feature = "macos-blade"))]
+        {
+            let _ = scene;
+            Err("offscreen GPU frame capture requires the macos-blade feature".into())
+        }
+    }
+
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.0.lock().renderer.sprite_atlas().clone()
     }

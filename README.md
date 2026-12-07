@@ -2,6 +2,8 @@
 
 hex is a native Rust digital audio workstation using GPUI and CPAL, currently in active alpha for macOS arm64.
 
+![hex arrangement view](docs/screenshots/arrangement.png)
+
 - Arrange audio and MIDI tracks alongside a clip/scene Session view.
 - Mix with built-in native devices and hosted VST3 plug-ins, with MTS-ESP tuning support.
 - Render projects from the CLI or launch the desktop app directly from source.

@@ -2254,6 +2254,15 @@ impl Window {
         profiling::finish_frame!();
     }
 
+    /// Render the current window scene directly to an offscreen RGBA8 buffer via
+    /// the platform GPU renderer without requiring WindowServer capture.
+    pub fn capture_frame_rgba(&mut self, cx: &mut App) -> Result<(u32, u32, Vec<u8>), String> {
+        let arena = self.draw(cx);
+        let result = self.platform_window.capture_rgba(&self.rendered_frame.scene);
+        arena.clear();
+        result
+    }
+
     fn draw_roots(&mut self, cx: &mut App) {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();

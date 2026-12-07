@@ -214,6 +214,49 @@ impl EditorView {
         )
     }
 
+    /// Construct an editor whose browser, recent-project, theme, and project
+    /// directory preferences are strictly isolated under `settings_dir`.
+    pub(super) fn new_with_isolated_preferences(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+        settings_dir: &std::path::Path,
+    ) -> Self {
+        let browser = settings_dir.join("browser.json");
+        let recent = settings_dir.join("recent.json");
+        let theme = settings_dir.join("theme.json");
+        let project_dir = settings_dir.join("project-directory.json");
+        #[cfg(test)]
+        {
+            Self::new_with_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (browser, recent, theme, project_dir),
+                #[cfg(feature = "ui-test-support")]
+                None,
+                test_environment::Inputs {
+                    defaults: [false; 4],
+                    ..Default::default()
+                },
+            )
+        }
+        #[cfg(not(test))]
+        {
+            Self::new_with_optional_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (Some(browser), Some(recent), Some(theme), Some(project_dir)),
+                #[cfg(feature = "ui-test-support")]
+                None,
+            )
+        }
+    }
+
     #[cfg(any(all(test, feature = "ui-test-support"), feature = "profiling-tools"))]
     pub(super) fn new_with_browser_preferences_path(
         window: &mut Window,
