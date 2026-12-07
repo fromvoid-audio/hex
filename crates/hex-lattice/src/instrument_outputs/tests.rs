@@ -564,3 +564,45 @@ fn inherit_compatible_routes_from_rejects_mismatched_source_id() {
     assert_eq!(source_b.inherit_compatible_routes_from(&source_a), Ok(0));
     assert!(source_b.committed_is_quiescent());
 }
+
+#[test]
+fn cycle_check_fails_closed_when_graph_exceeds_visited_capacity() {
+    let source = id(100);
+    let mut edges = Vec::new();
+    // Build a chain of MAX_NATIVE_OUTPUT_DESTINATIONS + 2 nodes that loops back
+    // to source_host Track(1) beyond the bounded visited array capacity.
+    for n in 2..=(MAX_NATIVE_OUTPUT_DESTINATIONS as u64 + 2) {
+        edges.push(NativeGraphEdge {
+            from: NativeOutputDestination::Track(id(n)),
+            to: NativeOutputDestination::Track(id(n + 1)),
+        });
+    }
+    edges.push(NativeGraphEdge {
+        from: NativeOutputDestination::Track(id(MAX_NATIVE_OUTPUT_DESTINATIONS as u64 + 3)),
+        to: NativeOutputDestination::Track(id(1)),
+    });
+    let topology = NativeMultiOutputTopology {
+        source_host: NativeOutputDestination::Track(id(1)),
+        destinations: vec![NativeOutputDestinationInfo {
+            destination: NativeOutputDestination::Track(id(2)),
+            latency_frames: 0,
+        }],
+        edges,
+    };
+    let spec = NativeMultiOutputPlan {
+        source_id: source,
+        routes: vec![NativeMultiOutputRoute {
+            route_id: id(1),
+            source_id: source,
+            port_id: NativeOutputPortId::MAIN_STEREO,
+            destination: NativeOutputDestination::Track(id(2)),
+            gain: 1.0,
+            enabled: true,
+        }],
+    };
+    let limits = NativeMultiOutputLimits::default();
+    assert_eq!(
+        NativeMultiOutputHistory::new(spec, &TWO_PORTS, &topology, &limits).unwrap_err(),
+        MultiOutputRoutingError::CyclicRoute
+    );
+}

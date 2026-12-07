@@ -1990,3 +1990,122 @@ fn unarmed_host_bypass_transient_is_rejected_and_armed_host_bypass_applies() {
         "armed HostBypass(true) transient batch must bypass the 2x matrix"
     );
 }
+
+#[test]
+fn effective_host_bypass_gates_output_gain_staging_and_transient_receipts() {
+    use crate::{
+        NativeRuntimeChain, NativeTransientBatch, NativeTransientInput, NativeTransientOperation,
+        NativeTransientProcessing, NativeTransientValue, PreparedRuntimeInstance,
+        ProcessorChainOwner, ProcessorInstanceIdentity, StageProcessContext, StereoMatrix,
+    };
+
+    let identity = ProcessorInstanceIdentity {
+        owner: ProcessorChainOwner::Main,
+        device_id: 71,
+    };
+    let mut program = PreparedParameterAutomation::default();
+    program
+        .prepare_external_host(DeviceAutomationTarget::HostBypass)
+        .unwrap();
+    program.arm_all_prepared_inputs().unwrap();
+    let gain_half = HostGain::from_millidb(-6021).unwrap();
+
+    // Case 1: static `bypassed: true`, but transient batch un-bypasses (`HostBypass(false)`)
+    // AND sets `HostOutputGain(-6.021 dB)` -> gain ramp must stage and attenuate output!
+    let mut chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: None,
+        automation: program,
+        meter: Default::default(),
+        owner: identity.owner,
+        device_id: identity.device_id,
+        device_type: DeviceTypeId::from_static("test.host_bypass.effective_gain"),
+        matrix: StereoMatrix::identity(),
+        bypassed: true,
+        sample_rate: 48_000,
+        configuration: None,
+        definition: None,
+    }])
+    .unwrap();
+    let mut batch = NativeTransientBatch::single(
+        identity,
+        NativeTransientOperation::Set(NativeTransientValue::HostBypass(false)),
+    );
+    batch
+        .try_push(NativeTransientOperation::Set(
+            NativeTransientValue::HostOutputGain(gain_half),
+        ))
+        .unwrap();
+    let mut frames = [[1.0, -1.0]; 300];
+    chain.begin_block();
+    chain
+        .process_range_tapped_with_context(
+            0..1,
+            &mut frames,
+            StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+            &mut |_, _, _, _, _, _| {},
+        )
+        .unwrap();
+    chain.commit_block();
+    assert!(
+        (frames[299][0] - gain_half.linear()).abs() < 1e-3,
+        "un-bypassed batch must stage HostOutputGain ramp, got {}",
+        frames[299][0]
+    );
+
+    // Case 2: static `bypassed: false`, but `HostBypass` automation bypasses the device ->
+    // a `HostOutputGain` single transient input must NOT emit an applied receipt!
+    let mut bypassed_program = PreparedParameterAutomation::new_with_host(
+        vec![],
+        vec![HostAutomationLane {
+            target: DeviceAutomationTarget::HostBypass,
+            points: 0..1,
+        }],
+        vec![ParameterAutomationPoint {
+            beat_raw: 0,
+            normalized: 1.0,
+            step: true,
+            curve_tension_millis: 0,
+        }],
+    )
+    .unwrap();
+    bypassed_program
+        .arm_host_gain_input(DeviceAutomationTarget::HostOutputGain)
+        .unwrap();
+    let kind = DeviceTypeId::from_static("test.host_bypass.automated_receipt");
+    let mut bypassed_chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: None,
+        automation: bypassed_program,
+        meter: Default::default(),
+        owner: identity.owner,
+        device_id: identity.device_id,
+        device_type: kind,
+        matrix: StereoMatrix::identity(),
+        bypassed: false,
+        sample_rate: 48_000,
+        configuration: Some(std::sync::Arc::new(
+            NativeDeviceState::new(kind, 1, vec![]).unwrap(),
+        )),
+        definition: None,
+    }])
+    .unwrap();
+    let mut receipt = NativeTransientProcessing::new(NativeTransientInput {
+        identity,
+        operation: NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(gain_half)),
+    });
+    let mut dry_frames = [[1.0, -1.0]; 32];
+    bypassed_chain.begin_block();
+    bypassed_chain
+        .process_range_tapped_with_context(
+            0..1,
+            &mut dry_frames,
+            StageProcessContext::new(0, Some(&Clock), None).with_transient(Some(&mut receipt)),
+            &mut |_, _, _, _, _, _| {},
+        )
+        .unwrap();
+    bypassed_chain.commit_block();
+    assert_eq!(
+        receipt.applied, None,
+        "automated HostBypass(true) must suppress HostOutputGain transient receipt"
+    );
+    assert_eq!(dry_frames, [[1.0, -1.0]; 32]);
+}

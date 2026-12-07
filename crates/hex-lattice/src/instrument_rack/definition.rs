@@ -40,7 +40,12 @@ impl<'a> InstrumentRackDefinition<'a> {
                     }
                     let mut nested = InstrumentRackSpec::decode_and_migrate_state(child)?;
                     self.migrate_spec_at_depth(&mut nested, depth + 1)?;
-                    branch.state = Some(nested.encode_state()?);
+                    branch.state = Some(
+                        nested
+                            .encode_state()?
+                            .with_input_gain_millidb(child.input_gain_millidb())?
+                            .with_output_gain_millidb(child.output_gain_millidb())?,
+                    );
                 } else {
                     branch.state = Some(self.children.migrate_state(child)?);
                 }
@@ -271,7 +276,9 @@ impl NativeDeviceMetadata for InstrumentRackDefinition<'_> {
     ) -> Result<NativeDeviceState, DeviceContractError> {
         let mut spec = InstrumentRackSpec::decode_and_migrate_state(state)?;
         self.migrate_spec_at_depth(&mut spec, 1)?;
-        spec.encode_state()
+        spec.encode_state()?
+            .with_input_gain_millidb(state.input_gain_millidb())?
+            .with_output_gain_millidb(state.output_gain_millidb())
     }
 
     fn read_parameter(
@@ -322,7 +329,9 @@ impl NativeDeviceMetadata for InstrumentRackDefinition<'_> {
             ) => return Err(DeviceContractError::InvalidParameterValue),
             _ => return Err(DeviceContractError::UnknownParameter),
         }
-        spec.encode_state()
+        spec.encode_state()?
+            .with_input_gain_millidb(state.input_gain_millidb())?
+            .with_output_gain_millidb(state.output_gain_millidb())
     }
 }
 

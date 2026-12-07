@@ -2024,3 +2024,29 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
     }
     assert!(out64[32..].iter().any(|f| f[0].abs() > 0.05));
 }
+
+#[test]
+fn drum_rack_migrate_and_patch_preserve_host_input_and_output_trims() {
+    static TEST_SYNTH: TestPadSynthDef = TestPadSynthDef;
+    static DEFS: [&dyn NativeInstrumentDefinition; 1] = [&TEST_SYNTH];
+    let children = NativeInstrumentRegistry::new(&DEFS).unwrap();
+    let rack_def = DrumRackDefinition::new(&children).unwrap();
+
+    let state = rack_def
+        .default_state()
+        .unwrap()
+        .with_input_gain_millidb(500)
+        .unwrap()
+        .with_output_gain_millidb(-750)
+        .unwrap();
+
+    let migrated = rack_def.migrate_state(&state).unwrap();
+    assert_eq!(migrated.input_gain_millidb(), 500);
+    assert_eq!(migrated.output_gain_millidb(), -750);
+
+    let patched = rack_def
+        .patch_parameter(&state, PARAM_DRUM_RACK_GAIN, ParameterValue::Float(0.5))
+        .unwrap();
+    assert_eq!(patched.input_gain_millidb(), 500);
+    assert_eq!(patched.output_gain_millidb(), -750);
+}

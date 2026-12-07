@@ -1544,3 +1544,141 @@ fn instrument_rack_evicts_released_entries_without_occurrence_ids_and_guards_qui
     }
     assert!(out64[32..].iter().any(|f| f[0].abs() > 0.05));
 }
+
+#[test]
+fn instrument_rack_migrate_and_patch_preserve_host_trims_and_failed_filter_keeps_routed_state() {
+    static VOICE_DEF: TestVoiceDef = TestVoiceDef;
+    static CHILDREN: [&dyn NativeInstrumentDefinition; 1] = [&VOICE_DEF];
+    let child_reg = NativeInstrumentRegistry::new(&CHILDREN).unwrap();
+    let rack_def = InstrumentRackDefinition::new(child_reg).unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&rack_def];
+    let rack_reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let tuning = crate::TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+
+    let nested_state = rack_def
+        .default_state()
+        .unwrap()
+        .with_input_gain_millidb(300)
+        .unwrap()
+        .with_output_gain_millidb(-450)
+        .unwrap();
+    let outer_spec = InstrumentRackSpec {
+        rack_id: id(90),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: id(10),
+                device_id: id(11),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: Some(nested_state),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: id(20),
+                device_id: id(12),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: None,
+            },
+        ],
+    };
+    let outer_state = outer_spec
+        .encode_state()
+        .unwrap()
+        .with_input_gain_millidb(600)
+        .unwrap()
+        .with_output_gain_millidb(-250)
+        .unwrap();
+
+    let migrated = rack_def.migrate_state(&outer_state).unwrap();
+    assert_eq!(migrated.input_gain_millidb(), 600);
+    assert_eq!(migrated.output_gain_millidb(), -250);
+    let migrated_spec = InstrumentRackSpec::decode_and_migrate_state(&migrated).unwrap();
+    let migrated_nested = migrated_spec.branches[0].state.as_ref().unwrap();
+    assert_eq!(migrated_nested.input_gain_millidb(), 300);
+    assert_eq!(migrated_nested.output_gain_millidb(), -450);
+
+    let patched = rack_def
+        .patch_parameter(
+            &outer_state,
+            PARAM_BRANCH_1_GAIN,
+            ParameterValue::Float(0.75),
+        )
+        .unwrap();
+    assert_eq!(patched.input_gain_millidb(), 600);
+    assert_eq!(patched.output_gain_millidb(), -250);
+
+    // M6: overflowing branch event buffer during dispatch must not corrupt routed state.
+    let spec = InstrumentRackSpec {
+        rack_id: id(91),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: id(1),
+                device_id: id(21),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: Some(encode_voice(VoiceConfig {
+                    level: 0.25,
+                    latency_frames: 0,
+                    release_frames: 0,
+                })),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: id(2),
+                device_id: id(22),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: None,
+            },
+        ],
+    };
+    let mut rt = rack_reg
+        .prepare_instrument(&spec.encode_state().unwrap(), &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    // Sound occurrence 1, then send >256 NoteOn events in one chunk (overflows EV_CAP = 256).
+    let on1 = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut out = [[0.0_f32; 2]; 8];
+    rt.preflight_events(&on1, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&on1, &mut out, &EMPTY_DEVICE_RESOURCES);
+    assert!(out[0][0].abs() > 0.05);
+
+    let overflow_events: Vec<NativeInstrumentEvent> = (2..=270_u64)
+        .map(|occ| NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: occ,
+            pitch: 60,
+            velocity: 100,
+        })
+        .collect();
+    rt.process_block(&overflow_events, &mut out, &EMPTY_DEVICE_RESOURCES);
+
+    // Occurrence 1 must still be tracked and release cleanly without stuck notes.
+    let off1 = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }];
+    rt.preflight_events(&off1, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&off1, &mut out, &EMPTY_DEVICE_RESOURCES);
+    assert!(rt.is_quiescent());
+}

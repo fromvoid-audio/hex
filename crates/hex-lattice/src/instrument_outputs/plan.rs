@@ -265,8 +265,12 @@ fn creates_cycle(
             }
             if edge.to != NativeOutputDestination::Unconnected
                 && !visited[..visited_len].contains(&edge.to)
-                && visited_len < visited.len()
             {
+                if visited_len >= visited.len() {
+                    // Fail closed when graph traversal exceeds bounded capacity
+                    // so deeper cycles can never slip past cycle detection.
+                    return true;
+                }
                 visited[visited_len] = edge.to;
                 visited_len += 1;
                 queue[tail] = edge.to;

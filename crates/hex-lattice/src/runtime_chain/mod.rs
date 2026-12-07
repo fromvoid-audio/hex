@@ -89,6 +89,7 @@ pub(crate) struct EntryProcessContext<'a> {
     pub(crate) output_clock: Option<&'a dyn NativeInstrumentClock>,
     pub(crate) foreign: &'a mut dyn ForeignProcessors,
     pub(crate) input: Option<NativeTransientValue>,
+    pub(crate) output_gain_op: Option<NativeTransientOperation>,
     pub(crate) batch: Option<&'a NativeTransientBatch>,
     pub(crate) external: Option<NativeExternalAutomation<'a>>,
 }

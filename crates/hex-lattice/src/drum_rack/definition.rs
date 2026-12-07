@@ -335,7 +335,9 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
                 pad.state = Some(self.children.migrate_state(child)?);
             }
         }
-        spec.encode_state()
+        spec.encode_state()?
+            .with_input_gain_millidb(state.input_gain_millidb())?
+            .with_output_gain_millidb(state.output_gain_millidb())
     }
 
     fn read_parameter(
@@ -366,7 +368,9 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
             (PARAM_DRUM_RACK_GAIN, _) => return Err(DeviceContractError::InvalidParameterValue),
             _ => return Err(DeviceContractError::UnknownParameter),
         }
-        spec.encode_state()
+        spec.encode_state()?
+            .with_input_gain_millidb(state.input_gain_millidb())?
+            .with_output_gain_millidb(state.output_gain_millidb())
     }
 }
 
