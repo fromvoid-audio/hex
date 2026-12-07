@@ -295,7 +295,9 @@ impl AudioRackSpec {
                     && device.state.state_version() != AUDIO_RACK_STATE_VERSION
                 {
                     let nested = Self::decode_state_raw(&device.state, true)?;
-                    device.state = nested.encode_state_version(AUDIO_RACK_STATE_VERSION)?;
+                    device.state = nested
+                        .encode_state_version(AUDIO_RACK_STATE_VERSION)?
+                        .with_host_metadata_from(&device.state)?;
                 }
             }
         }

@@ -404,6 +404,9 @@ impl PreparedMultiOutputRouter {
         if self.block_started || previous.block_started {
             return Err(MultiOutputRoutingError::BlockNotStarted);
         }
+        if self.source_id != previous.source_id {
+            return Ok(0);
+        }
         let mut count = 0_usize;
         for dst in &mut self.routes {
             if let Some(src) = previous.routes.iter().find(|r| {

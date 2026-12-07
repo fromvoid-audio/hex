@@ -57,7 +57,7 @@ impl AudioRackRuntime {
             return Err(AudioRackError::BlockTooLarge);
         }
 
-        if self.bypassed && !self.tail_mode {
+        if self.bypassed {
             if let Some(dry) = &mut self.scratch_rack_dry {
                 dry.process(frames);
             }
@@ -188,49 +188,52 @@ impl AudioRackRuntime {
         self.tail_mode = false;
     }
 
-    /// True only when no uncommitted block is open, all branch chains and
-    /// nested racks are quiescent, and every delay ring holds silence.
+    /// True only when no uncommitted block is open, active branch chains and
+    /// nested racks are quiescent, and every active delay ring holds silence.
+    /// Bypassed racks route solely through `committed_rack_dry`.
     pub fn committed_is_quiescent(&self) -> bool {
         !self.block_started
-            && self.branches.iter().all(|branch| {
-                branch.stages.iter().all(|stage| match stage {
-                    PreparedBranchStage::Chain(chain) => {
-                        chain.committed_range_is_quiescent(0..chain.len())
-                    }
-                    PreparedBranchStage::NestedRack { runtime, .. } => {
-                        runtime.committed_is_quiescent()
-                    }
-                }) && branch
-                    .committed_delay
-                    .as_ref()
-                    .is_none_or(CompensationDelay::is_quiet)
-            })
             && self
                 .committed_rack_dry
                 .as_ref()
                 .is_none_or(CompensationDelay::is_quiet)
+            && (self.bypassed
+                || self.branches.iter().all(|branch| {
+                    branch.stages.iter().all(|stage| match stage {
+                        PreparedBranchStage::Chain(chain) => {
+                            chain.committed_range_is_quiescent(0..chain.len())
+                        }
+                        PreparedBranchStage::NestedRack { runtime, .. } => {
+                            runtime.committed_is_quiescent()
+                        }
+                    }) && branch
+                        .committed_delay
+                        .as_ref()
+                        .is_none_or(CompensationDelay::is_quiet)
+                }))
     }
 
     /// Speculative quiescence inside an open block.
     pub fn speculative_is_quiescent(&self) -> bool {
         self.block_started
-            && self.branches.iter().all(|branch| {
-                branch.stages.iter().all(|stage| match stage {
-                    PreparedBranchStage::Chain(chain) => {
-                        chain.speculative_range_is_quiescent(0..chain.len())
-                    }
-                    PreparedBranchStage::NestedRack { runtime, .. } => {
-                        runtime.speculative_is_quiescent()
-                    }
-                }) && branch
-                    .scratch_delay
-                    .as_ref()
-                    .is_none_or(CompensationDelay::is_quiet)
-            })
             && self
                 .scratch_rack_dry
                 .as_ref()
                 .is_none_or(CompensationDelay::is_quiet)
+            && (self.bypassed
+                || self.branches.iter().all(|branch| {
+                    branch.stages.iter().all(|stage| match stage {
+                        PreparedBranchStage::Chain(chain) => {
+                            chain.speculative_range_is_quiescent(0..chain.len())
+                        }
+                        PreparedBranchStage::NestedRack { runtime, .. } => {
+                            runtime.speculative_is_quiescent()
+                        }
+                    }) && branch
+                        .scratch_delay
+                        .as_ref()
+                        .is_none_or(CompensationDelay::is_quiet)
+                }))
     }
 
     /// Read-only compatibility preflight for transferring committed DSP and

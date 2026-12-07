@@ -2143,3 +2143,170 @@ fn nested_depth2_audio_rack_validates_and_resolves_its_own_macros_and_variations
         Err(AudioRackError::InvalidMacroValue)
     );
 }
+
+#[test]
+fn bypassed_rack_tail_drain_keeps_bypassed_and_drains_dry_delay_cleanly() {
+    let registry = test_registry();
+    let limits = AudioRackLimits::default();
+    // Branch 0 has a 4-frame latency device so the rack carries a 4-frame dry
+    // delay ring. Start bypassed, push a marker impulse, then enter tail mode
+    // and drain with silence: the delayed dry impulse must emerge cleanly at
+    // offset 4 (never overwritten or replaced by branch audio), and once
+    // drained the bypassed rack must report committed_is_quiescent() == true.
+    let spec = AudioRackSpec {
+        rack_id: id(500),
+        sample_rate: 48_000,
+        bypassed: true,
+        branches: [
+            AudioRackBranchSpec {
+                branch_id: id(501),
+                gain: 2.0,
+                muted: false,
+                devices: vec![AudioRackDeviceSpec {
+                    device_id: id(51),
+                    state: latency_state(LATENCY_TYPE, 4),
+                    bypassed: false,
+                }],
+            },
+            AudioRackBranchSpec {
+                branch_id: id(502),
+                gain: 0.0,
+                muted: true,
+                devices: Vec::new(),
+            },
+        ],
+        macros: Vec::new(),
+        variations: Vec::new(),
+    };
+    let mut rt = AudioRackRuntime::prepare_on_control(
+        ProcessorChainOwner::Track(1),
+        &spec,
+        &registry,
+        limits,
+    )
+    .unwrap();
+    assert_eq!(rt.rack_latency_frames(), 4);
+
+    // Feed an impulse at frame 0 while bypassed (enters dry delay ring).
+    let mut first = [[0.5, -0.5], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+    rt.begin_block();
+    rt.process_block(&mut first).unwrap();
+    rt.commit_block();
+    assert_eq!(first, [[0.0; 2]; 4]);
+    assert!(!rt.committed_is_quiescent());
+
+    // Enter output tail drain while still bypassed: dry impulse must emerge
+    // untouched at frame 0 of the next 4-frame silent drain block (gain 1.0,
+    // NOT branch gain 2.0), and then report quiescent.
+    rt.begin_output_tail();
+    let mut drain = [[0.0; 2]; 4];
+    rt.begin_block();
+    rt.process_block(&mut drain).unwrap();
+    rt.commit_block();
+    assert_eq!(drain[0], [0.5, -0.5]);
+    assert_eq!(&drain[1..], &[[0.0; 2]; 3]);
+    assert!(rt.committed_is_quiescent());
+}
+
+#[test]
+fn macro_resolution_and_nested_rack_reencode_preserve_host_trims() {
+    let registry = test_registry();
+    let limits = AudioRackLimits::default();
+    let trimmed_leaf = float_state(GAIN_TYPE, 1.0)
+        .with_input_gain_millidb(600)
+        .unwrap()
+        .with_output_gain_millidb(-300)
+        .unwrap();
+    let inner = AudioRackSpec {
+        rack_id: id(600),
+        sample_rate: 48_000,
+        bypassed: false,
+        branches: [
+            AudioRackBranchSpec {
+                branch_id: id(601),
+                gain: 1.0,
+                muted: false,
+                devices: vec![AudioRackDeviceSpec {
+                    device_id: id(61),
+                    state: trimmed_leaf,
+                    bypassed: false,
+                }],
+            },
+            AudioRackBranchSpec {
+                branch_id: id(602),
+                gain: 0.0,
+                muted: true,
+                devices: Vec::new(),
+            },
+        ],
+        macros: vec![AudioRackMacroSpec {
+            macro_id: id(610),
+            value: 1.0,
+            bypassed: false,
+            mappings: vec![AudioRackMacroMapping {
+                target: AudioRackMacroTarget {
+                    rack_id: id(600),
+                    device_id: id(61),
+                    parameter_id: PARAM_VALUE,
+                },
+                min_normalized: 0.5,
+                max_normalized: 0.75,
+                polarity: AudioRackMacroPolarity::Normal,
+                precedence: AudioRackMacroPrecedence::MacroOverridesAuthored,
+                bypassed: false,
+            }],
+        }],
+        variations: Vec::new(),
+    };
+    let inner_state = inner
+        .encode_state()
+        .unwrap()
+        .with_input_gain_millidb(200)
+        .unwrap()
+        .with_output_gain_millidb(-100)
+        .unwrap();
+    let outer = AudioRackSpec {
+        rack_id: id(700),
+        sample_rate: 48_000,
+        bypassed: false,
+        branches: [
+            AudioRackBranchSpec {
+                branch_id: id(701),
+                gain: 1.0,
+                muted: false,
+                devices: vec![AudioRackDeviceSpec {
+                    device_id: id(71),
+                    state: inner_state,
+                    bypassed: false,
+                }],
+            },
+            AudioRackBranchSpec {
+                branch_id: id(702),
+                gain: 0.0,
+                muted: true,
+                devices: Vec::new(),
+            },
+        ],
+        macros: Vec::new(),
+        variations: Vec::new(),
+    };
+
+    let (resolved, ledger) = resolve_rack_macros_on_control(&outer, &registry, &[]).unwrap();
+    assert_eq!(ledger.len(), 1);
+    let resolved_nested_state = &resolved.branches[0].devices[0].state;
+    assert_eq!(resolved_nested_state.input_gain_millidb(), 200);
+    assert_eq!(resolved_nested_state.output_gain_millidb(), -100);
+    let resolved_inner = AudioRackSpec::decode_state(resolved_nested_state).unwrap();
+    let resolved_leaf = &resolved_inner.branches[0].devices[0].state;
+    assert_eq!(resolved_leaf.input_gain_millidb(), 600);
+    assert_eq!(resolved_leaf.output_gain_millidb(), -300);
+    assert!(
+        AudioRackRuntime::prepare_on_control(
+            ProcessorChainOwner::Track(1),
+            &outer,
+            &registry,
+            limits,
+        )
+        .is_ok()
+    );
+}
