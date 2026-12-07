@@ -100,7 +100,9 @@ impl EditorView {
             .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Raised)))
             .border_1()
             .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
 
         match menu.kind {
             TrackIoMenuKind::Input => {
@@ -345,7 +347,46 @@ impl EditorView {
                 }
             }
         }
-        Some(list)
+        Some(
+            div()
+                .modal_mouse()
+                .id("track-io-menu-overlay")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.tracks.io.menu = None;
+                        view.focus.focus(window);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.tracks.io.menu = None;
+                        view.focus.focus(window);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.tracks.io.menu = None;
+                        view.focus.focus(window);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(list),
+        )
     }
 }
 

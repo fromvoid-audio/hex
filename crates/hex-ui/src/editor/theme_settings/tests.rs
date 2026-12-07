@@ -324,15 +324,12 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     let footer = visual.debug_bounds("save theme settings").unwrap();
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: viewport.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-500.0))),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.0))),
         ..Default::default()
     });
     visual.run_until_parked();
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        let bottom = visual.debug_bounds("vst3 editor settings status").unwrap();
-        assert!(bottom.top() >= viewport.top() && bottom.bottom() <= viewport.bottom());
-    }
+    let bottom = visual.debug_bounds("silence-removal-settings").unwrap();
+    assert!(bottom.top() >= viewport.top() && bottom.bottom() <= viewport.bottom());
     assert_eq!(visual.debug_bounds("save theme settings").unwrap(), footer);
 
     let center = visual

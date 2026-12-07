@@ -659,4 +659,71 @@ mod owner_reset_tests {
         });
         assert!(!eq_graph.read_with(&visual, |g, _| g.is_dragging()));
     }
+
+    #[gpui::test]
+    fn nested_begin_during_active_eq_pair_drag_preserves_plan_and_completes_gesture(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, tracks, _rattle, eq, _eq8) = setup_window(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1800.0), px(900.0)));
+        editor.update(&mut visual, |view, cx| {
+            view.selected_track = Some(tracks[0]);
+            view.device_panel.active = true;
+            view.audio_detail.clip_view_open = true;
+            view.mode = crate::editor::EditorMode::Arrangement;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let eq_graph = editor.read_with(&visual, |view, _| eq_panel::graph_for_test(view, eq));
+        start_graph_drag(&mut visual, &eq_graph, 1);
+
+        let key_before = editor.read_with(&visual, |view, _| {
+            view.device_panel
+                .gesture
+                .snapshot()
+                .expect("live eq pair gesture")
+                .key
+        });
+        // Keyboard arrow mid-drag + direct nested Begin must not wipe pair_drag or orphan gesture.
+        visual.simulate_keystrokes("right");
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            assert!(
+                eq_panel::nested_pair_begin_for_test(view, cx, eq, 1),
+                "nested Begin must preserve active pair_drag"
+            );
+            assert_eq!(
+                view.device_panel
+                    .gesture
+                    .snapshot()
+                    .expect("gesture still live")
+                    .key,
+                key_before
+            );
+            assert!(!view.device_panel.gesture.has_pending_terminal());
+        });
+
+        // Releasing the drag must cleanly commit the original gesture rather than dropping it.
+        let (bounds, pos) = eq_graph.read_with(&visual, |g, _| {
+            (
+                g.plot_bounds().expect("plot bounds"),
+                g.node_position(1).expect("node position"),
+            )
+        });
+        let release = point(
+            bounds.origin.x + bounds.size.width * pos[0] + px(14.0),
+            bounds.origin.y + bounds.size.height * (1.0 - pos[1]),
+        );
+        visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert!(!eq_graph.read_with(&visual, |g, _| g.is_dragging()));
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.device_panel.gesture.has_pending_terminal()
+                    || view.device_panel.gesture.snapshot().is_none(),
+                "original eq pair gesture must reach terminal state on mouse-up"
+            );
+        });
+    }
 }

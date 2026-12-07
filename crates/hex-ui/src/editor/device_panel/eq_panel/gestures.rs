@@ -20,6 +20,17 @@ enum PairMode {
     OptionQ,
 }
 
+fn live_gesture_matches(view: &EditorView, key: GestureKey) -> bool {
+    !view.device_panel.gesture.has_pending_terminal()
+        && view
+            .device_panel
+            .gesture
+            .snapshot()
+            .is_some_and(|snapshot| {
+                snapshot.key == key && snapshot.key.generation == view.project_generation
+            })
+}
+
 pub(super) fn paired_event(
     view: &mut EditorView,
     cx: &Context<EditorView>,
@@ -28,7 +39,19 @@ pub(super) fn paired_event(
     event: ResponseGraphEvent,
 ) {
     if event.phase == ResponseGraphPhase::Begin {
-        // A refused new Begin must never reuse the previous physical stream's
+        // Never wipe an active, non-terminal pair drag on a nested Begin;
+        // otherwise subsequent moves/commit drop on the floor and orphan the
+        // live worker gesture.
+        if let Some(active) = view
+            .device_panel
+            .eq_panels
+            .get(&device)
+            .and_then(|panel| panel.pair_drag)
+            && live_gesture_matches(view, active.key)
+        {
+            return;
+        }
+        // A refused new Begin must never reuse an expired physical stream's
         // plan, even while its terminal worker acknowledgment is pending.
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
             panel.pair_drag = None;
@@ -229,6 +252,16 @@ pub(super) fn group_event(
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
     if event.phase == ResponseGraphPhase::Begin {
+        // Never wipe an active, non-terminal group drag on a nested Begin.
+        if let Some(active_key) = view
+            .device_panel
+            .eq_panels
+            .get(&device)
+            .and_then(|panel| panel.group_drag.as_ref().map(|drag| drag.key))
+            && live_gesture_matches(view, active_key)
+        {
+            return;
+        }
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
             panel.group_drag = None;
         }

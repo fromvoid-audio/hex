@@ -39,6 +39,37 @@ pub(in crate::editor::device_panel) fn graph_for_test(
     view.device_panel.eq_panels[&device].entity.clone()
 }
 
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor::device_panel) fn nested_pair_begin_for_test(
+    view: &mut EditorView,
+    cx: &Context<EditorView>,
+    device: DeviceId,
+    node_id: u32,
+) -> bool {
+    let state = current(view, device)
+        .and_then(|raw| EqState::decode(&raw).ok())
+        .expect("eq state");
+    let node = *state
+        .node(NodeId::new(u64::from(node_id)).expect("eq node id"))
+        .expect("eq node");
+    gestures::paired_event(
+        view,
+        cx,
+        device,
+        node,
+        ResponseGraphEvent {
+            node_id,
+            phase: ResponseGraphPhase::Begin,
+            position: [0.5, 0.5],
+            modifiers: gpui::Modifiers::default(),
+        },
+    );
+    view.device_panel
+        .eq_panels
+        .get(&device)
+        .is_some_and(|panel| panel.pair_drag.is_some())
+}
+
 impl EditorView {
     pub(in crate::editor) fn cancel_eq_creation(&mut self) -> bool {
         let Some(snapshot) = self.device_panel.gesture.snapshot() else {

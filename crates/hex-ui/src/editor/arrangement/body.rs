@@ -202,11 +202,7 @@ impl EditorView {
                         let y = f32::from(event.position.y);
                         let started = cursor_down_entity.update(cx, |view, cx| {
                             // Foreground controls own the press while open.
-                            if view.interaction.context_menu.is_some()
-                                || view.settings.theme.open
-                                || view.settings.tuning.open
-                                || view.is_focal_mark_editor_open()
-                                || crate::editor::device_panel::picker_is_open(view)
+                            if view.has_blocking_overlay()
                                 || view.pointer_hits_review_handle(event.position)
                                 || view.pointer_hits_bottom_play_start_marker(
                                     event.position,

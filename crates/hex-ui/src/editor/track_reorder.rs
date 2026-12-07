@@ -116,7 +116,7 @@ impl EditorView {
             || self.edit_pending()
             || self.track_reorder_active()
             || self.tracks.name.is_editing()
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()
@@ -125,11 +125,8 @@ impl EditorView {
             || self.interaction.time_selection_gesture.is_some()
             || self.tracks.gain_lane.draft.is_some()
             || self.timeline_nav.sections.naming()
-            || self.settings.tuning.open
-            || self.settings.theme.open
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
-            || self.settings.changelog.is_open()
         {
             return;
         }
