@@ -574,9 +574,8 @@ impl Callback {
             if !fault {
                 self.trace_command_dequeued(queued, cut);
             }
-            // Each command follows the audible end of an earlier fade.
-            self.settle_transport_fade();
             if fault && sampler_edit::is_stop(queued.action) {
+                self.settle_transport_fade();
                 self.transport.status().recovery_position.store(0, Release);
                 self.stage_stream_outcome(queued.ticket, action_outcomes::Outcome::Applied);
             } else if fault {
@@ -594,6 +593,34 @@ impl Callback {
             }
             if cut.stop_through.is_some_and(|stop| queued.ticket <= stop) {
                 self.stage_stream_outcome(queued.ticket, action_outcomes::Outcome::Superseded);
+                continue;
+            }
+            if queued.project_generation.is_some_and(|generation| {
+                self.recording_source()
+                    .is_none_or(|source| source.context.project_generation != generation)
+            }) {
+                let reason = PlaybackActionRejection::ProjectChanged;
+                self.transport
+                    .status()
+                    .publish_rejected_action(queued.ticket, reason);
+                self.stage_stream_outcome(
+                    queued.ticket,
+                    action_outcomes::Outcome::Rejected(reason),
+                );
+                continue;
+            }
+            if queued
+                .expected_source
+                .is_some_and(|expected| self.recording_source() != Some(expected))
+            {
+                let reason = PlaybackActionRejection::AudioSourceChanged;
+                self.transport
+                    .status()
+                    .publish_rejected_action(queued.ticket, reason);
+                self.stage_stream_outcome(
+                    queued.ticket,
+                    action_outcomes::Outcome::Rejected(reason),
+                );
                 continue;
             }
             if stale_output_start(self.transport.status(), queued) {
@@ -637,6 +664,8 @@ impl Callback {
                 );
                 continue;
             }
+            // Each admitted command follows the audible end of an earlier fade.
+            self.settle_transport_fade();
             match queued.action {
                 PlaybackAction::Transport(PlaybackCommand::Play)
                 | PlaybackAction::Session(SessionPlaybackCommand::Play) => {
