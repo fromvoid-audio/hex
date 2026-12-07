@@ -83,6 +83,12 @@ impl UntitledSlotClaim {
     }
 }
 
+impl Drop for UntitledSlotClaim {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self._owner);
+    }
+}
+
 /// The journal path of untitled slot `index` inside `directory`.
 pub fn untitled_slot_path(directory: &Path, index: usize) -> PathBuf {
     match index {

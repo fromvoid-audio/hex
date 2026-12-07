@@ -31,7 +31,7 @@ pub struct WaveformDetailBinding {
 impl WaveformDetailBinding {
     pub fn matches(&self, file: &VerifiedAudioFile) -> bool {
         self.facts.as_ptr() == Arc::as_ptr(&file.facts)
-            && self.prepared == file.playback_cache.is_some()
+            && self.prepared == file.playback_cache.get().is_some()
     }
 }
 
@@ -50,7 +50,7 @@ impl VerifiedAudioFile {
     pub fn waveform_detail_binding(&self) -> WaveformDetailBinding {
         WaveformDetailBinding {
             facts: Arc::downgrade(&self.facts),
-            prepared: self.playback_cache.is_some(),
+            prepared: self.playback_cache.get().is_some(),
         }
     }
 
@@ -78,7 +78,7 @@ impl VerifiedAudioFile {
             return Err(SessionError::Invalid("waveform detail window cancelled"));
         }
 
-        let mut original = if self.playback_cache.is_none() {
+        let mut original = if self.playback_cache.get().is_none() {
             Some(self.open_waveform_reader(&mut cancelled)?)
         } else {
             None
@@ -89,7 +89,7 @@ impl VerifiedAudioFile {
             .map_err(|_| SessionError::Allocation)?;
         frames.resize(len, [0.0; 2]);
 
-        if let Some((_, cache)) = &self.playback_cache {
+        if let Some((_, cache)) = self.playback_cache.get() {
             let mut offset = 0usize;
             for chunk in frames.chunks_mut(DETAIL_READ_CHUNK_FRAMES) {
                 if cancelled() {
@@ -139,7 +139,7 @@ impl VerifiedAudioFile {
         buffer.resize(DETAIL_READ_CHUNK_FRAMES, [0.0; 2]);
 
         let mut cursor = start;
-        if let Some((_, cache)) = &self.playback_cache {
+        if let Some((_, cache)) = self.playback_cache.get() {
             let mut cache_ok = true;
             while cursor < end {
                 if cancelled() {

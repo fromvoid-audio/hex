@@ -24,6 +24,12 @@ pub(super) struct RecordReader {
     pub(super) header_chain: [u8; 32],
 }
 
+impl Drop for RecordReader {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
 impl RecordReader {
     pub(super) fn read_events(
         &mut self,

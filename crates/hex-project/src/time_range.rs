@@ -103,6 +103,10 @@ impl RangeClipboard {
     pub fn track_count(&self) -> usize {
         self.rows
     }
+    /// True when the captured time range contains at least one MIDI fragment.
+    pub fn contains_midi(&self) -> bool {
+        !self.midi.is_empty()
+    }
 }
 #[derive(Debug, Clone)]
 struct MidiFragment {

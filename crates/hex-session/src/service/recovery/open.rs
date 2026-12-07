@@ -257,23 +257,48 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     // project leaves resident headroom for transforms, samplers and later opens.
     let resident_spill_limit =
         frame_allowance.min(crate::resident_import::IMPORT_FRAME_LIMIT as u64);
+    // Precompute per-asset resident-processing and bounded-window flags once in
+    // O(clips) and cache media paths / resident-decode size checks per online
+    // asset so multi-asset opens avoid O(assets * clips) scans and repeated
+    // `stat()` calls across the spill check, parallel preverify, and main loops.
+    const DENSE_OPEN_VERIFIED_THRESHOLD: usize = 48;
+    let resident_processing_assets = assets_requiring_resident_processing(&project);
+    let unbounded_window_assets =
+        hex_engine::audio_transform::assets_with_unbounded_source_windows(&project);
+    let online_asset_list: Vec<&hex_project::Asset> = online_assets(&project).collect();
+    struct OnlineAssetMeta {
+        media_path: PathBuf,
+        exceeds_resident: Option<bool>,
+    }
+    let online_meta: Vec<OnlineAssetMeta> = online_asset_list
+        .iter()
+        .map(|asset| {
+            let media_path = asset_media_path(project_dir, asset);
+            let exceeds_resident = if asset.original_source().is_none() {
+                crate::verified_import::exceeds_resident_decode(&media_path, asset.source_frames())
+                    .ok()
+            } else {
+                None
+            };
+            OnlineAssetMeta {
+                media_path,
+                exceeds_resident,
+            }
+        })
+        .collect();
     let ordinary_file_backed = mode == DocumentAudioMode::Resident
         && reservation.is_some()
         && (force_file_backed
             || required_pcm > resident_spill_limit
-            || online_assets(&project).any(|asset| {
-                asset.original_source().is_none()
-                    && crate::verified_import::exceeds_resident_decode(
-                        &asset_media_path(project_dir, asset),
-                        asset.source_frames(),
-                    )
-                    .unwrap_or(false)
-                    && (!asset_requires_resident_processing(&project, asset.id())
-                        || hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
-                            &project,
-                            asset.id(),
-                        ))
-            }));
+            || online_asset_list
+                .iter()
+                .zip(&online_meta)
+                .any(|(asset, meta)| {
+                    asset.original_source().is_none()
+                        && meta.exceeds_resident.unwrap_or(false)
+                        && (!resident_processing_assets.contains(&asset.id())
+                            || !unbounded_window_assets.contains(&asset.id()))
+                }));
     if mode == DocumentAudioMode::VerifiedStreaming && !has_originals && !private_sampler {
         let reservation = reservation
             .ok_or("verified source reservation is required")?
@@ -376,34 +401,25 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     };
     let mut preverified: BTreeMap<
         hex_project::AssetId,
-        super::parallel_verify::ParallelVerifyOutcome,
+        (bool, super::parallel_verify::ParallelVerifyOutcome),
     > = BTreeMap::new();
     if let (Some(candidate), Some(res)) = (file_candidate.as_ref(), reservation) {
         let mut preverify_ids = Vec::new();
         let mut preverify_items = Vec::new();
-        for asset in online_assets(&project) {
+        for (asset, meta) in online_asset_list.iter().zip(&online_meta) {
             if asset.original_source().is_some() {
                 continue;
             }
-            let media_path = asset_media_path(project_dir, asset);
-            let eligible = !asset_requires_resident_processing(&project, asset.id())
+            let eligible = !resident_processing_assets.contains(&asset.id())
                 || (mode == DocumentAudioMode::Resident
-                    && (force_file_backed
-                        || crate::verified_import::exceeds_resident_decode(
-                            &media_path,
-                            asset.source_frames(),
-                        )
-                        .unwrap_or(false))
-                    && hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
-                        &project,
-                        asset.id(),
-                    ));
+                    && (force_file_backed || meta.exceeds_resident.unwrap_or(false))
+                    && !unbounded_window_assets.contains(&asset.id()));
             if eligible {
-                let dense = preverify_items.len() >= 48;
-                preverify_ids.push(asset.id());
+                let dense = preverify_items.len() >= DENSE_OPEN_VERIFIED_THRESHOLD;
+                preverify_ids.push((asset.id(), dense));
                 preverify_items.push(super::parallel_verify::ParallelVerifyItem {
                     conversion: asset.conversion_version(),
-                    path: media_path,
+                    path: meta.media_path.clone(),
                     previous: current.verified_sources.get(&asset.id()),
                     dense,
                 });
@@ -422,8 +438,8 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                     progress,
                 },
             );
-            for (asset_id, result) in preverify_ids.into_iter().zip(results) {
-                preverified.insert(asset_id, result);
+            for ((asset_id, dense), result) in preverify_ids.into_iter().zip(results) {
+                preverified.insert(asset_id, (dense, result));
             }
         }
     }
@@ -435,8 +451,8 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     let mut remaining_frames = frame_allowance;
     // Load unreferenced assets too: the editor can place them later. Missing
     // media is either offline (recorded on the project) or rejects the candidate.
-    for (index, asset) in online_assets(&project).enumerate() {
-        let media_path = asset_media_path(project_dir, asset);
+    for (index, (asset, meta)) in online_asset_list.iter().zip(&online_meta).enumerate() {
+        let media_path = &meta.media_path;
         if is_cancelled() {
             return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
         }
@@ -444,40 +460,32 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         let keep_file_backed_with_windows = mode == DocumentAudioMode::Resident
             && asset.original_source().is_none()
             && (force_file_backed
-                || crate::verified_import::exceeds_resident_decode(
-                    &media_path,
-                    asset.source_frames(),
-                )
-                .unwrap_or(false)
+                || meta.exceeds_resident.unwrap_or(false)
                 || required_frames > remaining_frames)
-            && hex_engine::audio_transform::asset_clips_use_bounded_source_windows(
-                &project,
-                asset.id(),
-            );
+            && !unbounded_window_assets.contains(&asset.id());
         if let Some(candidate) = file_candidate.as_mut()
             && asset.original_source().is_none()
-            && (!asset_requires_resident_processing(&project, asset.id())
-                || keep_file_backed_with_windows)
+            && (!resident_processing_assets.contains(&asset.id()) || keep_file_backed_with_windows)
         {
-            let dense = candidate.verified_sources.len() >= 48;
-            let (was_preverified, verified_result) = match preverified.remove(&asset.id()) {
-                Some(super::parallel_verify::ParallelVerifyOutcome::Verified(file)) => {
-                    (true, Ok(file))
+            let (was_preverified, dense, verified_result) = match preverified.remove(&asset.id()) {
+                Some((dense, super::parallel_verify::ParallelVerifyOutcome::Verified(file))) => {
+                    (true, dense, Ok(file))
                 }
-                Some(super::parallel_verify::ParallelVerifyOutcome::Failed(err)) => {
-                    (true, Err(err))
+                Some((dense, super::parallel_verify::ParallelVerifyOutcome::Failed(err))) => {
+                    (true, dense, Err(err))
                 }
-                Some(super::parallel_verify::ParallelVerifyOutcome::AbortedBySibling(msg)) => {
+                Some((_, super::parallel_verify::ParallelVerifyOutcome::AbortedBySibling(msg))) => {
                     if is_cancelled() {
                         return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
                     }
                     return Err(msg);
                 }
-                Some(super::parallel_verify::ParallelVerifyOutcome::Cancelled) => {
+                Some((_, super::parallel_verify::ParallelVerifyOutcome::Cancelled)) => {
                     return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
                 }
                 None => (
                     false,
+                    candidate.verified_sources.len() >= DENSE_OPEN_VERIFIED_THRESHOLD,
                     candidate.verify_asset_with_progress(
                         media_path.clone(),
                         asset,
@@ -528,11 +536,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 Err(SessionError::Media(hex_media::ImportError::Invalid(
                     "adpcm is supported by resident import only",
                 ))) if mode == DocumentAudioMode::Resident
-                    && !crate::verified_import::exceeds_resident_decode(
-                        &media_path,
-                        asset.source_frames(),
-                    )
-                    .unwrap_or(true)
+                    && !meta.exceeds_resident.unwrap_or(true)
                     && required_frames <= remaining_frames =>
                 {
                     // Resident-only encodings (ADPCM WAV) cannot stream; keep them
@@ -576,8 +580,11 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         } else {
             IMPORT_FRAME_LIMIT
         };
-        let decoded = decode_wav_file(media_path, Limits::new(IMPORT_FILE_LIMIT, source_limit))
-            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
+        let decoded = decode_wav_file(
+            media_path.clone(),
+            Limits::new(IMPORT_FILE_LIMIT, source_limit),
+        )
+        .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
         if decoded.sample_rate() != asset.source_sample_rate()
             || u64::try_from(decoded.frames()).ok() != Some(asset.source_frames())
         {
@@ -826,27 +833,41 @@ fn with_missing_media_offline(
         .map_err(|error| format!("missing media: {error}"))
 }
 
-/// Keep materialized processing dependencies resident. Complete plain pitch,
-/// supported long Re-Pitch/granular roots, and grouped clips whose retained
-/// roots use bounded playback-rate windows can stay file-backed; other edits
-/// retain resident preparation.
-pub(super) fn asset_requires_resident_processing(
+/// Precompute in a single `O(clips)` pass the set of assets that require
+/// materialized resident processing. Equivalent to calling
+/// [`asset_requires_resident_processing`] for each asset individually.
+fn assets_requiring_resident_processing(
     project: &Project,
-    asset: hex_project::AssetId,
-) -> bool {
-    let requires = |clip: &hex_project::Clip| {
+) -> std::collections::BTreeSet<hex_project::AssetId> {
+    let mut required = std::collections::BTreeSet::new();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
         if clip.has_retained_audio_roots() {
-            return clip
-                .referenced_assets()
-                .any(|referenced| referenced == asset)
-                && !hex_engine::audio_transform::group_clip_uses_bounded_source_windows(
-                    project, clip, asset,
-                );
+            for referenced in clip.referenced_assets() {
+                if !required.contains(&referenced)
+                    && !hex_engine::audio_transform::group_clip_uses_bounded_source_windows(
+                        project, clip, referenced,
+                    )
+                {
+                    required.insert(referenced);
+                }
+            }
+            continue;
         }
-        let streamed_processing = clip.asset() == asset
-            && clip
-                .audio_edit()
-                .zip(project.asset(clip.asset()))
+        let asset = clip.asset();
+        if required.contains(&asset) {
+            continue;
+        }
+        if crate::audio_sources::plain_pitch_requirement(project, clip).is_some()
+            || !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip,
+            )
+        {
+            continue;
+        }
+        let streamed_processing =
+            clip.audio_edit()
+                .zip(project.asset(asset))
                 .is_some_and(|(edit, source)| {
                     (clip.duration() > hex_project::MAX_AUDIO_DOMAIN_FRAMES
                         || source.playback_frames() > hex_project::MAX_AUDIO_DOMAIN_FRAMES)
@@ -855,24 +876,27 @@ pub(super) fn asset_requires_resident_processing(
                                 edit,
                                 project.tempo_map(),
                                 source.playback_frames(),
-                                &std::sync::atomic::AtomicBool::new(false),
+                                &cancel,
                             )
                             .is_ok())
                 });
-        clip.asset() == asset
-            && crate::audio_sources::plain_pitch_requirement(project, clip).is_none()
-            && !streamed_processing
-            && hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
-                clip,
-            )
-    };
-    // Session audio cells contain only finite source spans and gain; their
-    // current compiler supports those directly with verified pages.
-    project
-        .tracks()
-        .iter()
-        .flat_map(|track| track.clips())
-        .any(requires)
+        if !streamed_processing {
+            required.insert(asset);
+        }
+    }
+    required
+}
+
+/// Keep materialized processing dependencies resident. Complete plain pitch,
+/// supported long Re-Pitch/granular roots, and grouped clips whose retained
+/// roots use bounded playback-rate windows can stay file-backed; other edits
+/// retain resident preparation.
+#[cfg(test)]
+pub(super) fn asset_requires_resident_processing(
+    project: &Project,
+    asset: hex_project::AssetId,
+) -> bool {
+    assets_requiring_resident_processing(project).contains(&asset)
 }
 
 pub(in crate::service) fn absolute_document_path(path: &Path) -> Result<PathBuf, String> {

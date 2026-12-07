@@ -81,6 +81,15 @@ pub struct DeviceClipboard {
     assets: Vec<(AssetId, Asset)>,
 }
 
+impl DeviceClipboard {
+    /// True when the captured chain includes an instrument device.
+    pub fn contains_instruments(&self) -> bool {
+        self.members
+            .iter()
+            .any(|member| matches!(member, Member::Instrument(_)))
+    }
+}
+
 impl Project {
     /// Capture selected units and descendants once in canonical signal order.
     /// Paste assigns fresh IDs and reroots a subtree copied without its parent.

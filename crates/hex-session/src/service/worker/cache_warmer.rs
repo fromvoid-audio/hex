@@ -231,6 +231,9 @@ mod tests {
         assert!(restored.needs_background_playback_cache(true));
 
         // Now warm the missing `prepared-v1` playback cache in the background (dense=true).
+        // Retain a clone (modeling `Session::verified_sources`) to verify that warming
+        // attaches the playback cache directly to the live session handle without reopen.
+        let session_handle = restored.clone();
         warmer.replace_batch(vec![DeferredCacheTask::WarmPlaybackCache {
             source: restored,
             dense: true,
@@ -239,12 +242,18 @@ mod tests {
         {
             let deadline = Instant::now() + Duration::from_secs(3);
             loop {
-                if let Some(reopened) =
-                    VerifiedAudioFile::load_analysis(&cache_dir, &wav, 48_000, None, limits, || {
-                        false
-                    })
+                if session_handle.playback_cache().is_some()
+                    && let Some(reopened) = VerifiedAudioFile::load_analysis(
+                        &cache_dir,
+                        &wav,
+                        48_000,
+                        None,
+                        limits,
+                        || false,
+                    )
                     && reopened.playback_cache().is_some()
                 {
+                    assert!(!session_handle.needs_background_playback_cache(true));
                     assert!(!reopened.needs_analysis_publish());
                     assert!(!reopened.needs_background_playback_cache(true));
                     break;
@@ -256,6 +265,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = session_handle;
         drop(warmer);
     }
 

@@ -107,8 +107,8 @@ impl Session {
                 | TrackCommand::InsertDefaultTrackWithDeviceAndGain { slot, .. } => {
                     *slot == hex_project::TrackDeviceSlot::Instrument
                 }
-                TrackCommand::PasteTracks { .. } => {
-                    self.command_enables_ordinary_verified_playback(command)
+                TrackCommand::PasteTracks { clipboard, .. } => {
+                    clipboard.contains_instruments_or_midi()
                 }
                 _ => false,
             },
@@ -130,8 +130,11 @@ impl Session {
                 | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => true,
-                DeviceCommand::PasteDevices { .. } => {
-                    self.command_enables_ordinary_verified_playback(command)
+                DeviceCommand::PasteDevices {
+                    clipboard, owner, ..
+                } => {
+                    matches!(owner, hex_project::DeviceChainOwner::Track(_))
+                        && clipboard.contains_instruments()
                 }
                 _ => false,
             },
@@ -146,32 +149,85 @@ impl Session {
             Command::Clip(clip) => match clip.as_ref() {
                 ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::ConvertAudioClipToMidi(_) => true,
-                ClipCommand::GroupTimeRangeOrCreate(_)
-                | ClipCommand::PasteClips { .. }
-                | ClipCommand::PasteClipsInto { .. }
-                | ClipCommand::PasteTimeRange { .. }
-                | ClipCommand::PasteTimeRangeOnSourceTracks { .. }
-                | ClipCommand::PasteTimeRangeInto { .. }
-                | ClipCommand::InsertTimeRange { .. }
-                | ClipCommand::InsertTimeRangeOnSourceTracks { .. } => {
-                    self.command_enables_ordinary_verified_playback(command)
+                ClipCommand::GroupTimeRangeOrCreate(range) => {
+                    self.group_time_range_or_create_adds_midi_clip(range)
+                }
+                ClipCommand::PasteClips { clipboard, .. }
+                | ClipCommand::PasteClipsInto { clipboard, .. } => clipboard.contains_midi(),
+                ClipCommand::PasteTimeRange { clipboard, .. }
+                | ClipCommand::PasteTimeRangeOnSourceTracks { clipboard, .. }
+                | ClipCommand::PasteTimeRangeInto { clipboard, .. }
+                | ClipCommand::InsertTimeRange { clipboard, .. }
+                | ClipCommand::InsertTimeRangeOnSourceTracks { clipboard, .. } => {
+                    clipboard.contains_midi()
                 }
                 _ => false,
             },
             Command::Section(section) => match section.as_ref() {
-                hex_project::SectionCommand::PasteArrangementSection { .. } => {
-                    self.command_enables_ordinary_verified_playback(command)
+                hex_project::SectionCommand::PasteArrangementSection { clipboard, .. } => {
+                    clipboard.contains_midi()
                 }
                 _ => false,
             },
             Command::Routing(_) => false,
         }
     }
-    fn command_enables_ordinary_verified_playback(&self, command: &Command) -> bool {
-        hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
-            editor.execute(command.clone()).is_ok()
-                && project_uses_ordinary_verified_playback(editor.project())
-        })
+    /// Inspect `GroupTimeRangeOrCreate` directly on `self.project()` without
+    /// cloning the project. Called only when the project currently has no MIDI
+    /// clips or instruments, so it introduces a MIDI clip iff the range is
+    /// valid, overlaps no existing audio clips, and includes at least one
+    /// non-group track with a positive beat span.
+    fn group_time_range_or_create_adds_midi_clip(&self, range: &hex_project::TimeRange) -> bool {
+        let project = self.project();
+        let mut cursor = 0usize;
+        for &track_id in range.tracks() {
+            let Some(offset) = project.tracks()[cursor..]
+                .iter()
+                .position(|track| track.id() == track_id)
+            else {
+                return false;
+            };
+            cursor += offset + 1;
+        }
+        let Ok(left) = project.tempo_map().frame_to_beat(range.start()) else {
+            return false;
+        };
+        let Ok(right) = project.tempo_map().frame_to_beat(range.end()) else {
+            return false;
+        };
+        if right.raw() <= left.raw() {
+            return false;
+        }
+        let Ok(beat_start) = project.tempo_map().beat_to_frame(left) else {
+            return false;
+        };
+        let Ok(beat_end) = project.tempo_map().beat_to_frame(right) else {
+            return false;
+        };
+        let mut has_non_group_track = false;
+        for &track_id in range.tracks() {
+            let Some(track) = project.track(track_id) else {
+                return false;
+            };
+            // Any overlapping audio clip on any selected track means grouping
+            // produces an audio clip instead of creating an empty MIDI clip.
+            if track.clips().iter().any(|clip| {
+                let clip_end = clip.start().saturating_add(clip.duration());
+                clip.start() < range.end() && clip_end > range.start()
+            }) {
+                return false;
+            }
+            if !track.is_group() {
+                if track.clips().iter().any(|clip| {
+                    clip.start() < beat_end
+                        && clip.start().saturating_add(clip.duration()) > beat_start
+                }) {
+                    return false;
+                }
+                has_non_group_track = true;
+            }
+        }
+        has_non_group_track
     }
     pub fn source_plan_reservation(&self) -> Option<SourcePlanReservation> {
         self.source_reservation

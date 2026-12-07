@@ -59,7 +59,10 @@ impl<'a> StreamedExportRequest<'a> {
     /// Transfer the job's private processor borrow once to the synchronous
     /// export adapter. Its owner remains in the worker until rendering ends.
     pub fn take_foreign(&self) -> Option<&'a mut (dyn hex_export::ForeignBounceRenderer + 'a)> {
-        self.foreign.borrow_mut().take()
+        self.foreign
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
     pub fn source(&self) -> &CanonicalAudioSourceSnapshot {
         self.source

@@ -15,10 +15,12 @@ pub struct VerifiedAudioFile {
     // Derived display cache is deliberately excluded from complete file-fact
     // equality. It cannot refresh a fingerprint or confer source authority.
     pub(super) waveform: Option<Arc<hex_media::waveform::Waveform>>,
-    pub(super) playback_cache: Option<(
-        hex_media::SourceFileIdentity,
-        hex_storage::playback_cache::PlaybackCache,
-    )>,
+    pub(super) playback_cache: Arc<
+        std::sync::OnceLock<(
+            hex_media::SourceFileIdentity,
+            hex_storage::playback_cache::PlaybackCache,
+        )>,
+    >,
 }
 
 impl PartialEq for VerifiedAudioFile {
@@ -181,7 +183,9 @@ impl VerifiedAudioFile {
             if prepare_waveform {
                 source.waveform = Some(output.waveform);
             }
-            source.playback_cache = output.playback_cache;
+            if let Some(cache) = output.playback_cache {
+                let _ = source.playback_cache.set(cache);
+            }
         }
         Ok(source)
     }
@@ -225,7 +229,7 @@ impl VerifiedAudioFile {
                 limits,
             }),
             waveform: None,
-            playback_cache: None,
+            playback_cache: Arc::new(std::sync::OnceLock::new()),
         })
     }
 
@@ -271,7 +275,7 @@ impl VerifiedAudioFile {
         hex_media::SourceFileIdentity,
         hex_storage::playback_cache::PlaybackCache,
     )> {
-        self.playback_cache.clone()
+        self.playback_cache.get().cloned()
     }
 
     pub(crate) fn was_analysis_restored(&self) -> bool {
@@ -281,14 +285,15 @@ impl VerifiedAudioFile {
     /// True when `.hex-analysis` sidecar or a freshly built `PlaybackCache`
     /// still needs to be persisted on disk.
     pub(crate) fn needs_analysis_publish(&self) -> bool {
-        !self.analysis_restored || (self.playback_cache.is_some() && !self.playback_cache_restored)
+        !self.analysis_restored
+            || (self.playback_cache.get().is_some() && !self.playback_cache_restored)
     }
 
     /// True when `.hex-analysis` restored the verified manifest and waveform,
     /// `prepared-v1` missed, and playback would benefit from warming a local cache.
     pub(crate) fn needs_background_playback_cache(&self, dense: bool) -> bool {
         self.analysis_restored
-            && self.playback_cache.is_none()
+            && self.playback_cache.get().is_none()
             && (dense
                 || self.source_rate() != self.project_rate()
                 || file_waveform::separate_volume(self.path()))

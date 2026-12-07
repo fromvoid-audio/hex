@@ -18,6 +18,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Append-only writer holding an exclusive advisory lock on the draft file.
+///
+/// Intentionally relies on closing the last open file descriptor to release the
+/// exclusive `flock` rather than issuing `LOCK_UN` in `Drop`, so any retained
+/// descriptor to the same open file description continues to block readers until
+/// all writer descriptors are closed (verified by
+/// `retained_writer_descriptor_blocks_completed_take_open_until_released` and
+/// `test_wait_observes_actual_shared_lock_and_does_not_hide_a_retained_owner`).
 pub struct DraftWriter {
     pub(super) file: File,
     path: PathBuf,

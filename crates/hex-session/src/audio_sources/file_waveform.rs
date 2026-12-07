@@ -153,9 +153,12 @@ impl VerifiedAudioFile {
         if hex_media::SourceFileIdentity::observe(self.path())? != identity {
             return Err(hex_media::ImportError::SourceChanged.into());
         }
-        self.playback_cache = previous
+        if let Some(cached) = previous
             .playback_cache()
-            .filter(|(cached_identity, _)| Some(*cached_identity) == identity);
+            .filter(|(cached_identity, _)| Some(*cached_identity) == identity)
+        {
+            let _ = self.playback_cache.set(cached);
+        }
         self.waveform = Some(Arc::clone(waveform));
         Ok(true)
     }
@@ -219,7 +222,7 @@ impl VerifiedAudioFile {
     ) -> Result<(), SessionError> {
         let needs_cache =
             dense || self.source_rate() != self.project_rate() || separate_volume(self.path());
-        if self.waveform.is_some() && (!needs_cache || self.playback_cache.is_some()) {
+        if self.waveform.is_some() && (!needs_cache || self.playback_cache.get().is_some()) {
             return Ok(());
         }
         let identity = hex_media::SourceFileIdentity::observe(self.path())?;
@@ -314,8 +317,10 @@ impl VerifiedAudioFile {
         if hex_media::SourceFileIdentity::observe(self.path())? != identity {
             return Err(hex_media::ImportError::SourceChanged.into());
         }
-        if let Some((identity, writer)) = cache {
-            self.playback_cache = writer.finish().map(|cache| (identity, cache));
+        if let Some((identity, writer)) = cache
+            && let Some(finished) = writer.finish()
+        {
+            let _ = self.playback_cache.set((identity, finished));
         }
         self.waveform = Some(Arc::new(waveform));
         Ok(())

@@ -28,6 +28,14 @@ pub struct ClipClipboard {
     clips: Vec<Captured>,
     assets: Vec<(AssetId, Asset)>,
 }
+impl ClipClipboard {
+    /// True when the captured clips include at least one MIDI clip.
+    pub fn contains_midi(&self) -> bool {
+        self.clips
+            .iter()
+            .any(|captured| matches!(captured.content, Content::Midi(_)))
+    }
+}
 struct Prepared<'a> {
     track: TrackId,
     frame: u64,

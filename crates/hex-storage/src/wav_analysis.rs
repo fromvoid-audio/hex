@@ -201,12 +201,21 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     Ok(())
 }
 
-fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<File> {
+struct SidecarLockGuard(File);
+
+impl Drop for SidecarLockGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     // A cold import can skip opening a missing sidecar for update. The open
     // descriptor in replace_known_analysis validates any file we change.
     #[cfg(unix)]
     match fs::symlink_metadata(path).and_then(|_| replace_known_analysis(path, bytes)) {
-        Ok(file) => return Ok(file),
+        Ok(file) => return Ok(SidecarLockGuard(file)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
@@ -224,9 +233,9 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<File> {
     // A volume without locks supports initial publication only: the existing
     // sidecar update below requires a successful descriptor lock.
     match side.persist_noclobber(path) {
-        Ok(file) => Ok(file),
+        Ok(file) => Ok(SidecarLockGuard(file)),
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            replace_known_analysis(path, bytes)
+            replace_known_analysis(path, bytes).map(SidecarLockGuard)
         }
         Err(e) => Err(e.error),
     }
