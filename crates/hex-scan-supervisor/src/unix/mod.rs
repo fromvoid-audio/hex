@@ -370,7 +370,18 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     let mut stderr = HelperStream::new(stderr, 64 * 1024);
     let mut cause = None;
     let mut exited = false;
+    let mut idle_poll_ms = IDLE_POLL_MIN_MS;
     loop {
+        let activity_before = (
+            sent,
+            write_closed,
+            protocol.bytes.len(),
+            protocol.eof,
+            stdout.bytes.len(),
+            stdout.eof,
+            stderr.bytes.len(),
+            stderr.eof,
+        );
         if sent < input.len() {
             let end = (sent + 16384).min(input.len());
             match protocol.stream.write(&input[sent..end]) {
@@ -409,7 +420,8 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
                 Err(error) => cause = Some(error),
             }
         }
-        if started.elapsed() >= deadline {
+        let remaining = deadline.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
             cause = Some("deadline exceeded".into());
         }
         if cause.is_some() {
@@ -441,13 +453,29 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
                 break;
             }
         }
-        // Wait via `poll(2)` up to 2 ms so helper output, stdin cancel, or
-        // SIGCHLD (`EINTR`) wakes the loop immediately without fixed sleep lag.
-        // Streams that already reached EOF are excluded so closed pipes never
-        // cause `poll(2)` to busy-spin.
+        // Wait via `poll(2)` with bounded exponential backoff (2 ms -> 25 ms,
+        // clamped to remaining deadline) so helper output, socket/pipe EOF,
+        // stdin cancel, or SIGCHLD (`EINTR`) wakes the loop immediately while
+        // idle slow scans avoid 500 Hz polling. Streams that already reached
+        // EOF are excluded so closed pipes never cause `poll(2)` to busy-spin.
+        let activity_after = (
+            sent,
+            write_closed,
+            protocol.bytes.len(),
+            protocol.eof,
+            stdout.bytes.len(),
+            stdout.eof,
+            stderr.bytes.len(),
+            stderr.eof,
+        );
+        let wait_slice = next_idle_poll_slice(
+            &mut idle_poll_ms,
+            activity_after != activity_before,
+            remaining,
+        );
         let timeout = rustix::event::Timespec {
-            tv_sec: 0,
-            tv_nsec: 2_000_000,
+            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(wait_slice.subsec_nanos()),
         };
         let stdin = (!stdin_disconnected).then(std::io::stdin);
         wait_for_helper_activity(
@@ -512,302 +540,36 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     Ok((output, (!complete).then_some(pending)))
 }
 
-/// Direct-child cleanup summary for the enrolled ORIGINAL never-fork Mac
-/// profile (no subreaper or descendant observation/reaping claim).
-#[derive(Debug, Default, Serialize)]
-pub struct DirectCleanup {
-    pub direct_reaped: bool,
-    pub descendant_policy: String,
-    pub group_signals_scoped: bool,
-    pub pending: bool,
-}
+const IDLE_POLL_MIN_MS: u64 = 2;
+const IDLE_POLL_MAX_MS: u64 = 25;
 
-#[derive(Debug, Serialize)]
-pub struct DirectOutput {
-    pub packet: Vec<u8>,
-    pub stdout: String,
-    pub stderr: String,
-    pub cause: Option<String>,
-    pub cleanup: DirectCleanup,
-}
-
-pub struct DirectPending {
-    child: Child,
-    pid: Option<Pid>,
-    direct_reaped: bool,
-    complete: bool,
-    group_scoped: bool,
-    custody_lost: bool,
-}
-
-impl DirectPending {
-    pub fn poll(&mut self) -> Result<bool, String> {
-        if self.complete {
-            return Ok(true);
-        }
-        if self.custody_lost {
-            return Err("direct child custody lost".into());
-        }
-        if let Some(pid) = self.pid {
-            let state = loop {
-                match process::waitid(
-                    WaitId::Pid(pid),
-                    WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-                ) {
-                    Ok(value) => break value,
-                    Err(rustix::io::Errno::INTR) => continue,
-                    Err(_) => {
-                        self.custody_lost = true;
-                        return Err("direct child observation failed".into());
-                    }
-                }
-            };
-            if state.is_none() {
-                return Ok(false);
-            }
-            loop {
-                match self.child.wait() {
-                    Ok(_) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => {
-                        self.custody_lost = true;
-                        return Err("direct child wait failed".into());
-                    }
-                }
-            }
-        } else {
-            // An unsupported PID never authorizes a group signal or result.
-            let status = loop {
-                match self.child.try_wait() {
-                    Ok(status) => break status,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => {
-                        self.custody_lost = true;
-                        return Err("unidentified child wait failed".into());
-                    }
-                }
-            };
-            if status.is_none() {
-                return Ok(false);
-            }
-        }
-        self.direct_reaped = true;
-        self.complete = true;
-        Ok(true)
-    }
-
-    pub fn cleanup(&self) -> DirectCleanup {
-        DirectCleanup {
-            direct_reaped: self.direct_reaped,
-            descendant_policy: "not-applicable-audited-original-never-fork".into(),
-            group_signals_scoped: self.group_scoped,
-            pending: !self.complete,
-        }
-    }
-}
-
-impl Drop for DirectPending {
-    fn drop(&mut self) {
-        if self.custody_lost {
-            self.complete = true;
-            return;
-        }
-        if !self.direct_reaped {
-            let _ = kill_unreaped_child(&mut self.child);
-            loop {
-                match self.child.wait() {
-                    Ok(_) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-            self.direct_reaped = true;
-        }
-        self.complete = true;
-    }
-}
-
-fn kill_unreaped_child(child: &mut Child) -> Result<(), String> {
-    match child.kill() {
-        Ok(()) => Ok(()),
-        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) => {
-            Ok(())
-        }
-        Err(_) => Err("direct child kill failed".into()),
-    }
-}
-
-struct DirectChildStrategy;
-
-fn pgid_still_scoped_to_unreaped_child(pid: Pid) -> bool {
-    match process::getpgid(Some(pid)) {
-        Ok(pgid) => pgid == pid,
-        // On some Unix kernels (e.g. macOS/BSD), `getpgid` returns `ESRCH` once
-        // the direct child becomes a zombie even before reaping. Because the
-        // direct child has NOT been reaped yet, its PID/PGID cannot be reused,
-        // so signaling process group `pid` remains strictly scoped to its
-        // surviving descendants.
-        Err(rustix::io::Errno::SRCH) => true,
-        Err(_) => false,
-    }
-}
-
-/// Terminate an unreaped direct child and its process group before reaping.
-///
-/// Always sends `SIGKILL` to the process group (while the unreaped direct child
-/// guarantees PID/PGID identity is still reserved and has not moved to another
-/// process group) even if the direct child already exited or died during
-/// `SIGTERM` grace, so `SIGTERM`-ignoring descendants in the process group
-/// cannot survive as orphans. Returns `true` when group signals remained scoped
-/// to `pid`.
-pub(crate) fn terminate_process_group_before_reap(
-    child: &mut Child,
-    pid: Pid,
-    wait_grace: bool,
-    cause: &mut Option<String>,
-) -> bool {
-    if !pgid_still_scoped_to_unreaped_child(pid) {
-        if let Err(error) = kill_unreaped_child(child) {
-            *cause = Some(error);
-        }
-        return false;
-    }
-    let term = process::kill_process_group(pid, Signal::TERM);
-    if wait_grace {
-        let _ = wait_for_exit_or_grace(pid, Duration::from_millis(5));
-    }
-    // Identity remains reserved by the unreaped direct child. Revalidate the
-    // group before SIGKILL; if the child left its process group (e.g. via
-    // `setsid()`/`setpgid()`), escalate directly to `child.kill()` on the
-    // unreaped `Child` handle (zero PID-reuse risk).
-    let group_scoped = if pgid_still_scoped_to_unreaped_child(pid) {
-        let kill = process::kill_process_group(pid, Signal::KILL);
-        if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
-            *cause = Some("scoped kill failed".into());
-        }
-        true
+/// Compute the next `poll(2)` timeout for the supervision loop, resetting to
+/// `IDLE_POLL_MIN_MS` whenever I/O progress occurs and doubling up to
+/// `IDLE_POLL_MAX_MS` while idle, always clamped to `remaining`.
+fn next_idle_poll_slice(
+    idle_poll_ms: &mut u64,
+    had_activity: bool,
+    remaining: Duration,
+) -> Duration {
+    let slice_ms = if had_activity {
+        *idle_poll_ms = IDLE_POLL_MIN_MS;
+        IDLE_POLL_MIN_MS
     } else {
-        if let Err(error) = kill_unreaped_child(child) {
-            *cause = Some(error);
-        }
-        false
+        let current = *idle_poll_ms;
+        *idle_poll_ms = current.saturating_mul(2).min(IDLE_POLL_MAX_MS);
+        current
     };
-    if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
-        *cause = Some("scoped termination failed".into());
-    }
-    group_scoped
+    remaining.min(Duration::from_millis(slice_ms))
 }
 
-impl SupervisionStrategy for DirectChildStrategy {
-    type Cleanup = DirectCleanup;
-    type Pending = DirectPending;
-
-    fn prepare_platform(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn unsupported_pid_pending(&self, child: Child) -> DirectPending {
-        DirectPending {
-            child,
-            pid: None,
-            direct_reaped: false,
-            complete: false,
-            group_scoped: false,
-            custody_lost: false,
-        }
-    }
-
-    fn terminate_and_pending(
-        &self,
-        mut child: Child,
-        pid: Pid,
-        exited: bool,
-        cause: &mut Option<String>,
-    ) -> DirectPending {
-        // The direct child has not been reaped: its PID keeps group identity reserved.
-        // No group signal is ever issued after direct reaping, preventing PID reuse.
-        let group_scoped = if exited {
-            // This audited profile has no descendants. Wait follows the observed
-            // direct exit; no signals or group-empty inference are needed.
-            true
-        } else {
-            terminate_process_group_before_reap(&mut child, pid, true, cause)
-        };
-        DirectPending {
-            child,
-            pid: Some(pid),
-            direct_reaped: false,
-            complete: false,
-            group_scoped,
-            custody_lost: false,
-        }
-    }
-
-    fn poll_pending(&self, pending: &mut DirectPending) -> Result<bool, String> {
-        pending.poll()
-    }
-
-    fn cleanup_of(&self, pending: &DirectPending) -> DirectCleanup {
-        pending.cleanup()
-    }
-}
-
-/// Run one direct-child helper request for the audited never-fork profile
-/// with default [`SupervisionOptions`].
-pub fn run_direct_child(
-    helper: &Path,
-    module: &Path,
-    request: u64,
-    deadline: Duration,
-    input: &[u8],
-    max_packet: usize,
-) -> Result<(DirectOutput, Option<DirectPending>), String> {
-    run_direct_child_with_options(
-        helper,
-        module,
-        request,
-        deadline,
-        input,
-        max_packet,
-        SupervisionOptions::default(),
-    )
-}
-
-/// Run one direct-child helper request for the audited never-fork profile
-/// with explicit [`SupervisionOptions`].
-pub fn run_direct_child_with_options(
-    helper: &Path,
-    module: &Path,
-    request: u64,
-    deadline: Duration,
-    input: &[u8],
-    max_packet: usize,
-    options: SupervisionOptions,
-) -> Result<(DirectOutput, Option<DirectPending>), String> {
-    let (raw, pending) = run_supervised(
-        &DirectChildStrategy,
-        SupervisedRequest {
-            helper,
-            module,
-            request,
-            deadline,
-            input,
-            max_packet,
-            options,
-        },
-    )?;
-    let output = DirectOutput {
-        packet: raw.packet,
-        stdout: raw.stdout,
-        stderr: raw.stderr,
-        cause: raw.cause,
-        cleanup: raw.cleanup,
-    };
-    Ok((output, pending))
-}
+mod direct;
+pub use direct::{
+    DirectCleanup, DirectOutput, DirectPending, run_direct_child, run_direct_child_with_options,
+};
 
 #[cfg(test)]
 mod tests {
+    use super::direct::{DirectChildStrategy, terminate_process_group_before_reap};
     use super::*;
 
     #[test]
@@ -1177,5 +939,46 @@ mod tests {
             "all-EOF poll must sleep for the bounded timeout (elapsed {:?})",
             started_all_eof.elapsed()
         );
+    }
+
+    #[test]
+    fn idle_poll_backoff_grows_to_cap_resets_on_activity_and_clamps_to_deadline() {
+        let mut backoff = IDLE_POLL_MIN_MS;
+        let long = Duration::from_secs(10);
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(2)
+        );
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(4)
+        );
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(8)
+        );
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(16)
+        );
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(25)
+        );
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, long),
+            Duration::from_millis(25)
+        );
+        // Clamp to remaining deadline.
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, false, Duration::from_millis(7)),
+            Duration::from_millis(7)
+        );
+        // Reset on activity.
+        assert_eq!(
+            next_idle_poll_slice(&mut backoff, true, long),
+            Duration::from_millis(2)
+        );
+        assert_eq!(backoff, IDLE_POLL_MIN_MS);
     }
 }

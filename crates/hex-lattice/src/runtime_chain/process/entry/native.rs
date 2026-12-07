@@ -2,18 +2,29 @@
 
 use super::*;
 
+pub(super) struct NativeProviderContext<'a> {
+    pub(super) key: Option<&'a [StereoFrame]>,
+    pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
+    pub(super) output_clock: Option<&'a dyn NativeInstrumentClock>,
+    pub(super) input: Option<NativeTransientValue>,
+    pub(super) batch: Option<&'a NativeTransientBatch>,
+    pub(super) external: Option<&'a dyn ExternalParameterAutomation>,
+}
+
 impl NativeRuntimeChain {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_native_provider(
         entry: &mut RuntimeEntry,
         frames: &mut [StereoFrame],
-        key: Option<&[StereoFrame]>,
-        clock: Option<&dyn NativeInstrumentClock>,
-        output_clock: Option<&dyn NativeInstrumentClock>,
-        input: Option<NativeTransientValue>,
-        batch: Option<&NativeTransientBatch>,
-        external: Option<&dyn ExternalParameterAutomation>,
+        context: NativeProviderContext<'_>,
     ) -> Result<(), DeviceContractError> {
+        let NativeProviderContext {
+            key,
+            clock,
+            output_clock,
+            input,
+            batch,
+            external,
+        } = context;
         let host_in_input = input.or_else(|| {
             batch
                 .and_then(|b| {
