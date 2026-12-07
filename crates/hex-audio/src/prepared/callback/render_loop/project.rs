@@ -96,15 +96,9 @@ impl Callback {
             let playback = self
                 .custody
                 .active_mut()
-                .and_then(ActivePublication::ordinary_mut)
-                .filter(|graph| {
-                    can_render_paused
-                        && graph
-                            .streams
-                            .as_ref()
-                            .is_none_or(|streams| streams.permits_paused_monitor())
-                })
-                .map(|graph| graph.playback.as_mut());
+                .filter(|active| can_render_paused && active.permits_paused_monitor())
+                .and_then(ActivePublication::current_mut)
+                .map(|active| active.playback);
             let CaptureRenderParts {
                 rolling_recorder,
                 spectrum_stages: stages,
@@ -179,8 +173,7 @@ impl Callback {
             let paused_playback = self
                 .custody
                 .active()
-                .and_then(ActivePublication::ordinary)
-                .filter(|graph| {
+                .filter(|active| {
                     !node_observed
                         && !project_observed
                         && recording.is_none()
@@ -188,12 +181,10 @@ impl Callback {
                         && self.transport.recovery_seek_pending().is_none()
                         && self.custody.stream_pending_play().is_none()
                         && self.custody.transport_fade().is_none()
-                        && graph
-                            .streams
-                            .as_ref()
-                            .is_none_or(|streams| streams.permits_paused_monitor())
+                        && active.permits_paused_monitor()
                 })
-                .map(|active| active.playback.as_ref());
+                .and_then(ActivePublication::current)
+                .map(|active| active.playback);
             let paused_rolling_track = rolling_recorder.track_target();
             let paused_rolling_supported = paused_rolling_track.filter(|track_id| {
                 paused_playback

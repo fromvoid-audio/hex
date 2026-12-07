@@ -12,7 +12,7 @@
 //! time. Priority Stop or an invalid binding revokes it. Input and output
 //! rates must match; independent device-clock drift is not corrected. The
 //! worker's separate note-monitor slot carries an engine graph without input.
-use super::AppliedAudioSource;
+use super::{AppliedAudioSource, runtime_view};
 use crate::input_capture::{InputMonitorEnd, MonitorBlock, MonitorStream, MonitorStreamError};
 use hex_engine::{Frame, OutputCaptureId, PausedTrackMonitor, playback::Playback};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
@@ -427,7 +427,7 @@ impl Callback {
         &mut self,
         source: Option<AppliedAudioSource>,
         epoch: u64,
-        playback: Option<&mut Playback>,
+        playback: Option<runtime_view::RuntimeMut<'_>>,
         output: &mut [Frame],
         taps: (
             Option<&mut hex_engine::NodeSignalObserver<'_>>,
@@ -453,19 +453,20 @@ impl Callback {
         if output.is_empty() {
             return false;
         }
-        let rendered =
-            if let (Some(playback), Some(mut banks), Some(source)) = (playback, banks, source) {
-                banks.render(
-                    (source, epoch),
-                    playback,
-                    monitor,
-                    output,
-                    observer,
-                    project.as_deref_mut(),
-                )
-            } else {
-                false
-            };
+        let rendered = if let (Some(mut playback), Some(mut banks), Some(source)) =
+            (playback, banks, source)
+        {
+            banks.render(
+                (source, epoch),
+                &mut playback,
+                monitor,
+                output,
+                observer,
+                project.as_deref_mut(),
+            )
+        } else {
+            false
+        };
         if rendered {
             self.state.store(MonitorStatus::Running as u8, Release);
         } else {
@@ -510,7 +511,7 @@ impl Callback {
         &mut self,
         source: Option<AppliedAudioSource>,
         epoch: u64,
-        playback: Option<&Playback>,
+        playback: Option<runtime_view::RuntimeRef<'_>>,
         output: &mut [Frame],
         mut project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))] native: Option<(
@@ -537,7 +538,11 @@ impl Callback {
             self.reject(MonitorStatus::SourceChanged);
             return false;
         }
-        if *transport_epoch != epoch || playback.is_some_and(Playback::playing) {
+        if *transport_epoch != epoch
+            || playback
+                .as_ref()
+                .is_some_and(runtime_view::RuntimeRef::playing)
+        {
             self.reject(MonitorStatus::Stopped);
             return false;
         }
@@ -592,7 +597,7 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let rendered = if *foreign {
             Self::render_foreign_paused(
-                playback,
+                &playback,
                 monitor,
                 (native_source, epoch),
                 (!releasing).then_some(&*input),
@@ -628,7 +633,7 @@ impl Callback {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn render_foreign_paused(
-        playback: &Playback,
+        playback: &runtime_view::RuntimeRef<'_>,
         monitor: &mut PausedTrackMonitor,
         source: (AppliedAudioSource, u64),
         input: Option<&[Frame]>,
