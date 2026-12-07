@@ -407,6 +407,8 @@ fn transport_discontinuities_fence_stale_outputs_and_stop_wins_under_full_queue(
     );
     assert_eq!(seek_out.generation, 3);
     assert_eq!(seek_out.sample_position, 4_160);
+    // Pump the gen-2 stale Stop slot retired during Seek so LoopWrap has a free slot to submit.
+    let _ = control.recycle_retired_slots();
 
     let loop_out = callback.process_block(
         ClapBlockBuffers {
@@ -1322,4 +1324,117 @@ fn control_only_discontinuity_crash_latches_fault_in_stopped_and_resumed_paths()
     assert!(callback.is_faulted());
     assert_eq!(outcome.status, ClapResponseStatus::Crashed);
     assert!(control.diagnostics().faults >= 1);
+}
+
+#[test]
+fn shrinking_block_sizes_drain_completed_slots_without_starving_or_jumping_sample_position() {
+    let cfg = ClapBridgeConfig {
+        max_block_frames: 512,
+        slot_capacity: 2,
+        ..test_config()
+    };
+    let (control, mut callback, mut worker) =
+        ClapBridgePair::new(cfg).expect("create bridge").split();
+
+    let mut out_l = [0.0f32; 512];
+    let mut out_r = [0.0f32; 512];
+    let mut out_events = ClapBridgeOutputEvents::new();
+
+    // Prime with one full 512-frame block.
+    let in_512 = [0.5f32; 512];
+    let first = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in_512,
+            in_right: &in_512,
+            in_events: &[],
+            out_left: &mut out_l,
+            out_right: &mut out_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(first.status, ClapResponseStatus::Ok);
+    assert_eq!(callback.sample_position(), 512);
+    assert!(worker.step_once(|req, resp| {
+        resp.left[..req.frame_count].copy_from_slice(&req.left[..req.frame_count]);
+        resp.right[..req.frame_count].copy_from_slice(&req.right[..req.frame_count]);
+        ClapWorkerResult::Ok
+    }));
+
+    // Shrink to 8 consecutive 64-frame blocks (more blocks than `slot_capacity == 2`).
+    // Opportunistic draining must recycle completed slots while `out_fifo` still has >= 64 frames.
+    let in_64 = [0.25f32; 64];
+    for i in 0..8usize {
+        let mut small_l = [0.0f32; 64];
+        let mut small_r = [0.0f32; 64];
+        let outcome = callback.process_block(
+            ClapBlockBuffers {
+                in_left: &in_64,
+                in_right: &in_64,
+                in_events: &[],
+                out_left: &mut small_l,
+                out_right: &mut small_r,
+                out_events: &mut out_events,
+            },
+            TransportEvent::Continue,
+        );
+        assert_eq!(
+            outcome.status,
+            ClapResponseStatus::Ok,
+            "shrinking block {i} must not underrun or starve free_slots"
+        );
+        assert_eq!(callback.sample_position(), 512 + ((i + 1) as u64) * 64);
+        assert!(worker.step_once(|req, resp| {
+            resp.left[..req.frame_count].copy_from_slice(&req.left[..req.frame_count]);
+            resp.right[..req.frame_count].copy_from_slice(&req.right[..req.frame_count]);
+            ClapWorkerResult::Ok
+        }));
+    }
+    assert_eq!(control.diagnostics().underruns, 0);
+    assert_eq!(control.diagnostics().blocks_submitted, 9);
+
+    // Now deliberately stall the worker so `free_slots` is exhausted: submission
+    // backpressure must report Underrun and NOT advance `sample_position`.
+    let mut small_l = [0.0f32; 64];
+    let mut small_r = [0.0f32; 64];
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in_64,
+            in_right: &in_64,
+            in_events: &[],
+            out_left: &mut small_l,
+            out_right: &mut small_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    let _ = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in_64,
+            in_right: &in_64,
+            in_events: &[],
+            out_left: &mut small_l,
+            out_right: &mut small_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    let pos_before_backpressure = callback.sample_position();
+    let backpressured = callback.process_block(
+        ClapBlockBuffers {
+            in_left: &in_64,
+            in_right: &in_64,
+            in_events: &[],
+            out_left: &mut small_l,
+            out_right: &mut small_r,
+            out_events: &mut out_events,
+        },
+        TransportEvent::Continue,
+    );
+    assert_eq!(backpressured.status, ClapResponseStatus::Underrun);
+    assert_eq!(
+        callback.sample_position(),
+        pos_before_backpressure,
+        "backpressured unsubmitted block must not advance sample_position"
+    );
 }

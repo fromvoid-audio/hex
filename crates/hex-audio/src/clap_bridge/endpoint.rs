@@ -3,10 +3,10 @@
 use super::types::{
     CLAP_BRIDGE_MAX_SLOT_CAPACITY, ClapBridgeConfig, ClapBridgeDiagnosticsSnapshot,
     ClapBridgeOutputEvents, ClapBridgeRequest, ClapBridgeResponse, ClapBridgeSlot,
-    ClapLatencyReport, ClapResponseStatus, ClapWorkerResult, TransportEvent,
+    ClapLatencyReport, ClapResponseStatus, ClapWorkerResult, SENTINEL_OUTPUT_EVENT, TransportEvent,
 };
 use super::worker::execute_slot;
-use hex_plugin_host::clap::{ClapDrainLedger, ClapOutputEvent};
+use hex_plugin_host::clap::{CLAP_MAX_OUTPUT_EVENTS, ClapDrainLedger, ClapOutputEvent};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::{
     Arc, OnceLock,
@@ -103,6 +103,17 @@ impl SubmittedRing {
         self.len = 0;
     }
 
+    pub(super) fn is_full(&self) -> bool {
+        self.len >= self.capacity
+    }
+
+    pub(super) fn peek(&self) -> Option<SubmittedBlockMeta> {
+        if self.len == 0 {
+            return None;
+        }
+        Some(self.entries[self.head])
+    }
+
     pub(super) fn push(&mut self, meta: SubmittedBlockMeta) -> bool {
         if self.len >= self.capacity {
             return false;
@@ -147,7 +158,8 @@ pub(super) struct ActiveEndpoint {
     pub(super) out_fifo_right: Vec<f32>,
     pub(super) out_fifo_head: usize,
     pub(super) out_fifo_len: usize,
-    pub(super) out_fifo_events: ClapBridgeOutputEvents,
+    pub(super) out_fifo_events: Box<[ClapOutputEvent]>,
+    pub(super) out_fifo_events_len: usize,
     pub(super) out_fifo_last_status: ClapResponseStatus,
     pub(super) free_slots: [Option<Box<ClapBridgeSlot>>; CLAP_BRIDGE_MAX_SLOT_CAPACITY],
     pub(super) free_len: usize,
@@ -202,7 +214,9 @@ impl ActiveEndpoint {
             out_fifo_right: vec![0.0; config.max_block_frames.saturating_mul(2)],
             out_fifo_head: 0,
             out_fifo_len: 0,
-            out_fifo_events: ClapBridgeOutputEvents::new(),
+            out_fifo_events: vec![SENTINEL_OUTPUT_EVENT; CLAP_MAX_OUTPUT_EVENTS * 2]
+                .into_boxed_slice(),
+            out_fifo_events_len: 0,
             out_fifo_last_status: ClapResponseStatus::Ok,
             free_slots,
             free_len: cap,
@@ -306,8 +320,18 @@ impl ActiveEndpoint {
     pub(super) fn clear_output_fifo(&mut self) {
         self.out_fifo_head = 0;
         self.out_fifo_len = 0;
-        self.out_fifo_events.clear();
+        self.out_fifo_events_len = 0;
         self.out_fifo_last_status = ClapResponseStatus::Ok;
+    }
+
+    pub(super) fn out_fifo_frame_headroom(&self) -> usize {
+        self.out_fifo_left.len().saturating_sub(self.out_fifo_len)
+    }
+
+    pub(super) fn out_fifo_event_headroom(&self) -> usize {
+        self.out_fifo_events
+            .len()
+            .saturating_sub(self.out_fifo_events_len)
     }
 
     pub(super) fn push_output_fifo(
@@ -316,11 +340,15 @@ impl ActiveEndpoint {
         right: &[f32],
         events: &ClapBridgeOutputEvents,
         status: ClapResponseStatus,
-    ) {
+    ) -> bool {
         let cap = self.out_fifo_left.len();
         let n = left.len().min(right.len());
-        if cap == 0 || n == 0 || n > cap.saturating_sub(self.out_fifo_len) {
-            return;
+        if cap == 0
+            || n == 0
+            || n > self.out_fifo_frame_headroom()
+            || events.len() > self.out_fifo_event_headroom()
+        {
+            return false;
         }
         let base_offset = self.out_fifo_len as u32;
         let tail = (self.out_fifo_head + self.out_fifo_len) % cap;
@@ -337,8 +365,10 @@ impl ActiveEndpoint {
 
         for &event in events.as_slice() {
             let shifted = shift_output_event_offset(event, base_offset, true);
-            let _ = self.out_fifo_events.push(shifted);
+            self.out_fifo_events[self.out_fifo_events_len] = shifted;
+            self.out_fifo_events_len += 1;
         }
+        true
     }
 
     pub(super) fn pop_output_fifo_events(
@@ -347,16 +377,18 @@ impl ActiveEndpoint {
         dst: &mut ClapBridgeOutputEvents,
     ) {
         let limit = consumed_frames as u32;
-        let mut remaining = ClapBridgeOutputEvents::new();
-        for &event in self.out_fifo_events.as_slice() {
+        let mut write = 0usize;
+        for read in 0..self.out_fifo_events_len {
+            let event = self.out_fifo_events[read];
             let offset = output_event_offset(&event);
             if offset < limit {
                 let _ = dst.push(event);
             } else {
-                let _ = remaining.push(shift_output_event_offset(event, limit, false));
+                self.out_fifo_events[write] = shift_output_event_offset(event, limit, false);
+                write += 1;
             }
         }
-        self.out_fifo_events.copy_from(&remaining);
+        self.out_fifo_events_len = write;
     }
 
     pub(super) fn drain_stale_only(&mut self) -> usize {

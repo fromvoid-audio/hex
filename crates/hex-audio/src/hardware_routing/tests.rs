@@ -917,3 +917,54 @@ fn reconnect_before_callback_does_not_erase_unconsumed_priority_stop() {
         device_io.retire_for_control(),
     );
 }
+
+#[test]
+fn send_overrun_and_full_rings_never_drop_blocks_on_rt_or_leak_send_pool() {
+    let drop_counter = Arc::new(AtomicUsize::new(0));
+    let send = HardwareAudioPortRef::new("coreaudio:interface-a", 0).unwrap();
+    let ret = HardwareAudioPortRef::new("coreaudio:interface-a", 1).unwrap();
+    let mut cfg = effect_config(send, ret, true);
+    cfg.slot_capacity = 2;
+    let (mut control, mut callback, mut device_io) =
+        HardwareLoopbackPair::new_with_drop_counter(cfg, Some(Arc::clone(&drop_counter)))
+            .expect("create pair")
+            .split();
+
+    let send_frames = [[0.5f32, -0.5f32]; 32];
+    let mut return_out = [[0.0f32; 2]; 32];
+
+    // Fill `to_hardware` (capacity 2) and force additional overruns + control pumps.
+    for _ in 0..6 {
+        let _ = callback.exchange_stereo_frames(&send_frames, &mut return_out);
+        let _ = control.pump_retired_to_callback();
+    }
+    assert_eq!(
+        drop_counter.load(Ordering::Acquire),
+        0,
+        "no HardwareAudioBlock may drop on the RT callback thread during overruns"
+    );
+    assert!(control.diagnostics().send_overruns >= 4);
+
+    // Drain hardware side and verify every send slot is still alive and reusable.
+    let mut drained = 0usize;
+    while device_io.process_synthetic_loopback(|send, ret| {
+        ret.left[..send.frame_count].copy_from_slice(&send.left[..send.frame_count]);
+        ret.right[..send.frame_count].copy_from_slice(&send.right[..send.frame_count]);
+    }) {
+        drained += 1;
+    }
+    assert_eq!(drained, 2);
+    let resumed = callback.exchange_stereo_frames(&send_frames, &mut return_out);
+    assert!(resumed.sent_to_hardware);
+    assert!(resumed.received_from_hardware);
+    assert_eq!(drop_counter.load(Ordering::Acquire), 0);
+
+    // Control reclamation must drop 100% of send and return blocks strictly off-callback.
+    let report = control.reclaim(
+        callback.retire_for_control(),
+        device_io.retire_for_control(),
+    );
+    assert_eq!(report.reclaimed_send_blocks, 2);
+    assert_eq!(report.reclaimed_return_blocks, 2);
+    assert_eq!(drop_counter.load(Ordering::Acquire), 4);
+}

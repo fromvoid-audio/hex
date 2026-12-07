@@ -149,6 +149,16 @@ impl HardwareLoopbackPair {
             active_notes: [0u128; 16],
             pending_note_offs: [0u128; 16],
             free_send: free_send_rx,
+            local_free_send: (0..cap)
+                .map(|_| None)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            local_free_send_len: 0,
+            deferred_return: (0..cap)
+                .map(|_| None)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            deferred_return_len: 0,
             to_hardware: to_hardware_tx,
             from_hardware: from_hardware_rx,
             free_return: free_return_tx,

@@ -33,7 +33,7 @@ const SENTINEL_INPUT_EVENT: ClapInputEvent = ClapInputEvent::ParamValue {
     value: 0.0,
 };
 
-const SENTINEL_OUTPUT_EVENT: ClapOutputEvent = ClapOutputEvent::ParamAck {
+pub(super) const SENTINEL_OUTPUT_EVENT: ClapOutputEvent = ClapOutputEvent::ParamAck {
     sample_offset: 0,
     param_id: 0,
     value: 0.0,

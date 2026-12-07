@@ -48,6 +48,10 @@ pub struct HardwareLoopbackCallback {
     pub(in crate::hardware_routing) active_notes: [u128; 16],
     pub(in crate::hardware_routing) pending_note_offs: [u128; 16],
     pub(in crate::hardware_routing) free_send: Consumer<Box<HardwareAudioBlock>>,
+    pub(in crate::hardware_routing) local_free_send: Box<[Option<Box<HardwareAudioBlock>>]>,
+    pub(in crate::hardware_routing) local_free_send_len: usize,
+    pub(in crate::hardware_routing) deferred_return: Box<[Option<Box<HardwareAudioBlock>>]>,
+    pub(in crate::hardware_routing) deferred_return_len: usize,
     pub(in crate::hardware_routing) to_hardware: Producer<Box<HardwareAudioBlock>>,
     pub(in crate::hardware_routing) from_hardware: Consumer<Box<HardwareAudioBlock>>,
     pub(in crate::hardware_routing) free_return: Producer<Box<HardwareAudioBlock>>,
@@ -205,7 +209,60 @@ impl HardwareLoopbackCallback {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(super) fn pop_free_send_block(&mut self) -> Option<Box<HardwareAudioBlock>> {
+        if self.local_free_send_len > 0 {
+            self.local_free_send_len -= 1;
+            return self.local_free_send[self.local_free_send_len].take();
+        }
+        self.free_send.pop().ok()
+    }
+
+    pub(super) fn stash_free_send_block(&mut self, block: Box<HardwareAudioBlock>) {
+        if self.local_free_send_len < self.local_free_send.len() {
+            self.local_free_send[self.local_free_send_len] = Some(block);
+            self.local_free_send_len += 1;
+        } else {
+            // Unreachable under the conservation invariant (`cap` send blocks total).
+            let _ = self.retire_to_control.push(block);
+        }
+    }
+
+    fn stash_deferred_return_block(&mut self, block: Box<HardwareAudioBlock>) {
+        if self.deferred_return_len < self.deferred_return.len() {
+            self.deferred_return[self.deferred_return_len] = Some(block);
+            self.deferred_return_len += 1;
+        }
+    }
+
+    pub(super) fn recycle_return_block_or_defer(&mut self, block: Box<HardwareAudioBlock>) {
+        if let Err(PushError::Full(block)) = self.free_return.push(block)
+            && let Err(PushError::Full(block)) = self.retire_to_control.push(block)
+        {
+            // Retain on callback-owned preallocated slot so no Box<HardwareAudioBlock>
+            // is ever dropped on the RT audio callback thread.
+            self.stash_deferred_return_block(block);
+        }
+    }
+
+    fn flush_deferred_return_blocks(&mut self) {
+        let count = self.deferred_return_len;
+        let mut keep = 0usize;
+        for idx in 0..count {
+            let Some(block) = self.deferred_return[idx].take() else {
+                continue;
+            };
+            if let Err(PushError::Full(block)) = self.free_return.push(block)
+                && let Err(PushError::Full(block)) = self.retire_to_control.push(block)
+            {
+                self.deferred_return[keep] = Some(block);
+                keep += 1;
+            }
+        }
+        self.deferred_return_len = keep;
+    }
+
     fn reclaim_recycled_return_blocks(&mut self) {
+        self.flush_deferred_return_blocks();
         let limit = self.slot_capacity * 2;
         for _ in 0..limit {
             let Ok(block) = self.recycle_from_control.pop() else {
@@ -213,12 +270,10 @@ impl HardwareLoopbackCallback {
             };
             match block.pool {
                 BlockPool::Return => {
-                    if let Err(PushError::Full(block)) = self.free_return.push(block) {
-                        let _ = self.retire_to_control.push(block);
-                    }
+                    self.recycle_return_block_or_defer(block);
                 }
                 BlockPool::Send => {
-                    let _ = self.retire_to_control.push(block);
+                    self.stash_free_send_block(block);
                 }
             }
         }
@@ -228,9 +283,11 @@ impl HardwareLoopbackCallback {
         self.shared
             .stale_blocks_discarded
             .fetch_add(1, Ordering::Relaxed);
-        if let Err(PushError::Full(block)) = self.retire_to_control.push(block) {
+        if let Err(PushError::Full(block)) = self.retire_to_control.push(block)
+            && let Err(PushError::Full(block)) = self.free_return.push(block)
+        {
             // Never drop a Box<HardwareAudioBlock> on the audio callback thread.
-            let _ = self.free_return.push(block);
+            self.stash_deferred_return_block(block);
         }
     }
 
