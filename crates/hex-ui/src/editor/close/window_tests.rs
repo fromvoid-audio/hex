@@ -897,6 +897,14 @@ fn service_disconnect_clears_in_flight_editor_state_once(cx: &mut TestAppContext
         view.persistence.export_control = Some(export_control);
         view.persistence.saving_project = true;
         view.persistence.opening_project = true;
+        view.persistence.open_progress = Some(hex_session::service::ProjectOpenProgress {
+            active: true,
+            stage: hex_session::service::ProjectOpenStage::VerifyingMedia,
+            completed_files: 1,
+            total_files: 4,
+            file_percent: 50,
+            cancellation_requested: false,
+        });
         view.queue_new_project(hex_session::DocumentAudioMode::Resident);
         view.device_panel
             .gesture
@@ -918,6 +926,7 @@ fn service_disconnect_clears_in_flight_editor_state_once(cx: &mut TestAppContext
         assert!(export_check.is_cancelled());
         assert!(!view.persistence.saving_project);
         assert!(!view.persistence.opening_project);
+        assert!(view.persistence.open_progress.is_none());
         assert!(!view.persistence.project_open.busy());
         assert!(view.device_panel.gesture.snapshot().is_none());
         // One-shot: subsequent disconnect ticks are a no-op.
@@ -960,4 +969,149 @@ fn missing_media_overlay_isolates_space_key_and_claims_focus(cx: &mut TestAppCon
 
     cx.update_window(handle, |_, window, _| window.remove_window())
         .unwrap();
+}
+
+#[gpui::test]
+fn escape_and_window_close_cancel_in_flight_project_open(cx: &mut TestAppContext) {
+    use hex_session::service::{ProjectOpenStage, Request};
+    use std::sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let dir = crate::test_temp::TestTempDir::new("close-open-cancel");
+    let wav_path = dir.path().join("stem.wav");
+    crate::test_temp::write_silent_pcm16_wav(&wav_path, 2048);
+    let project_path = dir.path().join("fixture.hex");
+    {
+        let mut author = Service::new(48_000, 16, 4_000_000).expect("author service");
+        let _ = next_service_event(&author);
+        author
+            .submit(Request::Import(wav_path))
+            .expect("import stem");
+        let imported = next_service_event(&author);
+        assert!(imported.error.is_none());
+        author
+            .submit(Request::SaveNew(project_path.clone()))
+            .expect("save fixture");
+        let saved = next_service_event(&author);
+        assert!(saved.save_complete && saved.error.is_none());
+        let _ = author.shutdown(Duration::from_secs(2));
+    }
+
+    let (handle, editor) = dirty_replaced_window(cx);
+    let main_thread = std::thread::current().id();
+    let arm_pause = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+
+    editor.update(cx, |view, _| {
+        let original_wake = view.diagnostics.poll_cadence.wake_callback();
+        let arm_cb = Arc::clone(&arm_pause);
+        let entered_cb = Arc::clone(&entered);
+        let release_cb = Arc::clone(&release);
+        view.service.set_wake_callback(Some(Arc::new(move || {
+            original_wake();
+            if std::thread::current().id() != main_thread && arm_cb.swap(false, Ordering::AcqRel) {
+                {
+                    let (lock, cvar) = &*entered_cb;
+                    *lock.lock().expect("entered lock") = true;
+                    cvar.notify_all();
+                }
+                let (lock, cvar) = &*release_cb;
+                let guard = lock.lock().expect("release lock");
+                let _ = cvar
+                    .wait_timeout_while(guard, Duration::from_secs(2), |released| !*released)
+                    .expect("release wait");
+            }
+        })));
+    });
+
+    // 1. Live progress polling + Escape-style cancellation clears open state cleanly.
+    arm_pause.store(true, Ordering::Release);
+    editor.update(cx, |view, _| {
+        assert!(view.begin_open_request(Request::Open(project_path.clone())));
+        assert!(view.persistence.opening_project);
+    });
+    {
+        let (lock, cvar) = &*entered;
+        let guard = lock.lock().expect("entered wait lock");
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, Duration::from_secs(2), |ready| !*ready)
+            .expect("entered wait");
+        assert!(*guard, "worker never started first open");
+    }
+    editor.update(cx, |view, _| {
+        assert!(view.poll_project_open_progress());
+        assert_eq!(
+            view.persistence.open_progress.map(|p| p.stage),
+            Some(ProjectOpenStage::Reading)
+        );
+        assert_eq!(
+            view.status,
+            "opening project · reading file · esc to cancel"
+        );
+        assert!(view.cancel_project_open());
+        assert_eq!(view.status, "cancelling project open");
+    });
+    {
+        let (lock, cvar) = &*release;
+        *lock.lock().expect("release lock") = true;
+        cvar.notify_all();
+    }
+    let cancelled = next_editor_service_event(&editor, cx);
+    editor.update(cx, |view, _| {
+        view.receive(cancelled);
+        assert!(!view.persistence.opening_project);
+        assert!(view.persistence.open_progress.is_none());
+        assert_eq!(view.worker_requests_pending, 0);
+        assert_eq!(view.status, "project open cancelled");
+    });
+
+    // 2. Window close during an in-flight open cancels the open and completes close
+    //    preflight cleanly instead of timing out after 5 seconds.
+    *entered.0.lock().expect("reset entered") = false;
+    *release.0.lock().expect("reset release") = false;
+    arm_pause.store(true, Ordering::Release);
+    editor.update(cx, |view, _| {
+        assert!(view.begin_open_request(Request::Open(project_path)));
+    });
+    {
+        let (lock, cvar) = &*entered;
+        let guard = lock.lock().expect("entered wait lock");
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, Duration::from_secs(2), |ready| !*ready)
+            .expect("entered wait");
+        assert!(*guard, "worker never started second open");
+    }
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.request_window_close(window, cx);
+            assert!(
+                view.service.project_open_progress().cancellation_requested,
+                "window close must request open cancellation immediately"
+            );
+        });
+    })
+    .unwrap();
+    {
+        let (lock, cvar) = &*release;
+        *lock.lock().expect("release lock") = true;
+        cvar.notify_all();
+    }
+    settle_close(cx);
+    assert!(
+        cx.has_pending_prompt(),
+        "close preflight should reach unsaved-changes prompt without timing out"
+    );
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.opening_project);
+        assert_ne!(
+            view.error.as_deref(),
+            Some("close safety check timed out · close cancelled")
+        );
+    });
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(cx.windows().is_empty());
 }

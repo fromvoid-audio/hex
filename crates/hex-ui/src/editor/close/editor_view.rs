@@ -37,6 +37,9 @@ impl EditorView {
             quit: false,
             deadline,
         };
+        if self.persistence.opening_project {
+            let _ = self.cancel_project_open();
+        }
         self.wake_poll();
         cx.notify();
         Ok(())
@@ -136,6 +139,9 @@ impl EditorView {
         self.persistence.automation_close_preflight.window = Some(window.window_handle());
         self.persistence.automation_close_preflight.state =
             PreflightState::Draining { quit, deadline };
+        if self.persistence.opening_project {
+            let _ = self.cancel_project_open();
+        }
         self.wake_poll();
         cx.notify();
     }

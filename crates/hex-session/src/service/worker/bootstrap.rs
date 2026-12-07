@@ -21,6 +21,7 @@ impl WorkerLoop {
             clip_audition,
             automation_locked,
             auto_color_group_tracks,
+            open_progress,
         } = init;
         let revision = 0_u64;
         let unsaved = false;
@@ -42,6 +43,7 @@ impl WorkerLoop {
             track_switch_views,
             arrangement_edit_views,
             clip_audition,
+            open_progress,
             worker_diagnostics,
             core: WorkerLoopCore {
                 doc: CoreDocumentState {

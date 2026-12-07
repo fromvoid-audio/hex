@@ -94,6 +94,25 @@ pub(in crate::service) fn prepare_document_replacement(
     current: Option<&Snapshot>,
     admission: sampler_export::Admission<'_>,
 ) -> Result<PreparedDocumentReplacement, String> {
+    prepare_document_replacement_with_cancel(
+        candidate, old, context, events, current, admission, None,
+    )
+}
+
+/// Prepare and admit the exact candidate before changing canonical state,
+/// observing an optional cooperative cancellation flag during audio preparation.
+pub(in crate::service) fn prepare_document_replacement_with_cancel(
+    candidate: &Session,
+    old: &Session,
+    context: hex_engine::AudioSourceContext,
+    events: &mut WorkerEvents,
+    current: Option<&Snapshot>,
+    admission: sampler_export::Admission<'_>,
+    cancel: Option<&AtomicBool>,
+) -> Result<PreparedDocumentReplacement, String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err("project open cancelled".into());
+    }
     let context = hex_engine::AudioSourceContext {
         project_generation: context
             .project_generation
@@ -109,7 +128,7 @@ pub(in crate::service) fn prepare_document_replacement(
     let ordinary = candidate.uses_ordinary_worker_publication();
     if ordinary && let Some(sink) = events.resident_audio() {
         let resident = candidate
-            .prepare_resident_document_replacement(old, context, sink, admission, current)
+            .prepare_resident_document_replacement(old, context, sink, admission, current, cancel)
             .map_err(|e| e.to_string())?;
         return Ok(PreparedDocumentReplacement {
             prepared: Arc::clone(&resident.prepared),
@@ -234,6 +253,7 @@ pub(in crate::service) fn open_document_with_file_backing(
         relinks,
         mode,
         reservation,
+        progress,
     } = spec;
     let ResidentWorkerContext { events, admission } = worker;
     prepare_document_media(old, events, current, admission, |allowance, admission| {
@@ -249,6 +269,7 @@ pub(in crate::service) fn open_document_with_file_backing(
                 frame_allowance: allowance,
                 admission,
                 force_file_backed,
+                progress,
             },
         )
     })

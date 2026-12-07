@@ -12,8 +12,10 @@ impl Session {
         sink: &mut dyn WorkerAudioSink,
         admission: sampler_export::Admission<'_>,
         current: Option<&Snapshot>,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Snapshot, SessionError> {
-        let inputs = self.document_replacement_inputs(old, admission, current)?;
+        let mut inputs = self.document_replacement_inputs(old, admission, current)?;
+        inputs.cancel = cancel;
         let mut snapshot = inputs.prepare_for_session(self.project(), self, sink, context)?;
         let metadata = ResidentPublicationMetadata {
             source_origin: crate::service::ResidentSourceOrigin::Unknown,

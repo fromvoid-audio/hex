@@ -493,6 +493,7 @@ impl EditorView {
         }
         if request.is_project_open() {
             self.persistence.opening_project = false;
+            self.persistence.open_progress = None;
         }
         if kinds.time_copy {
             self.midi_editor.pending_created_note_selection = None;

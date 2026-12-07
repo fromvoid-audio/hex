@@ -74,6 +74,7 @@ pub(in crate::service) struct OpenSourceOptions<'a> {
     pub(in crate::service) frame_allowance: u64,
     pub(in crate::service) admission: sampler_export::Admission<'a>,
     pub(in crate::service) force_file_backed: bool,
+    pub(in crate::service) progress: Option<&'a open_progress::ProjectOpenGuard>,
 }
 
 #[cfg(test)]
@@ -101,6 +102,7 @@ pub(in crate::service) fn open_source_with_limits(
             frame_allowance,
             admission,
             force_file_backed: false,
+            progress: None,
         },
     )
 }
@@ -158,6 +160,7 @@ pub(in crate::service) fn prepare_project(
             frame_allowance,
             admission,
             force_file_backed: false,
+            progress: None,
         },
     )
 }
@@ -176,14 +179,25 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         frame_allowance,
         admission,
         force_file_backed,
+        progress,
     } = options;
+    let is_cancelled = || {
+        progress.map_or_else(
+            || current.shutdown.load(Ordering::Acquire),
+            |guard| guard.is_cancelled(&current.shutdown),
+        )
+    };
+    let cancel_flag = progress.map_or(current.shutdown.as_ref(), |guard| guard.cancel_flag());
     let private_sampler = validate_sampler_source_identity(&project)?;
     let has_originals = project.assets().any(|a| a.original_source().is_some());
     if (has_originals || private_sampler) && native.is_none() {
         return Err("device-original reopening requires resident native limits".into());
     }
-    if current.shutdown.load(Ordering::Acquire) {
-        return Err("project open cancelled".into());
+    if is_cancelled() {
+        return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+    }
+    if let Some(guard) = progress {
+        guard.begin_media_verification(online_assets(&project).count());
     }
 
     let reservation = match mode {
@@ -275,15 +289,31 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         .with_shutdown(Arc::clone(&current.shutdown))
         .with_wake_signal(Arc::clone(&current.wake_signal));
         // Verify every retained asset, including unused records, without decoding PCM.
-        for asset in online_assets(&project) {
+        for (index, asset) in online_assets(&project).enumerate() {
+            if is_cancelled() {
+                return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+            }
             let path = asset_media_path(project_dir, asset);
             let source = candidate
-                .verify_asset(path, asset, None)
-                .map_err(|e| e.to_string())?;
+                .verify_asset_with_progress(path, asset, None, &is_cancelled, |_, done, total| {
+                    if let Some(guard) = progress {
+                        guard.set_file_progress(index, done, total);
+                    }
+                })
+                .map_err(|e| {
+                    if is_cancelled() {
+                        open_progress::PROJECT_OPEN_CANCELLED.to_owned()
+                    } else {
+                        e.to_string()
+                    }
+                })?;
             if !source.matches_asset(asset, project.sample_rate()) {
                 return Err("verified media differs from project metadata".into());
             }
             candidate.verified_sources.insert(asset.id(), source);
+            if let Some(guard) = progress {
+                guard.advance_completed_file(index + 1);
+            }
         }
         candidate.editor =
             hex_project::Editor::new(project, history_capacity).map_err(|e| e.to_string())?;
@@ -316,10 +346,10 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     let mut remaining_frames = frame_allowance;
     // Load unreferenced assets too: the editor can place them later. Missing
     // media is either offline (recorded on the project) or rejects the candidate.
-    for asset in online_assets(&project) {
+    for (index, asset) in online_assets(&project).enumerate() {
         let media_path = asset_media_path(project_dir, asset);
-        if current.shutdown.load(Ordering::Acquire) {
-            return Err("project open cancelled".into());
+        if is_cancelled() {
+            return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
         }
         let required_frames = asset_resident_frames(asset)?;
         let keep_file_backed_with_windows = mode == DocumentAudioMode::Resident
@@ -340,16 +370,25 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             && (!asset_requires_resident_processing(&project, asset.id())
                 || keep_file_backed_with_windows)
         {
-            match candidate.verify_asset(
+            match candidate.verify_asset_with_progress(
                 media_path.clone(),
                 asset,
                 current.verified_sources.get(&asset.id()),
+                &is_cancelled,
+                |_, done, total| {
+                    if let Some(guard) = progress {
+                        guard.set_file_progress(index, done, total);
+                    }
+                },
             ) {
                 Ok(file) => {
                     if !file.matches_asset(asset, project.sample_rate()) {
                         return Err("verified media differs from project metadata".into());
                     }
                     candidate.verified_sources.insert(asset.id(), file);
+                    if let Some(guard) = progress {
+                        guard.advance_completed_file(index + 1);
+                    }
                     continue;
                 }
                 Err(SessionError::Media(hex_media::ImportError::Invalid(
@@ -364,6 +403,9 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 {
                     // Resident-only encodings (ADPCM WAV) cannot stream; keep them
                     // resident when they fit the remaining allowance.
+                }
+                Err(_) if is_cancelled() => {
+                    return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
                 }
                 Err(error) => return Err(error.to_string()),
             }
@@ -421,9 +463,15 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             let source = hex_engine::OwnedAudioSource::try_from_decoded_audio_on_control(
                 decoded.into_audio(),
                 limits.max_scan_frames,
-                &current.shutdown,
+                cancel_flag,
             )
-            .map_err(|r| SessionError::from(r.reason).to_string())?;
+            .map_err(|r| {
+                if is_cancelled() {
+                    open_progress::PROJECT_OPEN_CANCELLED.to_owned()
+                } else {
+                    SessionError::from(r.reason).to_string()
+                }
+            })?;
             let legacy_frames = prepared_assets
                 .iter()
                 .try_fold(0_u64, |n, (_, m)| {
@@ -441,7 +489,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                     legacy_bytes,
                     limits.storage,
                     limits.max_scan_frames,
-                    &current.shutdown,
+                    cancel_flag,
                     |stage| -> Result<(), SessionError> {
                         if stage.original_source_facts_on_control(asset.id())? != expected {
                             return Err(SessionError::Invalid(
@@ -461,14 +509,21 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                     },
                 )
                 .map_err(|e| {
-                    format!(
-                        "could not reopen {}: {e}",
-                        hex_storage::text::verbatim(asset.path().display())
-                    )
+                    if is_cancelled() {
+                        open_progress::PROJECT_OPEN_CANCELLED.to_owned()
+                    } else {
+                        format!(
+                            "could not reopen {}: {e}",
+                            hex_storage::text::verbatim(asset.path().display())
+                        )
+                    }
                 })?;
             remaining_frames = remaining_frames
                 .checked_sub(frames)
                 .ok_or("resident original frame allowance overflow")?;
+            if let Some(guard) = progress {
+                guard.advance_completed_file(index + 1);
+            }
             continue;
         }
         if has_originals {
@@ -533,9 +588,12 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 )
                 .map_err(|e| e.to_string())?;
         }
+        if let Some(guard) = progress {
+            guard.advance_completed_file(index + 1);
+        }
     }
-    if current.shutdown.load(Ordering::Acquire) {
-        return Err("project open cancelled".into());
+    if is_cancelled() {
+        return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
     }
     let files = if let Some(candidate) = file_candidate {
         Some(crate::audio_sources::ReconstructedFileSources {
@@ -558,7 +616,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             originals: crate::native_assets::ReconstructedOriginalSources {
                 assets: originals,
                 overview_budget: current.overview_budget.clone(),
-                cancel: &current.shutdown,
+                cancel: cancel_flag,
             },
             files,
             mode,

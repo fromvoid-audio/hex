@@ -24,6 +24,22 @@ impl Service {
         self.auto_color_group_tracks.load(Ordering::Acquire)
     }
 
+    /// Wait-free snapshot of any active `Request::Open*` / `Request::NewWithAudioMode`
+    /// progress on the session worker.
+    pub fn project_open_progress(&self) -> ProjectOpenProgress {
+        self.open_progress.snapshot()
+    }
+
+    /// Request cancellation of the currently queued or in-flight project open.
+    /// Returns `true` when an open was marked for cancellation.
+    pub fn cancel_project_open(&self) -> bool {
+        let cancelled = self.open_progress.request_cancel();
+        if cancelled {
+            self.worker_wake_signal.notify();
+        }
+        cancelled
+    }
+
     /// Install or replace an optional control-side wake callback invoked whenever
     /// the session worker (or its export/seek lanes) enqueues an `Event` or status
     /// observation. Never called from the audio callback.

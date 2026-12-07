@@ -67,6 +67,7 @@ pub struct Service {
     pub(super) export_busy: Arc<AtomicBool>,
     pub(super) automation_locked: Arc<AtomicBool>,
     pub(super) auto_color_group_tracks: Arc<AtomicBool>,
+    pub(super) open_progress: Arc<open_progress::ProjectOpenTracker>,
     pub(super) shutdown: Arc<AtomicBool>,
     pub(super) arrangement_seek: Option<ArrangementSeekWorker>,
     pub(super) resident_seek_results: Option<Receiver<ResidentArrangementSeekResult>>,
@@ -386,6 +387,8 @@ impl Service {
             None
         };
         let wake_hook = WakeHook::default();
+        let open_progress = Arc::new(open_progress::ProjectOpenTracker::new(wake_hook.clone()));
+        let worker_open_progress = Arc::clone(&open_progress);
         let arrangement_seek = ArrangementSeekWorker::new().map_err(ServiceError::Worker)?;
         let (seek_results_tx, seek_results_rx) = mpsc::sync_channel(REQUEST_CAPACITY);
         let (arrangement_seek, resident_seek) = if audio
@@ -574,6 +577,7 @@ impl Service {
                     clip_audition: worker_clip_audition,
                     automation_locked: worker_automation_locked,
                     auto_color_group_tracks: worker_auto_color_group_tracks,
+                    open_progress: worker_open_progress,
                 })
             })
             .map_err(ServiceError::Worker)?;
@@ -582,6 +586,7 @@ impl Service {
             export_test_hook,
             requests: Some(
                 request_cancellation::Sender::new(request_tx, document_intent)
+                    .with_open_progress(Arc::clone(&open_progress))
                     .with_wake_signal(Arc::clone(&worker_wake_signal)),
             ),
             clip_audition,
@@ -604,6 +609,7 @@ impl Service {
             export_busy,
             automation_locked,
             auto_color_group_tracks,
+            open_progress,
             shutdown,
             arrangement_seek,
             resident_seek_results: Some(seek_results_rx),

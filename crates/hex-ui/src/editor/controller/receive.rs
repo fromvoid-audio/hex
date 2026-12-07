@@ -285,6 +285,7 @@ impl EditorView {
         }
         if event.open_complete {
             self.persistence.opening_project = false;
+            self.persistence.open_progress = None;
             self.persistence.pending_open_path = None;
             self.persistence.pending_open_mode = None;
             self.interaction.duplicate_intent.cancel_chain();

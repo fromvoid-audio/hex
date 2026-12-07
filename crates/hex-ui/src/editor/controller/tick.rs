@@ -17,6 +17,7 @@ impl EditorView {
         let mut visible_change = self.poll_audio_recovery() || logging_changed;
         visible_change |= self.tick_automation_close(cx);
         visible_change |= self.tick_project_open(cx);
+        visible_change |= self.poll_project_open_progress();
         if let Ok(view) = self.service.try_track_switch_view() {
             visible_change |= self.observe_track_switch_view(view);
         }

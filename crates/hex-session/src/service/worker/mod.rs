@@ -117,6 +117,7 @@ pub(super) struct WorkerIoState<'a> {
     pub(super) export_lane: ExportLane,
     pub(super) native_automation_take: native_automation_recording::Lane,
     pub(super) plugin_recording: plugin_recording::State,
+    pub(super) open_progress: &'a Arc<open_progress::ProjectOpenTracker>,
     pub(super) adopted_device_draft:
         &'a Option<(PathBuf, native_automation_recording::TakePublication)>,
 }
@@ -321,6 +322,7 @@ struct WorkerLoop {
     pub(super) track_switch_views: track_switch_views::Sender,
     pub(super) arrangement_edit_views: arrangement_edit_views::Sender,
     pub(super) clip_audition: Arc<clip_audition::Mailbox>,
+    pub(super) open_progress: Arc<open_progress::ProjectOpenTracker>,
     pub(super) worker_diagnostics: Arc<diagnostics::Hooks>,
     pub(super) core: WorkerLoopCore,
 }
@@ -400,6 +402,7 @@ struct WorkerLoopCore {
 /// Per-request metadata carried across admission, source resolution, barrier, dispatch, and publication.
 pub(super) struct RequestMeta {
     pub(super) request_document_intent: u64,
+    pub(super) open_token: Option<u64>,
     pub(super) suppress_request_complete: bool,
     pub(super) revision_before_request: u64,
     pub(super) save_correlation: Option<SaveCorrelation>,
@@ -453,6 +456,7 @@ pub(super) struct WorkerInit {
     pub(super) clip_audition: Arc<clip_audition::Mailbox>,
     pub(super) automation_locked: Arc<AtomicBool>,
     pub(super) auto_color_group_tracks: Arc<AtomicBool>,
+    pub(super) open_progress: Arc<open_progress::ProjectOpenTracker>,
 }
 
 pub(super) fn run_worker(init: WorkerInit) {

@@ -228,6 +228,7 @@ pub(in crate::editor) struct SettingsState {
 pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) service_disconnected: bool,
     pub(in crate::editor) opening_project: bool,
+    pub(in crate::editor) open_progress: Option<hex_session::service::ProjectOpenProgress>,
     pub(in crate::editor) project_open: dialogs::project_open::State,
     pub(in crate::editor) pending_open_path: Option<PathBuf>,
     pub(in crate::editor) pending_open_mode: Option<hex_session::DocumentAudioMode>,

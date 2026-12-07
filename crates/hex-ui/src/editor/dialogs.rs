@@ -313,12 +313,41 @@ impl EditorView {
         }
         self.persistence.requested_audio_mode = requested_mode;
         self.persistence.opening_project = true;
+        self.persistence.open_progress = None;
         self.audio_pub.pending_audio_commands.clear();
         self.audio_pub.pending_seek_ticket = None;
         self.session_grid.pending_session_ticket = None;
         self.audio_pub.play_intent.clear();
         self.status = "opening project · editing paused".into();
         true
+    }
+
+    pub(in crate::editor) fn poll_project_open_progress(&mut self) -> bool {
+        if !self.persistence.opening_project {
+            return self.persistence.open_progress.take().is_some();
+        }
+        let progress = self.service.project_open_progress();
+        if !progress.active {
+            return false;
+        }
+        if self.persistence.open_progress == Some(progress) {
+            return false;
+        }
+        self.persistence.open_progress = Some(progress);
+        self.status = format_project_open_status(progress);
+        true
+    }
+
+    pub(in crate::editor) fn cancel_project_open(&mut self) -> bool {
+        if !self.persistence.opening_project || self.settings.missing_media.is_some() {
+            return false;
+        }
+        if self.service.cancel_project_open() {
+            self.status = "cancelling project open".into();
+            self.wake_poll();
+            return true;
+        }
+        false
     }
 
     pub(super) fn import_dialog(&mut self, cx: &mut Context<Self>) {
@@ -433,10 +462,128 @@ impl EditorView {
     }
 }
 
+fn format_project_open_status(progress: hex_session::service::ProjectOpenProgress) -> String {
+    if progress.cancellation_requested {
+        return "cancelling project open".into();
+    }
+    match progress.stage {
+        hex_session::service::ProjectOpenStage::Idle
+        | hex_session::service::ProjectOpenStage::Reading => {
+            "opening project · reading file · esc to cancel".into()
+        }
+        hex_session::service::ProjectOpenStage::VerifyingMedia => {
+            if progress.total_files == 0 {
+                "opening project · verifying media · esc to cancel".into()
+            } else {
+                let current = progress
+                    .completed_files
+                    .saturating_add(1)
+                    .min(progress.total_files);
+                if progress.file_percent > 0 && progress.file_percent < 100 {
+                    format!(
+                        "opening project · verifying {current} / {} ({}%) · esc to cancel",
+                        progress.total_files, progress.file_percent
+                    )
+                } else {
+                    format!(
+                        "opening project · verifying {current} / {} · esc to cancel",
+                        progress.total_files
+                    )
+                }
+            }
+        }
+        hex_session::service::ProjectOpenStage::PreparingAudio => {
+            "opening project · preparing audio · esc to cancel".into()
+        }
+    }
+}
+
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
-    use super::ImportPromptTarget;
+    use super::{ImportPromptTarget, format_project_open_status};
     use hex_project::{Command, Created, Editor, Project};
+    use hex_session::service::{ProjectOpenProgress, ProjectOpenStage};
+
+    #[test]
+    fn format_project_open_status_covers_stages_percent_clamping_and_cancel() {
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::Reading,
+                completed_files: 0,
+                total_files: 0,
+                file_percent: 0,
+                cancellation_requested: false,
+            }),
+            "opening project · reading file · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::VerifyingMedia,
+                completed_files: 0,
+                total_files: 0,
+                file_percent: 0,
+                cancellation_requested: false,
+            }),
+            "opening project · verifying media · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::VerifyingMedia,
+                completed_files: 2,
+                total_files: 100,
+                file_percent: 0,
+                cancellation_requested: false,
+            }),
+            "opening project · verifying 3 / 100 · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::VerifyingMedia,
+                completed_files: 2,
+                total_files: 100,
+                file_percent: 45,
+                cancellation_requested: false,
+            }),
+            "opening project · verifying 3 / 100 (45%) · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::VerifyingMedia,
+                completed_files: 100,
+                total_files: 100,
+                file_percent: 100,
+                cancellation_requested: false,
+            }),
+            "opening project · verifying 100 / 100 · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::PreparingAudio,
+                completed_files: 100,
+                total_files: 100,
+                file_percent: 0,
+                cancellation_requested: false,
+            }),
+            "opening project · preparing audio · esc to cancel"
+        );
+        assert_eq!(
+            format_project_open_status(ProjectOpenProgress {
+                active: true,
+                stage: ProjectOpenStage::VerifyingMedia,
+                completed_files: 2,
+                total_files: 100,
+                file_percent: 45,
+                cancellation_requested: true,
+            }),
+            "cancelling project open"
+        );
+    }
 
     #[test]
     fn pending_import_rejects_same_numeric_track_id_from_a_new_project() {

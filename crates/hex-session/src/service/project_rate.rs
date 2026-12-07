@@ -135,6 +135,7 @@ pub(super) fn replace(
                             frame_allowance: allowance,
                             admission,
                             force_file_backed,
+                            progress: None,
                         },
                     )
                 },

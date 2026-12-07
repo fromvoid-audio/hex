@@ -669,6 +669,13 @@ impl EditorView {
             self.error = None;
         } else if event.save_complete && event.error.is_some() && !save_confirmation_required {
             self.status = "project was not saved".into();
+        } else if event.open_complete && event.error.is_some() {
+            self.status =
+                if event.error.as_deref() == Some(hex_session::service::PROJECT_OPEN_CANCELLED) {
+                    hex_session::service::PROJECT_OPEN_CANCELLED.into()
+                } else {
+                    "project was not opened".into()
+                };
         } else if bounce_completed && event.error.is_some() {
             self.status = "arrangement was not bounced".into();
         }

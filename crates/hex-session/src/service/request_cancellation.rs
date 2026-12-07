@@ -15,6 +15,7 @@ pub(super) struct QueuedRequest {
     pub(super) publication_wait_failure: Option<&'static str>,
     pub(super) publication_waited: bool,
     pub document_intent: u64,
+    pub(super) open_token: Option<u64>,
     pub save_correlation: Option<super::SaveCorrelation>,
     pub diagnostic: Option<super::diagnostics::DiagnosticRequest>,
     pub diagnostic_origin: super::diagnostics::DiagnosticOrigin,
@@ -29,6 +30,7 @@ impl QueuedRequest {
             publication_wait_failure: None,
             publication_waited: false,
             document_intent: intent.load(Ordering::Acquire),
+            open_token: None,
             save_correlation: None,
             diagnostic: None,
             diagnostic_origin: super::diagnostics::DiagnosticOrigin::Continuation,
@@ -121,6 +123,7 @@ pub(super) struct Sender {
     device_defaults_directory: Option<Arc<PathBuf>>,
     channel: SyncSender<QueuedRequest>,
     document_intent: Arc<AtomicU64>,
+    open_progress: Arc<super::open_progress::ProjectOpenTracker>,
     worker_wake_signal: Arc<WakeSignal>,
     pending_bounces: std::cell::RefCell<Vec<hex_export::ExportControl>>,
     single_producer: std::marker::PhantomData<std::cell::Cell<()>>,
@@ -131,10 +134,20 @@ impl Sender {
             device_defaults_directory: None,
             channel,
             document_intent,
+            open_progress: Arc::new(super::open_progress::ProjectOpenTracker::new(
+                super::client::WakeHook::default(),
+            )),
             worker_wake_signal: Arc::new(WakeSignal::default()),
             pending_bounces: std::cell::RefCell::new(Vec::new()),
             single_producer: std::marker::PhantomData,
         }
+    }
+    pub(super) fn with_open_progress(
+        mut self,
+        open_progress: Arc<super::open_progress::ProjectOpenTracker>,
+    ) -> Self {
+        self.open_progress = open_progress;
+        self
     }
     pub(super) fn cancel_pending_bounces(&self) {
         for control in self.pending_bounces.borrow_mut().drain(..) {
@@ -204,6 +217,9 @@ impl Sender {
         )
         .then(|| self.device_defaults_directory.clone())
         .flatten();
+        let open_token = request
+            .is_project_open()
+            .then(|| self.open_progress.reserve_token());
         let bounce_control = match &request {
             Request::BounceArrangement { control, .. } => Some(control.clone()),
             _ => None,
@@ -216,11 +232,15 @@ impl Sender {
             publication_wait_failure: None,
             publication_waited: false,
             document_intent: intent,
+            open_token,
             save_correlation,
             diagnostic,
             diagnostic_origin: super::diagnostics::DiagnosticOrigin::Submitted,
         }) {
             Ok(()) => {
+                if let Some(token) = open_token {
+                    self.open_progress.record_submitted(token);
+                }
                 if let Some(control) = bounce_control {
                     let mut bounces = self.pending_bounces.borrow_mut();
                     bounces.retain(|existing| !existing.is_finished());
