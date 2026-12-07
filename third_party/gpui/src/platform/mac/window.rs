@@ -1294,8 +1294,10 @@ impl PlatformWindow for MacWindow {
             let (done_tx, done_rx) = oneshot::channel();
             let done_tx = Cell::new(Some(done_tx));
             let block = ConcreteBlock::new(move |answer: NSInteger| {
-                if let Some(done_tx) = done_tx.take() {
-                    let _ = done_tx.send(answer.try_into().unwrap());
+                if let Some(done_tx) = done_tx.take()
+                    && let Ok(index) = usize::try_from(answer)
+                {
+                    let _ = done_tx.send(index);
                 }
             });
             let block = block.copy();
@@ -2414,13 +2416,14 @@ extern "C" fn attributed_substring_for_proposed_range(
         let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
         if let Some(adjusted) = adjusted
             && adjusted != range
+            && !actual_range.is_null()
         {
             unsafe { (actual_range as *mut NSRange).write(NSRange::from(adjusted)) };
         }
         unsafe {
             let string: id = msg_send![class!(NSAttributedString), alloc];
             let string: id = msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
+            Some(string.autorelease())
         }
     })
     .flatten()
@@ -2577,6 +2580,8 @@ async fn synthetic_drag(
             } else {
                 break;
             }
+        } else {
+            break;
         }
     }
 }

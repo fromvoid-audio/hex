@@ -626,3 +626,15 @@ before reading or destroying readback resources. macOS `conclude_drag_operation`
 (and rejected `perform_drag_operation`) clears `external_files_dragged = false`
 so `synthetic_drag` stays active after external file drops. Confined to
 `src/platform/blade/blade_renderer.rs` and `src/platform/mac/window.rs`.
+
+7 December macOS IME, `synthetic_drag`, and `NSAlert` hardening:
+- `attributed_substring_for_proposed_range` guards `actual_range` for `NULL`
+  before writing the adjusted `NSRange` and autoreleases the returned
+  `NSAttributedString`.
+- `synthetic_drag` breaks out of its 16 ms timer loop when
+  `window_state.upgrade()` returns `None` so closing a window mid-drag never
+  leaks a permanent 60 Hz background task.
+- `MacWindow::prompt` checks `usize::try_from(answer)` before sending so
+  negative `NSModalResponse` values (`-1000`/`-1001`/`-1002`) cancel cleanly
+  instead of panicking across Objective-C FFI.
+Confined to `src/platform/mac/window.rs`.
