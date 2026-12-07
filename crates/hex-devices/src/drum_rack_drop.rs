@@ -149,6 +149,8 @@ pub fn build_pad_instrument_state(
         let _ = spec.rename_pad(pad_id, trimmed);
     }
     spec.encode_state()
+        .and_then(|state| state.with_input_gain_millidb(rack_state.input_gain_millidb()))
+        .and_then(|state| state.with_output_gain_millidb(rack_state.output_gain_millidb()))
         .map_err(|_| DrumRackDropError("could not encode updated drum rack state"))
 }
 
@@ -205,6 +207,8 @@ pub fn build_pad_sampler_state(
         let _ = spec.rename_pad(pad_id, trimmed);
     }
     spec.encode_state()
+        .and_then(|state| state.with_input_gain_millidb(rack_state.input_gain_millidb()))
+        .and_then(|state| state.with_output_gain_millidb(rack_state.output_gain_millidb()))
         .map_err(|_| DrumRackDropError("could not encode updated drum rack state"))
 }
 
@@ -218,4 +222,31 @@ fn truncate_pad_name(raw: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pad_drop_builders_preserve_rack_host_input_and_output_gain() {
+        let rack_id = NonZeroU64::new(1).unwrap();
+        let pad_id = NonZeroU64::new(1).unwrap();
+        let base = default_drum_rack_with_empty_pads(rack_id, 36, 4)
+            .unwrap()
+            .with_input_gain_millidb(-450)
+            .unwrap()
+            .with_output_gain_millidb(300)
+            .unwrap();
+
+        let with_instrument =
+            build_pad_instrument_state(&base, pad_id, crate::SINE_INSTRUMENT_TYPE_ID, Some("Lead"))
+                .unwrap();
+        assert_eq!(with_instrument.input_gain_millidb(), -450);
+        assert_eq!(with_instrument.output_gain_millidb(), 300);
+
+        let with_sampler = build_pad_sampler_state(&base, pad_id, 77, 1024, Some("Kick")).unwrap();
+        assert_eq!(with_sampler.input_gain_millidb(), -450);
+        assert_eq!(with_sampler.output_gain_millidb(), 300);
+    }
 }

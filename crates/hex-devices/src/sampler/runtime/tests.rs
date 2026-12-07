@@ -2276,3 +2276,203 @@ fn compact_prepared_sampler_runtime_stays_small_inline_and_matches_per_note_plan
         }
     }
 }
+
+#[test]
+fn reverse_classic_loop_modulation_mirrors_loop_offsets_in_reversed_coordinates() {
+    use super::super::catalog::{LOOP_LENGTH, LOOP_START};
+
+    struct LoopParams {
+        ids: [ParameterId; 2],
+        start: f32,
+        length: f32,
+    }
+    impl NativeParameterAutomation for LoopParams {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            if id == LOOP_START {
+                Some(ParameterValue::Float(self.start))
+            } else if id == LOOP_LENGTH {
+                Some(ParameterValue::Float(self.length))
+            } else {
+                None
+            }
+        }
+    }
+
+    // Distinct ramp values so any mirrored-vs-unmirrored loop frame mismatch is unmistakable.
+    let pcm: Vec<f32> = (0..100).map(|i| (i as f32 + 1.0) / 100.0).collect();
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut settings = Settings::new(Region { start: 0, end: 100 });
+    settings.reverse = true;
+    settings.mode = Mode::Classic {
+        loop_region: Some(Region { start: 10, end: 50 }),
+    };
+    settings.envelope = Envelope {
+        attack_seconds: 0.0,
+        decay_seconds: 0.0,
+        sustain: 1.0,
+        release_seconds: 0.0,
+    };
+
+    // Modulate loop_start=0.20, loop_length=0.20 -> forward loop [20, 40) within [0, 100).
+    // Compare against a statically prepared reverse sampler with the exact same forward loop [20, 40).
+    let mut expected_settings = settings;
+    expected_settings.mode = Mode::Classic {
+        loop_region: Some(Region { start: 20, end: 40 }),
+    };
+
+    let prepared_mod = prepare_retarget_settings(views[0], settings, 4, 259, &ratio_tuning(1.0))
+        .with_sample_rate_gain();
+    let prepared_static =
+        prepare_retarget_settings(views[0], expected_settings, 4, 259, &ratio_tuning(1.0))
+            .with_sample_rate_gain();
+
+    let mut mod_pair = pair(&prepared_mod);
+    let mut static_pair = pair(&prepared_static);
+    let loop_auto = LoopParams {
+        ids: [LOOP_START, LOOP_LENGTH],
+        start: 0.20,
+        length: 0.20,
+    };
+    let events = [on(0, 1, 60)];
+    let mut mod_out = [[0.0_f32; 2]; 128];
+    let mut static_out = [[0.0_f32; 2]; 128];
+
+    mod_pair.begin_block();
+    mod_pair
+        .process_block_with_clock_and_automation(
+            &events,
+            &mut mod_out,
+            None,
+            &[],
+            &loop_auto,
+            &resources,
+        )
+        .unwrap();
+    mod_pair.commit_block();
+
+    process(&mut static_pair, &events, &mut static_out, &resources);
+    assert_eq!(
+        mod_out, static_out,
+        "modulated reverse loop must mirror into the same reversed offsets as static reverse loop"
+    );
+
+    // Also verify partial modulation (LOOP_START only, inheriting existing forward loop length 40):
+    // base forward [10, 50) has len 40; setting LOOP_START=0.20 yields forward [20, 60).
+    struct LoopStartOnly(f32);
+    impl NativeParameterAutomation for LoopStartOnly {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[LOOP_START]
+        }
+        fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            (id == LOOP_START).then_some(ParameterValue::Float(self.0))
+        }
+    }
+    let mut expected_partial = settings;
+    expected_partial.mode = Mode::Classic {
+        loop_region: Some(Region { start: 20, end: 60 }),
+    };
+    let prepared_partial_static =
+        prepare_retarget_settings(views[0], expected_partial, 4, 259, &ratio_tuning(1.0))
+            .with_sample_rate_gain();
+    let mut partial_mod_pair = pair(&prepared_mod);
+    let mut partial_static_pair = pair(&prepared_partial_static);
+    let mut partial_mod_out = [[0.0_f32; 2]; 128];
+    let mut partial_static_out = [[0.0_f32; 2]; 128];
+
+    partial_mod_pair.begin_block();
+    partial_mod_pair
+        .process_block_with_clock_and_automation(
+            &events,
+            &mut partial_mod_out,
+            None,
+            &[],
+            &LoopStartOnly(0.20),
+            &resources,
+        )
+        .unwrap();
+    partial_mod_pair.commit_block();
+
+    process(
+        &mut partial_static_pair,
+        &events,
+        &mut partial_static_out,
+        &resources,
+    );
+    assert_eq!(
+        partial_mod_out, partial_static_out,
+        "partial LOOP_START modulation in reverse mode must preserve forward loop length before mirroring"
+    );
+}
+
+#[test]
+fn trigger_mode_voice_retires_within_max_release_tail_under_downward_pitch_bend_and_transpose() {
+    use super::super::catalog::TRANSPOSE;
+
+    struct ConstTranspose(f32);
+    impl NativeParameterAutomation for ConstTranspose {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[TRANSPOSE]
+        }
+        fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            (id == TRANSPOSE).then_some(ParameterValue::Float(self.0))
+        }
+    }
+
+    let pcm = [0.5_f32; 16];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut settings = Settings::new(Region { start: 0, end: 16 });
+    settings.mode = Mode::OneShot {
+        gate: GateMode::Trigger,
+    };
+    let prepared = prepare_retarget_settings(views[0], settings, 4, 259, &ratio_tuning(1.0))
+        .with_sample_rate_gain();
+    let tail = prepared.max_release_tail_frames() as usize;
+    assert_eq!(tail, 512);
+
+    // 1. Unmodulated path with extreme downward MPE NotePitchBend (-9600 cents -> 1/256x speed,
+    //    which would need 4096 frames > tail=512). After NoteOff at frame 0, voice must retire
+    //    within `max_release_tail_frames()`.
+    let mut bend_pair = pair(&prepared);
+    let bend_events = [
+        on(0, 1, 60),
+        NativeInstrumentEvent::NotePitchBend {
+            frame_offset: 0,
+            occurrence_id: std::num::NonZeroU64::new(1).unwrap(),
+            cents: -9600,
+        },
+        off(0, 1),
+    ];
+    let mut out = vec![[0.0_f32; 2]; tail];
+    process(&mut bend_pair, &bend_events, &mut out, &resources);
+    assert!(
+        bend_pair.committed_is_quiescent(),
+        "Trigger voice under downward NotePitchBend must retire within max_release_tail_frames ({tail})"
+    );
+
+    // 2. Modulated path with downward TRANSPOSE (-12 semitones on pitch 0 -> 1/64x speed,
+    //    which would need 1024 frames > tail=512).
+    let mut mod_pair = pair(&prepared);
+    let mod_events = [on(0, 1, 0), off(0, 1)];
+    let mut mod_out = vec![[0.0_f32; 2]; tail];
+    mod_pair.begin_block();
+    mod_pair
+        .process_block_with_clock_and_automation(
+            &mod_events,
+            &mut mod_out,
+            None,
+            &[],
+            &ConstTranspose(-12.0),
+            &resources,
+        )
+        .unwrap();
+    mod_pair.commit_block();
+    assert!(
+        mod_pair.committed_is_quiescent(),
+        "Trigger voice under downward TRANSPOSE modulation must retire within max_release_tail_frames ({tail})"
+    );
+}

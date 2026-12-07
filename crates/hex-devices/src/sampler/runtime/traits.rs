@@ -31,12 +31,13 @@ impl SamplerRuntime {
                     .ok_or(Error::InvalidEventBatch)?,
             );
         }
-        if note.gate == GateMode::Gate
-            && let Some(gate) = voice.gate
-        {
+        if let Some(gate) = voice.gate {
+            let limit_frames = match note.gate {
+                GateMode::Gate => note.release_frames(),
+                GateMode::Trigger => self.prepared.tail,
+            };
             count = count.min(u128::from(
-                note.release_frames()
-                    .saturating_sub(voice.age.saturating_sub(gate)),
+                limit_frames.saturating_sub(voice.age.saturating_sub(gate)),
             ));
         }
         if let Some(start) = fade_start {
@@ -72,8 +73,11 @@ impl SamplerRuntime {
             .position
             .checked_add(distance)
             .ok_or(Error::InvalidEventBatch)?;
-        if let (GateMode::Gate, Some(gate)) = (note.gate, voice.gate) {
-            if note.loop_offsets.is_some() && gate.checked_add(note.release_frames()).is_none() {
+        if let Some(gate) = voice.gate {
+            if note.gate == GateMode::Gate
+                && note.loop_offsets.is_some()
+                && gate.checked_add(note.release_frames()).is_none()
+            {
                 return Err(Error::InvalidEventBatch);
             }
             next_age.checked_sub(gate).ok_or(Error::InvalidEventBatch)?;
@@ -118,6 +122,13 @@ impl SamplerRuntime {
                     .checked_sub(gate)
                     .ok_or(Error::InvalidEventBatch)?
                     >= note.release_frames()
+            }
+            (GateMode::Trigger, Some(gate)) => {
+                voice
+                    .age
+                    .checked_sub(gate)
+                    .ok_or(Error::InvalidEventBatch)?
+                    >= self.prepared.tail
             }
             _ => false,
         };
