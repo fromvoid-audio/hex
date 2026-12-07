@@ -318,7 +318,6 @@ public:
                     const auto index=static_cast<size_t>(&active-active_tokens.data());
                     for(uint32 n=0;n<metadata.count;++n)
                         if(metadata.parameters[n].info.id==active_ids[index]) metadata.parameters[n].feedback_floor=sequence;
-                    active=0;--active_count;
                 }
         }
         if(terminal==GroupAborted) editor_frontier.store(sequence,std::memory_order_release);

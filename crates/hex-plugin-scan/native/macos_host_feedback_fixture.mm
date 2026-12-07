@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include "macos_host.hpp"
+#include "macos_editor_touch.hpp"
 #include "macos_parameters.hpp"
 #include "macos_processing.hpp"
 #include <cassert>
@@ -933,5 +934,75 @@ int main(int argc,char** argv) { @autoreleasepool {
         grouped.consume_edit(); grouped.complete_parameter_edit();
     }
     assert(grouped.pending_parameter_edits()==0);
+
+    // GroupAborted must preserve active gesture tokens whose Begin was emitted
+    // so subsequent endEdit() emits a real End and single-target EditorTouch restores.
+    {
+        Host aborted_pre(false,true);
+        assert(aborted_pre.refresh_on_control(&controller).disposition==HostDisposition::Refreshed);
+        assert(aborted_pre.beginEdit(7)==kResultOk);
+        assert(aborted_pre.performEdit(7,0.25)==kResultOk);
+        assert(aborted_pre.startGroupEdit()==kResultOk);
+        assert(aborted_pre.performEdit(7,0.5)==kResultOk);
+        // Poison the cohort with a non-finite edit, then finish with GroupAborted.
+        assert(aborted_pre.performEdit(7,std::numeric_limits<double>::quiet_NaN())==kInvalidArgument);
+        assert(aborted_pre.finishGroupEdit()==kResultFalse);
+        // The pre-group gesture must still be active so endEdit(7) emits End instead of MissingEndBegin.
+        assert(aborted_pre.endEdit(7)==kResultOk);
+        assert((aborted_pre.tolerated_flags() & MissingEndBegin)==0);
+        EditorTouch touch{};
+        EditorTouchPlanSet plan{};
+        plan.scope=1;
+        plan.count=1;
+        plan.targets[0]={7,0.25,true};
+        assert(touch.open_quantum(plan));
+        bool saw_aborted=false,saw_end=false;
+        uint64 gesture_id=0;
+        while(aborted_pre.dispatch(&controller).disposition==HostDisposition::EditQueued) {
+            EditEvent ev{};
+            while(aborted_pre.peek_edit(ev)) {
+                if(ev.kind==Begin) gesture_id=ev.gesture;
+                if(ev.kind==GroupAborted) saw_aborted=true;
+                if(ev.kind==End) {
+                    saw_end=true;
+                    assert(ev.id==7 && ev.gesture==gesture_id);
+                }
+                touch.applied(ev);
+                aborted_pre.consume_edit();
+                aborted_pre.complete_parameter_edit();
+            }
+        }
+        assert(saw_aborted && saw_end);
+        assert(touch.open_quantum(plan));
+        assert(touch.has_restorations());
+        const auto restored=touch.processed();
+        assert(restored[0].parameter==7 && restored[0].gesture==gesture_id);
+        assert(!touch.masks(7));
+    }
+    {
+        // In-group Begin whose cohort subsequently aborts must also accept its real endEdit().
+        Host aborted_in(false,true);
+        assert(aborted_in.refresh_on_control(&controller).disposition==HostDisposition::Refreshed);
+        assert(aborted_in.startGroupEdit()==kResultOk);
+        assert(aborted_in.beginEdit(7)==kResultOk);
+        assert(aborted_in.performEdit(7,0.5)==kResultOk);
+        assert(aborted_in.performEdit(7,std::numeric_limits<double>::quiet_NaN())==kInvalidArgument);
+        assert(aborted_in.finishGroupEdit()==kResultFalse);
+        assert(aborted_in.endEdit(7)==kResultOk);
+        assert((aborted_in.tolerated_flags() & MissingEndBegin)==0);
+        bool saw_begin=false,saw_aborted=false,saw_end=false;
+        uint64 gesture_id=0;
+        while(aborted_in.dispatch(&controller).disposition==HostDisposition::EditQueued) {
+            EditEvent ev{};
+            while(aborted_in.peek_edit(ev)) {
+                if(ev.kind==Begin) { saw_begin=true; gesture_id=ev.gesture; }
+                if(ev.kind==GroupAborted) saw_aborted=true;
+                if(ev.kind==End) { saw_end=true; assert(ev.id==7 && ev.gesture==gesture_id); }
+                aborted_in.consume_edit();
+                aborted_in.complete_parameter_edit();
+            }
+        }
+        assert(saw_begin && saw_aborted && saw_end);
+    }
     return 0;
 }}
