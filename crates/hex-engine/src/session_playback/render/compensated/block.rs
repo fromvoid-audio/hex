@@ -45,6 +45,7 @@ pub(super) struct RouteBlockWaveIo<'a, 'obs, 'obs_in, 'cap, 'wave> {
 }
 
 pub(super) struct RouteBlockContext<'a> {
+    pub(super) playing: bool,
     pub(super) performance_frame: u64,
     pub(super) arrangement_frame: u64,
     pub(super) loop_pass: u64,
@@ -111,6 +112,168 @@ impl SessionPlayback {
         compensation.delays.running_stamp_streak() >= compensation.horizon()
     }
 
+    /// Steady-state block execution for stopped/paused compensated monitoring.
+    ///
+    /// Once the compensation stamp ring holds at least `horizon` consecutive
+    /// non-running (`!transport_is_running`) stamps, every stage origin across
+    /// `[0..count]` is populated and frozen, avoiding per-sample graph
+    /// traversal and per-sample VST3 staging while idle or monitoring live
+    /// input.
+    pub(in super::super) fn can_block_compensated_monitor(&self, count: usize) -> bool {
+        if count <= 1
+            || count > 256
+            || self.clocks.playing
+            || self.scratch.resident_sources.len() != self.scratch.routes.len()
+            || self.scratch.resident_sources.is_empty()
+            || !self.scratch.releases.is_empty()
+            || self.tails.group_limit != 0
+            || !self.live_input.current_sampler_keyboards.is_empty()
+            || self.aux_routers.processor_midi_router.is_some()
+        {
+            return false;
+        }
+        let Some(compensation) = self.compensation.as_ref() else {
+            return false;
+        };
+        if !compensation.graph.supports_block_compensated_routing()
+            || self.scratch.returns.len() != compensation.graph.returns.len()
+        {
+            return false;
+        }
+        compensation.delays.stopped_stamp_streak() >= compensation.horizon()
+    }
+
+    pub(in super::super) fn render_compensated_monitor_block(
+        &mut self,
+        output: &mut [Frame],
+        call: CompensatedBlockCall<'_, dyn MediaPages>,
+        drain_edit_tails: bool,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), SessionPlaybackError> {
+        let CompensatedBlockCall {
+            revision,
+            timing:
+                RouteChunkTiming {
+                    performance_frame,
+                    arrangement_frame,
+                    arrangement_loop_pass: loop_pass,
+                    frame_offset,
+                },
+            pages,
+            inputs,
+            render_scratch,
+        } = call;
+        let observer = &mut *sinks.observer;
+        let capture = &mut *sinks.capture;
+        let wave = &mut *sinks.wave;
+        let count = output.len();
+        if count == 0 || count > 256 {
+            return Err(SessionPlaybackError::DeviceRuntime);
+        }
+        let frozen = self.compensated_stamp(performance_frame, arrangement_frame, loop_pass)?;
+        render_scratch.stamps[..count].fill(Some(frozen));
+        let stamps = IncomingStamps::Slice(&render_scratch.stamps[..count]);
+        let stamp_summary = Some(IncomingStampSummary {
+            transport_is_running: false,
+            constant_tempo_micro_bpm: frozen.tempo_micro_bpm,
+            contiguous_running: false,
+            monotonic_arr_beats: frozen.arrangement_beat_raw.is_some(),
+        });
+        let mut return_written_mask = 0_u64;
+        if self.scratch.returns.len() > 64 {
+            for scratch in &mut self.scratch.returns[64..] {
+                scratch[..count].fill([0.0; 2]);
+            }
+        }
+        let timing = timing_view_for(
+            revision.session(),
+            self.periodic_tempo(),
+            self.clocks.anchor,
+        );
+        let wave_count = self
+            .compensation
+            .as_ref()
+            .ok_or(SessionPlaybackError::DeviceRuntime)?
+            .graph
+            .owner_waves()
+            .len();
+        let mut has_routed_input = [false; MAX_TRACKS];
+        if let Some(compensation) = self.compensation.as_ref() {
+            compensation.graph.visit_routed_track_inputs(|target| {
+                if !has_routed_input[target] {
+                    has_routed_input[target] = true;
+                    self.scratch.resident_sources[target][..count].fill([0.0; 2]);
+                }
+            });
+        }
+        let scratch = &mut render_scratch.route;
+        let ctx = RouteBlockContext {
+            playing: false,
+            performance_frame,
+            arrangement_frame,
+            loop_pass,
+            count,
+            frame_offset,
+            stamps,
+            stamp_summary,
+            region: None,
+            loop_fade: None,
+            timing,
+            source_input_receiver: self.source_input_receiver(),
+            has_routed_input: &has_routed_input,
+            detached: None,
+            detached_sends: None,
+        };
+        if let Some(mo) = self.aux_routers.multi_output_router.as_deref_mut() {
+            mo.begin_chunk();
+        }
+        let mut wave_io = RouteBlockWaveIo {
+            scratch: &mut *scratch,
+            observer: &mut *observer,
+            capture: &mut *capture,
+            wave: &mut *wave,
+            return_written_mask: &mut return_written_mask,
+        };
+        self.execute_compensated_waves(
+            wave_count,
+            false,
+            &ctx,
+            pages,
+            inputs,
+            &mut wave_io,
+            ForeignRenderStage {
+                foreign: &mut *foreign,
+                external: None,
+            },
+        )?;
+
+        self.sum_compensated_tracks_and_returns_to_main(output, &ctx, scratch, capture)?;
+        self.flush_multi_output_routes(count, ctx.frame_offset, output, capture, false)?;
+        if drain_edit_tails {
+            self.return_effect_tails
+                .render_chunk(output, frame_offset, capture, foreign)?;
+        }
+        if let Some(sink) = capture.as_mut() {
+            sink.pre_main(frame_offset, output, self.main_serial_latency_frames());
+        }
+        self.render_compensated_main_block_with_tails(
+            output,
+            CompensatedMainWindow {
+                frame_offset,
+                stamps,
+                stamp_summary,
+                key_buf: &mut scratch.key,
+            },
+            drain_edit_tails,
+            observer,
+            ForeignRenderStage {
+                foreign,
+                external: None,
+            },
+        )
+    }
+
     pub(in super::super) fn render_compensated_route_block<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
@@ -127,7 +290,7 @@ impl SessionPlayback {
                     arrangement_loop_pass: loop_pass,
                     frame_offset,
                 },
-            mut pages,
+            pages,
             inputs,
             render_scratch,
         } = call;
@@ -220,6 +383,7 @@ impl SessionPlayback {
         }
         let scratch = &mut render_scratch.route;
         let ctx = RouteBlockContext {
+            playing: true,
             performance_frame,
             arrangement_frame,
             loop_pass,
@@ -238,7 +402,6 @@ impl SessionPlayback {
         if let Some(mo) = self.aux_routers.multi_output_router.as_deref_mut() {
             mo.begin_chunk();
         }
-        let parallel_wave_allowed = wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
         let mut wave_io = RouteBlockWaveIo {
             scratch: &mut *scratch,
             observer: &mut *observer,
@@ -246,139 +409,18 @@ impl SessionPlayback {
             wave: &mut *wave,
             return_written_mask: &mut return_written_mask,
         };
-
-        for wave_index in 0..wave_count {
-            let full_wave = if use_pm_waves {
-                self.aux_routers
-                    .processor_midi_router
-                    .as_deref()
-                    .and_then(|state| state.owner_waves.get(wave_index).copied())
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?
-            } else {
-                self.compensation
-                    .as_ref()
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?
-                    .graph
-                    .owner_waves()[wave_index]
-            };
-            // Chunk waves exceeding MAX_WAVE_TASKS (128) into independent sub-waves
-            // so 129..=256 track mixes execute in parallel instead of collapsing serially.
-            let mut sub_start = full_wave.start;
-            while sub_start < full_wave.end {
-                let sub_end = (sub_start + crate::wave_executor::MAX_WAVE_TASKS).min(full_wave.end);
-                let owner_wave = crate::signal_graph::OwnerWave {
-                    start: sub_start,
-                    end: sub_end,
-                };
-                let staged = if parallel_wave_allowed {
-                    self.try_execute_parallel_wave(
-                        &ctx,
-                        parallel_wave::ParallelWaveCall {
-                            owner_wave,
-                            pages: pages.as_deref_mut(),
-                            inputs,
-                            stage: ForeignRenderStage {
-                                foreign: &mut *foreign,
-                                external,
-                            },
-                        },
-                        &mut wave_io,
-                    )?
-                } else {
-                    parallel_wave::StagedWave::none()
-                };
-
-                let wave_len = owner_wave.end - owner_wave.start;
-                let mut wave_err: Option<SessionPlaybackError> = None;
-                for local in 0..wave_len {
-                    let order = owner_wave.start + local;
-                    match staged.mode {
-                        parallel_wave::StagedWaveMode::Parallel => {
-                            if let Some(slot) = staged.slots[local]
-                                && let Some(owner) = staged.owners[local]
-                            {
-                                self.reclaim_parallel_wave_owner(
-                                    slot,
-                                    owner,
-                                    &ctx,
-                                    &mut wave_io,
-                                    &mut wave_err,
-                                );
-                                continue;
-                            }
-                        }
-                        parallel_wave::StagedWaveMode::HybridFinished => {
-                            if let Some(owner) = staged.owners[local] {
-                                if wave_err.is_none() {
-                                    self.finish_hybrid_wave_owner(
-                                        owner,
-                                        &ctx,
-                                        &mut wave_io,
-                                        &mut wave_err,
-                                    );
-                                }
-                                continue;
-                            }
-                        }
-                        parallel_wave::StagedWaveMode::None => {}
-                    }
-                    if wave_err.is_some() {
-                        continue;
-                    }
-                    let Some(owner) = (if use_pm_waves {
-                        self.aux_routers
-                            .processor_midi_router
-                            .as_deref()
-                            .and_then(|state| state.owner_order.get(order).copied())
-                    } else {
-                        self.compensation
-                            .as_ref()
-                            .map(|c| c.graph.owner_order[order])
-                    }) else {
-                        wave_err = Some(SessionPlaybackError::DeviceRuntime);
-                        continue;
-                    };
-                    let inline_res = match owner {
-                        crate::signal_graph::Owner::Track(index) => self
-                            .render_compensated_track_inline(
-                                index,
-                                &ctx,
-                                inline_track::InlineTrackInput {
-                                    pages: pages.as_deref_mut(),
-                                    inputs,
-                                },
-                                &mut wave_io,
-                                ForeignRenderStage {
-                                    foreign: &mut *foreign,
-                                    external,
-                                },
-                            ),
-                        crate::signal_graph::Owner::Return(index) => self
-                            .render_compensated_return_inline(
-                                index,
-                                &ctx,
-                                &mut wave_io,
-                                ForeignRenderStage {
-                                    foreign: &mut *foreign,
-                                    external,
-                                },
-                            ),
-                    };
-                    if let Err(err) = inline_res {
-                        wave_err = Some(err);
-                    }
-                }
-                if staged.mode == parallel_wave::StagedWaveMode::Parallel
-                    && let Some(exec) = wave_io.wave.as_deref_mut()
-                {
-                    exec.finish_wave();
-                }
-                if let Some(err) = wave_err {
-                    return Err(err);
-                }
-                sub_start = sub_end;
-            }
-        }
+        self.execute_compensated_waves(
+            wave_count,
+            use_pm_waves,
+            &ctx,
+            pages,
+            inputs,
+            &mut wave_io,
+            ForeignRenderStage {
+                foreign: &mut *foreign,
+                external,
+            },
+        )?;
 
         self.sum_compensated_tracks_and_returns_to_main(output, &ctx, scratch, capture)?;
         self.flush_multi_output_routes(count, ctx.frame_offset, output, capture, false)?;
@@ -415,10 +457,172 @@ impl SessionPlayback {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn execute_compensated_waves<P: MediaPages + ?Sized>(
+        &mut self,
+        wave_count: usize,
+        use_pm_waves: bool,
+        ctx: &RouteBlockContext<'_>,
+        mut pages: Option<&mut P>,
+        inputs: RenderBlockInputs<'_>,
+        wave_io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
+        stage: ForeignRenderStage<'_>,
+    ) -> Result<(), SessionPlaybackError> {
+        let ForeignRenderStage { foreign, external } = stage;
+        let parallel_wave_allowed = wave_io
+            .wave
+            .as_deref()
+            .is_some_and(|exec| exec.worker_count() > 0);
+        for wave_index in 0..wave_count {
+            let full_wave = if use_pm_waves {
+                self.aux_routers
+                    .processor_midi_router
+                    .as_deref()
+                    .and_then(|state| state.owner_waves.get(wave_index).copied())
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?
+            } else {
+                self.compensation
+                    .as_ref()
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?
+                    .graph
+                    .owner_waves()[wave_index]
+            };
+            // Chunk waves exceeding MAX_WAVE_TASKS (128) into independent sub-waves
+            // so 129..=256 track mixes execute in parallel instead of collapsing serially.
+            let mut sub_start = full_wave.start;
+            while sub_start < full_wave.end {
+                let sub_end = (sub_start + crate::wave_executor::MAX_WAVE_TASKS).min(full_wave.end);
+                let owner_wave = crate::signal_graph::OwnerWave {
+                    start: sub_start,
+                    end: sub_end,
+                };
+                let staged = if parallel_wave_allowed {
+                    self.try_execute_parallel_wave(
+                        ctx,
+                        parallel_wave::ParallelWaveCall {
+                            owner_wave,
+                            pages: pages.as_deref_mut(),
+                            inputs,
+                            stage: ForeignRenderStage {
+                                foreign: &mut *foreign,
+                                external,
+                            },
+                        },
+                        wave_io,
+                    )?
+                } else {
+                    parallel_wave::StagedWave::none()
+                };
+
+                let wave_len = owner_wave.end - owner_wave.start;
+                let mut wave_err: Option<SessionPlaybackError> = None;
+                for local in 0..wave_len {
+                    let order = owner_wave.start + local;
+                    match staged.mode {
+                        parallel_wave::StagedWaveMode::Parallel => {
+                            if let Some(slot) = staged.slots[local]
+                                && let Some(owner) = staged.owners[local]
+                            {
+                                self.reclaim_parallel_wave_owner(
+                                    slot,
+                                    owner,
+                                    ctx,
+                                    wave_io,
+                                    &mut wave_err,
+                                );
+                                continue;
+                            }
+                        }
+                        parallel_wave::StagedWaveMode::HybridFinished => {
+                            if let Some(owner) = staged.owners[local] {
+                                if wave_err.is_none() {
+                                    self.finish_hybrid_wave_owner(
+                                        owner,
+                                        ctx,
+                                        wave_io,
+                                        &mut wave_err,
+                                    );
+                                }
+                                continue;
+                            }
+                        }
+                        parallel_wave::StagedWaveMode::None => {}
+                    }
+                    if wave_err.is_some() {
+                        continue;
+                    }
+                    let Some(owner) = (if use_pm_waves {
+                        self.aux_routers
+                            .processor_midi_router
+                            .as_deref()
+                            .and_then(|state| state.owner_order.get(order).copied())
+                    } else {
+                        self.compensation
+                            .as_ref()
+                            .map(|c| c.graph.owner_order[order])
+                    }) else {
+                        wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                        continue;
+                    };
+                    let inline_res = match owner {
+                        crate::signal_graph::Owner::Track(index) => self
+                            .render_compensated_track_inline(
+                                index,
+                                ctx,
+                                inline_track::InlineTrackInput {
+                                    pages: pages.as_deref_mut(),
+                                    inputs,
+                                },
+                                wave_io,
+                                ForeignRenderStage {
+                                    foreign: &mut *foreign,
+                                    external,
+                                },
+                            ),
+                        crate::signal_graph::Owner::Return(index) => self
+                            .render_compensated_return_inline(
+                                index,
+                                ctx,
+                                wave_io,
+                                ForeignRenderStage {
+                                    foreign: &mut *foreign,
+                                    external,
+                                },
+                            ),
+                    };
+                    if let Err(err) = inline_res {
+                        wave_err = Some(err);
+                    }
+                }
+                if staged.mode == parallel_wave::StagedWaveMode::Parallel
+                    && let Some(exec) = wave_io.wave.as_deref_mut()
+                {
+                    exec.finish_wave();
+                }
+                if let Some(err) = wave_err {
+                    return Err(err);
+                }
+                sub_start = sub_end;
+            }
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn render_compensated_main_block(
         &mut self,
         output: &mut [Frame],
         window: CompensatedMainWindow<'_>,
+        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
+        stage: ForeignRenderStage<'_>,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_compensated_main_block_with_tails(output, window, true, observer, stage)
+    }
+
+    fn render_compensated_main_block_with_tails(
+        &mut self,
+        output: &mut [Frame],
+        window: CompensatedMainWindow<'_>,
+        render_main_tails: bool,
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
         stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
@@ -457,12 +661,14 @@ impl SessionPlayback {
                 },
             )
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
-        self.return_effect_tails.render_main_chunk(
-            output,
-            MainTailClock::Window(compensation, stamps),
-            frame_offset,
-            foreign,
-        )?;
+        if render_main_tails {
+            self.return_effect_tails.render_main_chunk(
+                output,
+                MainTailClock::Window(compensation, stamps),
+                frame_offset,
+                foreign,
+            )?;
+        }
         // Both current Main and any retained suffix read the same history.
         compensation
             .delays

@@ -113,12 +113,14 @@ impl SessionPlayback {
     pub(super) fn render_keyboard_monitor(
         &mut self,
         output: &mut [Frame],
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         live_audio: Option<LiveTrackAudio<'_>>,
     ) -> Result<(), SessionPlaybackError> {
+        let observer = &mut *sinks.observer;
+        let capture = &mut *sinks.capture;
+        let wave = &mut *sinks.wave;
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
@@ -176,6 +178,50 @@ impl SessionPlayback {
         let revision = Arc::clone(&self.revision);
         let mut offset = 0usize;
         while offset < output.len() {
+            if self.compensation.is_some() {
+                let remaining = (output.len() - offset).min(256);
+                let block_span = self
+                    .live_input
+                    .computer_keyboard
+                    .as_ref()
+                    .map_or(remaining, |keyboard| keyboard.source_input_span(remaining));
+                if self.can_block_compensated_monitor(block_span) {
+                    let end = offset
+                        .checked_add(block_span)
+                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    let chunk = &mut output[offset..end];
+                    self.with_render_scratch_and_scalar(|playback, render_scratch, _| {
+                        playback.render_compensated_monitor_block(
+                            chunk,
+                            compensated::CompensatedBlockCall {
+                                revision: &revision,
+                                timing: RouteChunkTiming {
+                                    performance_frame: playback.clocks.performance_frame,
+                                    arrangement_frame: playback.clocks.arrangement_frame,
+                                    arrangement_loop_pass: playback.clocks.arrangement_loop_pass,
+                                    frame_offset: offset,
+                                },
+                                pages: None,
+                                inputs: RenderBlockInputs {
+                                    sources,
+                                    live_audio,
+                                    pending_monitor_pcm: false,
+                                },
+                                render_scratch,
+                            },
+                            drain_edit_tails,
+                            &mut RenderSinks {
+                                observer: &mut *observer,
+                                capture: &mut *capture,
+                                wave: &mut *wave,
+                            },
+                            foreign,
+                        )
+                    })?;
+                    offset = end;
+                    continue;
+                }
+            }
             let max_frames =
                 (output.len() - offset).min(if self.compensation.is_some() { 1 } else { 256 });
             let count = self
