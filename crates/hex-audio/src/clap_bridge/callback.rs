@@ -128,8 +128,11 @@ impl ClapBridgeCallback {
                     self.active.paused = false;
                     self.active.drain_ledger.reset();
                     self.active.draining_tail = false;
+                    self.active.drain_exhausted = false;
+                    self.active.drain_declick_engaged = false;
                     self.active.primed_for_gen = false;
                     self.active.submitted.clear();
+                    self.active.clear_output_fifo();
                 } else if self.active.draining_tail
                     && self
                         .active
@@ -195,6 +198,12 @@ impl ClapBridgeCallback {
 
         if self.active.stopped || self.active.paused {
             let stale = self.active.drain_stale_only();
+            if self.active.faulted {
+                self.engage_declick();
+                self.fade_in_on_next_valid = true;
+                self.write_silence_with_declick(buffers.out_left, buffers.out_right);
+                return self.make_outcome(frames, self.active.last_fault_status, stale, 0);
+            }
             self.active.try_send_discontinuity_marker();
             self.write_silence_with_declick(buffers.out_left, buffers.out_right);
             return self.make_outcome(frames, ClapResponseStatus::Ok, stale, 0);
@@ -280,6 +289,7 @@ impl ClapBridgeCallback {
                 }
                 Err(ClapSessionError::DrainCeilingExceeded) => {
                     self.active.draining_tail = true;
+                    self.active.drain_exhausted = true;
                     if status == ClapResponseStatus::Ok && out_events.is_empty() {
                         status = ClapResponseStatus::TailDrain;
                     }
@@ -331,144 +341,248 @@ impl ClapBridgeCallback {
         out_events: &mut ClapBridgeOutputEvents,
         draining_call: bool,
     ) -> (ClapResponseStatus, usize) {
-        let Some(expected) = self.active.submitted.pop() else {
-            let stale = self.active.drain_stale_only();
-            if draining_call
-                && self.active.draining_tail
-                && self.active.drain_ledger.remaining_tail_frames() == 0
-            {
-                self.write_silence_with_declick(out_left, out_right);
-                return (ClapResponseStatus::TailDrain, stale);
-            }
-            if self.active.primed_for_gen && !draining_call {
-                self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
-                self.engage_declick();
-                self.fade_in_on_next_valid = true;
-                self.write_silence_with_declick(out_left, out_right);
-                return (ClapResponseStatus::Underrun, stale);
-            }
-            // Truthful 1-quantum prime latency on the first block of a generation.
-            self.write_silence_with_declick(out_left, out_right);
-            return (ClapResponseStatus::Ok, stale);
-        };
-
         let mut stale_discarded = 0usize;
-        let mut matched_status: Option<ClapResponseStatus> = None;
+        let mut worker_underrun = false;
 
-        for _ in 0..self.active.slot_capacity {
-            let Ok(slot) = self.active.from_worker.pop() else {
+        while self.active.out_fifo_len < frames {
+            let Some(expected) = self.active.submitted.pop() else {
                 break;
             };
-            if slot.response.generation != self.active.generation {
-                stale_discarded += 1;
-                self.active
-                    .shared
-                    .stale_dropped
-                    .fetch_add(1, Ordering::Relaxed);
-                self.active.route_stale_slot(slot);
-                continue;
-            }
-            if slot.response.frame_count == 0 {
-                // Control-only discontinuity marker returning from worker.
-                self.active.push_free_slot(slot);
-                continue;
-            }
-            if slot.response.sequence < expected.sequence {
-                // Late response from a previously missed quantum; discard without replay.
-                stale_discarded += 1;
-                self.active
-                    .shared
-                    .stale_dropped
-                    .fetch_add(1, Ordering::Relaxed);
-                self.active.route_stale_slot(slot);
-                continue;
-            }
-            if slot.response.sequence > expected.sequence
-                || slot.response.sample_position != expected.sample_position
-                || slot.response.frame_count != expected.frame_count
-                || slot.response.frame_count > frames
-            {
-                self.active.push_free_slot(slot);
-                self.active.record_fault(ClapResponseStatus::Crashed);
-                self.engage_declick();
-                self.fade_in_on_next_valid = true;
-                self.write_silence_with_declick(out_left, out_right);
-                return (ClapResponseStatus::Crashed, stale_discarded);
-            }
-
-            match slot.response.status {
-                ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
-                    let n = slot.response.frame_count;
-                    let valid_pcm = slot.response.left[..n]
-                        .iter()
-                        .chain(slot.response.right[..n].iter())
-                        .all(|sample| sample.is_finite());
-                    let valid_events = validate_output_events(&slot.response.events, n);
-                    if !valid_pcm || !valid_events {
-                        self.active.push_free_slot(slot);
-                        self.active.record_fault(ClapResponseStatus::Crashed);
-                        self.engage_declick();
-                        self.fade_in_on_next_valid = true;
-                        self.write_silence_with_declick(out_left, out_right);
-                        return (ClapResponseStatus::Crashed, stale_discarded);
-                    }
-                    if self.fade_in_on_next_valid {
-                        self.engage_declick();
-                        self.fade_in_on_next_valid = false;
-                    }
-                    self.write_output_with_declick(
-                        &slot.response.left[..n],
-                        &slot.response.right[..n],
-                        &mut out_left[..n],
-                        &mut out_right[..n],
-                    );
-                    if n < frames {
-                        self.write_silence_with_declick(&mut out_left[n..], &mut out_right[n..]);
-                    }
-                    out_events.copy_from(&slot.response.events);
-                    let status = slot.response.status;
-                    self.active
-                        .shared
-                        .blocks_completed
-                        .fetch_add(1, Ordering::Relaxed);
-                    self.active.push_free_slot(slot);
-                    matched_status = Some(status);
+            let mut matched = false;
+            for _ in 0..self.active.slot_capacity {
+                let Ok(slot) = self.active.from_worker.pop() else {
                     break;
-                }
-                ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
-                    let fault_status = slot.response.status;
-                    self.active.push_free_slot(slot);
-                    self.active.record_fault(fault_status);
-                    self.engage_declick();
-                    self.fade_in_on_next_valid = true;
-                    self.write_silence_with_declick(out_left, out_right);
-                    return (fault_status, stale_discarded);
-                }
-                ClapResponseStatus::StaleGeneration => {
+                };
+                if slot.response.generation != self.active.generation {
                     stale_discarded += 1;
                     self.active
                         .shared
                         .stale_dropped
                         .fetch_add(1, Ordering::Relaxed);
                     self.active.route_stale_slot(slot);
+                    continue;
                 }
-                ClapResponseStatus::Underrun => {
+                if slot.response.frame_count == 0 {
+                    // Control-only discontinuity marker returning from worker.
+                    let status = slot.response.status;
                     self.active.push_free_slot(slot);
-                    break;
+                    if matches!(
+                        status,
+                        ClapResponseStatus::Timeout | ClapResponseStatus::Crashed
+                    ) {
+                        self.active.clear_output_fifo();
+                        self.active.record_fault(status);
+                        self.engage_declick();
+                        self.fade_in_on_next_valid = true;
+                        self.write_silence_with_declick(out_left, out_right);
+                        return (status, stale_discarded);
+                    }
+                    continue;
                 }
+                if slot.response.sequence < expected.sequence {
+                    // Late response from a previously missed quantum; discard without replay.
+                    stale_discarded += 1;
+                    self.active
+                        .shared
+                        .stale_dropped
+                        .fetch_add(1, Ordering::Relaxed);
+                    self.active.route_stale_slot(slot);
+                    continue;
+                }
+                if slot.response.sequence > expected.sequence
+                    || slot.response.sample_position != expected.sample_position
+                    || slot.response.frame_count != expected.frame_count
+                    || slot.response.frame_count > self.active.config.max_block_frames
+                {
+                    self.active.push_free_slot(slot);
+                    self.active.clear_output_fifo();
+                    self.active.record_fault(ClapResponseStatus::Crashed);
+                    self.engage_declick();
+                    self.fade_in_on_next_valid = true;
+                    self.write_silence_with_declick(out_left, out_right);
+                    return (ClapResponseStatus::Crashed, stale_discarded);
+                }
+
+                match slot.response.status {
+                    ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
+                        let n = slot.response.frame_count;
+                        let valid_pcm = slot.response.left[..n]
+                            .iter()
+                            .chain(slot.response.right[..n].iter())
+                            .all(|sample| sample.is_finite());
+                        let valid_events = validate_output_events(&slot.response.events, n);
+                        if !valid_pcm || !valid_events {
+                            self.active.push_free_slot(slot);
+                            self.active.clear_output_fifo();
+                            self.active.record_fault(ClapResponseStatus::Crashed);
+                            self.engage_declick();
+                            self.fade_in_on_next_valid = true;
+                            self.write_silence_with_declick(out_left, out_right);
+                            return (ClapResponseStatus::Crashed, stale_discarded);
+                        }
+                        let status = slot.response.status;
+                        self.active.push_output_fifo(
+                            &slot.response.left[..n],
+                            &slot.response.right[..n],
+                            &slot.response.events,
+                            status,
+                        );
+                        self.active
+                            .shared
+                            .blocks_completed
+                            .fetch_add(1, Ordering::Relaxed);
+                        self.active.push_free_slot(slot);
+                        matched = true;
+                        break;
+                    }
+                    ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
+                        let fault_status = slot.response.status;
+                        self.active.push_free_slot(slot);
+                        self.active.clear_output_fifo();
+                        self.active.record_fault(fault_status);
+                        self.engage_declick();
+                        self.fade_in_on_next_valid = true;
+                        self.write_silence_with_declick(out_left, out_right);
+                        return (fault_status, stale_discarded);
+                    }
+                    ClapResponseStatus::StaleGeneration => {
+                        stale_discarded += 1;
+                        self.active
+                            .shared
+                            .stale_dropped
+                            .fetch_add(1, Ordering::Relaxed);
+                        self.active.route_stale_slot(slot);
+                    }
+                    ClapResponseStatus::Underrun => {
+                        self.active.push_free_slot(slot);
+                        break;
+                    }
+                }
+            }
+            if !matched {
+                worker_underrun = true;
+                break;
             }
         }
 
-        match matched_status {
-            Some(status) => (status, stale_discarded),
-            None => {
-                self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
+        if self.active.out_fifo_len >= frames {
+            if self.fade_in_on_next_valid {
+                self.engage_declick();
+                self.fade_in_on_next_valid = false;
+            }
+            self.drain_output_fifo_into(frames, out_left, out_right, out_events);
+            return (self.active.out_fifo_last_status, stale_discarded);
+        }
+
+        if !worker_underrun {
+            stale_discarded += self.active.drain_stale_only();
+            if self.active.faulted {
+                self.active.clear_output_fifo();
                 self.engage_declick();
                 self.fade_in_on_next_valid = true;
                 self.write_silence_with_declick(out_left, out_right);
-                (ClapResponseStatus::Underrun, stale_discarded)
+                return (self.active.last_fault_status, stale_discarded);
             }
         }
+
+        let tail_exhausted = draining_call
+            && self.active.draining_tail
+            && (self.active.drain_exhausted
+                || self.active.drain_ledger.remaining_tail_frames() == 0);
+
+        let have = self.active.out_fifo_len;
+        if have > 0 {
+            if self.fade_in_on_next_valid {
+                self.engage_declick();
+                self.fade_in_on_next_valid = false;
+            }
+            self.drain_output_fifo_into(
+                have,
+                &mut out_left[..have],
+                &mut out_right[..have],
+                out_events,
+            );
+            if tail_exhausted && !worker_underrun {
+                if !self.active.drain_declick_engaged {
+                    self.active.drain_declick_engaged = true;
+                    self.engage_declick();
+                    self.fade_in_on_next_valid = true;
+                }
+                self.write_silence_with_declick(&mut out_left[have..], &mut out_right[have..]);
+                return (ClapResponseStatus::TailDrain, stale_discarded);
+            }
+            self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
+            self.engage_declick();
+            self.fade_in_on_next_valid = true;
+            self.write_silence_with_declick(&mut out_left[have..], &mut out_right[have..]);
+            return (ClapResponseStatus::Underrun, stale_discarded);
+        }
+
+        if tail_exhausted && !worker_underrun {
+            if !self.active.drain_declick_engaged {
+                self.active.drain_declick_engaged = true;
+                self.engage_declick();
+                self.fade_in_on_next_valid = true;
+            }
+            self.write_silence_with_declick(out_left, out_right);
+            return (ClapResponseStatus::TailDrain, stale_discarded);
+        }
+
+        if worker_underrun || (self.active.primed_for_gen && !draining_call) {
+            self.active.shared.underruns.fetch_add(1, Ordering::Relaxed);
+            self.engage_declick();
+            self.fade_in_on_next_valid = true;
+            self.write_silence_with_declick(out_left, out_right);
+            return (ClapResponseStatus::Underrun, stale_discarded);
+        }
+
+        // Truthful 1-quantum prime latency on the first block of a generation.
+        self.write_silence_with_declick(out_left, out_right);
+        (ClapResponseStatus::Ok, stale_discarded)
+    }
+
+    fn drain_output_fifo_into(
+        &mut self,
+        count: usize,
+        out_left: &mut [f32],
+        out_right: &mut [f32],
+        out_events: &mut ClapBridgeOutputEvents,
+    ) {
+        let cap = self.active.out_fifo_left.len();
+        if cap == 0 || count == 0 {
+            return;
+        }
+        let head = self.active.out_fifo_head;
+        let first = count.min(cap - head);
+        let declick_from = self.declick_from;
+        let mut declick_remaining = self.declick_remaining;
+        let mut last_out = self.last_out;
+        Self::copy_segment_with_declick(
+            &self.active.out_fifo_left[head..head + first],
+            &self.active.out_fifo_right[head..head + first],
+            &mut out_left[..first],
+            &mut out_right[..first],
+            declick_from,
+            &mut declick_remaining,
+            &mut last_out,
+        );
+        if first < count {
+            let rem = count - first;
+            Self::copy_segment_with_declick(
+                &self.active.out_fifo_left[..rem],
+                &self.active.out_fifo_right[..rem],
+                &mut out_left[first..count],
+                &mut out_right[first..count],
+                declick_from,
+                &mut declick_remaining,
+                &mut last_out,
+            );
+        }
+        self.declick_remaining = declick_remaining;
+        self.last_out = last_out;
+        self.active.out_fifo_head = (head + count) % cap;
+        self.active.out_fifo_len -= count;
+        self.active.pop_output_fifo_events(count, out_events);
     }
 
     fn submit_audio_block(
@@ -553,12 +667,14 @@ impl ClapBridgeCallback {
         }
     }
 
-    fn write_output_with_declick(
-        &mut self,
+    fn copy_segment_with_declick(
         src_left: &[f32],
         src_right: &[f32],
         out_left: &mut [f32],
         out_right: &mut [f32],
+        declick_from: [f32; 2],
+        declick_remaining: &mut usize,
+        last_out: &mut [f32; 2],
     ) {
         for (((&sl, &sr), dl), dr) in src_left
             .iter()
@@ -566,20 +682,20 @@ impl ClapBridgeCallback {
             .zip(out_left.iter_mut())
             .zip(out_right.iter_mut())
         {
-            if self.declick_remaining > 0 {
-                let step = CLAP_BRIDGE_DECLICK_FRAMES - self.declick_remaining;
+            if *declick_remaining > 0 {
+                let step = CLAP_BRIDGE_DECLICK_FRAMES - *declick_remaining;
                 let t = (step + 1) as f32 / CLAP_BRIDGE_DECLICK_FRAMES as f32;
                 let inv = 1.0 - t;
-                let out_l = self.declick_from[0] * inv + sl * t;
-                let out_r = self.declick_from[1] * inv + sr * t;
+                let out_l = declick_from[0] * inv + sl * t;
+                let out_r = declick_from[1] * inv + sr * t;
                 *dl = out_l;
                 *dr = out_r;
-                self.last_out = [out_l, out_r];
-                self.declick_remaining -= 1;
+                *last_out = [out_l, out_r];
+                *declick_remaining -= 1;
             } else {
                 *dl = sl;
                 *dr = sr;
-                self.last_out = [sl, sr];
+                *last_out = [sl, sr];
             }
         }
     }
