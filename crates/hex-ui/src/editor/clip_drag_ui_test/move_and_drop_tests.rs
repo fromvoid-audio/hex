@@ -1006,3 +1006,151 @@ fn rendered_midi_drag_moves_between_rows_and_remains_pickable(cx: &mut TestAppCo
         )
     });
 }
+
+#[gpui::test]
+fn multi_clip_arrangement_drag_refuses_dropping_non_anchor_clip_onto_hidden_track(
+    cx: &mut TestAppContext,
+) {
+    let mut doc = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut add = |name: &str| {
+        let Created::Track(id) = doc
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track {name}");
+        };
+        id
+    };
+    let t0 = add("t0");
+    let t1 = add("t1");
+    let hidden_child = add("hidden");
+    let t3 = add("t3");
+    let Created::Track(group) = doc
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[hidden_child]).unwrap(),
+            name: "grp".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    // Canonical order: [t0 (0), t1 (1), group (2), hidden_child (3), t3 (4)].
+    let mut place = |track| {
+        let Created::Clip(id) = doc
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi clip");
+        };
+        id
+    };
+    let c0 = place(t0);
+    let c1 = place(t1);
+    let _c_hidden = place(hidden_child);
+
+    let (_, midi_preview) =
+        hex_engine::compile::project_with_midi_preview(doc.project(), &Default::default())
+            .expect("compile midi preview");
+    let (handle, editor) = editor_window(cx, doc.project().clone(), Arc::new(midi_preview));
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1200.0), px(720.0)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Fold `group` so `hidden_child` (index 3) is hidden while `t0`, `t1`, `group`, `t3` are visible.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .toggle_fold(group);
+            view.select_clip_header(t0, c0, Modifiers::default(), window, cx);
+            view.select_clip_header(
+                t1,
+                c1,
+                Modifiers {
+                    platform: true,
+                    ..Modifiers::default()
+                },
+                window,
+                cx,
+            );
+            assert_eq!(view.selected_clip_ids().len(), 2);
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+
+    let (t1_lane, t3_lane) = editor.read_with(&visual, |view, _| {
+        assert!(view.arrangement_track_visible(t0));
+        assert!(view.arrangement_track_visible(t1));
+        assert!(!view.arrangement_track_visible(hidden_child));
+        assert!(view.arrangement_track_visible(t3));
+        (
+            view.timeline_caches.drag_lanes[&t1],
+            view.timeline_caches.drag_lanes[&t3],
+        )
+    });
+
+    // Drag the 2-clip group [c0 on t0, c1 on t1] using c1 (t1, index 1) as anchor.
+    let c1_bounds = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", c1.value()).into_boxed_str(),
+        ))
+        .expect("c1 drag surface");
+    let start = c1_bounds.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(start.x + px(12.0), start.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        let drag = view
+            .interaction
+            .active_clip_drag
+            .as_ref()
+            .expect("active multi-clip drag");
+        assert_eq!(drag.group.borrow().ids.len(), 2);
+
+        // Moving anchor c1 horizontally on t1 keeps [t0, t1] visible -> allowed!
+        assert!(
+            view.drag_candidate(drag, t1, f32::from(start.x) + 40.0, t1_lane)
+                .is_some(),
+            "horizontal drag keeping all member clips on visible tracks must succeed"
+        );
+
+        // Moving anchor c1 vertically to t3 (index 4) shifts non-anchor c0 to hidden_child (index 3):
+        // must reject preview and invalidate group previews!
+        assert!(
+            view.drag_candidate(drag, t3, f32::from(start.x) + 40.0, t3_lane)
+                .is_none(),
+            "vertical drag landing non-anchor clip on a hidden track must be refused"
+        );
+        assert!(
+            drag.group.borrow().previews().is_empty(),
+            "refused hidden-track multi-clip drag must invalidate group previews"
+        );
+    });
+
+    // Actually releasing over t3 must NOT enqueue MoveClipsWithOverwrite onto hidden_child.
+    let drop_at = point(start.x + px(40.0), px(t3_lane.top + t3_lane.height * 0.5));
+    visual.simulate_mouse_move(drop_at, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(drop_at, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.test_probes.last_enqueued_edit.is_none(),
+            "dropping multi-clip drag onto hidden track must not enqueue an edit: {:?}",
+            view.test_probes.last_enqueued_edit
+        );
+    });
+}

@@ -229,3 +229,118 @@ fn shift_click_without_cursor_places_one_and_clip_headers_keep_selection_precede
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
 }
+
+#[gpui::test]
+fn contiguous_time_range_drag_refuses_drops_intersecting_hidden_tracks(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, Command, Created, Editor, Project, TrackCommand};
+    use std::sync::Arc;
+
+    let mut doc = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut add = |name: &str| {
+        let Created::Track(id) = doc
+            .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+            .unwrap()
+        else {
+            panic!("track {name}");
+        };
+        id
+    };
+    let t0 = add("t0");
+    let t1 = add("t1");
+    let hidden_child = add("hidden");
+    let t3 = add("t3");
+    let Created::Track(group) = doc
+        .execute(Command::from(TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[hidden_child]).unwrap(),
+            name: "grp".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    // Canonical order: [t0 (0), t1 (1), group (2), hidden_child (3), t3 (4)].
+    for track in [t0, t1, hidden_child] {
+        doc.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap();
+    }
+
+    let (handle, editor) =
+        crate::editor::clip_drag_ui_test::editor_window(cx, doc.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(720.0)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Fold `group` so `hidden_child` (index 3) is hidden while `t0`, `t1`, `group`, `t3` are visible.
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(group);
+        view.interaction.time_selection = Some(super::TimeSelection {
+            anchor_track: Some(t0),
+            end_track: Some(t1),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+        view.interaction.time_selection_project_scope = false;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let (t1_lane, t3_lane) = editor.read_with(&visual, |view, _| {
+        assert!(view.arrangement_track_visible(t0));
+        assert!(view.arrangement_track_visible(t1));
+        assert!(view.arrangement_track_visible(group));
+        assert!(!view.arrangement_track_visible(hidden_child));
+        assert!(view.arrangement_track_visible(t3));
+        (
+            view.timeline_caches.drag_lanes[&t1],
+            view.timeline_caches.drag_lanes[&t3],
+        )
+    });
+
+    // Grab the contiguous [t0, t1] selection on t1's top move rail (grab_track_offset = 1).
+    let start_x = t1_lane.left + 12.0;
+    let start_y = t1_lane.top + 4.0;
+    editor.update(&mut visual, |view, _| {
+        assert!(view.begin_time_range_move_gesture(start_x, start_y));
+        // Dragging onto t3 (index 4) would map [t0, t1] -> [hidden_child (3), t3 (4)]: must refuse preview & drop!
+        assert!(view.update_time_range_move_gesture(start_x + 40.0, t3_lane.top + 8.0, true));
+        assert!(
+            view.interaction
+                .time_range_move_gesture
+                .as_ref()
+                .unwrap()
+                .preview
+                .is_none(),
+            "contiguous time-range drag intersecting hidden track must clear preview"
+        );
+        assert!(view.finish_time_range_move_gesture());
+        assert!(
+            view.test_probes.last_enqueued_edit.is_none(),
+            "dropping contiguous time-range onto hidden track must not enqueue an edit"
+        );
+    });
+
+    // Horizontal drag staying on visible [t0, t1] still previews and commits cleanly.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.begin_time_range_move_gesture(start_x, start_y));
+        assert!(view.update_time_range_move_gesture(start_x + 80.0, start_y, true));
+        assert!(
+            view.interaction
+                .time_range_move_gesture
+                .as_ref()
+                .unwrap()
+                .preview
+                .is_some(),
+            "horizontal drag on visible [t0, t1] must keep a valid preview"
+        );
+        assert!(view.finish_time_range_move_gesture());
+        assert!(view.test_probes.last_enqueued_edit.is_some());
+    });
+}

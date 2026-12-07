@@ -122,6 +122,10 @@ impl EditorView {
                 return None;
             }
             let state = self.state.as_ref()?;
+            if self.mode == EditorMode::Arrangement && !self.arrangement_track_visible(target_track)
+            {
+                return None;
+            }
             let position =
                 candidate_position(&state.project, drag, Some(target_track), pointer_x, lane)?;
             if drag.group.borrow().ids.len() > 1 {
@@ -131,6 +135,14 @@ impl EditorView {
                     .as_mut()?
                     .update(&state.project, target_track, group_position(position))
                     .ok()?;
+                if self.mode == EditorMode::Arrangement
+                    && !group
+                        .previews()
+                        .iter()
+                        .all(|item| self.arrangement_track_visible(item.track))
+                {
+                    return None;
+                }
             }
             let position = if drag.group.borrow().ids.len() > 1 {
                 let group = drag.group.borrow();
