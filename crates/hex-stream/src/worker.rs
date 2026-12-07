@@ -230,7 +230,10 @@ pub(crate) fn run_worker(init: WorkerInit) -> WorkerExit {
         let _ = catalog_result.send(Err(*kind));
         return Ok(free_pages);
     }
-    let mut granular = match granular.map(|prepared| prepared.start(stop)).transpose() {
+    let mut granular = match granular
+        .map(|prepared| prepared.start(stop, Some(Arc::clone(&signal))))
+        .transpose()
+    {
         Ok(routing) => routing,
         Err(kind) => {
             let _ = catalog_result.send(Err(kind));
@@ -360,7 +363,7 @@ pub(crate) fn run_worker(init: WorkerInit) -> WorkerExit {
             idle_backoff.record_activity();
         }
         if !held_pages.is_empty() || !held_failures.is_empty() {
-            seen_epoch = idle_backoff.wait(&signal, seen_epoch);
+            seen_epoch = idle_backoff.wait(&signal, seen_epoch, false);
             continue;
         }
         #[cfg(test)]
@@ -420,7 +423,10 @@ pub(crate) fn run_worker(init: WorkerInit) -> WorkerExit {
         .or_else(|| queues.requests.pop().ok());
         let Some(PageRequest(key)) = request else {
             if scalar_job.is_none() {
-                seen_epoch = idle_backoff.wait(&signal, seen_epoch);
+                let allow_indefinite_park = !granular
+                    .as_ref()
+                    .is_some_and(granular::GranularRouting::has_active_loans);
+                seen_epoch = idle_backoff.wait(&signal, seen_epoch, allow_indefinite_park);
             }
             continue;
         };

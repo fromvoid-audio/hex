@@ -97,7 +97,7 @@ pub fn run_granular_worker(
     stop: &AtomicBool,
     demand_epoch: &AtomicU64,
 ) -> GranularWorkerExit {
-    run_inner(bank, queues, stop, demand_epoch, false, || {})
+    run_inner(bank, queues, stop, demand_epoch, false, None, || {})
 }
 
 /// Event-driven worker entry used by `GranularWorkerControl`, which unparks
@@ -108,8 +108,9 @@ pub(crate) fn run_granular_worker_signaled(
     queues: GranularWorkerQueues,
     stop: &AtomicBool,
     demand_epoch: &AtomicU64,
+    parent_signal: Option<std::sync::Arc<crate::worker::WorkerSignal>>,
 ) -> GranularWorkerExit {
-    run_inner(bank, queues, stop, demand_epoch, true, || {})
+    run_inner(bank, queues, stop, demand_epoch, true, parent_signal, || {})
 }
 
 #[cfg(feature = "test-support")]
@@ -120,7 +121,7 @@ pub(crate) fn run_with_step_hook(
     demand_epoch: &AtomicU64,
     before_step: impl FnMut(),
 ) -> GranularWorkerExit {
-    run_inner(bank, queues, stop, demand_epoch, false, before_step)
+    run_inner(bank, queues, stop, demand_epoch, false, None, before_step)
 }
 
 #[cfg(feature = "test-support")]
@@ -129,9 +130,18 @@ pub(crate) fn run_with_step_hook_signaled(
     queues: GranularWorkerQueues,
     stop: &AtomicBool,
     demand_epoch: &AtomicU64,
+    parent_signal: Option<std::sync::Arc<crate::worker::WorkerSignal>>,
     before_step: impl FnMut(),
 ) -> GranularWorkerExit {
-    run_inner(bank, queues, stop, demand_epoch, true, before_step)
+    run_inner(
+        bank,
+        queues,
+        stop,
+        demand_epoch,
+        true,
+        parent_signal,
+        before_step,
+    )
 }
 
 /// Cap on simultaneously open file descriptors inside the dedicated granular
@@ -174,6 +184,7 @@ fn run_inner(
     stop: &AtomicBool,
     demand_epoch: &AtomicU64,
     signaled: bool,
+    parent_signal: Option<std::sync::Arc<crate::worker::WorkerSignal>>,
     mut before_step: impl FnMut(),
 ) -> GranularWorkerExit {
     let wait_for_event = || {
@@ -215,6 +226,9 @@ fn run_inner(
                 outcome.result = GranularWorkerResult::Cancelled { frames };
             }
             slot.fill_from_iter(std::iter::once(outcome));
+            if let Some(signal) = &parent_signal {
+                signal.wake();
+            }
             continue;
         }
         if let Some((index, key)) = active {
@@ -344,6 +358,11 @@ fn run_inner(
         } else {
             fault = Some(key);
         }
+    }
+    if fault.is_some()
+        && let Some(signal) = &parent_signal
+    {
+        signal.wake();
     }
     GranularWorkerExit {
         reason: fault.map_or(
