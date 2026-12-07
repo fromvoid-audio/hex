@@ -265,7 +265,7 @@ fn failed_custody_query_preserves_original_identity_and_rejects_mismatch() {
         sequence: 1,
         value: PluginParameterValue::new(0.25).unwrap(),
     };
-    state.defer(pending.clone());
+    state.defer(pending.clone(), false);
     assert!(!state.close_safe());
     state.attempt(&pending);
     assert!(state.close_safe());
@@ -725,7 +725,7 @@ fn original_points_and_restoration_reach_the_shared_writer_before_terminal_is_re
         prep.drive(&session, scope.context(), &mut sink);
     }
     assert_eq!(session.project(), &before);
-    state.defer(request.clone());
+    state.defer(request.clone(), false);
     // A ready retry before SDK release may send the actual Commit, but cannot
     // adopt the writer while it has no confirmed exclusive restoration.
     assert!(state.active.as_ref().unwrap().outcome.is_none());
@@ -1244,7 +1244,7 @@ fn retiring_a_source_preserves_its_deferred_terminal_until_the_exact_attempt() {
         sequence: 7,
         value: PluginParameterValue::new(0.75).unwrap(),
     };
-    state.defer(request.clone());
+    state.defer(request.clone(), false);
     let active = state.active.as_mut().unwrap();
     active.source_lost = true;
     active.ended = true;
@@ -1265,7 +1265,7 @@ fn retiring_a_source_preserves_its_deferred_terminal_until_the_exact_attempt() {
     assert_eq!(
         state
             .ready()
-            .map(|pending| (pending.key(), pending.phase(), pending.sequence())),
+            .map(|(pending, _)| (pending.key(), pending.phase(), pending.sequence())),
         Some((request.key(), request.phase(), request.sequence()))
     );
     let DeviceCaptureTarget::Vst3(target) = scope.target else {
@@ -1302,6 +1302,25 @@ fn retiring_a_source_preserves_its_deferred_terminal_until_the_exact_attempt() {
         )
         .is_some(),
         "a new Begin must not overwrite an admitted terminal still awaiting its attempt"
+    );
+    state.attempt(&request);
+    assert!(state.ready().is_none());
+
+    // Deferring a barrier-synthesized terminal preserves `synthesized == true`
+    // across both `barrier_terminal()` and `ready()` so re-dispatch suppresses
+    // `request_complete`.
+    state.defer(request.clone(), true);
+    assert_eq!(
+        state
+            .barrier_terminal(Some(snapshot))
+            .map(|(pending, synth)| (pending.key(), pending.sequence(), synth)),
+        Some((request.key(), request.sequence(), true))
+    );
+    assert_eq!(
+        state
+            .ready()
+            .map(|(pending, synth)| (pending.key(), pending.sequence(), synth)),
+        Some((request.key(), request.sequence(), true))
     );
     state.attempt(&request);
     assert!(state.ready().is_none());

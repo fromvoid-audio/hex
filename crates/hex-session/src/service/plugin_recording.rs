@@ -16,7 +16,7 @@ pub(super) use preparation::RecordingAfterTarget;
 #[derive(Default)]
 pub(super) struct State {
     active: Option<Active>,
-    terminal: Option<GestureRequest>,
+    terminal: Option<(GestureRequest, bool)>,
     // A sealed interrupted source may retire before the actor's terminal is
     // dispatched. Retain its resource-free identity until that actor retires.
     retired: Option<crate::device_gesture::GestureKey>,
@@ -379,8 +379,8 @@ impl State {
     ) -> Option<(GestureRequest, bool)> {
         let snapshot = snapshot
             .filter(|snapshot| self.owns(Some(*snapshot)) || self.retired == Some(snapshot.key))?;
-        if let Some(deferred) = self.terminal.clone() {
-            Some((deferred, false))
+        if let Some((deferred, synthesized)) = self.terminal.clone() {
+            Some((deferred, synthesized))
         } else {
             Some((
                 GestureRequest::CommitPlugin {
@@ -413,7 +413,7 @@ impl State {
         {
             self.retired = None;
         }
-        if self.terminal.as_ref().is_some_and(|pending| {
+        if self.terminal.as_ref().is_some_and(|(pending, _)| {
             pending.key() == request.key()
                 && pending.phase() == request.phase()
                 && pending.sequence() == request.sequence()
@@ -421,18 +421,18 @@ impl State {
             self.terminal = None;
         }
     }
-    pub(super) fn defer(&mut self, request: GestureRequest) {
-        self.terminal = Some(request);
+    pub(super) fn defer(&mut self, request: GestureRequest, synthesized: bool) {
+        self.terminal = Some((request, synthesized));
         if let Some(active) = self.active.as_mut() {
             active
                 .deadline
                 .get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
         }
     }
-    pub(super) fn ready(&self) -> Option<GestureRequest> {
+    pub(super) fn ready(&self) -> Option<(GestureRequest, bool)> {
         self.terminal
             .as_ref()
-            .filter(|request| {
+            .filter(|(request, _)| {
                 self.active.as_ref().is_none_or(|active| {
                     active.key != request.key()
                         || active.outcome.is_some()

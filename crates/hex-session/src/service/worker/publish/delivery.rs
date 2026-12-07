@@ -10,6 +10,7 @@ impl WorkerLoop {
     ) -> PendingDelivery {
         let RequestMeta {
             request_document_intent: _,
+            suppress_request_complete: _,
             revision_before_request,
             save_correlation,
             defaults_directory: _,
@@ -73,6 +74,7 @@ impl WorkerLoop {
                     mut plugin_effect_complete,
                     sampler_edit_complete,
                     mut stopped_playback_restore_complete,
+                    mut stopped_playback_restore_cancelled,
                 },
             mut payload,
         } = exec.outcome;
@@ -459,7 +461,6 @@ impl WorkerLoop {
         {
             plugin_effect_complete.push(pending.finish(events.sampler_edit_audio(), false));
         }
-        let mut stopped_playback_restore_cancelled = false;
         if pending_stopped_restore.is_some_and(|captured| {
             captured
                 != hex_engine::AudioSourceContext {
@@ -476,6 +477,7 @@ impl WorkerLoop {
             stopped_playback_restore_complete = true;
             stopped_playback_restore_cancelled = true;
         }
+        let mut extra_automation_completions = Vec::new();
         if !plugin_recording.pending() {
             // Recorded SDK input retains its original writer until the actual
             // source observation has drained its last point and interruption.
@@ -485,10 +487,12 @@ impl WorkerLoop {
                     editor_revision: revision,
                 },
             );
-            if device_automation_take_complete.is_none()
-                && let Some(first) = retained_deferred.into_iter().next()
-            {
-                device_automation_take_complete = Some(first);
+            for completion in retained_deferred {
+                if device_automation_take_complete.is_none() {
+                    device_automation_take_complete = Some(completion);
+                } else {
+                    extra_automation_completions.push(completion);
+                }
             }
         }
         if let Some(completion) = device_automation_take_complete.as_mut() {
@@ -573,13 +577,19 @@ impl WorkerLoop {
                 },
             );
         }
+        let document_format_upgrade_required = document
+            .as_ref()
+            .is_some_and(|handle| handle.token.requires_format_upgrade());
+        let recovery_failure = recovery_tracker.failure();
+        let active_device_gesture = device_gesture.snapshot();
+        let active_tuning_gesture = tuning_gesture.snapshot();
         let mut event = Event {
             state: Arc::clone(state),
             playback,
             status,
             error,
             resident_edit_source_unavailable,
-            recovery_failure: recovery_tracker.failure(),
+            recovery_failure: recovery_failure.clone(),
             request_complete,
             sampler_load_complete,
             sampler_edit_complete,
@@ -603,9 +613,7 @@ impl WorkerLoop {
             save_complete: false,
             save_correlation: None,
             save_confirmation_required: false,
-            document_format_upgrade_required: document
-                .as_ref()
-                .is_some_and(|handle| handle.token.requires_format_upgrade()),
+            document_format_upgrade_required,
             open_complete: false,
             project_replaced,
             stopped_playback_restore_complete,
@@ -617,17 +625,72 @@ impl WorkerLoop {
             gesture_ack,
             gesture_protocol_ack,
             gesture_request,
-            active_device_gesture: device_gesture.snapshot(),
+            active_device_gesture,
             tuning_preview,
             tuning_gesture_ack,
             tuning_gesture_request,
-            active_tuning_gesture: tuning_gesture.snapshot(),
+            active_tuning_gesture,
             tuning_library: None,
         };
         apply_outcome_payload(&mut event, payload, save_correlation);
         let outcome = events.capture_outcome(event);
+        let extra_outcomes = extra_automation_completions
+            .into_iter()
+            .map(|completion| {
+                events.capture_outcome(Event {
+                    state: Arc::clone(state),
+                    playback: None,
+                    status: None,
+                    error: None,
+                    resident_edit_source_unavailable: None,
+                    recovery_failure: recovery_failure.clone(),
+                    request_complete: false,
+                    sampler_load_complete: None,
+                    sampler_edit_complete: None,
+                    plugin_effect_complete: Vec::new(),
+                    device_insert_proposal_complete: None,
+                    device_insert_confirmation: None,
+                    device_insert_complete: None,
+                    plugin_parameter_observation: false,
+                    plugin_parameters: None,
+                    plugin_parameter_conversion: None,
+                    computer_keyboard_complete: None,
+                    midi_take_complete: None,
+                    device_automation_take_complete: Some(completion),
+                    tuning_audition_complete: None,
+                    live_expression_complete: None,
+                    live_expression_note_only: None,
+                    bounce_complete: None,
+                    audio_batch_complete: None,
+                    audio_batch_failure: None,
+                    import_truncation: None,
+                    save_complete: false,
+                    save_correlation: None,
+                    save_confirmation_required: false,
+                    document_format_upgrade_required,
+                    open_complete: false,
+                    project_replaced: false,
+                    stopped_playback_restore_complete: false,
+                    stopped_playback_restore_cancelled: false,
+                    created: None,
+                    duplicate_complete: false,
+                    restore_complete: None,
+                    device_preview: None,
+                    gesture_ack: None,
+                    gesture_protocol_ack: false,
+                    gesture_request: false,
+                    active_device_gesture,
+                    tuning_preview: None,
+                    tuning_gesture_ack: None,
+                    tuning_gesture_request: false,
+                    active_tuning_gesture,
+                    tuning_library: None,
+                })
+            })
+            .collect();
         PendingDelivery {
             outcome,
+            extra_outcomes,
             export_job,
             export_completion,
         }

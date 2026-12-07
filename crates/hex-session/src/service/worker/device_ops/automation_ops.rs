@@ -240,7 +240,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
             if deferred {
                 ctx.outcome.request_complete = false;
-                ctx.worker.io.plugin_recording.defer(gesture);
+                ctx.worker
+                    .io
+                    .plugin_recording
+                    .defer(gesture, ctx.meta.suppress_request_complete);
                 ctx.outcome.playback.gesture_protocol_ack = false;
                 ctx.outcome.playback.gesture_request = false;
             } else {

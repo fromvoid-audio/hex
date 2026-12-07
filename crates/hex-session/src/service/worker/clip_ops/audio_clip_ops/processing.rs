@@ -244,7 +244,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .into(),
                     );
                 }
-                Err(reason) => ctx.outcome.error = Some(reason),
+                Err(reason) => {
+                    if !control.is_finished() {
+                        control.cancel();
+                    }
+                    ctx.outcome.error = Some(reason);
+                }
             }
         }
 

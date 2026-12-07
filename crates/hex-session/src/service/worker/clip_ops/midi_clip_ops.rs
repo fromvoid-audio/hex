@@ -94,6 +94,54 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::Edit(command) if !ctx.meta.pending_unit_originals.is_empty() => {
+            let originals = std::mem::take(&mut ctx.meta.pending_unit_originals);
+            let before = ctx.worker.doc.session.project().clone();
+            match resident_audio::execute_command_with_originals(
+                &mut ctx.worker.doc.session,
+                command,
+                originals,
+                ctx.worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .map(|(_, artifact)| artifact.as_ref()),
+                hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                },
+                resident_audio::ResidentWorkerContext {
+                    events: &mut ctx.worker.io.events,
+                    admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                            hex_engine::native_device_resources::ControlSamplerSelection {
+                                sources: ctx.worker.media.current_sources.as_ref(),
+                                prepared: Some(prepared),
+                            }
+                        }),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
+                    ),
+                },
+                &mut ctx.worker.media.resident_snapshot,
+            ) {
+                Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
+                    ctx.worker.doc.unsaved = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    if !ctx.meta.replacing_catalog_instrument {
+                        ctx.outcome.canonical.created = Some(result);
+                    }
+                    ctx.outcome.status = Some("edit committed".into());
+                }
+                Ok(_) => ctx.outcome.status = Some("no change".into()),
+                Err(reason) => {
+                    ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                        &reason.to_string(),
+                    ))
+                }
+            }
+        }
+
         Request::Edit(command)
             if ctx.worker.doc.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && !ctx
@@ -521,54 +569,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 }
                 Ok(None) => ctx.outcome.status = Some("no change".into()),
                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),
-            }
-        }
-
-        Request::Edit(command) if !ctx.meta.pending_unit_originals.is_empty() => {
-            let originals = std::mem::take(&mut ctx.meta.pending_unit_originals);
-            let before = ctx.worker.doc.session.project().clone();
-            match resident_audio::execute_command_with_originals(
-                &mut ctx.worker.doc.session,
-                command,
-                originals,
-                ctx.worker
-                    .media
-                    .compiled
-                    .as_ref()
-                    .map(|(_, artifact)| artifact.as_ref()),
-                hex_engine::AudioSourceContext {
-                    project_generation: ctx.worker.doc.project_generation,
-                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
-                },
-                resident_audio::ResidentWorkerContext {
-                    events: &mut ctx.worker.io.events,
-                    admission: ctx.worker.io.export_lane.admission_with_resident_owners(
-                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                            hex_engine::native_device_resources::ControlSamplerSelection {
-                                sources: ctx.worker.media.current_sources.as_ref(),
-                                prepared: Some(prepared),
-                            }
-                        }),
-                        ctx.worker.media.resident_seek.as_ref(),
-                        ctx.worker.media.resident_preview.as_ref(),
-                    ),
-                },
-                &mut ctx.worker.media.resident_snapshot,
-            ) {
-                Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
-                    ctx.worker.doc.unsaved = true;
-                    ctx.outcome.canonical.replacement_revision = Some(prepared);
-                    if !ctx.meta.replacing_catalog_instrument {
-                        ctx.outcome.canonical.created = Some(result);
-                    }
-                    ctx.outcome.status = Some("edit committed".into());
-                }
-                Ok(_) => ctx.outcome.status = Some("no change".into()),
-                Err(reason) => {
-                    ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
-                        &reason.to_string(),
-                    ))
-                }
             }
         }
 

@@ -120,6 +120,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .restart_audio(ctx.worker.doc.project_generation, request_id)
                 {
                     Ok(()) => {
+                        if ctx.worker.devices.pending_stopped_restore.take().is_some() {
+                            if let Some(sink) = ctx.worker.io.events.resident_audio() {
+                                sink.cancel_stopped_playback_restore();
+                            }
+                            ctx.outcome.async_lanes.stopped_playback_restore_complete = true;
+                            ctx.outcome.async_lanes.stopped_playback_restore_cancelled = true;
+                        }
                         if let Some(retired) =
                             ctx.worker.devices.device_gesture.retire_native_on_restart()
                         {
@@ -478,6 +485,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         selected,
                         None,
                     )?;
+                    ctx.worker.devices.pending_stopped_restore = None;
                     Ok(())
                 })();
                 match result {
