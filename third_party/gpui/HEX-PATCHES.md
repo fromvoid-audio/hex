@@ -593,10 +593,15 @@ for the same window dispatch path.
 created (or replayed via `reuse_prepaint`) inside its prepaint subtree, and
 attaches mouse-listener and pointer-capture ranges painted by matching
 `paint_deferred_draws` (plus top-level prompt/tooltip elements painted above the
-modal) onto that `ModalMouseScope`. `dispatch_mouse_event` and pointer-capture
-validation include those modal-owned extra ranges in capture/bubble order while
-still excluding background deferred draws. `Window::transact` also checkpoints
-and rolls back `next_frame.accessibility` (`nodes`, `text_bytes`, `invalid`) on
-`Err` so `List` autoscroll retries never duplicate `AccessibilityId`s or
-invalidate `AnyView` caches. Confined to `src/accessibility.rs`,
-`src/elements/div.rs`, and `src/window.rs`.
+modal) onto that `ModalMouseScope`. On `reuse_prepaint`, a cached child
+`DeferredDraw` preserves its recorded `modal_mouse_owner` only when that
+`HitboxId` belongs to a hitbox inside the reused subtree (nested modal); when
+owned by an enclosing outer modal that re-prepaints with a fresh `HitboxId`,
+`reuse_prepaint` rebases `modal_mouse_owner` to `active_modal`.
+`dispatch_mouse_event` and pointer-capture validation include those modal-owned
+extra ranges in capture/bubble order while still excluding background deferred
+draws. `Window::transact` also checkpoints and rolls back
+`next_frame.accessibility` (`nodes`, `text_bytes`, `invalid`) on `Err` so `List`
+autoscroll retries never duplicate `AccessibilityId`s or invalidate `AnyView`
+caches. Confined to `src/accessibility.rs`, `src/elements/div.rs`, and
+`src/window.rs`.
