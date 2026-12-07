@@ -128,13 +128,17 @@ impl EditorView {
             }
             self.device_panel.project_spectrum.result = result;
             self.device_panel.project_spectrum.output_identity = output_identity;
-            self.device_panel.project_spectrum.tick_activity = true;
             // Repaint ONLY the isolated insight canvases when already mounted,
-            // avoiding full-window EditorView::render() at 60–120 Hz.
+            // avoiding full-window EditorView::render() at 60–120 Hz. Only mark
+            // vsync activity when at least one canvas actually changed so silent
+            // stopped frames still disarm cleanly.
             if self.device_panel.project_spectrum.canvas.is_some() {
-                self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+                if self.sync_project_spectrum_canvas(std::time::Instant::now(), cx) {
+                    self.device_panel.project_spectrum.tick_activity = true;
+                }
                 return false;
             }
+            self.device_panel.project_spectrum.tick_activity = true;
             true
         } else {
             // Between audio callbacks on high-refresh displays (e.g. 120 Hz ProMotion),
@@ -176,8 +180,8 @@ impl EditorView {
         &mut self,
         now: std::time::Instant,
         cx: &mut Context<Self>,
-    ) {
-        self.sync_project_spectrum_canvas_with_notify(now, true, cx);
+    ) -> bool {
+        self.sync_project_spectrum_canvas_with_notify(now, true, cx)
     }
 
     pub(super) fn sync_project_spectrum_canvas_with_notify(
@@ -185,16 +189,19 @@ impl EditorView {
         now: std::time::Instant,
         notify: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+        let mut any_changed = false;
         if let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() {
             let (layers, legend) = self.project_spectrum_layers_and_legend(now, active_theme);
             let config = self.project_spectrum_config(legend);
-            canvas.update(cx, |view, cx| {
-                if view.sync(layers, config, style) && notify {
+            any_changed |= canvas.update(cx, |view, cx| {
+                let changed = view.sync(layers, config, style);
+                if changed && notify {
                     cx.notify();
                 }
+                changed
             });
         }
         let has_waveform = self.device_panel.project_spectrum.waveform_canvas.is_some();
@@ -204,10 +211,12 @@ impl EditorView {
             let (waveform_data, stereo_data) = self.project_insight_data(now);
             if let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone() {
                 let palette = theme::multiband_waveform_palette(active_theme);
-                waveform.update(cx, |view, cx| {
-                    if view.sync(waveform_data, palette, style, now, live_playing) && notify {
+                any_changed |= waveform.update(cx, |view, cx| {
+                    let changed = view.sync(waveform_data, palette, style, now, live_playing);
+                    if changed && notify {
                         cx.notify();
                     }
+                    changed
                 });
             }
             if let Some(stereo) = self.device_panel.project_spectrum.stereo_canvas.clone() {
@@ -218,13 +227,16 @@ impl EditorView {
                     style.rail,
                     self.active_target_gain_db(),
                 );
-                stereo.update(cx, |view, cx| {
-                    if view.sync(stereo_data, colors, style) && notify {
+                any_changed |= stereo.update(cx, |view, cx| {
+                    let changed = view.sync(stereo_data, colors, style);
+                    if changed && notify {
                         cx.notify();
                     }
+                    changed
                 });
             }
         }
+        any_changed
     }
 
     pub(in crate::editor) fn project_insight_data(

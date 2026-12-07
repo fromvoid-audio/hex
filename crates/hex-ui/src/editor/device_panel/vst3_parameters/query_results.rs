@@ -114,16 +114,16 @@ pub(in crate::editor) fn apply_result(
     revision: u64,
     current_source: Option<AppliedAudioSource>,
     cx: &mut Context<EditorView>,
-) {
+) -> bool {
     let Some((pending, source)) = view.device_panel.vst3_parameters.in_flight else {
-        return;
+        return false;
     };
     if pending != result.query {
-        return;
+        return false;
     }
     if interactions_active(view, cx) {
         view.device_panel.vst3_parameters.deferred_result = Some((result, revision));
-        return;
+        return false;
     }
     view.device_panel.vst3_parameters.in_flight = None;
     let device = pending.device;
@@ -132,7 +132,7 @@ pub(in crate::editor) fn apply_result(
         || result.query.context.editor_revision != revision
         || Some(result.query.context) != current_context(view)
     {
-        return;
+        return false;
     }
     let Some(panel) = view
         .device_panel
@@ -141,21 +141,23 @@ pub(in crate::editor) fn apply_result(
         .get_mut(&device)
         .filter(|panel| panel.query.device == result.query.device)
     else {
-        return;
+        return false;
     };
     let touch_query = panel.pending_touch_request == Some(result.query.request_id);
     panel.next_query_at = Instant::now() + PAGE_REFRESH_INTERVAL;
     let rows = match result.rows {
         Ok(rows) => rows,
         Err(error) => {
+            panel.unchanged_page_polls = 0;
             record_refresh_failure(panel, error);
-            return;
+            return true;
         }
     };
     let Some(source) = result.source else {
+        panel.unchanged_page_polls = 0;
         record_error(panel, "vst3 parameter source changed".into());
         panel.mark_values_stale();
-        return;
+        return true;
     };
     panel.reconcile_live_values(source, &rows);
     if panel.descriptor_signature != result.descriptor_signature {
@@ -169,11 +171,12 @@ pub(in crate::editor) fn apply_result(
         panel.total = None;
         panel.knobs.clear();
         panel.clear_format_caches();
+        panel.unchanged_page_polls = 0;
         record_error(
             panel,
             "vst3 parameter descriptor signature unavailable".into(),
         );
-        return;
+        return true;
     };
     if panel.source.is_some_and(|current| current != source) {
         let pending_touch = panel
@@ -191,8 +194,9 @@ pub(in crate::editor) fn apply_result(
         panel.mark_values_stale();
         panel.pending_touch = pending_touch;
         panel.priority_page = priority_page;
+        panel.unchanged_page_polls = 0;
         panel.next_query_at = Instant::now();
-        return;
+        return true;
     }
     if result.query.page_first.is_none() {
         if usize::from(result.total) != rows.len() {
@@ -201,8 +205,9 @@ pub(in crate::editor) fn apply_result(
             panel.descriptor_signature = None;
             panel.total = None;
             panel.knobs.clear();
+            panel.unchanged_page_polls = 0;
             record_error(panel, "vst3 parameter inventory differs".into());
-            return;
+            return true;
         }
         panel.scrollbar.invalidate();
         panel.source = Some(source);
@@ -210,6 +215,7 @@ pub(in crate::editor) fn apply_result(
         panel.total = Some(result.total);
         panel.cache_error = None;
         panel.retry_count = 0;
+        panel.unchanged_page_polls = 0;
         panel
             .knobs
             .retain(|id, _| rows.iter().any(|row| row.id == *id));
@@ -254,15 +260,16 @@ pub(in crate::editor) fn apply_result(
         if let Some((owner, row)) = touched_preview.or(preview) {
             view.remember_touched_vst3(owner, device, &row, cx);
         }
-        return;
+        return true;
     }
     let Some(cached) = panel.rows() else {
+        panel.unchanged_page_polls = 0;
         record_error(panel, "vst3 parameter cache is unavailable".into());
         panel.mark_values_stale();
-        return;
+        return true;
     };
     let Some(first) = result.query.page_first else {
-        return;
+        return false;
     };
     let Some(previous_page) = matching_page(
         cached,
@@ -282,9 +289,14 @@ pub(in crate::editor) fn apply_result(
         panel.follow_knob = None;
         panel.priority_page = None;
         panel.pending_touch_request = None;
+        panel.unchanged_page_polls = 0;
         panel.next_query_at = Instant::now();
-        return;
+        return true;
     };
+    let had_error = panel.cache_error.is_some();
+    let source_changed = panel.source != Some(source);
+    let sig_changed = panel.descriptor_signature != Some(descriptor_signature);
+    let had_pending_touch = panel.pending_touch.is_some();
     let page_changed = previous_page != rows.as_slice();
     let filter_changed = !panel.filter.is_empty()
         && previous_page
@@ -348,10 +360,29 @@ pub(in crate::editor) fn apply_result(
             .map(|row| (panel.owner, row))
     });
     let touched_preview = resolve_pending_touch(panel, source, &rows, Some(first), touch_query);
+    let touched_changed =
+        touched_preview.is_some() || (had_pending_touch && panel.pending_touch.is_none());
+    let has_control_updates = !control_updates.is_empty();
+    let changed = page_changed
+        || filter_changed
+        || has_control_updates
+        || source_changed
+        || sig_changed
+        || had_error
+        || touched_changed;
+    if changed || touch_query {
+        panel.unchanged_page_polls = 0;
+        panel.next_query_at = Instant::now() + PAGE_REFRESH_INTERVAL;
+    } else {
+        panel.unchanged_page_polls = panel.unchanged_page_polls.saturating_add(1).min(4);
+        panel.next_query_at =
+            Instant::now() + idle_page_refresh_interval(panel.unchanged_page_polls);
+    }
     for (control, steps, value, display) in control_updates {
         control.set_external_state(steps, value, display.as_deref(), cx);
     }
     if let Some((owner, row)) = touched_preview.or(preview) {
         view.remember_touched_vst3(owner, device, &row, cx);
     }
+    changed
 }

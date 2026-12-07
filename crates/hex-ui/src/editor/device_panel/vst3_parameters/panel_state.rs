@@ -295,6 +295,7 @@ impl Panel {
         // The selected parameter is view intent, not edit authority. Keep its
         // id across a canonical refresh; display-only rows cannot enable edits.
         self.touch_unavailable = false;
+        self.unchanged_page_polls = 0;
         self.next_query_at = Instant::now();
     }
 }

@@ -111,6 +111,7 @@ pub(in crate::editor) fn ensure_panel(
             knobs: HashMap::new(),
             row_placeholders: HashMap::new(),
             next_query_at: Instant::now(),
+            unchanged_page_polls: 0,
             retry_count: 0,
         },
     );
@@ -151,6 +152,7 @@ pub(in crate::editor) fn ensure_panel(
                 Ok(None) => {}
                 Err(error) => panel.cache_error = Some(error),
             }
+            panel.unchanged_page_polls = 0;
             panel.next_query_at = Instant::now();
             cx.notify();
         });

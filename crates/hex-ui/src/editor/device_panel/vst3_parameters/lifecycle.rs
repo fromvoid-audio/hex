@@ -220,8 +220,9 @@ pub(in crate::editor) fn tick(view: &mut EditorView, cx: &mut Context<EditorView
     }
     let source = refresh_source(view);
     if let Some((result, revision)) = view.device_panel.vst3_parameters.deferred_result.take() {
-        apply_result(view, result, revision, source, cx);
-        cx.notify();
+        if apply_result(view, result, revision, source, cx) {
+            cx.notify();
+        }
         return;
     }
     let queued = view

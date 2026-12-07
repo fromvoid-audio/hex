@@ -133,6 +133,7 @@ pub(in crate::editor) fn render_body(
                 if let Some(panel) = view.device_panel.vst3_parameters.panels.get_mut(&device) {
                     panel.retry_count = 0;
                     panel.cache_error = None;
+                    panel.unchanged_page_polls = 0;
                     panel.next_query_at = Instant::now();
                 }
                 cx.notify();

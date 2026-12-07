@@ -1942,3 +1942,132 @@ fn capture_uses_held_steps_only_from_current_plugin_metadata(cx: &mut gpui::Test
         }
     });
 }
+
+#[test]
+fn idle_page_refresh_interval_backs_off_and_caps_at_two_seconds() {
+    assert_eq!(idle_page_refresh_interval(0), Duration::from_millis(250));
+    assert_eq!(idle_page_refresh_interval(1), Duration::from_millis(250));
+    assert_eq!(idle_page_refresh_interval(2), Duration::from_millis(500));
+    assert_eq!(idle_page_refresh_interval(3), Duration::from_millis(1000));
+    assert_eq!(idle_page_refresh_interval(4), Duration::from_millis(2000));
+    assert_eq!(idle_page_refresh_interval(10), Duration::from_millis(2000));
+}
+
+#[gpui::test]
+fn unchanged_page_refresh_returns_false_and_backs_off_until_change(cx: &mut gpui::TestAppContext) {
+    let (project, track, device) = parameter_project();
+    let (_, editor) = crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    editor.update(cx, |view, cx| {
+        view.device_panel.owner = Some(DevicePanelOwner::Track(track));
+        ensure_panel(view, device, cx);
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root: 1,
+            instance: device.value(),
+            graph: 3,
+            epoch: 4,
+        };
+        let sig = [7u8; 32];
+        let row0 = layout_row(0.25, true, 1);
+        let revision = view.state.as_ref().unwrap().revision;
+        let context = current_context(view).unwrap();
+        let output_identity = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get(&device)
+            .unwrap()
+            .query
+            .output_identity;
+        let applied_source = AppliedAudioSource {
+            context,
+            output_identity,
+            audio_revision: 1,
+        };
+
+        // Seed panel with initial inventory.
+        {
+            let panel = view
+                .device_panel
+                .vst3_parameters
+                .panels
+                .get_mut(&device)
+                .unwrap();
+            panel.source = Some(binding);
+            panel.descriptor_signature = Some(sig);
+            panel.total = Some(1);
+            panel.result = Some(Arc::new(vec![row0.clone()]));
+            panel.unchanged_page_polls = 0;
+        }
+
+        // Two consecutive unchanged page refreshes must return `false` and back off.
+        for expected_unchanged in 1..=2_u8 {
+            let query = PluginParameterQuery {
+                context,
+                device,
+                output_identity,
+                request_id: u64::from(expected_unchanged),
+                page_first: Some(0),
+            };
+            view.device_panel.vst3_parameters.in_flight = Some((query, applied_source));
+            let changed = apply_result(
+                view,
+                PluginParameterResult {
+                    query,
+                    source: Some(binding),
+                    descriptor_signature: Some(sig),
+                    total: 1,
+                    rows: Ok(vec![row0.clone()]),
+                },
+                revision,
+                Some(applied_source),
+                cx,
+            );
+            assert!(
+                !changed,
+                "unchanged steady-state page poll #{expected_unchanged} must not trigger root redraw"
+            );
+            let panel = view
+                .device_panel
+                .vst3_parameters
+                .panels
+                .get(&device)
+                .unwrap();
+            assert_eq!(panel.unchanged_page_polls, expected_unchanged);
+        }
+
+        // A changed parameter value must return `true` and reset backoff immediately.
+        let mut row_changed = row0;
+        row_changed.normalized = 0.75;
+        let query = PluginParameterQuery {
+            context,
+            device,
+            output_identity,
+            request_id: 3,
+            page_first: Some(0),
+        };
+        view.device_panel.vst3_parameters.in_flight = Some((query, applied_source));
+        let changed = apply_result(
+            view,
+            PluginParameterResult {
+                query,
+                source: Some(binding),
+                descriptor_signature: Some(sig),
+                total: 1,
+                rows: Ok(vec![row_changed]),
+            },
+            revision,
+            Some(applied_source),
+            cx,
+        );
+        assert!(changed, "value change must notify");
+        assert_eq!(
+            view.device_panel
+                .vst3_parameters
+                .panels
+                .get(&device)
+                .unwrap()
+                .unchanged_page_polls,
+            0
+        );
+    });
+}
