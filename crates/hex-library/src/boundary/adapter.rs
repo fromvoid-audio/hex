@@ -115,7 +115,7 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                         .map(|p| p.name.clone());
                     self.catalog
                         .define_tag(&normalized, parent_name.as_deref())
-                        .map_err(LibraryBoundaryError::InvalidLabel)?;
+                        .map_err(map_taxonomy_error)?;
                     let id = TagId(self.allocate_id());
                     self.tag_name_to_id.insert(normalized.clone(), id);
                     self.tags.insert(
@@ -188,7 +188,7 @@ impl LibraryBoundary for CatalogLibraryAdapter {
                         .collect();
                     self.catalog
                         .merge_tag(&source_name, &target_name)
-                        .map_err(LibraryBoundaryError::InvalidLabel)?;
+                        .map_err(map_taxonomy_error)?;
                     for item_id in affected {
                         self.item_revisions.insert(item_id, next_rev);
                     }
@@ -351,6 +351,17 @@ impl LibraryBoundary for CatalogLibraryAdapter {
             created_tag,
             changed,
         })
+    }
+}
+
+fn map_taxonomy_error(reason: &'static str) -> LibraryBoundaryError {
+    match reason {
+        "tag hierarchy depth limit reached" => LibraryBoundaryError::DepthLimitExceeded,
+        "taxonomy tag limit reached" => LibraryBoundaryError::LimitReached(reason),
+        "tag hierarchy cannot contain a cycle"
+        | "cannot merge a tag into itself"
+        | "cannot merge a tag into its own descendant" => LibraryBoundaryError::CycleDetected,
+        _ => LibraryBoundaryError::InvalidLabel(reason),
     }
 }
 

@@ -119,12 +119,17 @@ impl SampleCatalog {
             Some(p) => Some(normalize_label(p)?),
             None => None,
         };
+        let mut promote_parent = false;
         if let Some(ref parent_name) = normalized_parent {
             if parent_name == &normalized {
                 return Err("tag cannot be its own parent");
             }
             if !self.tag_taxonomy.contains_key(parent_name) {
-                return Err("parent tag does not exist");
+                if self.tag_counts.contains_key(parent_name) {
+                    promote_parent = true;
+                } else {
+                    return Err("parent tag does not exist");
+                }
             }
             // Check ancestry for cycles and depth ceiling.
             let mut cursor = Some(parent_name.as_str());
@@ -141,22 +146,30 @@ impl SampleCatalog {
                 depth += 1;
             }
         }
-        if !self.tag_taxonomy.contains_key(&normalized)
-            && self.tag_taxonomy.len() >= crate::boundary::MAX_TAXONOMY_TAGS
-        {
+        let needed_slots =
+            usize::from(!self.tag_taxonomy.contains_key(&normalized)) + usize::from(promote_parent);
+        if self.tag_taxonomy.len() + needed_slots > crate::boundary::MAX_TAXONOMY_TAGS {
             return Err("taxonomy tag limit reached");
         }
-        if self.tag_taxonomy.get(&normalized) == Some(&normalized_parent) {
+        if !promote_parent && self.tag_taxonomy.get(&normalized) == Some(&normalized_parent) {
             return Ok(false);
+        }
+        if let Some(ref parent_name) = normalized_parent
+            && promote_parent
+        {
+            self.tag_taxonomy.insert(parent_name.clone(), None);
         }
         // A new leaf has no descendants. Moving an existing tag can push an
         // otherwise valid child's subtree past the database's depth limit.
         if let Some(previous) = self
             .tag_taxonomy
-            .insert(normalized.clone(), normalized_parent)
+            .insert(normalized.clone(), normalized_parent.clone())
             && let Err(error) = database::validate_taxonomy_map(&self.tag_taxonomy)
         {
             self.tag_taxonomy.insert(normalized, previous);
+            if promote_parent && let Some(ref parent_name) = normalized_parent {
+                self.tag_taxonomy.remove(parent_name);
+            }
             return Err(error);
         }
         self.rebuild_taxonomy_children();
