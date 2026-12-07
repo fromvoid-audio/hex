@@ -170,15 +170,86 @@ pub(crate) fn drain(
     reader: &mut impl Read,
     bytes: &mut Vec<u8>,
     limit: usize,
-) -> Result<(), String> {
+) -> Result<crate::io::DrainOutcome, String> {
     drain_bounded(
         reader,
         bytes,
         limit,
         "IPC or diagnostic bound exceeded",
         |_| "pipe read failed".into(),
-    )?;
-    Ok(())
+    )
+}
+
+struct HelperStream {
+    stream: UnixStream,
+    bytes: Vec<u8>,
+    limit: usize,
+    eof: bool,
+}
+
+impl HelperStream {
+    fn new(stream: UnixStream, limit: usize) -> Self {
+        Self {
+            stream,
+            bytes: Vec::new(),
+            limit,
+            eof: false,
+        }
+    }
+
+    fn drain_into(&mut self, cause: &mut Option<String>) {
+        if self.eof {
+            return;
+        }
+        match drain(&mut self.stream, &mut self.bytes, self.limit) {
+            Ok(outcome) => {
+                if outcome.eof {
+                    self.eof = true;
+                }
+            }
+            Err(error) => *cause = Some(error),
+        }
+    }
+}
+
+fn wait_for_helper_activity(
+    protocol: &HelperStream,
+    stdout: &HelperStream,
+    stderr: &HelperStream,
+    need_write: bool,
+    stdin: Option<&std::io::Stdin>,
+    timeout: &rustix::event::Timespec,
+) {
+    let mut wait_fds = Vec::with_capacity(4);
+    let mut proto_flags = rustix::event::PollFlags::empty();
+    if !protocol.eof {
+        proto_flags |= rustix::event::PollFlags::IN;
+    }
+    if need_write {
+        proto_flags |= rustix::event::PollFlags::OUT;
+    }
+    if !proto_flags.is_empty() {
+        wait_fds.push(rustix::event::PollFd::new(&protocol.stream, proto_flags));
+    }
+    if !stdout.eof {
+        wait_fds.push(rustix::event::PollFd::new(
+            &stdout.stream,
+            rustix::event::PollFlags::IN,
+        ));
+    }
+    if !stderr.eof {
+        wait_fds.push(rustix::event::PollFd::new(
+            &stderr.stream,
+            rustix::event::PollFlags::IN,
+        ));
+    }
+    if let Some(stdin) = stdin {
+        wait_fds.push(rustix::event::PollFd::new(
+            stdin,
+            rustix::event::PollFlags::IN,
+        ));
+    }
+    let _ = rustix::event::poll(&mut wait_fds, Some(timeout));
 }
 
 /// Platform-specific reaping and output strategy for the unified Unix
@@ -252,9 +323,9 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     let _sigchld =
         SignalGuard::register_sigchld().map_err(|_| "waitable child disposition unavailable")?;
     strategy.prepare_platform()?;
-    let (mut protocol, writer) = UnixStream::pair().map_err(|_| "protocol pair failed")?;
-    let (mut stdout, out_writer) = UnixStream::pair().map_err(|_| "stdout pair failed")?;
-    let (mut stderr, err_writer) = UnixStream::pair().map_err(|_| "stderr pair failed")?;
+    let (protocol, writer) = UnixStream::pair().map_err(|_| "protocol pair failed")?;
+    let (stdout, out_writer) = UnixStream::pair().map_err(|_| "stdout pair failed")?;
+    let (stderr, err_writer) = UnixStream::pair().map_err(|_| "stderr pair failed")?;
     for reader in [&protocol, &stdout, &stderr] {
         reader
             .set_nonblocking(true)
@@ -294,15 +365,15 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     // including when `input.is_empty()`, so EOF-waiting helpers never hang.
     let mut write_closed = false;
     let mut stdin_disconnected = false;
-    let mut packet = Vec::new();
-    let mut out = Vec::new();
-    let mut err = Vec::new();
+    let mut protocol = HelperStream::new(protocol, frame_limit);
+    let mut stdout = HelperStream::new(stdout, 64 * 1024);
+    let mut stderr = HelperStream::new(stderr, 64 * 1024);
     let mut cause = None;
     let mut exited = false;
     loop {
         if sent < input.len() {
             let end = (sent + 16384).min(input.len());
-            match protocol.write(&input[sent..end]) {
+            match protocol.stream.write(&input[sent..end]) {
                 Ok(0) => cause = Some("request write closed".into()),
                 Ok(n) => sent += n,
                 Err(e)
@@ -312,7 +383,7 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
             }
         }
         if sent == input.len() && !write_closed {
-            match protocol.shutdown(std::net::Shutdown::Write) {
+            match protocol.stream.shutdown(std::net::Shutdown::Write) {
                 Ok(()) => {}
                 Err(e)
                     if matches!(
@@ -323,15 +394,9 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
             }
             write_closed = true;
         }
-        for result in [
-            drain(&mut protocol, &mut packet, frame_limit),
-            drain(&mut stdout, &mut out, 64 * 1024),
-            drain(&mut stderr, &mut err, 64 * 1024),
-        ] {
-            if let Err(error) = result {
-                cause = Some(error);
-            }
-        }
+        protocol.drain_into(&mut cause);
+        stdout.drain_into(&mut cause);
+        stderr.drain_into(&mut cause);
         if !stdin_disconnected {
             let mut stdin = std::io::stdin();
             match poll_fd_cancellation(&mut stdin, options.cancel_on_disconnect) {
@@ -378,32 +443,21 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
         }
         // Wait via `poll(2)` up to 2 ms so helper output, stdin cancel, or
         // SIGCHLD (`EINTR`) wakes the loop immediately without fixed sleep lag.
-        let proto_flags = if sent < input.len() {
-            rustix::event::PollFlags::IN | rustix::event::PollFlags::OUT
-        } else {
-            rustix::event::PollFlags::IN
-        };
+        // Streams that already reached EOF are excluded so closed pipes never
+        // cause `poll(2)` to busy-spin.
         let timeout = rustix::event::Timespec {
             tv_sec: 0,
             tv_nsec: 2_000_000,
         };
-        if stdin_disconnected {
-            let mut wait_fds = [
-                rustix::event::PollFd::new(&protocol, proto_flags),
-                rustix::event::PollFd::new(&stdout, rustix::event::PollFlags::IN),
-                rustix::event::PollFd::new(&stderr, rustix::event::PollFlags::IN),
-            ];
-            let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
-        } else {
-            let stdin = std::io::stdin();
-            let mut wait_fds = [
-                rustix::event::PollFd::new(&protocol, proto_flags),
-                rustix::event::PollFd::new(&stdout, rustix::event::PollFlags::IN),
-                rustix::event::PollFd::new(&stderr, rustix::event::PollFlags::IN),
-                rustix::event::PollFd::new(&stdin, rustix::event::PollFlags::IN),
-            ];
-            let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
-        }
+        let stdin = (!stdin_disconnected).then(std::io::stdin);
+        wait_for_helper_activity(
+            &protocol,
+            &stdout,
+            &stderr,
+            sent < input.len(),
+            stdin.as_ref(),
+            &timeout,
+        );
     }
     let mut pending = strategy.terminate_and_pending(child, pid, exited, &mut cause);
     let cleanup_deadline = Instant::now() + Duration::from_millis(500);
@@ -436,17 +490,11 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
     }
     // Termination/reaping precedes final drain, including inherited pipes.
     for _ in 0..final_drain_passes(frame_limit) {
-        let before = (packet.len(), out.len(), err.len());
-        for result in [
-            drain(&mut protocol, &mut packet, frame_limit),
-            drain(&mut stdout, &mut out, 64 * 1024),
-            drain(&mut stderr, &mut err, 64 * 1024),
-        ] {
-            if let Err(error) = result {
-                cause = Some(error);
-            }
-        }
-        if (packet.len(), out.len(), err.len()) == before {
+        let before = (protocol.bytes.len(), stdout.bytes.len(), stderr.bytes.len());
+        protocol.drain_into(&mut cause);
+        stdout.drain_into(&mut cause);
+        stderr.drain_into(&mut cause);
+        if (protocol.bytes.len(), stdout.bytes.len(), stderr.bytes.len()) == before {
             break;
         }
     }
@@ -455,9 +503,9 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
         cause = Some("cleanup incomplete: owned lease retained".into());
     }
     let output = RawOutput {
-        packet,
-        stdout: String::from_utf8_lossy(&out).into_owned(),
-        stderr: String::from_utf8_lossy(&err).into_owned(),
+        packet: protocol.bytes,
+        stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
         cause,
         cleanup,
     };
@@ -1090,6 +1138,44 @@ mod tests {
         assert!(
             gone,
             "SIGTERM-ignoring descendant must be killed by group SIGKILL"
+        );
+    }
+
+    #[test]
+    fn poll_wait_skips_eof_streams_instead_of_spinning() {
+        let (protocol_fd, proto_peer) = UnixStream::pair().unwrap();
+        let (stdout_fd, out_peer) = UnixStream::pair().unwrap();
+        let (stderr_fd, err_peer) = UnixStream::pair().unwrap();
+        drop(out_peer);
+        drop(err_peer);
+
+        let mut protocol = HelperStream::new(protocol_fd, 1024);
+        let mut stdout = HelperStream::new(stdout_fd, 1024);
+        let mut stderr = HelperStream::new(stderr_fd, 1024);
+        stdout.eof = true;
+        stderr.eof = true;
+
+        let timeout = rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: 15_000_000,
+        };
+        let started = Instant::now();
+        wait_for_helper_activity(&protocol, &stdout, &stderr, false, None, &timeout);
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "closed stdout/stderr must not wake poll immediately (elapsed {:?})",
+            started.elapsed()
+        );
+
+        // When all streams are EOF, poll still honors the bounded timeout without busy-spinning.
+        drop(proto_peer);
+        protocol.eof = true;
+        let started_all_eof = Instant::now();
+        wait_for_helper_activity(&protocol, &stdout, &stderr, false, None, &timeout);
+        assert!(
+            started_all_eof.elapsed() >= Duration::from_millis(10),
+            "all-EOF poll must sleep for the bounded timeout (elapsed {:?})",
+            started_all_eof.elapsed()
         );
     }
 }
