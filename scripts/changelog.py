@@ -26,6 +26,8 @@ MAX_INPUT = 512 * 1024
 MAX_DATASET = 1024 * 1024
 MAX_BATCHES = 64
 MAX_ENTRIES = 32
+MANUAL_GENERATOR = 'manual release sync'
+MANUAL_MAX_ENTRIES = 64
 CATEGORIES = ('features', 'fixes', 'improvements')
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 SCHEMA = {
@@ -230,6 +232,54 @@ def completion_timestamp(value):
     return value
 
 
+def validate_manual_batch(root, batch, previous):
+    if set(batch) != {'input', 'input_sha256', 'generated_at', 'generator', 'result'}:
+        raise Refusal('invalid manual changelog batch')
+    identity = batch['input']
+    if not isinstance(identity, dict):
+        raise Refusal('invalid manual changelog input')
+    required = {'format', 'manual_path', 'section_sha256', 'source', 'version'}
+    if not required.issubset(identity) or not set(identity).issubset(required | {'base'}):
+        raise Refusal('invalid manual changelog identity')
+    if (identity['format'] != 1 or identity['manual_path'] != 'docs/manual/manual.md'
+            or not isinstance(identity['version'], str) or not 1 <= len(identity['version']) <= 128
+            or not SHA.fullmatch(identity['source'])
+            or not isinstance(identity['section_sha256'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', identity['section_sha256'])):
+        raise Refusal('invalid manual changelog metadata')
+    if 'base' in identity:
+        if not isinstance(identity['base'], str) or not SHA.fullmatch(identity['base']):
+            raise Refusal('invalid manual changelog base')
+        git(root, 'merge-base', '--is-ancestor', identity['base'], identity['source'])
+    if batch['input_sha256'] != digest(encode(identity)):
+        raise Refusal('retained manual notes do not match their declared input')
+    completion_timestamp(batch['generated_at'])
+    value = batch['result']
+    if not isinstance(value, dict) or set(value) != {'entries', 'reason'}:
+        raise Refusal('manual changelog result must contain exactly entries and reason')
+    if not isinstance(value['reason'], str) or len(value['reason']) > 2048:
+        raise Refusal('invalid manual changelog reason')
+    entries = value['entries']
+    if not isinstance(entries, list) or len(entries) > MANUAL_MAX_ENTRIES:
+        raise Refusal('manual changelog entries exceed the bounded schema')
+    seen = {' '.join(text.lower().split()) for text in previous}
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {'category', 'text'}:
+            raise Refusal('invalid manual entry schema')
+        text = entry['text']
+        if entry['category'] not in CATEGORIES or not isinstance(text, str) or not 1 <= len(text) <= 320:
+            raise Refusal('invalid manual entry category or text')
+        if text != text.strip() or text != text.lower() or any(ord(c) < 32 for c in text):
+            raise Refusal('notes require concise lowercase single-line prose')
+        key = ' '.join(text.split())
+        if key in seen:
+            raise Refusal('duplicate user-facing note')
+        seen.add(key)
+    if not entries and not value['reason'].strip():
+        raise Refusal('empty manual changelog batch needs an explicit reason')
+    return value
+
+
 def validate_history(root, dataset):
     previous = []
     previous_source = None
@@ -237,13 +287,19 @@ def validate_history(root, dataset):
         if not isinstance(batch, dict) or set(batch) not in ({'input', 'input_sha256', 'generated_at', 'generator', 'result'}, {'input', 'input_sha256', 'generated_at', 'generator', 'result', 'execution'}):
             raise Refusal('invalid changelog batch')
         identity = batch['input']
-        if previous_source is not None and identity['base'] != previous_source:
+        if not isinstance(identity, dict) or not isinstance(identity.get('source'), str) or not SHA.fullmatch(identity['source']):
+            raise Refusal('invalid changelog coverage source')
+        if previous_source is not None and identity.get('base') != previous_source:
             raise Refusal('changelog continuation must start at the previous covered source')
         previous_source = identity['source']
         try:
             git(root, 'merge-base', '--is-ancestor', identity['source'], 'HEAD')
         except Refusal as error:
             raise Refusal('declared changelog coverage is not an ancestor of this candidate') from error
+        if batch['generator'] == MANUAL_GENERATOR:
+            validate_manual_batch(root, batch, previous)
+            previous.extend(entry['text'] for entry in batch['result']['entries'])
+            continue
         packet = input_packet(root, identity['base'], identity['source'])
         if identity != packet_identity(packet, previous) or batch['input_sha256'] != digest(encode(packet)):
             raise Refusal('retained notes do not match their original named Git input')
@@ -356,7 +412,7 @@ def prepare(root, base=None, *, source='HEAD', model=infer, timeout=120):
         git(root, 'merge-base', '--is-ancestor', packet['source'], 'HEAD')
     except Refusal as error:
         raise Refusal('requested changelog source is not an ancestor of this candidate') from error
-    if dataset['batches']:
+    if dataset['batches'] and dataset['batches'][-1]['generator'] == 'configured codex cli':
         last = dataset['batches'][-1]['input']
         if last['input_tree'] == packet['input_tree'] and last['version'] == packet['version'] and last['prompt_version'] == PROMPT_VERSION and (requested_base is None or last['base'] == packet['base']):
             return False
@@ -486,10 +542,15 @@ def validate_current(root, through=None, if_present=False):
             return dataset
         raise Refusal('no generated changelog; run preparation before committing the candidate')
     if through is not None:
-        last = dataset['batches'][-1]['input']
-        current = input_packet(root, last['base'], through)
-        if (last['input_tree'], last['version'], last['prompt_version']) != (current['input_tree'], current['version'], PROMPT_VERSION):
-            raise Refusal('changelog does not cover requested end; prepare notes before candidate checks')
+        last_batch = dataset['batches'][-1]
+        last = last_batch['input']
+        if last_batch['generator'] == MANUAL_GENERATOR:
+            if last['source'] != revision(root, through):
+                raise Refusal('changelog does not cover requested end; prepare notes before candidate checks')
+        else:
+            current = input_packet(root, last['base'], through)
+            if (last['input_tree'], last['version'], last['prompt_version']) != (current['input_tree'], current['version'], PROMPT_VERSION):
+                raise Refusal('changelog does not cover requested end; prepare notes before candidate checks')
     return dataset
 
 

@@ -27,26 +27,32 @@ per_version_dir = true
 # Mandatory before every `ship` release (cannot be skipped by --skip-tests):
 # 1. Updates docs/manual/manual.md (what's new, standout features, [early / underdeveloped]
 #    callouts, shortcuts, and affected chapters) using Antigravity CLI (`agy`) or fallback AI CLI.
-# 2. Strictly verifies manual structure, lowercase rules, and HEAD sync provenance.
-# 3. Renders version-bound offline HTML + PDF manuals into target/ship-manual for bundling.
+# 2. Synchronizes the embedded in-app changelog (changelog/generated.json) from docs/manual/manual.md.
+# 3. Strictly verifies manual structure, lowercase rules, HEAD sync provenance, and in-app changelog parity.
+# 4. Renders version-bound offline HTML + PDF manuals into target/ship-manual for bundling.
 update_commands = [
   ["python3", "scripts/sync-manual.py", "update", "--version", "{version}", "--previous-version", "{previous_version}", "--tag", "{tag}", "--head", "{git_sha}"],
+  ["python3", "scripts/sync-changelog.py", "update", "--version", "{version}", "--head", "{git_sha}"],
 ]
 verify_commands = [
   ["python3", "scripts/sync-manual.py", "verify", "--version", "{version}", "--head", "{git_sha}", "--require-synced"],
+  ["python3", "scripts/sync-changelog.py", "verify", "--version", "{version}", "--head", "{git_sha}", "--require-synced"],
+  ["python3", "scripts/changelog.py", "validate", "--if-present"],
 ]
 build_commands = [
   ["python3", "scripts/manual.py", "render", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
   ["python3", "scripts/manual.py", "verify", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
 ]
-commit_paths = ["docs/manual", "docs/screenshots", "Cargo.lock"]
+commit_paths = ["docs/manual", "docs/screenshots", "changelog/generated.json", "Cargo.lock"]
 
 [checks]
 # Runs before building or tagging. For a full repository CI gate, swap in:
 #   ["python3", "scripts/local-ci.py"]
 commands = [
   ["python3", "scripts/check-architecture.py"],
-  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py", "scripts/tests/test_capture_screenshots.py"],
+  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py", "scripts/tests/test_sync_changelog.py", "scripts/tests/test_capture_screenshots.py"],
+  ["python3", "scripts/sync-changelog.py", "verify"],
+  ["python3", "scripts/changelog.py", "validate", "--if-present"],
   ["python3", "scripts/capture-screenshots.py", "--verify", "--output", "docs/screenshots"],
   ["cargo", "test", "--locked", "-p", "hex-desktop", "--bin", "hex-desktop"],
 ]

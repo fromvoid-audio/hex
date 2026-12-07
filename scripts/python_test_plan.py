@@ -22,9 +22,11 @@ REVIEWED_MODULES = frozenset({
     # Release-ledger fixtures use only their tool and changelog module; edits
     # to those scripts still take the comprehensive unknown/tooling path.
     "test_release_notes",
-    # Release/manual fixtures own temporary inputs and mocked native tools; app
-    # Rust edits do not affect them. Tooling/docs/config edits remain full checks.
+    # Release/manual/screenshot/changelog-sync fixtures own temporary inputs and
+    # mocked native tools; app Rust edits do not affect them. Tooling/docs/config
+    # edits remain full checks.
     "test_hex_release", "test_manual", "test_sync_manual",
+    "test_sync_changelog", "test_capture_screenshots",
     "test_stream_build_inputs", "test_terminal_progress", "test_ui_build_identity",
     # Viewer style fixtures exercise the standalone guard with temporary source;
     # changes to the guard itself still retain comprehensive discovery.

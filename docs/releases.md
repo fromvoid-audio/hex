@@ -60,19 +60,24 @@ bumping, and packaging, `ship` runs `scripts/sync-manual.py update` (invoking
 Antigravity CLI `agy` headless mode when installed, falling back to `codex` or
 `claude`) to keep `docs/manual/manual.md`—including versioned `what's new`
 entries, standout features, and `[early / underdeveloped]` notices—synchronized
-with `HEAD`, verifies the result via `scripts/sync-manual.py verify`, and renders
-offline HTML and PDF manuals into `target/ship-manual` for sealing into `hex.app`
-and uploading alongside the release archive. During `[build]`, `ship` also runs
-`scripts/capture-screenshots.py` against the freshly built `hex-desktop` binary
-in isolated `--screenshot-showcase` mode to refresh `docs/screenshots/arrangement.png`
-(browser closed, deterministic showcase project) and commits it alongside the
-release. You can also run these steps independently:
+with `HEAD`, then runs `scripts/sync-changelog.py update` to synchronize the
+embedded in-app changelog (`changelog/generated.json`) from `docs/manual/manual.md`.
+It verifies both via `scripts/sync-manual.py verify`, `scripts/sync-changelog.py verify`,
+and `scripts/changelog.py validate --if-present`, renders offline HTML and PDF
+manuals into `target/ship-manual` for sealing into `hex.app` and uploading
+alongside the release archive, and commits `docs/manual`, `docs/screenshots`,
+`changelog/generated.json`, and `Cargo.lock` with the release. During `[build]`,
+`ship` also runs `scripts/capture-screenshots.py` against the freshly built
+`hex-desktop` binary in isolated `--screenshot-showcase` mode to refresh
+`docs/screenshots/arrangement.png` (browser closed, deterministic showcase
+project). You can also run these steps independently:
 
 ```sh
-ship docs                # run AI manual sync + strict verification
-ship docs check          # verify manual structure and HEAD sync without calling AI
+ship docs                # run AI manual sync, in-app changelog sync + strict verification
+ship docs check          # verify manual + in-app changelog structure and HEAD sync without calling AI
 ship docs build          # render offline HTML and PDF manual into target/ship-manual
 python3 scripts/sync-manual.py status
+python3 scripts/sync-changelog.py verify
 python3 scripts/capture-screenshots.py
 ```
 
