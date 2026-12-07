@@ -148,6 +148,7 @@ impl EditorView {
                         header_height: crate::editor::clip_name::CLIP_NAME_HEIGHT,
                         header_gradient: None,
                         notch: crate::editor::clip_boundary::Notch::new(end == bounds.end_frame),
+                        muted_hatch: !active,
                     },
                     true,
                     move || format!("group-clip-preview-trailing-{}", id.value()),
@@ -401,6 +402,7 @@ impl EditorView {
                             notch: crate::editor::clip_boundary::Notch::new(
                                 visible_end == preview.end_frame,
                             ),
+                            muted_hatch: !active,
                         },
                         true,
                         || "clip-drop-preview-trailing".into(),

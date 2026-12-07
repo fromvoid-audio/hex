@@ -56,8 +56,9 @@ fn session_clip_backdrop(
     clip: ClipId,
     fill: u32,
     stroke: f32,
+    active: bool,
 ) -> Div {
-    let outline = theme::color_in(theme, theme::PaletteRole::ClipOutline);
+    let outline = theme::clip_activity_outline(theme, active, theme::PaletteRole::ClipOutline);
     div()
         .debug_selector(move || format!("console-clip-{}", clip.value()))
         .absolute()
@@ -76,6 +77,7 @@ fn session_clip_backdrop(
                 header_height: SCENE_ROW_HEIGHT,
                 header_gradient: None,
                 notch: super::clip_boundary::Notch::new(true),
+                muted_hatch: !active,
             },
             true,
             move || format!("console-clip-trailing-{}", clip.value()),

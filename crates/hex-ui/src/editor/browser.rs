@@ -635,6 +635,7 @@ fn browser_audio_drag_ghost(
             header_height: super::clip_name::CLIP_NAME_HEIGHT,
             header_gradient: None,
             notch: super::clip_boundary::Notch::new(notched),
+            muted_hatch: false,
         },
         true,
         move || format!("{selector}-trailing"),

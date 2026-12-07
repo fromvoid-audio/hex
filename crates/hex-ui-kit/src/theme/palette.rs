@@ -1,8 +1,9 @@
 //! Palette roles, derived [`ThemeTokens`], and WCAG color/contrast math.
 
 use super::elements::{
-    ClipWaveformInks, ElementColors, INACTIVE_CLIP_FILL, arrangement_clip_activity_body_fill,
-    element_hue, muted_clip_fill, resolve_element_colors, waveform_ink_for_background,
+    ClipWaveformInks, ElementColors, arrangement_clip_activity_body_fill, element_hue,
+    muted_clip_fill, resolve_element_colors, resolve_inactive_surface_tokens,
+    waveform_ink_for_background,
 };
 
 /// Editable palette roles used throughout the native UI.
@@ -40,6 +41,9 @@ pub(super) struct ThemeTokens {
     pub(super) colors: hex_preferences::ThemePreferences,
     pub(super) elements: [ElementColors; 10],
     pub(super) muted_clip_fills: [u32; 10],
+    pub(super) inactive_clip_fills: [[u32; 2]; 10],
+    pub(super) inactive_clip_outline: u32,
+    pub(super) inactive_active_outline: u32,
     pub(super) clip_waveform_inks: [ClipWaveformInks; 10],
     pub(super) inactive_waveform_inks: [u32; 2],
     pub(super) locked_marker_colors: [u32; 2],
@@ -77,6 +81,7 @@ impl ThemeTokens {
                 event_fill,
             )
         });
+        let inactive = resolve_inactive_surface_tokens(background, &elements);
         let neutral = resolve_element_colors(
             hex_project::ElementColor::Gray,
             hex_preferences::ElementPalette::default().gray.packed(),
@@ -84,12 +89,15 @@ impl ThemeTokens {
         )
         .accent;
         let inactive_waveform_inks = [false, true].map(|selected| {
-            let fill = arrangement_clip_activity_body_fill(INACTIVE_CLIP_FILL, selected, false);
-            mix(fill, waveform_ink_for_background(neutral, fill), 0.62)
+            let fill = arrangement_clip_activity_body_fill(inactive.neutral_fill, selected, false);
+            mix(fill, waveform_ink_for_background(neutral, fill), 0.36)
         });
         Self {
             colors,
             muted_clip_fills,
+            inactive_clip_fills: inactive.clip_fills,
+            inactive_clip_outline: inactive.clip_outline,
+            inactive_active_outline: inactive.active_outline,
             clip_waveform_inks,
             inactive_waveform_inks,
             locked_marker_colors: locked_marker_colors_for(

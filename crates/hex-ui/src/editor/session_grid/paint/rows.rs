@@ -111,6 +111,7 @@ impl EditorView {
                                 clip.active(),
                             ),
                             stroke,
+                            clip.active(),
                         ))
                         .text_color(rgb(if !clip.active() {
                             theme::readable_text(
@@ -121,7 +122,7 @@ impl EditorView {
                                     selected_cell,
                                     false,
                                 ),
-                                0x000000,
+                                theme::color_in(active_theme, theme::PaletteRole::Text),
                             )
                         } else {
                             match clip.flavor() {
@@ -246,6 +247,7 @@ impl EditorView {
                                 clip.active(),
                             ),
                             stroke,
+                            clip.active(),
                         ))
                         .text_color(rgb(if !clip.active() {
                             theme::readable_text(
@@ -256,7 +258,7 @@ impl EditorView {
                                     selected_cell,
                                     false,
                                 ),
-                                0x000000,
+                                theme::color_in(active_theme, theme::PaletteRole::Text),
                             )
                         } else {
                             match clip.flavor() {

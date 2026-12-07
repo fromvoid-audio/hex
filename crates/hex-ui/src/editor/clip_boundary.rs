@@ -324,6 +324,7 @@ pub(super) struct Backdrop {
     pub header_height: f32,
     pub header_gradient: Option<super::clip_header_loop::HeaderGradient>,
     pub notch: Notch,
+    pub muted_hatch: bool,
 }
 
 /// Wide canonical clips use one background owner outside their content mask.
@@ -445,6 +446,7 @@ pub(super) struct BackdropCutPaint<'a> {
     pub header_gradient: Option<&'a super::clip_header_loop::HeaderGradient>,
     pub cut: f32,
     pub color: gpui::Hsla,
+    pub muted_hatch: bool,
 }
 
 pub(super) fn paint_backdrop(
@@ -464,10 +466,110 @@ pub(super) fn paint_backdrop(
             header_gradient: style.header_gradient.as_ref(),
             cut: style.notch.extent(),
             color,
+            muted_hatch: style.muted_hatch,
         },
         window,
         theme,
     );
+}
+
+fn clip_segment_to_top_right_notch(
+    from: [f32; 2],
+    to: [f32; 2],
+    width: f32,
+    cut: f32,
+) -> Option<[[f32; 2]; 2]> {
+    if !cut.is_finite() || cut <= 0.0 {
+        return Some([from, to]);
+    }
+    let limit = width - cut;
+    let d0 = from[0] - from[1] - limit;
+    let d1 = to[0] - to[1] - limit;
+    if d0 <= 0.0 && d1 <= 0.0 {
+        return Some([from, to]);
+    }
+    if d0 > 0.0 && d1 > 0.0 {
+        return None;
+    }
+    let denom = d0 - d1;
+    if !denom.is_finite() || denom.abs() <= f32::EPSILON {
+        return None;
+    }
+    let t = (d0 / denom).clamp(0.0, 1.0);
+    let mid = [
+        from[0] + t * (to[0] - from[0]),
+        from[1] + t * (to[1] - from[1]),
+    ];
+    Some(if d0 > 0.0 { [mid, to] } else { [from, mid] })
+}
+
+/// Paint the shared 45-degree muted diagonal stripes inside `bounds`, clipped
+/// to the visible window mask and any upper-right corner `top_right_cut`.
+pub(super) fn paint_muted_hatch(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    top_right_cut: f32,
+    active_theme: crate::theme::ActiveTheme,
+    inherited: bool,
+    window: &mut gpui::Window,
+) {
+    let scale = window.scale_factor();
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let visible = bounds.intersect(&window.content_mask().bounds);
+    if visible.is_empty() {
+        return;
+    }
+    let style = crate::theme::MUTED_SURFACE_HATCH;
+    let (ink, alpha) = crate::theme::muted_surface_hatch_ink(active_theme, inherited);
+    let hatch_color = gpui::Hsla::from(rgb(ink)).alpha(alpha);
+    let mut path = gpui::PathBuilder::stroke(px(style.stroke_device_px / scale));
+    let cut = if top_right_cut.is_finite() && top_right_cut > 0.0 {
+        top_right_cut
+    } else {
+        0.0
+    };
+    let mut emitted = 0usize;
+    hex_ui_model::section_focus_geometry::segments(
+        [width, height],
+        0.0,
+        [
+            f32::from(visible.left() - bounds.left()),
+            f32::from(visible.top() - bounds.top()),
+            f32::from(visible.right() - bounds.left()),
+            f32::from(visible.bottom() - bounds.top()),
+        ],
+        scale,
+        hex_ui_model::section_focus_geometry::HatchGeometry {
+            angle_degrees: style.angle_degrees,
+            spacing: style.spacing,
+            outline_device_px: style.stroke_device_px,
+        },
+        |[from, to]| {
+            let Some([a, b]) = clip_segment_to_top_right_notch(from, to, width, cut) else {
+                return;
+            };
+            path.move_to(gpui::point(
+                bounds.left() + px(a[0]),
+                bounds.top() + px(a[1]),
+            ));
+            path.line_to(gpui::point(
+                bounds.left() + px(b[0]),
+                bounds.top() + px(b[1]),
+            ));
+            emitted += 1;
+        },
+    );
+    if emitted > 0
+        && let Ok(built) = path.build()
+    {
+        window.paint_path(built, hatch_color);
+    }
 }
 
 pub(super) fn paint_backdrop_with_cut(
@@ -485,6 +587,7 @@ pub(super) fn paint_backdrop_with_cut(
         header_gradient,
         cut,
         color,
+        muted_hatch,
     } = paint;
     use gpui::{Bounds, ContentMask, Corners, Edges, fill, point, quad};
     if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
@@ -534,9 +637,25 @@ pub(super) fn paint_backdrop_with_cut(
             );
         }
     };
+    let paint_hatch = |window: &mut gpui::Window| {
+        if !muted_hatch {
+            return;
+        }
+        let inner = Bounds::from_corners(
+            point(bounds.left() + px(stroke), bounds.top() + px(1.0)),
+            point(bounds.right(), bounds.bottom() - px(1.0)),
+        );
+        if inner.size.width > px(0.0) && inner.size.height > px(0.0) {
+            let inner_cut = (cut - 1.0).max(0.0);
+            window.with_content_mask(Some(ContentMask { bounds: inner }), |window| {
+                paint_muted_hatch(inner, inner_cut, active_theme, false, window);
+            });
+        }
+    };
     if cut == 0.0 {
         paint_square(window);
         paint_header_gradient(window);
+        paint_hatch(window);
         return;
     }
     let below = Bounds::from_corners(
@@ -585,6 +704,7 @@ pub(super) fn paint_backdrop_with_cut(
             window.paint_path(path, rgb(header_color));
         }
         paint_header_gradient(window);
+        paint_hatch(window);
         if let Some(path) = notch_diagonal(bounds.right(), bounds.top(), px(cut), px(stroke)) {
             window.paint_path(path, color);
         }
@@ -661,6 +781,29 @@ fn notch_fill(
     path.line_to(bottom_left);
     path.close();
     path.build().ok()
+}
+
+#[cfg(test)]
+mod hatch_tests {
+    use super::clip_segment_to_top_right_notch;
+
+    #[test]
+    fn diagonal_hatch_segments_clip_cleanly_at_top_right_notch() {
+        assert_eq!(
+            clip_segment_to_top_right_notch([90.0, 10.0], [100.0, 0.0], 100.0, 0.0),
+            Some([[90.0, 10.0], [100.0, 0.0]])
+        );
+        let clipped =
+            clip_segment_to_top_right_notch([90.0, 10.0], [100.0, 0.0], 100.0, 6.0).unwrap();
+        assert_eq!(clipped[0], [90.0, 10.0]);
+        assert!((clipped[1][0] - 97.0).abs() < 1e-5);
+        assert!((clipped[1][1] - 3.0).abs() < 1e-5);
+        assert!(clip_segment_to_top_right_notch([96.0, 1.0], [100.0, 0.0], 100.0, 6.0).is_none());
+        assert_eq!(
+            clip_segment_to_top_right_notch([0.0, 40.0], [40.0, 0.0], 100.0, 6.0),
+            Some([[0.0, 40.0], [40.0, 0.0]])
+        );
+    }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

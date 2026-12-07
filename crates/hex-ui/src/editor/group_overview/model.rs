@@ -4,9 +4,9 @@ use hex_project::{Project, TrackId};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Default)]
-pub(super) struct Group {
+pub(in crate::editor) struct Group {
     pub(super) rows: Vec<Rc<[Interval]>>,
-    pub(super) blocks: Vec<Interval>,
+    pub(in crate::editor) blocks: Vec<Interval>,
 }
 #[derive(Default)]
 pub(in crate::editor) struct Cache {
@@ -14,7 +14,7 @@ pub(in crate::editor) struct Cache {
     groups: Rc<BTreeMap<TrackId, Group>>,
 }
 impl Cache {
-    pub(super) fn read(
+    pub(in crate::editor) fn read(
         &mut self,
         generation: u64,
         revision: u64,

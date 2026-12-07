@@ -529,6 +529,7 @@ impl EditorView {
                             )
                         },
                         notch: notch.clone(),
+                        muted_hatch: !active,
                     },
                     trim_preview.is_none(),
                     move || format!("midi-clip-trailing-{}", midi_clip_id.value()),

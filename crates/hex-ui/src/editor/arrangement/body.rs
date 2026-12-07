@@ -289,6 +289,19 @@ impl EditorView {
                                 return true;
                             }
                             if event.click_count == 2
+                                && let Some((track, segment)) =
+                                    view.group_head_segment_at(x, y, false)
+                                && view.select_group_head_segment(
+                                    track,
+                                    segment,
+                                    event.modifiers.shift,
+                                )
+                            {
+                                view.focus.focus(window);
+                                cx.notify();
+                                return true;
+                            }
+                            if event.click_count == 2
                                 && !event.modifiers.shift
                                 && view.begin_clip_paint(x, y, event.modifiers.platform)
                             {
@@ -303,7 +316,25 @@ impl EditorView {
                                 && (view.begin_main_time_range_move_gesture(x, y)
                                     || view.begin_time_range_move_gesture(x, y));
                             let started = if move_started {
+                                if view.group_head_segment_at(x, y, true).is_some() {
+                                    view.interaction.suppress_cursor_click = true;
+                                }
                                 view.update_time_range_copy_modifier(event.modifiers.alt);
+                                true
+                            } else if let Some((track, segment)) =
+                                view.group_head_segment_at(x, y, true)
+                                && view.select_group_head_segment(
+                                    track,
+                                    segment,
+                                    event.modifiers.shift,
+                                )
+                            {
+                                if !event.modifiers.shift
+                                    && view.begin_time_range_move_gesture(x, y)
+                                {
+                                    view.interaction.suppress_cursor_click = true;
+                                    view.update_time_range_copy_modifier(event.modifiers.alt);
+                                }
                                 true
                             } else {
                                 view.begin_main_time_selection_gesture(

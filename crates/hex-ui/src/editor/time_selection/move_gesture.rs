@@ -171,6 +171,13 @@ impl EditorView {
         let Some(mut gesture) = self.interaction.time_range_move_gesture.take() else {
             return false;
         };
+        if gesture.preview.is_none()
+            && (x - gesture.pointer_x).abs() == 0.0
+            && (y - gesture.pointer_y).abs() == 0.0
+        {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return false;
+        }
         // A dragged range must not also become a fresh lane click on release.
         self.interaction.suppress_cursor_click = true;
         let Some(state) = self.state.as_ref() else {
