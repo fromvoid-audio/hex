@@ -263,6 +263,8 @@ impl SessionPlayback {
             || self.revision.scalar_automation.is_some()
             || previous.revision.scalar_automation.is_some()
             || !ordinary && !previous.supports_closed_stream_demand()
+            || self.route_state.pending_scene_follow.is_some()
+            || previous.route_state.pending_scene_follow.is_some()
             || self
                 .route_state
                 .routes
@@ -276,6 +278,7 @@ impl SessionPlayback {
             ordinary,
             super::stream_demand::StreamChunkQuery {
                 routes: &self.route_state.routes,
+                pending_scene_follow: None,
                 performance_frame: anchor.performance_frame,
                 arrangement_frame: anchor.mapped_cut.0,
                 route_generation: previous.route_state.generation.wrapping_add(1),

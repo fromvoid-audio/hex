@@ -443,12 +443,7 @@ impl Playback {
         &self,
         take_id: u64,
     ) -> Option<crate::midi_capture::MidiCaptureFault> {
-        self.runtime
-            .session()?
-            .live_input
-            .computer_keyboard
-            .as_ref()?
-            .capture_finish_fault(take_id)
+        self.runtime.session()?.midi_capture_finish_fault(take_id)
     }
     pub fn midi_capture_fault(
         &self,

@@ -291,6 +291,8 @@ impl SessionPlayback {
                     demand.ordinary,
                     super::super::super::stream_demand::StreamChunkQuery {
                         routes: &self.scratch.routes,
+                        pending_scene_follow: self
+                            .retained_scene_follow(previous.route_state.pending_scene_follow),
                         performance_frame: previous.clocks.performance_frame,
                         arrangement_frame: arrangement_cut,
                         route_generation: generation,

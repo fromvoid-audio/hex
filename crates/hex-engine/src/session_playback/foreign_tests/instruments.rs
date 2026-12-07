@@ -5067,3 +5067,128 @@ fn vst3_instrument_records_hardware_and_computer_keyboard_midi_excluding_pre_arm
     playback.finish_midi_capture(1).unwrap();
     assert!(!playback.midi_capture_active());
 }
+
+#[test]
+fn vst3_capture_finish_fault_reports_input_change_before_next_render() {
+    use crate::live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock};
+    use crate::midi_capture::{
+        MidiCaptureBinding, MidiCaptureFault, MidiCaptureRoute, OPEN_ENDED_CAPTURE_END_FRAME,
+    };
+
+    let (editor, identity) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let revision = prepare(&editor, identity, true).unwrap();
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    playback
+        .prepare_foreign_keyboard(track, Arc::clone(&input))
+        .unwrap();
+    let output_epoch = input.output_epoch_on_control().unwrap();
+    let hw_token = input.begin_live_notes_activation_on_control().unwrap();
+    let keys_token = input.begin_ordered_keys_on_control().unwrap();
+
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let binding = MidiCaptureBinding {
+        take_id: 1,
+        track,
+        device,
+        sample_rate: 48_000,
+        output_epoch,
+        keys: keys_token,
+        hardware: Some(hw_token),
+        first_frame: 0,
+        end_frame: OPEN_ENDED_CAPTURE_END_FRAME,
+        loop_region: None,
+        route: MidiCaptureRoute::Arrangement,
+    };
+    playback.arm_midi_capture(binding, &clock).unwrap();
+    assert_eq!(playback.midi_capture_finish_fault(1), None);
+
+    // Invalidating the live hardware activation before the next render must be
+    // visible immediately through `midi_capture_finish_fault`.
+    let _next_hw = input.begin_live_notes_activation_on_control().unwrap();
+    assert_eq!(
+        playback.midi_capture_finish_fault(1),
+        Some(MidiCaptureFault::InputChanged)
+    );
+}
+
+#[test]
+fn foreign_arrangement_clock_restart_handoff_preserves_and_releases_held_hardware_notes() {
+    use crate::live_keyboard_runtime::{
+        ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent,
+    };
+
+    let (editor, identity) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let revision = prepare(&editor, identity, true).unwrap();
+    let mut old = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+            .unwrap()
+            .with_live_notes()
+            .unwrap(),
+    );
+    old.prepare_foreign_keyboard(track, Arc::clone(&input))
+        .unwrap();
+    let live_queue = input.live_notes().unwrap();
+    let hw_token = input.begin_live_notes_activation_on_control().unwrap();
+
+    let mut endpoint = NoteEndpoint::default();
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NoteOn {
+                channel: 0,
+                pitch: 64,
+                velocity: 100,
+            },
+        )
+        .unwrap();
+    let mut out = [[0.0; 2]; 32];
+    endpoint.render(&mut old, &mut out).unwrap();
+    assert!(
+        endpoint.notes.iter().any(|&(_, note)| note.kind
+            == hex_lattice::foreign::ForeignNoteKind::On
+            && note.pitch == 64),
+        "held hardware note must sound before handoff"
+    );
+
+    // Perform a paused (`!keep_clock`) handoff with a different keyboard so
+    // the retained worker must still know about the held hardware gate and
+    // release it cleanly instead of sticking forever.
+    let mut next = SessionPlayback::new(revision).unwrap();
+    let other_input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(clock)
+            .unwrap()
+            .with_live_notes()
+            .unwrap(),
+    );
+    next.prepare_foreign_keyboard(track, other_input).unwrap();
+    next.try_inherit_state_live_from(&mut old).unwrap();
+
+    endpoint.notes.clear();
+    endpoint.render(&mut next, &mut out).unwrap();
+    assert!(
+        endpoint.notes.iter().any(|&(_, note)| note.kind
+            == hex_lattice::foreign::ForeignNoteKind::Off
+            && note.pitch == 64),
+        "clock-restart handoff must preserve held hardware notes and release them on keyboard change"
+    );
+}
