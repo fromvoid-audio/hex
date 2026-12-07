@@ -75,6 +75,9 @@ impl ResponseGraph {
                 .nodes
                 .iter()
                 .any(|node| node.id == gesture.node_id)
+                || !self
+                    .node_policy(gesture.node_id)
+                    .is_none_or(|policy| policy.selectable && policy.editable)
         }) {
             self.finish_scroll(true, cx);
         }
@@ -171,8 +174,12 @@ impl ResponseGraph {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id);
         let Some(node_id) = node else { return };
-        if !self.scroll.eligible.contains(&node_id) {
-            // Match pointer hit ownership before opting into parameter input.
+        if !self.scroll.eligible.contains(&node_id)
+            || !self
+                .node_policy(node_id)
+                .is_none_or(|policy| policy.selectable && policy.editable)
+        {
+            // Match pointer hit ownership and node policy before opting into parameter input.
             return;
         }
         // This is a parameter wheel, not content scrolling. Undo the platform's

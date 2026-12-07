@@ -518,3 +518,126 @@ fn value_refresh_keeps_drag_alive_while_revocation_retires_once(cx: &mut TestApp
         1
     );
 }
+
+#[gpui::test]
+fn scroll_wheel_respects_node_policy_and_set_model_reconciles_active_gestures(
+    cx: &mut TestAppContext,
+) {
+    let nodes = vec![node(1, [0.3, 0.5], false), node(2, [0.7, 0.5], false)];
+    let policies = vec![
+        ResponseGraphNodePolicy::selectable_only(1),
+        ResponseGraphNodePolicy::full(2),
+    ];
+    let (handle, graph, events) = mount_graph(cx, nodes, policies);
+    let scroll_events = Rc::new(RefCell::new(Vec::new()));
+    let ssink = scroll_events.clone();
+    let _ssub = cx.update(|cx| {
+        graph.update(cx, |g, cx| {
+            g.set_scroll_nodes(vec![1, 2], cx).unwrap();
+        });
+        cx.subscribe(&graph, move |_, event: &ResponseGraphScrollEvent, _| {
+            ssink.borrow_mut().push(*event);
+        })
+    });
+    std::mem::forget(_ssub);
+
+    let mut v = VisualTestContext::from_window(handle, cx);
+    v.simulate_resize(size(px(300.), px(160.)));
+    v.run_until_parked();
+    let plot = graph.read_with(cx, |g, _| g.plot_bounds().unwrap());
+
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    // 1. Wheel scrolling over selectable-only (non-editable) node 1 must emit nothing.
+    let p1 = point_for(plot, [0.3, 0.5]);
+    v.simulate_event(ScrollWheelEvent {
+        position: p1,
+        delta: ScrollDelta::Lines(point(0.0, 2.0)),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    v.run_until_parked();
+    assert!(
+        scroll_events.borrow().is_empty(),
+        "wheel scroll over non-editable node must be ignored"
+    );
+
+    // 2. Wheel scrolling over editable node 2 begins a scroll gesture; revoking editability
+    //    via set_model_with_node_policies cancels that active scroll gesture once.
+    let p2 = point_for(plot, [0.7, 0.5]);
+    v.simulate_event(ScrollWheelEvent {
+        position: p2,
+        delta: ScrollDelta::Lines(point(0.0, 2.0)),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    v.run_until_parked();
+    assert!(
+        scroll_events
+            .borrow()
+            .iter()
+            .any(|e| e.node_id == 2 && e.phase == ResponseGraphScrollPhase::Begin),
+        "editable scroll node must begin a scroll gesture"
+    );
+
+    graph.update(cx, |g, cx| {
+        g.set_model_with_node_policies(
+            model_with(vec![node(1, [0.3, 0.5], false), node(2, [0.7, 0.5], false)]),
+            vec![
+                ResponseGraphNodePolicy::selectable_only(1),
+                ResponseGraphNodePolicy::selectable_only(2),
+            ],
+            crate::tests::STYLE,
+            cx,
+        )
+        .unwrap();
+    });
+    assert!(
+        scroll_events
+            .borrow()
+            .iter()
+            .any(|e| e.node_id == 2 && e.phase == ResponseGraphScrollPhase::Cancel),
+        "revoking node editability must cancel active scroll gesture"
+    );
+
+    // 3. Switching to unconstrained set_model clears stale press.policy so dragging works,
+    //    and removing a dragged node via set_model cancels the active drag cleanly.
+    events.borrow_mut().clear();
+    v.simulate_mouse_down(p1, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    // Node 1 was selectable_only during mouse_down; set_model drops policies so node 1
+    // becomes freely draggable without carrying stale selectable_only policy.
+    graph.update(cx, |g, cx| {
+        g.set_model(
+            model_with(vec![node(1, [0.3, 0.5], true)]),
+            crate::tests::STYLE,
+            cx,
+        )
+        .unwrap();
+    });
+    let moved = point_for(plot, [0.45, 0.65]);
+    v.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    v.run_until_parked();
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|e| e.node_id == 1 && e.phase == ResponseGraphPhase::Begin),
+        "set_model must clear stale press.policy so node becomes editable"
+    );
+
+    // Removing the actively dragged node in set_model cancels the drag immediately.
+    graph.update(cx, |g, cx| {
+        g.set_model(model_with(vec![]), crate::tests::STYLE, cx)
+            .unwrap();
+    });
+    assert!(!graph.read_with(cx, |g, _| g.is_dragging()));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|e| e.node_id == 1 && e.phase == ResponseGraphPhase::Cancel),
+        "removing a dragged node in set_model must cancel the active drag"
+    );
+}
