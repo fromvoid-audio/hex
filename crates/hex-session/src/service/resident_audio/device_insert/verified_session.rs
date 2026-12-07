@@ -451,11 +451,12 @@ impl Session {
             })
             .map_err(SessionError::NativeAudio)?
         } else {
-            crate::prepare_with_waveforms(
+            crate::prepare_transition_with_waveforms(
+                self.project(),
                 project,
+                previous,
                 &media,
                 self.sine_table(),
-                previous_session,
                 &self.audio_transforms,
                 &self.audio_clip_waveforms,
             )?

@@ -1,6 +1,5 @@
 //! Recovery source loading, media relinking, and resident/verified project preparation.
 use super::ProjectSource;
-use crate::VerifiedAudioFile;
 use crate::service::*;
 use std::mem;
 
@@ -318,17 +317,22 @@ pub(in crate::service) fn prepare_project_with_file_backing(
                 progress,
             },
         );
-        for (asset, result) in assets.into_iter().zip(verified) {
+        for (asset, outcome) in assets.into_iter().zip(verified) {
             if is_cancelled() {
                 return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
             }
-            let source = result.map_err(|e| {
-                if is_cancelled() {
-                    open_progress::PROJECT_OPEN_CANCELLED.to_owned()
-                } else {
-                    e.to_string()
+            let source = match outcome {
+                super::parallel_verify::ParallelVerifyOutcome::Verified(source) => source,
+                super::parallel_verify::ParallelVerifyOutcome::Failed(err) => {
+                    return Err(err.to_string());
                 }
-            })?;
+                super::parallel_verify::ParallelVerifyOutcome::AbortedBySibling(msg) => {
+                    return Err(msg);
+                }
+                super::parallel_verify::ParallelVerifyOutcome::Cancelled => {
+                    return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+                }
+            };
             let limits = candidate
                 .remaining_source_reservation(source.path_data_bytes(), &[])
                 .map_err(|e| e.to_string())?;
@@ -370,8 +374,10 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     } else {
         None
     };
-    let mut preverified: BTreeMap<hex_project::AssetId, Result<VerifiedAudioFile, SessionError>> =
-        BTreeMap::new();
+    let mut preverified: BTreeMap<
+        hex_project::AssetId,
+        super::parallel_verify::ParallelVerifyOutcome,
+    > = BTreeMap::new();
     if let (Some(candidate), Some(res)) = (file_candidate.as_ref(), reservation) {
         let mut preverify_ids = Vec::new();
         let mut preverify_items = Vec::new();
@@ -455,7 +461,21 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         {
             let dense = candidate.verified_sources.len() >= 48;
             let (was_preverified, verified_result) = match preverified.remove(&asset.id()) {
-                Some(outcome) => (true, outcome),
+                Some(super::parallel_verify::ParallelVerifyOutcome::Verified(file)) => {
+                    (true, Ok(file))
+                }
+                Some(super::parallel_verify::ParallelVerifyOutcome::Failed(err)) => {
+                    (true, Err(err))
+                }
+                Some(super::parallel_verify::ParallelVerifyOutcome::AbortedBySibling(msg)) => {
+                    if is_cancelled() {
+                        return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+                    }
+                    return Err(msg);
+                }
+                Some(super::parallel_verify::ParallelVerifyOutcome::Cancelled) => {
+                    return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+                }
                 None => (
                     false,
                     candidate.verify_asset_with_progress(

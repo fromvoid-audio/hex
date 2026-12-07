@@ -54,6 +54,31 @@ fn is_adpcm_resident_only(error: &SessionError) -> bool {
     )
 }
 
+fn is_verify_cancelled(error: &SessionError) -> bool {
+    matches!(
+        error,
+        SessionError::Media(hex_media::ImportError::Cancelled)
+            | SessionError::Invalid("file source import cancelled")
+    )
+}
+
+pub(super) enum ParallelVerifyOutcome {
+    Verified(VerifiedAudioFile),
+    Failed(SessionError),
+    /// Stopped early because a sibling asset in the same batch hit a fatal
+    /// verification error; carries that deterministic first sibling failure so
+    /// callers never misreport an internal abort as user cancellation.
+    AbortedBySibling(String),
+    Cancelled,
+}
+
+enum SlotOutcome {
+    Verified(VerifiedAudioFile),
+    Failed(SessionError),
+    SiblingAborted,
+    Cancelled,
+}
+
 fn percent_for(done: usize, total: usize) -> u8 {
     if total == 0 {
         0
@@ -67,7 +92,7 @@ fn percent_for(done: usize, total: usize) -> u8 {
 pub(super) fn verify_assets_in_parallel<'a>(
     items: &[ParallelVerifyItem<'a>],
     config: ParallelVerifyConfig<'a>,
-) -> Vec<Result<VerifiedAudioFile, SessionError>> {
+) -> Vec<ParallelVerifyOutcome> {
     if items.is_empty() {
         return Vec::new();
     }
@@ -78,21 +103,21 @@ pub(super) fn verify_assets_in_parallel<'a>(
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(1);
     let worker_count = verify_worker_count(items.len(), separate_volume, available_cpus);
-    let slots: Vec<Mutex<Option<Result<VerifiedAudioFile, SessionError>>>> =
+    let slots: Vec<Mutex<Option<SlotOutcome>>> =
         (0..items.len()).map(|_| Mutex::new(None)).collect();
     let next_index = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
     let remaining_manifest = AtomicUsize::new(config.reservation.max_manifest_bytes);
     let worker_percents: Vec<AtomicU8> = (0..worker_count).map(|_| AtomicU8::new(0)).collect();
+    let external_cancelled = || {
+        config.progress.map_or_else(
+            || config.shutdown.load(Ordering::Acquire),
+            |guard| guard.is_cancelled(config.shutdown),
+        )
+    };
 
     let run_worker = |worker_id: usize| {
-        let worker_cancelled = || {
-            abort.load(Ordering::Acquire)
-                || config.progress.map_or_else(
-                    || config.shutdown.load(Ordering::Acquire),
-                    |guard| guard.is_cancelled(config.shutdown),
-                )
-        };
+        let worker_cancelled = || abort.load(Ordering::Acquire) || external_cancelled();
         loop {
             if worker_cancelled() {
                 break;
@@ -138,7 +163,7 @@ pub(super) fn verify_assets_in_parallel<'a>(
                 )
             };
             worker_percents[worker_id].store(0, Ordering::Relaxed);
-            match &outcome {
+            let slot_outcome = match outcome {
                 Ok(source) => {
                     let _ = remaining_manifest.fetch_update(
                         Ordering::AcqRel,
@@ -148,15 +173,24 @@ pub(super) fn verify_assets_in_parallel<'a>(
                     if let Some(guard) = config.progress {
                         guard.record_completed_file();
                     }
+                    SlotOutcome::Verified(source)
                 }
-                Err(err) => {
-                    if !(config.allow_adpcm_fallback && is_adpcm_resident_only(err)) {
-                        abort.store(true, Ordering::Release);
+                Err(err) if is_verify_cancelled(&err) => {
+                    if external_cancelled() {
+                        SlotOutcome::Cancelled
+                    } else {
+                        SlotOutcome::SiblingAborted
                     }
                 }
-            }
+                Err(err) => {
+                    if !(config.allow_adpcm_fallback && is_adpcm_resident_only(&err)) {
+                        abort.store(true, Ordering::Release);
+                    }
+                    SlotOutcome::Failed(err)
+                }
+            };
             if let Ok(mut slot) = slots[idx].lock() {
-                *slot = Some(outcome);
+                *slot = Some(slot_outcome);
             }
         }
     };
@@ -172,12 +206,33 @@ pub(super) fn verify_assets_in_parallel<'a>(
         run_worker(0);
     });
 
-    slots
+    let raw: Vec<Option<SlotOutcome>> = slots
         .into_iter()
-        .map(|slot| {
-            slot.into_inner().ok().flatten().unwrap_or_else(|| {
-                Err(SessionError::Invalid(open_progress::PROJECT_OPEN_CANCELLED))
-            })
+        .map(|slot| slot.into_inner().ok().flatten())
+        .collect();
+    let first_abort_error = raw.iter().find_map(|slot| match slot {
+        Some(SlotOutcome::Failed(err))
+            if !(config.allow_adpcm_fallback && is_adpcm_resident_only(err)) =>
+        {
+            Some(err.to_string())
+        }
+        _ => None,
+    });
+    let cancelled_now = external_cancelled();
+    raw.into_iter()
+        .map(|slot| match slot {
+            Some(SlotOutcome::Verified(source)) => ParallelVerifyOutcome::Verified(source),
+            Some(SlotOutcome::Failed(err)) => ParallelVerifyOutcome::Failed(err),
+            Some(SlotOutcome::Cancelled) => ParallelVerifyOutcome::Cancelled,
+            Some(SlotOutcome::SiblingAborted) | None => {
+                if cancelled_now {
+                    ParallelVerifyOutcome::Cancelled
+                } else if let Some(msg) = first_abort_error.as_ref() {
+                    ParallelVerifyOutcome::AbortedBySibling(msg.clone())
+                } else {
+                    ParallelVerifyOutcome::Cancelled
+                }
+            }
         })
         .collect()
 }
@@ -250,8 +305,10 @@ mod tests {
             },
         );
         assert_eq!(results.len(), 8);
-        for (i, result) in results.into_iter().enumerate() {
-            let source = result.expect("verified source");
+        for (i, outcome) in results.into_iter().enumerate() {
+            let ParallelVerifyOutcome::Verified(source) = outcome else {
+                panic!("expected verified source at slot {i}");
+            };
             assert_eq!(source.path(), paths[i].as_path());
             assert_eq!(source.source_frames(), 1024 + (i as u64) * 128);
             assert!(source.cached_waveform().is_some());
@@ -300,6 +357,81 @@ mod tests {
             },
         );
         assert_eq!(results.len(), 4);
-        assert!(results.iter().all(Result::is_err));
+        assert!(
+            results
+                .iter()
+                .all(|outcome| matches!(outcome, ParallelVerifyOutcome::Cancelled))
+        );
+    }
+
+    #[test]
+    fn parallel_verify_preserves_root_cause_error_on_sibling_abort() {
+        let dir = crate::test_temp::TempDir::new("parallel-verify-sibling-abort");
+        let valid = dir.join("valid_large.wav");
+        crate::write_mono_pcm16_wav(&valid, 48_000, 48_000 * 4);
+        let missing = dir.join("missing.wav");
+        let mut items = Vec::new();
+        // Put larger valid files before and after a fast-failing missing asset so
+        // sibling workers either get interrupted mid-verify or never start.
+        for _ in 0..3 {
+            items.push(ParallelVerifyItem {
+                conversion: hex_project::IDENTITY_CONVERSION,
+                path: valid.clone(),
+                previous: None,
+                dense: false,
+            });
+        }
+        items.push(ParallelVerifyItem {
+            conversion: hex_project::IDENTITY_CONVERSION,
+            path: missing.clone(),
+            previous: None,
+            dense: false,
+        });
+        for _ in 0..8 {
+            items.push(ParallelVerifyItem {
+                conversion: hex_project::IDENTITY_CONVERSION,
+                path: valid.clone(),
+                previous: None,
+                dense: false,
+            });
+        }
+        let reservation = SourcePlanReservation {
+            max_retained_sources: 32,
+            max_path_bytes: 64 * 1024,
+            max_manifest_bytes: 1024 * 1024,
+            reader: VerifiedWavReaderLimits::new(
+                WavReaderLimits::new(1 << 24, 1 << 22, 64, 4096),
+                256 * 1024,
+            ),
+        };
+        let shutdown = AtomicBool::new(false);
+        let results = verify_assets_in_parallel(
+            &items,
+            ParallelVerifyConfig {
+                project_rate: 48_000,
+                want_waveform: true,
+                defer_cache_work: true,
+                allow_adpcm_fallback: false,
+                reservation,
+                shutdown: &shutdown,
+                progress: None,
+            },
+        );
+        assert_eq!(results.len(), items.len());
+        let first_error = results
+            .iter()
+            .find_map(|outcome| match outcome {
+                ParallelVerifyOutcome::Verified(_) => None,
+                ParallelVerifyOutcome::Failed(err) => Some(err.to_string()),
+                ParallelVerifyOutcome::AbortedBySibling(msg) => Some(msg.clone()),
+                ParallelVerifyOutcome::Cancelled => {
+                    panic!("sibling abort must not surface as external cancellation")
+                }
+            })
+            .expect("missing asset must fail batch");
+        assert!(
+            !first_error.contains("cancelled"),
+            "expected real missing-file error, got: {first_error}"
+        );
     }
 }
