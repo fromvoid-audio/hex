@@ -207,7 +207,7 @@
     "src/platform/linux/x11/client.rs": "df5110245cfaec8dcf9df3eec2c11b10d36c9ba365be6f46e238912d27f46ae8",
     "src/platform/mac/events.rs": "e4f972d4353c7352d106aa396754206c6891448685a766ab750687b601070f07",
     "src/platform/mac/platform.rs": "a666801b27a4c0c4880c30502aa9e757ae68f5fa1bcc8a0c3f5f34ac64bfb9fd",
-    "src/platform/mac/window.rs": "5ff8ff7aba3a5c0f7edd50217fed68984d8c2b2800f7d68c563701d189d36fa8",
+    "src/platform/mac/window.rs": "3f21f744232f7ac691fc0c784f2a51addbc6211eebc0f68939ad46ff19b3c51e",
     "src/platform/test/platform.rs": "805d57535284d790bec80d2e9464a1b6d9acee69b6132f6da2740b9adbf8ab6f",
     "src/platform/windows/events.rs": "57ec8c2a9b6ceda1e25d88ce45334423feec499b995919f3fa92a60e265adf15",
     "src/platform/windows/util.rs": "f81851f840f468e187739162f23840a1f8e81c7e17648fc244a5b2edc9eb62b2",
@@ -219,7 +219,7 @@
     "src/element.rs": "93dbbe830b6cc8fc961e50d2119a3ebf5680024b8e293ea54c3c7e16f1b7c365",
     "src/text_system.rs": "8ab7faae0a1cade0aefc92e824a7ff025c62c9bd7ac29da123de8b8655cf14eb",
     "src/text_system/line.rs": "794653fb72e4d9abf3412b151033c5c65ff1fc3466ed16caccdef3ff76595b19",
-    "src/platform/blade/blade_renderer.rs": "182d0953ffb10692114b1c98c66f81e57498739d5baf727aef924ebf246936d2"
+    "src/platform/blade/blade_renderer.rs": "75d908aa407234aab83d69a416268989431b8286ca392ded7a7982d0a7fc0ff9"
   },
   "added_files": {
     "src/accessibility.rs": "59272d07435e54c374f9adf81b6c0a98a78e12312823e3df2ebfcbe50415bc31",

@@ -1,6 +1,6 @@
-diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/accessibility.rs b/src/accessibility.rs
+diff --git a/curr/src/accessibility.rs b/src/accessibility.rs
 new file mode 100644
-index 000000000..8a02144aa
+index 0000000..8a02144
 --- /dev/null
 +++ b/src/accessibility.rs
 @@ -0,0 +1,268 @@
@@ -273,7 +273,7 @@ index 000000000..8a02144aa
 +    pub action: AccessibilityAction,
 +}
 diff --git a/src/app.rs b/src/app.rs
-index d4bd77981..9664246fb 100644
+index d4bd779..9664246 100644
 --- a/src/app.rs
 +++ b/src/app.rs
 @@ -591,0 +592 @@ pub struct App {
@@ -339,7 +339,7 @@ index d4bd77981..9664246fb 100644
 @@ -1374,0 +1429 @@ impl App {
 +                window.cancel_pointer_capture(cx);
 diff --git a/src/app/test_context.rs b/src/app/test_context.rs
-index d97482339..b90e0347f 100644
+index d974823..b90e034 100644
 --- a/src/app/test_context.rs
 +++ b/src/app/test_context.rs
 @@ -122,0 +123,18 @@ impl TestAppContext {
@@ -648,7 +648,7 @@ index d97482339..b90e0347f 100644
 +    }
 +
 diff --git a/src/bounds_tree.rs b/src/bounds_tree.rs
-index a96bfe55b..128b0df71 100644
+index a96bfe5..128b0df 100644
 --- a/src/bounds_tree.rs
 +++ b/src/bounds_tree.rs
 @@ -1 +1 @@
@@ -1465,7 +1465,7 @@ index a96bfe55b..128b0df71 100644
 @@ -235,0 +765 @@ where
 +        Ok(())
 diff --git a/src/element.rs b/src/element.rs
-index a3fc6269f..a5778d64f 100644
+index a3fc626..a5778d6 100644
 --- a/src/element.rs
 +++ b/src/element.rs
 @@ -274,0 +275,5 @@ impl<C: RenderOnce> IntoElement for Component<C> {
@@ -1478,7 +1478,7 @@ index a3fc6269f..a5778d64f 100644
 -pub struct GlobalElementId(pub(crate) SmallVec<[ElementId; 32]>);
 +pub struct GlobalElementId(pub(crate) SmallVec<[ElementId; 8]>);
 diff --git a/src/elements/div.rs b/src/elements/div.rs
-index 4d4e17691..6085ff990 100644
+index 4d4e176..6085ff9 100644
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
 @@ -47 +47 @@ use super::ImageCacheProvider;
@@ -1823,14 +1823,14 @@ index 4d4e17691..6085ff990 100644
 +}
 +
 diff --git a/src/gpui.rs b/src/gpui.rs
-index 805dbbdfe..79bf062e2 100644
+index 805dbbd..79bf062 100644
 --- a/src/gpui.rs
 +++ b/src/gpui.rs
 @@ -8,0 +9,2 @@ extern crate self as gpui;
 +mod accessibility;
 +pub use accessibility::*;
 diff --git a/src/interactive.rs b/src/interactive.rs
-index dafe623df..9d1b56a26 100644
+index dafe623..9d1b56a 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -88,0 +89,2 @@ pub enum TouchPhase {
@@ -1888,7 +1888,7 @@ index dafe623df..9d1b56a26 100644
 +}
 +
 diff --git a/src/platform.rs b/src/platform.rs
-index 047a00554..63b74237d 100644
+index 047a005..63b7423 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -0,0 +1,2 @@
@@ -1948,9 +1948,9 @@ index 047a00554..63b74237d 100644
 +    /// other platforms retain a horizontal resize fallback.
 +    Loop,
 +
-diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
+diff --git a/curr/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
 new file mode 100644
-index 000000000..cc321d859
+index 0000000..cc321d8
 --- /dev/null
 +++ b/src/platform/accessibility_bridge.rs
 @@ -0,0 +1,288 @@
@@ -2243,7 +2243,7 @@ index 000000000..cc321d859
 +    }
 +}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc7f..18c04a805 100644
+index d00fbdc..7d197db 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
 @@ -554,2 +554,4 @@ impl BladeRenderer {
@@ -2255,7 +2255,7 @@ index d00fbdc7f..18c04a805 100644
 +        unsafe { foreign_types::ForeignTypeRef::from_ptr(self.layer_ptr()) }
 @@ -651,0 +654 @@ impl BladeRenderer {
 +        self.encode_scene(scene, frame.texture_view());
-@@ -652,0 +656,129 @@ impl BladeRenderer {
+@@ -652,0 +656,136 @@ impl BladeRenderer {
 +        self.command_encoder.present(frame);
 +        let sync_point = self.gpu.submit(&mut self.command_encoder);
 +
@@ -2275,6 +2275,11 @@ index d00fbdc7f..18c04a805 100644
 +            return Err("cannot capture zero-sized GPU surface".into());
 +        }
 +        let format = self.surface.info().format;
++        let bgra = match format {
++            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb => true,
++            gpu::TextureFormat::Rgba8Unorm | gpu::TextureFormat::Rgba8UnormSrgb => false,
++            other => return Err(format!("unsupported capture surface format: {other:?}")),
++        };
 +        let unaligned_row = width
 +            .checked_mul(4)
 +            .ok_or_else(|| "capture row size overflow".to_owned())?;
@@ -2285,6 +2290,12 @@ index d00fbdc7f..18c04a805 100644
 +        let total_bytes = u64::from(bytes_per_row)
 +            .checked_mul(u64::from(height))
 +            .ok_or_else(|| "capture buffer size overflow".to_owned())?;
++        let total_bytes_usize =
++            usize::try_from(total_bytes).map_err(|_| "capture buffer size overflow".to_owned())?;
++        let rgba_bytes = u64::from(unaligned_row)
++            .checked_mul(u64::from(height))
++            .and_then(|bytes| usize::try_from(bytes).ok())
++            .ok_or_else(|| "capture pixel vector overflow".to_owned())?;
 +        let extent = gpu::Extent {
 +            width,
 +            height,
@@ -2342,17 +2353,13 @@ index d00fbdc7f..18c04a805 100644
 +        let sync_point = self.gpu.submit(&mut self.command_encoder);
 +        self.instance_belt.flush(&sync_point);
 +        self.atlas.after_frame(&sync_point);
-+        self.gpu.wait_for(&sync_point, !0);
++        if !self.gpu.wait_for(&sync_point, MAX_FRAME_TIME_MS) {
++            log::error!("GPU hung during capture readback");
++            while !self.gpu.wait_for(&sync_point, MAX_FRAME_TIME_MS) {}
++        }
 +        self.last_sync_point = None;
 +
-+        let bgra = matches!(
-+            format,
-+            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
-+        );
-+        let mut rgba = Vec::with_capacity(
-+            usize::try_from(u64::from(unaligned_row) * u64::from(height))
-+                .map_err(|_| "capture pixel vector overflow".to_owned())?,
-+        );
++        let mut rgba = Vec::with_capacity(rgba_bytes);
 +        let raw_ptr = readback_buffer.data();
 +        if raw_ptr.is_null() {
 +            self.gpu.destroy_buffer(readback_buffer);
@@ -2362,7 +2369,7 @@ index d00fbdc7f..18c04a805 100644
 +        }
 +        // SAFETY: `wait_for` has completed GPU writes to `readback_buffer`, which
 +        // was allocated with `total_bytes` in `Memory::Shared` host-readable memory.
-+        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes as usize) };
++        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes_usize) };
 +        let row_stride = bytes_per_row as usize;
 +        let row_bytes = unaligned_row as usize;
 +        for y in 0..(height as usize) {
@@ -2385,13 +2392,13 @@ index d00fbdc7f..18c04a805 100644
 +    }
 +
 +    fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
-@@ -669 +801 @@ impl BladeRenderer {
+@@ -669 +808 @@ impl BladeRenderer {
 -                    view: frame.texture_view(),
 +                    view: target_view,
-@@ -719 +851 @@ impl BladeRenderer {
+@@ -719 +858 @@ impl BladeRenderer {
 -                                view: frame.texture_view(),
 +                                view: target_view,
-@@ -908,10 +1039,0 @@ impl BladeRenderer {
+@@ -908,10 +1046,0 @@ impl BladeRenderer {
 -
 -        self.command_encoder.present(frame);
 -        let sync_point = self.gpu.submit(&mut self.command_encoder);
@@ -2403,7 +2410,7 @@ index d00fbdc7f..18c04a805 100644
 -        self.wait_for_gpu();
 -        self.last_sync_point = Some(sync_point);
 diff --git a/src/platform/linux/platform.rs b/src/platform/linux/platform.rs
-index 322f5d761..ba74f9790 100644
+index 322f5d7..ba74f97 100644
 --- a/src/platform/linux/platform.rs
 +++ b/src/platform/linux/platform.rs
 @@ -705 +705 @@ impl CursorStyle {
@@ -2415,7 +2422,7 @@ index 322f5d761..ba74f9790 100644
 +            CursorStyle::ResizeRightBracket => &["e-resize", "right_side"],
 +            CursorStyle::ResizeLeftRight | CursorStyle::Loop => &["ew-resize", "sb_h_double_arrow"],
 diff --git a/src/platform/linux/wayland.rs b/src/platform/linux/wayland.rs
-index 487bc9f38..504c60cd4 100644
+index 487bc9f..504c60c 100644
 --- a/src/platform/linux/wayland.rs
 +++ b/src/platform/linux/wayland.rs
 @@ -17 +17 @@ impl CursorStyle {
@@ -2427,7 +2434,7 @@ index 487bc9f38..504c60cd4 100644
 +            CursorStyle::ResizeRightBracket => Shape::EResize,
 +            CursorStyle::ResizeLeftRight | CursorStyle::Loop => Shape::EwResize,
 diff --git a/src/platform/linux/wayland/client.rs b/src/platform/linux/wayland/client.rs
-index 1ebdda3a2..9bf8b2741 100644
+index 1ebdda3..9bf8b27 100644
 --- a/src/platform/linux/wayland/client.rs
 +++ b/src/platform/linux/wayland/client.rs
 @@ -192,0 +193,250 @@ pub struct Output {
@@ -3125,7 +3132,7 @@ index 1ebdda3a2..9bf8b2741 100644
 +    }
 +}
 diff --git a/src/platform/linux/x11/client.rs b/src/platform/linux/x11/client.rs
-index fa9d0181c..e7252ada0 100644
+index fa9d018..e7252ad 100644
 --- a/src/platform/linux/x11/client.rs
 +++ b/src/platform/linux/x11/client.rs
 @@ -2217,0 +2218,2 @@ fn make_scroll_wheel_event(
@@ -3133,9 +3140,9 @@ index fa9d0181c..e7252ada0 100644
 +        is_momentum: false,
 @@ -2219,0 +2222 @@ fn make_scroll_wheel_event(
 +        wheel_ticks: Some(delta.map(|lines| lines / SCROLL_LINES)),
-diff --git a/var/folders/31/5t9ygsr14l198_s16mc9wymw0000gn/T/gpui-rebase-wr_e3zi3/curr/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
+diff --git a/curr/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
 new file mode 100644
-index 000000000..7a26c906f
+index 0000000..7a26c90
 --- /dev/null
 +++ b/src/platform/mac/accessibility.rs
 @@ -0,0 +1,1049 @@
@@ -4189,7 +4196,7 @@ index 000000000..7a26c906f
 +    }
 +}
 diff --git a/src/platform/mac/events.rs b/src/platform/mac/events.rs
-index 938db4b76..d4db4a629 100644
+index 938db4b..d4db4a6 100644
 --- a/src/platform/mac/events.rs
 +++ b/src/platform/mac/events.rs
 @@ -221,0 +222 @@ impl PlatformInput {
@@ -4202,7 +4209,7 @@ index 938db4b76..d4db4a629 100644
 +                        is_momentum: native_event.momentumPhase() != NSEventPhase::NSEventPhaseNone,
 +                        wheel_ticks: None,
 diff --git a/src/platform/mac/platform.rs b/src/platform/mac/platform.rs
-index ee393fbce..5c12b7d1c 100644
+index ee393fb..5c12b7d 100644
 --- a/src/platform/mac/platform.rs
 +++ b/src/platform/mac/platform.rs
 @@ -22 +22 @@ use cocoa::{
@@ -4469,7 +4476,7 @@ index ee393fbce..5c12b7d1c 100644
 +}
 +
 diff --git a/src/platform/mac/window.rs b/src/platform/mac/window.rs
-index 95efffa3e..ee90c6b4c 100644
+index 95efffa..cc13f2b 100644
 --- a/src/platform/mac/window.rs
 +++ b/src/platform/mac/window.rs
 @@ -0,0 +1,2 @@
@@ -4611,8 +4618,21 @@ index 95efffa3e..ee90c6b4c 100644
 +        native_accessibility::detach(this);
 @@ -2058,0 +2180 @@ extern "C" fn close_window(this: &Object, _: Sel) {
 +    native_accessibility::revoke_object(this);
+@@ -2404 +2526 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
+-    send_new_event(
++    let accepted = send_new_event(
+@@ -2407,2 +2529,5 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
+-    )
+-    .to_objc()
++    );
++    if !accepted {
++        window_state.lock().external_files_dragged = false;
++    }
++    accepted.to_objc()
+@@ -2429,0 +2555 @@ extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
++    window_state.lock().external_files_dragged = false;
 diff --git a/src/platform/test/platform.rs b/src/platform/test/platform.rs
-index 15b909199..e962e7f52 100644
+index 15b9091..e962e7f 100644
 --- a/src/platform/test/platform.rs
 +++ b/src/platform/test/platform.rs
 @@ -13 +13 @@ use std::{
@@ -4736,7 +4756,7 @@ index 15b909199..e962e7f52 100644
 +    }
 +
 diff --git a/src/platform/windows/events.rs b/src/platform/windows/events.rs
-index 9c10dcec4..57a344a8b 100644
+index 9c10dce..57a344a 100644
 --- a/src/platform/windows/events.rs
 +++ b/src/platform/windows/events.rs
 @@ -548,2 +548,2 @@ impl WindowsWindowInner {
@@ -4764,7 +4784,7 @@ index 9c10dcec4..57a344a8b 100644
 @@ -606,0 +616 @@ impl WindowsWindowInner {
 +            wheel_ticks: Some(Point { x: wheel_ticks, y: 0.0 }),
 diff --git a/src/platform/windows/util.rs b/src/platform/windows/util.rs
-index af71dfe4a..c741c0de8 100644
+index af71dfe..c741c0d 100644
 --- a/src/platform/windows/util.rs
 +++ b/src/platform/windows/util.rs
 @@ -126,0 +127,2 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
@@ -4773,7 +4793,7 @@ index af71dfe4a..c741c0de8 100644
 @@ -127,0 +130 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
 +        | CursorStyle::Loop
 diff --git a/src/scene.rs b/src/scene.rs
-index 758d06e59..8ab8b7634 100644
+index 758d06e..8ab8b76 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
 @@ -10,0 +11 @@ use crate::{
@@ -6170,14 +6190,14 @@ index 758d06e59..8ab8b7634 100644
 +    }
 +}
 diff --git a/src/taffy.rs b/src/taffy.rs
-index 29b4ce644..edd784808 100644
+index 29b4ce6..edd7848 100644
 --- a/src/taffy.rs
 +++ b/src/taffy.rs
 @@ -312 +312 @@ impl ToTaffy<taffy::style::Style> for Style {
 -            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0), fr(1.0))])])
 +            unit.map(|count| vec![repeat(count, vec![minmax(length(0.0_f32), fr(1.0_f32))])])
 diff --git a/src/text_system.rs b/src/text_system.rs
-index 85a3133ca..5b9520b24 100644
+index 85a3133..5b9520b 100644
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
 @@ -377 +377 @@ impl WindowTextSystem {
@@ -6187,7 +6207,7 @@ index 85a3133ca..5b9520b24 100644
 -            let mut decoration_runs = SmallVec::<[DecorationRun; 32]>::new();
 +            let mut decoration_runs = SmallVec::<[DecorationRun; 4]>::new();
 diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index 189a3e85c..581fcc10c 100644
+index 189a3e8..581fcc1 100644
 --- a/src/text_system/line.rs
 +++ b/src/text_system/line.rs
 @@ -37 +37 @@ pub struct ShapedLine {
@@ -6197,7 +6217,7 @@ index 189a3e85c..581fcc10c 100644
 -    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
 +    pub(crate) decoration_runs: SmallVec<[DecorationRun; 4]>,
 diff --git a/src/view.rs b/src/view.rs
-index 217971792..0b9d92eb4 100644
+index 2179717..0b9d92e 100644
 --- a/src/view.rs
 +++ b/src/view.rs
 @@ -16,0 +17 @@ struct AnyViewState {
@@ -6238,7 +6258,7 @@ index 217971792..0b9d92eb4 100644
 @@ -325,0 +346 @@ impl AnyWeakView {
 +            cache_epoch: 0,
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e11..c51dc5438 100644
+index 6d74a0e..c51dc54 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -55,0 +56,3 @@ use uuid::Uuid;
