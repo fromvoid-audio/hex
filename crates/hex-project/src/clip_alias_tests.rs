@@ -1400,3 +1400,154 @@ fn mixed_linked_pitch_edit_skips_midi_and_charges_audio_once() {
     );
     assert!(editor.can_redo());
 }
+
+#[test]
+fn audio_import_batch_overwriting_aliased_clip_prunes_dangling_aliases_and_reopens_cleanly() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track,
+        clip: original,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "audio".into(),
+            path: "original.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("imported")
+    };
+    let alias = duplicate(&mut editor, original);
+    assert!(editor.project().clip_alias(original).is_some());
+    assert_eq!(
+        editor.project().clip_alias(original),
+        editor.project().clip_alias(alias)
+    );
+
+    // 1. Overwrite `original` via `execute_audio_imports_prepared` (arrangement_import fast path).
+    //    `original` is replaced while `alias` survives; dangling member must be pruned so
+    //    save/reopen succeeds.
+    let overwrite_cmd = Command::from(crate::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+        track,
+        start: 0,
+        path: "drop.wav".into(),
+        source_sample_rate: 48_000,
+        source_frames: 48_000,
+        playback_frames: 48_000,
+        conversion_version: crate::IDENTITY_CONVERSION,
+    });
+    editor
+        .execute_audio_imports_prepared::<(), crate::Invalid>(vec![overwrite_cmd], |_, _| Ok(()))
+        .unwrap();
+    assert!(editor.project().clip(original).is_none());
+    assert!(editor.project().clip_alias(original).is_none());
+    assert!(editor.project().clip_alias(alias).is_some());
+    Project::from_snapshot(editor.project().snapshot())
+        .expect("project with pruned alias member must reopen cleanly");
+
+    // 2. Overwrite the last remaining alias member -> orphaned alias source must also be pruned.
+    let alias_start = editor.project().clip(alias).unwrap().start();
+    let overwrite_last = Command::from(crate::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+        track,
+        start: alias_start,
+        path: "drop2.wav".into(),
+        source_sample_rate: 48_000,
+        source_frames: 48_000,
+        playback_frames: 48_000,
+        conversion_version: crate::IDENTITY_CONVERSION,
+    });
+    editor
+        .execute_audio_imports_prepared::<(), crate::Invalid>(vec![overwrite_last], |_, _| Ok(()))
+        .unwrap();
+    assert!(!editor.project().has_clip_aliases());
+    Project::from_snapshot(editor.project().snapshot())
+        .expect("project with pruned last alias source must reopen cleanly");
+    assert!(editor.undo());
+    Project::from_snapshot(editor.project().snapshot())
+        .expect("undone project must also reopen cleanly");
+}
+
+#[test]
+fn stretch_midi_clip_edge_on_alias_scales_peer_source_loop_and_volume_on_compress_and_expand() {
+    let (mut editor, _, original) = midi();
+    editor
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
+            clip: original,
+            source_length: beat(4),
+            source_start: beat(0),
+            loop_start: beat(0),
+            loop_end: beat(4),
+            looping: true,
+            length: beat(4),
+        }))
+        .unwrap();
+    let vol = crate::MidiClipVolume::new(
+        vec![crate::MidiClipVolumePoint {
+            beat: beat(2),
+            incoming: crate::MidiClipGain::new(1.0).unwrap(),
+            value: crate::MidiClipGain::new(0.5).unwrap(),
+        }],
+        beat(4),
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
+            clip: original,
+            volume: vol,
+        }))
+        .unwrap();
+    let Created::Track(other_track) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "peer".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clips { first: alias, .. } = editor
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
+            clips: vec![original],
+            anchor: original,
+            track: other_track,
+            position: crate::ClipGroupPosition::Midi(beat(0)),
+        }))
+        .unwrap()
+    else {
+        panic!("alias")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::ReverseClips(vec![alias])))
+        .unwrap();
+
+    // 1. Compress original from 4 beats -> 2 beats: previously failed validation on peer loop_end=4 > 2.
+    editor
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
+            clip: original,
+            edge: crate::TrimEdge::Right,
+            beat: beat(2),
+        }))
+        .unwrap();
+    let peer = editor.project().midi_clip(alias).unwrap();
+    assert_eq!(peer.source_length(), beat(2));
+    assert_eq!(peer.loop_end(), beat(2));
+    assert_eq!(peer.volume().points()[0].beat, beat(1));
+    Project::from_snapshot(editor.project().snapshot())
+        .expect("compressed aliased MIDI clip must reopen cleanly");
+
+    // 2. Expand original from 2 beats -> 8 beats: peer loop_end and volume must scale to 8 and 4.
+    editor
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
+            clip: original,
+            edge: crate::TrimEdge::Right,
+            beat: beat(8),
+        }))
+        .unwrap();
+    let peer = editor.project().midi_clip(alias).unwrap();
+    assert_eq!(peer.source_length(), beat(8));
+    assert_eq!(peer.loop_end(), beat(8));
+    assert_eq!(peer.volume().points()[0].beat, beat(4));
+    Project::from_snapshot(editor.project().snapshot())
+        .expect("expanded aliased MIDI clip must reopen cleanly");
+}
