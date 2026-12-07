@@ -155,10 +155,11 @@ impl SessionPlayback {
                             hex_lattice::NativeRuntimeChain::empty(),
                         );
                         let frames = &self.scratch.returns[index][..output.len()];
+                        let owner_index = self.device_chains.len() + index;
                         match exec.push_task(
                             frames,
                             crate::wave_executor::WaveSlotSpec {
-                                owner_index: index,
+                                owner_index,
                                 chain: moved,
                                 frame_offset,
                                 stage_start: 0,
@@ -179,9 +180,9 @@ impl SessionPlayback {
                 let count = output.len();
                 for (index, slot_opt) in staged[..bus_count].iter().enumerate() {
                     if let Some(slot) = *slot_opt {
-                        let (owner_index, chain, err) =
+                        let (_, chain, err) =
                             exec.reclaim_task(slot, &mut self.scratch.returns[index][..count]);
-                        self.return_chains[owner_index] = chain;
+                        self.return_chains[index] = chain;
                         if first_err.is_none() && err.is_some() {
                             first_err = Some(SessionPlaybackError::DeviceRuntime);
                         }

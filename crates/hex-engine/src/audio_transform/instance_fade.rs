@@ -175,7 +175,8 @@ impl AudioTransformPreparation {
             .clone();
         let peak_limit = self
             .musical_peak_capture
-            .borrow()
+            .try_borrow()
+            .map_err(|_| Invalid("musical peak capture is already borrowed"))?
             .as_ref()
             .map(|capture| capture.limit);
         let (event_source, event_source_occurrences) = if peak_limit.is_some() {
@@ -249,8 +250,14 @@ impl AudioTransformPreparation {
             clip.looping = false;
             if let Some(metadata) = clip.metadata.as_mut() {
                 metadata.source_phase = 0;
+                metadata.musical_repeat = None;
             }
-            if let Some(capture) = self.musical_peak_capture.borrow_mut().as_mut() {
+            if let Some(capture) = self
+                .musical_peak_capture
+                .try_borrow_mut()
+                .map_err(|_| Invalid("musical peak capture is already borrowed"))?
+                .as_mut()
+            {
                 let summary = cached_peaks.as_deref().cloned().unwrap_or_default();
                 capture.destination = summary.peaks;
                 capture.destination_mean_squares = summary.mean_squares;
@@ -321,8 +328,14 @@ impl AudioTransformPreparation {
         clip.looping = false;
         if let Some(metadata) = clip.metadata.as_mut() {
             metadata.source_phase = 0;
+            metadata.musical_repeat = None;
         }
-        if let Some(capture) = self.musical_peak_capture.borrow_mut().as_mut() {
+        if let Some(capture) = self
+            .musical_peak_capture
+            .try_borrow_mut()
+            .map_err(|_| Invalid("musical peak capture is already borrowed"))?
+            .as_mut()
+        {
             let summary = summary
                 .map(|(_, summary)| Arc::unwrap_or_clone(summary))
                 .unwrap_or_default();

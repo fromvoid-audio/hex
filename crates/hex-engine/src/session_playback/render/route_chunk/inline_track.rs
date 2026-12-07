@@ -134,6 +134,8 @@ impl SessionPlayback {
             )?;
 
             let mut wave_err: Option<SessionPlaybackError> = None;
+            let mut reclaim_fallback = [[0.0_f32; 2]; crate::wave_executor::WAVE_MAX_FRAMES];
+            let fallback_len = output.len().min(reclaim_fallback.len());
             for (local, index) in (sub_start..sub_end).enumerate() {
                 if used_parallel_wave && let Some(slot) = staged_slots[local] {
                     self.finish_parallel_track_slot(
@@ -144,6 +146,7 @@ impl SessionPlayback {
                             arrangement_frame,
                             frame_offset,
                             output: &mut *output,
+                            fallback: &mut reclaim_fallback[..fallback_len],
                             capture: &mut *capture,
                             wave: &mut *wave,
                             release_cursor: &mut release_cursor,

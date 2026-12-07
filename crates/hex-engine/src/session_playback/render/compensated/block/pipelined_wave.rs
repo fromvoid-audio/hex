@@ -31,6 +31,13 @@ enum PipelinedStageOwner {
     Main,
 }
 
+struct PipelinedTrackMix<'a> {
+    send_buf: &'a mut [Frame],
+    ret_accum: Option<&'a mut [Frame]>,
+    return_written_mask: &'a mut u64,
+    main_accum: &'a mut [Frame],
+}
+
 pub(in crate::session_playback::render) struct PipelinedBlocksCall<'a, 'p, P: MediaPages + ?Sized> {
     pub(in crate::session_playback::render) revision: &'a PreparedRevision,
     pub(in crate::session_playback::render) timing: RouteChunkTiming,
@@ -627,11 +634,13 @@ impl SessionPlayback {
                                     index,
                                     audio,
                                     &track_ctx,
-                                    send_buf,
-                                    ret_accum,
-                                    &mut return_written_mask,
+                                    PipelinedTrackMix {
+                                        send_buf,
+                                        ret_accum,
+                                        return_written_mask: &mut return_written_mask,
+                                        main_accum: &mut pending_main_in[step & 1],
+                                    },
                                     capture,
-                                    &mut pending_main_in[step & 1],
                                 );
                                 self.telemetry.render_work.finish(work_start);
                             });
@@ -693,11 +702,13 @@ impl SessionPlayback {
                                 index,
                                 audio,
                                 &track_ctx,
-                                &mut scratch.send[..BLOCK_FRAMES],
-                                None,
-                                &mut return_written_mask,
+                                PipelinedTrackMix {
+                                    send_buf: &mut scratch.send[..BLOCK_FRAMES],
+                                    ret_accum: None,
+                                    return_written_mask: &mut return_written_mask,
+                                    main_accum: &mut pending_main_in[step & 1],
+                                },
                                 capture,
-                                &mut pending_main_in[step & 1],
                             )
                         })(
                         );
@@ -733,18 +744,20 @@ impl SessionPlayback {
         Ok(Some(effective_blocks * BLOCK_FRAMES))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn finish_pipelined_track_into_main(
         &mut self,
         index: usize,
         audio: &mut [Frame],
         track_ctx: &RouteBlockContext<'_>,
-        send_buf: &mut [Frame],
-        ret_accum: Option<&mut [Frame]>,
-        return_written_mask: &mut u64,
+        mix: PipelinedTrackMix<'_>,
         capture: &mut Option<&mut dyn CaptureSink>,
-        main_accum: &mut [Frame],
     ) -> Result<(), SessionPlaybackError> {
+        let PipelinedTrackMix {
+            send_buf,
+            ret_accum,
+            return_written_mask,
+            main_accum,
+        } = mix;
         self.finish_pipelined_main_track_audio(
             index,
             audio,

@@ -1417,3 +1417,128 @@ fn directed_frame_crop_reflects_events_with_one_forward_outer_fade() {
         }
     }
 }
+
+#[test]
+fn musical_repeat_outer_fade_clears_repeat_metadata_on_miss_and_hit() {
+    let (mut editor, clip, media) = fixture(false);
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        }))
+        .unwrap();
+    let settings = default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    let mut snapshot = editor.project().snapshot();
+    let c = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+    let edit = c.edit.as_mut().unwrap();
+    edit.view_start = 0;
+    edit.view_end = BeatTime::ONE.raw();
+    edit.placement = Some(AudioViewPlacement {
+        mode: AudioViewMode::Repeat,
+        outer_length: AudioDomainClock::Beats(BeatTime::from_raw(4 * BeatTime::ONE.raw())),
+        cycle_phase: 0,
+    });
+    // Constant 120 BPM at 16 kHz -> 1 beat = 8_000 frames, 4 beats = 32_000 frames.
+    c.duration = 32_000;
+    c.fade = ClipFade::new(32_000, 0, 0, 0).unwrap();
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let project_clip = project.clip(clip).unwrap();
+    let edit = project_clip.audio_edit().unwrap();
+    let asset = project.asset(project_clip.asset()).unwrap();
+    let tempo_map = project.tempo_map();
+    let projected = project_clip
+        .projected_outer_fade_preview(tempo_map, ClipFade::new(32_000, 0, 4_000, 4_000).unwrap())
+        .unwrap();
+
+    let _ = media;
+    let root_audio = Audio::new(16_000, vec![[0.5; 2]; 8_000]).unwrap();
+    let repeat = crate::MusicalRepeat {
+        cycle_ticks: BeatTime::ONE.raw(),
+        phase_ticks: 0,
+        first_read_ticks: 0,
+        displacement: 0,
+        frame_factor: 16_000_u128 * 60 * 1_000_000,
+        micro_bpm: 120_000_000,
+        first_root_start: 0,
+        cycle_root_start: 0,
+        cycle_root_end: 8_000,
+    };
+    assert_eq!(repeat.dest_start(0, 1), Some(8_000));
+    let raw_clip = crate::Clip::new(root_audio, 0, 32_000, true)
+        .unwrap()
+        .with_musical_repeat(repeat)
+        .unwrap();
+
+    let context = AudioTransformPreparation::default();
+    let fade = OuterPlaybackFade::Musical {
+        projected: &projected,
+        cache: Some(
+            crate::audio_transform::instance_fade::MusicalOuterFadeCache {
+                tempo_map,
+                edit,
+                asset,
+            },
+        ),
+    };
+    for (pass, expect_hit) in [("cache-miss", false), ("cache-hit", true)] {
+        let hits_before = context.cache_hits();
+        let baked = context
+            .finish_outer_fade(raw_clip.clone(), Some(fade))
+            .unwrap();
+        if expect_hit {
+            assert!(
+                context.cache_hits() > hits_before,
+                "{pass}: expected musical outer fade cache hit"
+            );
+        }
+        assert!(
+            baked
+                .metadata
+                .as_deref()
+                .is_none_or(|meta| meta.musical_repeat.is_none()),
+            "{pass}: baked musical outer fade must clear metadata.musical_repeat"
+        );
+        let output = crate::Project::new(
+            project.sample_rate(),
+            vec![crate::Track::new(vec![baked], 1.0, false).unwrap()],
+        )
+        .unwrap();
+        let mut renderer = crate::Renderer::new(&output);
+        renderer.seek(0);
+        renderer.play();
+        let mut pcm = vec![[0.0; 2]; 32_000];
+        for part in pcm.chunks_mut(256) {
+            renderer.render(part).unwrap();
+        }
+        // Start of beat 0 fades in from ~0.
+        assert!(
+            pcm[0][0].abs() < 0.01,
+            "{pass}: expected fade-in start near 0, got {}",
+            pcm[0][0]
+        );
+        // Start of beat 1 (frame 8_000) must stay at full 0.5 amplitude (NOT re-loop fade-in!).
+        assert!(
+            (pcm[8_000][0] - 0.5).abs() < 0.02,
+            "{pass}: expected beat 1 onset at full amplitude 0.5, got {}",
+            pcm[8_000][0]
+        );
+        // End of beat 3 (frame 31_999) must fade out to ~0 (NOT stay flat at 0.5!).
+        assert!(
+            pcm[31_999][0].abs() < 0.01,
+            "{pass}: expected fade-out end near 0, got {}",
+            pcm[31_999][0]
+        );
+    }
+}
