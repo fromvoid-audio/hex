@@ -321,8 +321,11 @@ pub(crate) fn isolated(
                 })
             })
     });
+    let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
     // Only retained processors can own a sidechain or auxiliary output.
-    // A missing key or destination on a retained route still fails validation.
+    // Sidechains keep missing keys so validation catches unsupported graphs;
+    // auxiliary device outputs keep only routes whose destination survives in
+    // the isolated bounce snapshot (return tracks are cleared below).
     if !snapshot.sidechains.is_empty() || !snapshot.device_output_routes.is_empty() {
         let processors: std::collections::BTreeSet<_> = snapshot
             .tracks
@@ -333,9 +336,14 @@ pub(crate) fn isolated(
         snapshot
             .sidechains
             .retain(|route| processors.contains(&route.device));
-        snapshot
-            .device_output_routes
-            .retain(|route| processors.contains(&route.device));
+        snapshot.device_output_routes.retain(|route| {
+            processors.contains(&route.device)
+                && match route.destination {
+                    hex_project::RoutingOwner::Main => true,
+                    hex_project::RoutingOwner::Track(id) => kept.contains(&id.value()),
+                    hex_project::RoutingOwner::Return(_) => false,
+                }
+        });
     }
     // Ancillary inventories have independent owners. Project them onto
     // the surviving rows before restoring the temporary render project.
@@ -349,7 +357,6 @@ pub(crate) fn isolated(
             )
         })
         .collect();
-    let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
     for track in &mut snapshot.tracks {
         let mut parent = track.parent_group;
         while let Some(id) = parent {
