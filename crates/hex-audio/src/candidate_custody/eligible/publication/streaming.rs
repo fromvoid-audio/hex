@@ -68,6 +68,15 @@ impl Workspace {
         self.handoff_diagnostic.take()
     }
 
+    pub(super) fn permits_paused_monitor(&self) -> bool {
+        self.valid()
+            && !self.has_action()
+            && self.scheduled.is_none()
+            && !self.source_changed
+            && !self.read_failed
+            && !self.capacity_conflict
+    }
+
     fn prepare(limit: usize) -> Result<Self, &'static str> {
         let mut extents: [Vec<StreamResourceExtent>; 2] = std::array::from_fn(|_| Vec::new());
         for rows in &mut extents {

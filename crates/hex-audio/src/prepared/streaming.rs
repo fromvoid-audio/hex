@@ -538,16 +538,17 @@ impl Callback {
             }
             self.invalidate_stream_readiness();
             if !fault {
-                if let Some(ActivePublication::Ordinary(active)) = self.custody.active_mut() {
-                    active
+                if let Some(mut active) = self
+                    .custody
+                    .active_mut()
+                    .and_then(ActivePublication::current_mut)
+                    && let Err(error) = active
                         .playback
-                        .apply_priority_stop(&self.transport.status().keyboard_activation);
-                } else {
-                    let _ = self.apply_stream_zero_page_action(
-                        PlaybackAction::Transport(PlaybackCommand::Stop),
-                        stop,
-                        false,
-                    );
+                        .apply_priority_stop(&self.transport.status().keyboard_activation)
+                {
+                    self.transport
+                        .status()
+                        .publish_rejected_action(stop, error.telemetry_rejection());
                 }
                 self.invalidate_gain_recording(
                     crate::gain_recording::AbortReason::TransportChanged,

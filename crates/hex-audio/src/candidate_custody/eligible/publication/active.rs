@@ -605,6 +605,14 @@ impl Active {
     pub(crate) fn runtime_mut(&mut self) -> Option<&mut ClaimedAudioCandidateRuntime> {
         self.state.runtime.as_mut()
     }
+    pub(crate) fn permits_paused_monitor(&self) -> bool {
+        self.state.domain_refs.iter().all(Option::is_none)
+            && self
+                .state
+                .streaming
+                .as_ref()
+                .is_none_or(streaming::Workspace::permits_paused_monitor)
+    }
     /// Caller has matched this exact current source and stopped fence. Unlike
     /// replacement, no successor exists yet; original runtime disposal closes
     /// its own origin book on control before a new native epoch can be admitted.

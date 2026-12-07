@@ -82,6 +82,39 @@ pub(super) fn reserved_state_bytes() -> usize {
     std::mem::size_of::<ClaimedState>()
 }
 impl AudioCandidateOwner {
+    /// Prepare a `PausedTrackMonitor` directly against this candidate's sealed
+    /// `PreparedRevision` without exposing a detached revision handle.
+    pub fn prepare_paused_track_monitor_on_control(
+        &self,
+        resources: Option<&crate::native_device_resources::PreparedDeviceResources>,
+        track: hex_project::TrackId,
+        max_runtime_bytes: usize,
+    ) -> Result<crate::PausedTrackMonitor, crate::SessionPlaybackError> {
+        let runtime = self
+            .inner
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::SessionPlaybackError::InvalidCommand)?;
+        let revision = runtime
+            .playback
+            .prepared_revision()
+            .ok_or(crate::SessionPlaybackError::InvalidCommand)?;
+        match resources {
+            Some(resources) => crate::PausedTrackMonitor::prepare_resident_on_control(
+                std::sync::Arc::clone(revision),
+                resources,
+                track,
+                max_runtime_bytes,
+            ),
+            None => crate::PausedTrackMonitor::prepare_on_control(
+                std::sync::Arc::clone(revision),
+                track,
+                max_runtime_bytes,
+            ),
+        }
+    }
+
     /// All reported refusals precede owner movement. Box allocation follows the
     /// existing control-side fatal-OOM convention. The host must preflight and
     /// charge this wrapper plus all simultaneous anchor/runtime storage first.
@@ -607,6 +640,125 @@ impl ClaimedAudioCandidateRuntime {
             false,
         )
     }
+    /// Render a separately prepared paused track monitor through the current
+    /// candidate runtime with an optional project output tap.
+    pub fn render_with_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut crate::session_playback::PausedTrackMonitor,
+        input: &[crate::Frame],
+        output: &mut [crate::Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+    ) -> Result<(), crate::Invalid> {
+        if self.inner.phase != ClaimedPhase::Current {
+            return Err(crate::Invalid("candidate runtime is not current"));
+        }
+        let runtime = self
+            .inner
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::Invalid("paused monitor requires a session runtime"))?;
+        runtime
+            .playback
+            .render_with_paused_track_monitor_and_tap(monitor, input, output, project)
+    }
+
+    /// Advance only the paused monitor's retained audio after input removal.
+    pub fn drain_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut crate::session_playback::PausedTrackMonitor,
+        output: &mut [crate::Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+    ) -> Result<bool, crate::Invalid> {
+        if self.inner.phase != ClaimedPhase::Current {
+            return Err(crate::Invalid("candidate runtime is not current"));
+        }
+        let runtime = self
+            .inner
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::Invalid("paused monitor requires a session runtime"))?;
+        runtime
+            .playback
+            .drain_paused_track_monitor_and_tap(monitor, output, project)
+    }
+
+    /// Render a paused track monitor through foreign effect endpoints.
+    pub fn render_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut crate::PausedTrackMonitor,
+        input: &[crate::Frame],
+        output: &mut [crate::Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), crate::Invalid> {
+        if self.inner.phase != ClaimedPhase::Current {
+            return Err(crate::Invalid("candidate runtime is not current"));
+        }
+        let runtime = self
+            .inner
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::Invalid("paused monitor requires a session runtime"))?;
+        runtime
+            .playback
+            .render_paused_track_monitor_with_foreign_and_tap(
+                monitor, input, output, project, foreign,
+            )
+    }
+
+    /// Drain a paused track monitor through foreign effect endpoints.
+    pub fn drain_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut crate::PausedTrackMonitor,
+        output: &mut [crate::Frame],
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<bool, crate::Invalid> {
+        if self.inner.phase != ClaimedPhase::Current {
+            return Err(crate::Invalid("candidate runtime is not current"));
+        }
+        let runtime = self
+            .inner
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::Invalid("paused monitor requires a session runtime"))?;
+        runtime
+            .playback
+            .drain_paused_track_monitor_with_foreign_and_tap(monitor, output, project, foreign)
+    }
+
+    /// Render loaned resident notes through the private downstream graph with
+    /// an optional project tap.
+    pub fn render_paused_source_monitor_with_foreign_and_tap(
+        &mut self,
+        monitor: &mut crate::PausedSourceMonitor,
+        output: &mut [crate::Frame],
+        observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), crate::Invalid> {
+        if self.inner.phase != ClaimedPhase::Current {
+            return Err(crate::Invalid("candidate runtime is not current"));
+        }
+        let runtime = self
+            .inner
+            .runtime
+            .as_mut()
+            .filter(|runtime| runtime.sampler_sources.is_none())
+            .ok_or(crate::Invalid(
+                "paused source monitor requires a session runtime",
+            ))?;
+        runtime
+            .playback
+            .render_paused_source_monitor_with_foreign_and_tap(
+                monitor, output, observer, project, foreign,
+            )
+    }
+
     /// The current covering graph is actually borrowed through this runtime's
     /// own original prepared-root handle. There is no detached report accessor.
     pub fn contains_streamed_sources(&self) -> bool {

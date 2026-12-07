@@ -40,7 +40,7 @@ impl<'a> PausedNoteBanks<'a> {
     pub(super) fn render(
         &mut self,
         scope: (AppliedAudioSource, u64),
-        playback: &mut Playback,
+        playback: &mut runtime_view::RuntimeMut<'_>,
         monitor: &mut hex_engine::PausedSourceMonitor,
         output: &mut [Frame],
         observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,

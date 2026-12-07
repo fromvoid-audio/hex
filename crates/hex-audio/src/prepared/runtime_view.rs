@@ -2,6 +2,7 @@
 //! adopt, clone, extract or expose a Playback from a constructor runtime.
 use super::*;
 use hex_engine::{AudioCandidateRuntimeStatus, ClaimedAudioCandidateRuntime};
+#[derive(Clone, Copy)]
 pub(super) enum RuntimeRef<'a> {
     Ordinary(&'a Playback),
     Eligible(&'a ClaimedAudioCandidateRuntime),
@@ -21,6 +22,15 @@ pub(super) struct ActiveMut<'a> {
     pub(super) playback: RuntimeMut<'a>,
 }
 impl ActivePublication {
+    pub(super) fn permits_paused_monitor(&self) -> bool {
+        match self {
+            Self::Ordinary(active) => active
+                .streams
+                .as_ref()
+                .is_none_or(|streams| streams.permits_paused_monitor()),
+            Self::Eligible(active) => active.permits_paused_monitor(),
+        }
+    }
     pub(super) fn current(&self) -> Option<ActiveRef<'_>> {
         match self {
             Self::Ordinary(active) => Some(ActiveRef {
@@ -79,6 +89,68 @@ impl RuntimeRef<'_> {
         match self {
             Self::Ordinary(p) => p.project_output_supported(tracks),
             Self::Eligible(p) => p.project_output_supported(tracks),
+        }
+    }
+    pub(super) fn render_with_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut hex_engine::PausedTrackMonitor,
+        input: &[Frame],
+        output: &mut [Frame],
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => {
+                p.render_with_paused_track_monitor_and_tap(monitor, input, output, project)
+            }
+            Self::Eligible(p) => {
+                p.render_with_paused_track_monitor_and_tap(monitor, input, output, project)
+            }
+        }
+    }
+    pub(super) fn drain_paused_track_monitor_and_tap(
+        &self,
+        monitor: &mut hex_engine::PausedTrackMonitor,
+        output: &mut [Frame],
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+    ) -> Result<bool, Invalid> {
+        match self {
+            Self::Ordinary(p) => p.drain_paused_track_monitor_and_tap(monitor, output, project),
+            Self::Eligible(p) => p.drain_paused_track_monitor_and_tap(monitor, output, project),
+        }
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn render_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut hex_engine::PausedTrackMonitor,
+        input: &[Frame],
+        output: &mut [Frame],
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => p.render_paused_track_monitor_with_foreign_and_tap(
+                monitor, input, output, project, foreign,
+            ),
+            Self::Eligible(p) => p.render_paused_track_monitor_with_foreign_and_tap(
+                monitor, input, output, project, foreign,
+            ),
+        }
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn drain_paused_track_monitor_with_foreign_and_tap(
+        &self,
+        monitor: &mut hex_engine::PausedTrackMonitor,
+        output: &mut [Frame],
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<bool, Invalid> {
+        match self {
+            Self::Ordinary(p) => {
+                p.drain_paused_track_monitor_with_foreign_and_tap(monitor, output, project, foreign)
+            }
+            Self::Eligible(p) => {
+                p.drain_paused_track_monitor_with_foreign_and_tap(monitor, output, project, foreign)
+            }
         }
     }
     fn status(&self) -> Option<AudioCandidateRuntimeStatus> {
@@ -327,6 +399,28 @@ impl RuntimeMut<'_> {
     }
     pub(super) fn position(&self) -> u64 {
         self.read().position()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn project_output_supported(&self, tracks: &[u64]) -> bool {
+        self.read().project_output_supported(tracks)
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn render_paused_source_monitor_with_foreign_and_tap(
+        &mut self,
+        monitor: &mut hex_engine::PausedSourceMonitor,
+        output: &mut [Frame],
+        observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
+        project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => p.render_paused_source_monitor_with_foreign_and_tap(
+                monitor, output, observer, project, foreign,
+            ),
+            Self::Eligible(p) => p.render_paused_source_monitor_with_foreign_and_tap(
+                monitor, output, observer, project, foreign,
+            ),
+        }
     }
     pub(super) fn main_output_latency_frames(&self) -> Option<u32> {
         self.read()
@@ -687,5 +781,201 @@ mod tests {
         proof.record_anchor_cells_on_control(&mut anchors).unwrap();
         anchor = anchors[0].take().unwrap();
         anchor.finish_disposal_on_control().unwrap();
+    }
+
+    #[test]
+    fn eligible_paused_monitor_renders_and_drains_through_unified_runtime_ref() {
+        use hex_engine::{AudioCandidateOwner, AudioStorageLedgerReservation, NativeDeviceClass};
+        use hex_lattice_contract::DeviceTypeId;
+        use hex_project::{Command, Created, Editor, Project};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
+                path: "audio.wav".into(),
+                sample_rate: 48_000,
+                frames: 8,
+            }))
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        editor
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 8,
+                source_offset: 0,
+                source_length: 8,
+                looping: false,
+            }))
+            .unwrap();
+        let utility = hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::Effect,
+            DeviceTypeId::from_static("hex.utility"),
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility,
+            }))
+            .unwrap();
+        let project = editor.project();
+        if !hex_engine::audio_storage_constructor_layout_supported() {
+            return;
+        }
+        let source = hex_engine::OwnedAudioSource::try_resident(48_000, vec![[0.25f32; 2]; 8])
+            .ok()
+            .unwrap();
+        let bank = hex_engine::OwnedAudioInputs::try_new(
+            vec![(asset, source)],
+            hex_engine::AudioStorageReservation {
+                allocation_items: 64,
+                handle_obligations: 256,
+                max_prepared_data_bytes: usize::MAX,
+                max_construction_data_bytes: usize::MAX,
+                caller_retained_bytes: 0,
+                caller_construction_bytes: 0,
+            },
+        )
+        .ok()
+        .unwrap();
+        let mut custody = hex_engine::AudioPreparationCustody::try_new_on_control().unwrap();
+        let input = hex_engine::AudioArrangementInput::new(project, 11, bank)
+            .with_audio_prepared_revision()
+            .with_source_context(hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 1,
+            });
+        let token = custody.begin_input_on_control(input).ok().unwrap();
+        let mut owner = match AudioCandidateOwner::try_new_on_control(custody, token) {
+            Ok(owner) => owner,
+            Err(refusal) => panic!("candidate refused: {:?}", refusal.reason),
+        };
+        owner
+            .seal_constructor_on_control(AudioStorageLedgerReservation {
+                data_rows: 4096,
+                handle_rows: 2048,
+                root_rows: 4,
+                max_retained_bytes: 64 * 1024 * 1024,
+                max_construction_peak_bytes: 64 * 1024 * 1024,
+            })
+            .unwrap();
+        let mut monitor = owner
+            .prepare_paused_track_monitor_on_control(None, track, 32 * 1024 * 1024)
+            .expect("prepare paused track monitor for Eligible candidate");
+        let (mut runtime, mut anchor) = owner.split_constructor_on_control().ok().unwrap();
+
+        let view = RuntimeRef::Eligible(&runtime);
+        let input = [[0.5f32, -0.5f32]; 64];
+        let mut out = [[0.0f32; 2]; 64];
+        view.render_with_paused_track_monitor_and_tap(&mut monitor, &input, &mut out, None)
+            .expect("Eligible runtime must render paused track monitor");
+        let mut tail = [[0.0f32; 2]; 64];
+        let _ = view
+            .drain_paused_track_monitor_and_tap(&mut monitor, &mut tail, None)
+            .expect("Eligible runtime must drain paused track monitor");
+        assert!(
+            out.iter()
+                .chain(tail.iter())
+                .flatten()
+                .any(|sample| sample.abs() > 1e-4),
+            "paused monitor on Eligible runtime must pass audio"
+        );
+        drop(monitor);
+
+        let proof = runtime.dispose_on_control().unwrap();
+        let mut anchors = [Some(anchor)];
+        proof.record_anchor_cells_on_control(&mut anchors).unwrap();
+        anchor = anchors[0].take().unwrap();
+        anchor.finish_disposal_on_control().unwrap();
+    }
+
+    #[cfg(feature = "allocation-probe")]
+    #[test]
+    fn eligible_priority_stop_in_streaming_callback_preserves_output_bound_keyboard_and_stops() {
+        use super::super::candidate_tests::{
+            anchored, candidate, finish, recover, serial, stage_eligible_for_test,
+        };
+
+        let Some(owner) = candidate() else {
+            return;
+        };
+        let _serial = serial();
+        let (mut control, mut data, errors, mut retirement) = anchored();
+        let ticket = stage_eligible_for_test(&mut control, owner);
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.begin_block();
+            callback.render(&mut [[0.0; 2]; 64]).unwrap();
+            assert!(matches!(
+                callback.custody.active(),
+                Some(ActivePublication::Eligible(_))
+            ));
+            assert!(
+                callback
+                    .custody
+                    .active()
+                    .is_some_and(ActivePublication::permits_paused_monitor),
+                "idle Eligible publication without active stream loans must permit paused monitors"
+            );
+        });
+        assert!(control.status.applied_revision.load(Acquire) > 0);
+
+        // Start playback and then issue an urgent Priority Stop (`control.stop()`),
+        // exercising `consume_stream_commands_through` on an active `Eligible` publication.
+        control.command(PlaybackCommand::Play).unwrap();
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.begin_block();
+            callback.render(&mut [[0.0; 2]; 64]).unwrap();
+        });
+        assert!(control.status.playing.load(Acquire));
+
+        control.stop();
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.begin_block();
+            callback.render(&mut [[0.0; 2]; 64]).unwrap();
+        });
+        assert!(!control.status.playing.load(Acquire));
+        assert_eq!(control.status.position.load(Acquire), 0);
+        assert_eq!(
+            control.status.rejected_action(),
+            None,
+            "Eligible Priority Stop must succeed cleanly without publishing a rejection"
+        );
+
+        let mut retirement = std::thread::spawn(move || {
+            let mut backend = Some(());
+            let mut pending = false;
+            let mut disposed = false;
+            let _ = crate::lifecycle::test_dispose_backend(
+                &mut backend,
+                &mut pending,
+                &mut disposed,
+                &mut retirement,
+                |_| Ok(()),
+            )
+            .unwrap();
+            retirement
+        })
+        .join()
+        .unwrap();
+        drop(data);
+        drop(errors);
+        let _ = retirement.advance().unwrap();
+        let ready = recover(&mut control, &ticket);
+        drop(ready);
+        drop(control);
+        finish(&mut retirement);
     }
 }

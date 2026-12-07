@@ -297,14 +297,10 @@ impl OrdinaryStreams {
     /// to service while a separately owned paused monitor renders.
     pub(crate) fn permits_paused_monitor(&self) -> bool {
         self.refs.iter().all(Option::is_none)
-            && self.workspace.as_ref().is_some_and(|workspace| {
-                workspace.valid()
-                    && !workspace.has_action()
-                    && workspace.scheduled.is_none()
-                    && !workspace.source_changed
-                    && !workspace.read_failed
-                    && !workspace.capacity_conflict
-            })
+            && self
+                .workspace
+                .as_ref()
+                .is_some_and(Workspace::permits_paused_monitor)
     }
 }
 impl Custody {
