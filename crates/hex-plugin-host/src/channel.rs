@@ -157,11 +157,14 @@ impl Channel {
     /// but bytes already queued after a terminal are never accepted as benign.
     pub fn reject_queued_after_reap(&mut self) -> Result<()> {
         let mut byte = [0];
-        match self.stream.read(&mut byte) {
-            Ok(0) => Ok(()),
-            Ok(_) => Err(Error::Protocol("trailing data after instance terminal")),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
-            Err(e) => Err(Error::IoAt("terminal socket read", e)),
+        loop {
+            match self.stream.read(&mut byte) {
+                Ok(0) => return Ok(()),
+                Ok(_) => return Err(Error::Protocol("trailing data after instance terminal")),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) => return Err(Error::IoAt("terminal socket read", e)),
+            }
         }
     }
     pub fn send(
@@ -439,6 +442,81 @@ pub(crate) fn wait_fds_slice(
         }
         Err(rustix::io::Errno::INTR) => FdWaitOutcome::Interrupted,
         Err(_) => FdWaitOutcome::Closed,
+    }
+}
+
+/// Wait on a readable `channel_fd` plus up to 3 exit-only descriptors (such as
+/// `cancellation.stream` and `child.stdout`).
+///
+/// On macOS/Darwin, `poll(2)` only reports `POLLHUP` on a `UnixStream` when
+/// `POLLIN` is requested, yet `cancellation.stream` may hold unread Spacebar
+/// transport bytes waiting for the UI thread. Any exit-only fd that reports
+/// `POLLIN` without `POLLHUP|POLLERR|POLLNVAL` is masked for the remainder of
+/// the wait slice so callers block on `channel_fd` instead of busy-spinning.
+#[cfg(unix)]
+pub(crate) fn wait_channel_and_exit_fds(
+    channel_fd: std::os::fd::BorrowedFd<'_>,
+    exit_fds: &[std::os::fd::BorrowedFd<'_>],
+    until: Instant,
+    max_slice: Duration,
+) -> FdWaitOutcome {
+    let remaining = until.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return FdWaitOutcome::TimedOut;
+    }
+    let slice_end = Instant::now() + remaining.min(max_slice);
+    let mut active_exit = [true; 3];
+    let exit_count = exit_fds.len().min(active_exit.len());
+    loop {
+        let rem = slice_end.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return FdWaitOutcome::TimedOut;
+        }
+        let timeout = to_timespec(rem);
+        let mut storage = [
+            rustix::event::PollFd::new(&channel_fd, rustix::event::PollFlags::IN),
+            rustix::event::PollFd::new(&channel_fd, rustix::event::PollFlags::IN),
+            rustix::event::PollFd::new(&channel_fd, rustix::event::PollFlags::IN),
+            rustix::event::PollFd::new(&channel_fd, rustix::event::PollFlags::IN),
+        ];
+        let mut count = 1usize;
+        let mut exit_map = [0usize; 3];
+        for (i, fd) in exit_fds[..exit_count].iter().enumerate() {
+            if active_exit[i] {
+                storage[count] = rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN);
+                exit_map[count - 1] = i;
+                count += 1;
+            }
+        }
+        match rustix::event::poll(&mut storage[..count], Some(&timeout)) {
+            Ok(0) => return FdWaitOutcome::TimedOut,
+            Ok(_) => {
+                if storage[..count].iter().any(|pfd| {
+                    pfd.revents().intersects(
+                        rustix::event::PollFlags::HUP
+                            | rustix::event::PollFlags::ERR
+                            | rustix::event::PollFlags::NVAL,
+                    )
+                }) {
+                    return FdWaitOutcome::Closed;
+                }
+                if storage[0].revents().contains(rustix::event::PollFlags::IN) {
+                    return FdWaitOutcome::Ready;
+                }
+                let mut masked_any = false;
+                for (slot, pfd) in storage[1..count].iter().enumerate() {
+                    if pfd.revents().contains(rustix::event::PollFlags::IN) {
+                        active_exit[exit_map[slot]] = false;
+                        masked_any = true;
+                    }
+                }
+                if !masked_any {
+                    return FdWaitOutcome::TimedOut;
+                }
+            }
+            Err(rustix::io::Errno::INTR) => return FdWaitOutcome::Interrupted,
+            Err(_) => return FdWaitOutcome::Closed,
+        }
     }
 }
 
@@ -825,6 +903,44 @@ mod send_tests {
         assert!(
             close_started.elapsed() < Duration::from_millis(250),
             "exit_fd close must wake immediately without waiting out deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_channel_and_exit_fds_ignores_unread_exit_bytes_and_wakes_on_close() {
+        let (channel, _channel_peer) = UnixStream::pair().unwrap();
+        let (exit_fd, mut exit_peer) = UnixStream::pair().unwrap();
+        // Queue unread bytes on the exit-only fd (simulating unread Spacebar transport bytes
+        // on `cancellation.stream`). Waiting must NOT busy-spin or discard the unread bytes.
+        exit_peer.write_all(&[0x55_u8; 4]).unwrap();
+        let started = Instant::now();
+        let slice = Duration::from_millis(15);
+        let outcome =
+            wait_channel_and_exit_fds(channel.as_fd(), &[exit_fd.as_fd()], started + slice, slice);
+        assert_eq!(
+            outcome,
+            FdWaitOutcome::TimedOut,
+            "unread bytes on an open exit-only fd must not trigger busy-spin wakeup"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "exit-only wait must sleep for the slice instead of busy-spinning"
+        );
+
+        // Closing the peer must still wake immediately via POLLHUP even while unread bytes exist.
+        drop(exit_peer);
+        let close_started = Instant::now();
+        let close_outcome = wait_channel_and_exit_fds(
+            channel.as_fd(),
+            &[exit_fd.as_fd()],
+            close_started + Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        assert_eq!(close_outcome, FdWaitOutcome::Closed);
+        assert!(
+            close_started.elapsed() < Duration::from_millis(250),
+            "peer close on exit-only fd must still wake immediately via POLLHUP"
         );
     }
 

@@ -83,6 +83,9 @@ struct GuiHostEvent {
 
 constexpr uint32_t STATUS_SLEEP_SKIPPED = 5;
 
+inline int g_ipc_in_fd = STDIN_FILENO;
+inline int g_ipc_out_fd = STDOUT_FILENO;
+
 enum class ReadResult { Ok, Eof, Error };
 
 ReadResult read_exact(int fd, uint8_t* buf, size_t n) {
@@ -114,8 +117,8 @@ bool send_frame(const std::vector<uint8_t>& payload) {
   std::memcpy(hdr, "HCLPPR01", 8);
   uint32_t len = uint32_t(payload.size());
   for (unsigned i = 0; i < 4; ++i) hdr[8 + i] = uint8_t(len >> (8 * i));
-  return write_exact(STDOUT_FILENO, hdr, sizeof(hdr)) &&
-         (payload.empty() || write_exact(STDOUT_FILENO, payload.data(), payload.size()));
+  return write_exact(g_ipc_out_fd, hdr, sizeof(hdr)) &&
+         (payload.empty() || write_exact(g_ipc_out_fd, payload.data(), payload.size()));
 }
 
 void write_error(uint64_t instance_gen, uint64_t op_gen, uint8_t opcode,

@@ -8,6 +8,7 @@
 #include "persistent/lifecycle_ops.hpp"
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <stdexcept>
 #include <string>
 #include <sys/resource.h>
@@ -16,6 +17,39 @@
 
 using namespace Controlled;
 using namespace PersistentHelper;
+
+namespace {
+
+// Duplicate inherited stdin/stdout pipes to private FD_CLOEXEC descriptors and
+// redirect fd 0/1 to /dev/null before loading any third-party CLAP binary so
+// stray plugin prints cannot corrupt HCLPPR01 wire framing.
+bool isolate_stdio_ipc() {
+  int in_fd = ::fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+  if (in_fd < 0) return false;
+  int out_fd = ::fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+  if (out_fd < 0) {
+    ::close(in_fd);
+    return false;
+  }
+  int devnull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+  if (devnull < 0) {
+    ::close(in_fd);
+    ::close(out_fd);
+    return false;
+  }
+  if (::dup2(devnull, STDIN_FILENO) < 0 || ::dup2(devnull, STDOUT_FILENO) < 0) {
+    if (devnull > STDERR_FILENO) ::close(devnull);
+    ::close(in_fd);
+    ::close(out_fd);
+    return false;
+  }
+  if (devnull > STDERR_FILENO) ::close(devnull);
+  g_ipc_in_fd = in_fd;
+  g_ipc_out_fd = out_fd;
+  return true;
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -46,6 +80,11 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  if (!isolate_stdio_ipc()) {
+    std::fputs("failed to isolate IPC stdio descriptors\n", stderr);
+    return 2;
+  }
+
   Session session;
 #if defined(__APPLE__) && defined(__aarch64__)
   try {
@@ -61,7 +100,7 @@ int main(int argc, char** argv) {
 
   while (keep_running) {
     uint8_t hdr[12];
-    ReadResult rr = read_exact(STDIN_FILENO, hdr, sizeof(hdr));
+    ReadResult rr = read_exact(g_ipc_in_fd, hdr, sizeof(hdr));
     if (rr == ReadResult::Eof) break;
     if (rr != ReadResult::Ok) return 2;
     if (std::memcmp(hdr, "HCLPPQ01", 8) != 0) return 2;
@@ -71,7 +110,7 @@ int main(int argc, char** argv) {
     if (payload_len < 17 || payload_len > MAX_FRAME_PAYLOAD) return 2;
 
     std::vector<uint8_t> payload(payload_len);
-    if (read_exact(STDIN_FILENO, payload.data(), payload.size()) != ReadResult::Ok) {
+    if (read_exact(g_ipc_in_fd, payload.data(), payload.size()) != ReadResult::Ok) {
       return 2;
     }
 
@@ -103,10 +142,12 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
       session.faulted = true;
       write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, true, e.what());
+      keep_running = false;
     } catch (...) {
       session.faulted = true;
       write_error(expected_gen, op_gen, opcode, ERR_PROTOCOL, true,
                   "plugin threw non-standard exception");
+      keep_running = false;
     }
   }
   return 0;

@@ -188,7 +188,7 @@ impl PersistentClapSession {
         self.stdout = None;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
-            match child.wait() {
+            match wait_child_eintr(&mut child) {
                 Ok(st) => {
                     self.direct_reaped = true;
                     self.last_exit_code = st.code();
@@ -218,6 +218,25 @@ enum IoDeadlineErr {
     Broken,
 }
 
+fn wait_child_eintr(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        match child.wait() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn try_wait_child_eintr(child: &mut Child) -> std::io::Result<Option<std::process::ExitStatus>> {
+    loop {
+        match child.try_wait() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn wait_child_with_eof_sentinel<Fd: std::os::fd::AsFd + Read>(
     child: &mut Child,
@@ -229,21 +248,21 @@ pub(super) fn wait_child_with_eof_sentinel<Fd: std::os::fd::AsFd + Read>(
     let mut post_eof_yielded = false;
     let mut discard = [0u8; 256];
     loop {
-        match child.try_wait() {
+        match try_wait_child_eintr(child) {
             Ok(Some(st)) => return Ok(st),
             Ok(None) => {}
             Err(_) => {
                 let _ = child.kill();
-                return child.wait();
+                return wait_child_eintr(child);
             }
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             let _ = child.kill();
-            return child.wait();
+            return wait_child_eintr(child);
         };
         if remaining.is_zero() {
             let _ = child.kill();
-            return child.wait();
+            return wait_child_eintr(child);
         }
         if !sentinel_eof && let Some(fd) = sentinel.as_deref_mut() {
             match poll_fd(fd, rustix::event::PollFlags::IN, remaining) {
@@ -289,7 +308,7 @@ pub(super) fn wait_child_with_eof_sentinel<Fd>(
     _grace: Duration,
 ) -> std::io::Result<std::process::ExitStatus> {
     let _ = child.kill();
-    child.wait()
+    wait_child_eintr(child)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
