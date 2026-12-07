@@ -283,16 +283,18 @@ fn record_panic_and_flush_log(
 ) {
     // Use try_lock so a panic originating while holding the log mutex never
     // deadlocks the panicking thread.
-    let Ok(mut guard) = log.try_lock() else {
+    let Ok(guard) = log.try_lock() else {
         return;
     };
-    if let Ok(session_log) = guard.as_mut() {
+    if let Ok(session_log) = guard.as_ref() {
         let _ = session_log.handle().record_typed(
             hex_diagnostics::Level::Error,
             hex_diagnostics::Category::Uncategorised,
             message,
         );
-        let _ = session_log.shutdown();
+        // Flush without shutting down so caught (`catch_unwind`) or non-fatal
+        // worker panics do not permanently blind diagnostics for the session.
+        let _ = session_log.flush();
     }
 }
 
@@ -715,6 +717,21 @@ mod startup_exit_tests {
                 && contents.contains("panic at main.rs:42:5: simulated crash"),
             "panic hook helper must record error and flush session log: {contents}"
         );
+        assert!(
+            !contents.contains("session_finished"),
+            "panic hook flush must keep diagnostics alive after a caught/non-fatal panic"
+        );
+        {
+            let mut guard = shared.lock().unwrap();
+            let session_log = guard.as_mut().unwrap();
+            session_log
+                .handle()
+                .record("subsequent diagnostics after caught panic")
+                .unwrap();
+            session_log.shutdown().unwrap();
+        }
+        let final_contents = fs::read_to_string(&log_path).unwrap();
+        assert!(final_contents.contains("subsequent diagnostics after caught panic"));
     }
 }
 
