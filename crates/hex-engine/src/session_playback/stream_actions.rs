@@ -232,6 +232,7 @@ impl SessionPlayback {
                 self.scratch
                     .routes
                     .copy_from_slice(&self.route_state.routes);
+                self.scratch.pending_scene_follow = None;
                 for route in &mut self.scratch.routes {
                     route.pending = None;
                     route.owner = match route.owner {
@@ -265,6 +266,8 @@ impl SessionPlayback {
                 {
                     return Err(Invalid("stream route due time changed"));
                 }
+                self.scratch.pending_scene_follow =
+                    self.pending_scene_follow_after_route_command(command, moment.target_beat);
                 let (arrangement, pass) = if moment.immediate && !prepared.playing_after_commit() {
                     // A paused command does not normalize the committed cursor.
                     // Play performs that normalization at the render frontier.
@@ -285,6 +288,7 @@ impl SessionPlayback {
             prepared.ordinary,
             super::stream_demand::StreamChunkQuery {
                 routes: &self.scratch.routes,
+                pending_scene_follow: self.scratch.pending_scene_follow,
                 performance_frame: performance,
                 arrangement_frame: arrangement,
                 route_generation: self.route_state.generation,
@@ -320,15 +324,15 @@ impl SessionPlayback {
             None => Ok((frame, self.clocks.arrangement_loop_pass)),
         }
     }
-    fn project_due_stream_routes(
+    fn project_due_stream_routes_up_to(
         &mut self,
-        performance: u64,
+        horizon: u64,
         anchor: Option<SessionClockAnchor>,
     ) -> Result<(), Invalid> {
         for index in 0..self.scratch.routes.len() {
             let Some(pending) = self.scratch.routes[index]
                 .pending
-                .filter(|pending| pending.frame <= performance)
+                .filter(|pending| pending.frame <= horizon)
             else {
                 continue;
             };
@@ -357,6 +361,26 @@ impl SessionPlayback {
             .map_err(|e| Invalid(e.diagnostic_message()))?;
         }
         Ok(())
+    }
+    fn project_due_stream_routes(
+        &mut self,
+        performance: u64,
+        anchor: Option<SessionClockAnchor>,
+    ) -> Result<(), Invalid> {
+        let mut last_trigger = None;
+        while let Some(follow) = self
+            .scratch
+            .pending_scene_follow
+            .filter(|follow| follow.trigger_frame <= performance)
+        {
+            if last_trigger.is_some_and(|prev| follow.trigger_frame <= prev) {
+                break;
+            }
+            last_trigger = Some(follow.trigger_frame);
+            self.stage_due_scene_follow(follow.trigger_frame);
+            self.project_due_stream_routes_up_to(follow.trigger_frame, anchor)?;
+        }
+        self.project_due_stream_routes_up_to(performance, anchor)
     }
     /// Visit every stream chunk in the next quantum of at most 256 frames.
     /// The returned width is capped even when the caller asks for more; callers
@@ -407,6 +431,7 @@ impl SessionPlayback {
             self.scratch
                 .routes
                 .copy_from_slice(&self.route_state.routes);
+            self.scratch.pending_scene_follow = self.route_state.pending_scene_follow;
             self.project_due_stream_routes(performance, self.clocks.anchor)
                 .map_err(Error::Projection)?;
             let visitor_failed = std::cell::Cell::new(false);
@@ -417,6 +442,7 @@ impl SessionPlayback {
                     ordinary,
                     super::stream_demand::StreamChunkQuery {
                         routes: &self.scratch.routes,
+                        pending_scene_follow: self.scratch.pending_scene_follow,
                         performance_frame: performance,
                         arrangement_frame: arrangement,
                         route_generation: self.route_state.generation,
@@ -461,11 +487,15 @@ impl SessionPlayback {
         ordinary: bool,
     ) -> Result<StreamChunkWindow, Invalid> {
         if (!ordinary && !self.supports_closed_stream_demand())
-            || !self
+            || (!self
                 .route_state
                 .routes
                 .iter()
                 .any(|route| route.pending.is_some_and(|pending| pending.frame == due))
+                && self
+                    .route_state
+                    .pending_scene_follow
+                    .is_none_or(|follow| follow.trigger_frame != due))
         {
             return Err(Invalid("stream scheduled boundary differs"));
         }
@@ -473,11 +503,13 @@ impl SessionPlayback {
         self.scratch
             .routes
             .copy_from_slice(&self.route_state.routes);
+        self.scratch.pending_scene_follow = self.route_state.pending_scene_follow;
         self.project_due_stream_routes(due, self.clocks.anchor)?;
         self.visit_stream_chunk_in_scope(
             ordinary,
             super::stream_demand::StreamChunkQuery {
                 routes: &self.scratch.routes,
+                pending_scene_follow: self.scratch.pending_scene_follow,
                 performance_frame: due,
                 arrangement_frame: arrangement,
                 route_generation: self.route_state.generation,

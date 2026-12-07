@@ -333,6 +333,12 @@ impl SessionPlayback {
         }
         Err(Invalid("midi recording input was not prepared"))
     }
+    pub(crate) fn midi_capture_finish_fault(&self, take_id: u64) -> Option<MidiCaptureFault> {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
+            return keyboard.capture_finish_fault(take_id);
+        }
+        self.foreign_arrangement.capture_finish_fault(take_id)
+    }
     pub(crate) fn midi_capture_fault(&self, take_id: u64) -> Option<MidiCaptureFault> {
         if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
             keyboard

@@ -229,13 +229,11 @@ impl ForeignArrangement {
                     // The retained worker still owns monitor notes even when the
                     // arrangement clock restarts. Preserve them to release safely.
                     candidate.committed.live = donor.committed.live;
+                    candidate.committed.hardware = donor.committed.hardware;
                     if !same_keyboard {
                         candidate.committed.live.disconnect();
+                        candidate.committed.hardware.disconnect();
                     }
-                    candidate
-                        .committed
-                        .hardware
-                        .inherit_budget(&donor.committed.hardware);
                 }
             }
         }

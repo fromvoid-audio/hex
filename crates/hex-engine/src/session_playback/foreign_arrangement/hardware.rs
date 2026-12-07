@@ -110,10 +110,6 @@ impl Gates {
         self.remaining = NOTE_BUDGET;
     }
 
-    pub(super) fn inherit_budget(&mut self, old: &Self) {
-        self.remaining = old.remaining;
-    }
-
     fn record_gate(
         capture: &mut Option<(&mut CaptureStorage, u64)>,
         gate: Gate,

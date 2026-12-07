@@ -17,6 +17,7 @@ pub(super) struct HandoffDemand<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct StreamChunkQuery<'a> {
     pub(super) routes: &'a [TrackRoute],
+    pub(super) pending_scene_follow: Option<PendingSceneFollow>,
     pub(super) performance_frame: u64,
     pub(super) arrangement_frame: u64,
     pub(super) route_generation: u64,
@@ -66,6 +67,7 @@ impl SessionPlayback {
                 && (!self.supports_closed_stream_demand()
                     || !previous.supports_closed_stream_demand()))
             || previous.clocks.playing != (fade_remaining != 0)
+            || previous.route_state.pending_scene_follow.is_some()
             || previous
                 .route_state
                 .routes
@@ -384,6 +386,7 @@ impl SessionPlayback {
             self.handoff_policy.linear_arrangement_export,
             StreamChunkQuery {
                 routes: &self.route_state.routes,
+                pending_scene_follow: self.route_state.pending_scene_follow,
                 performance_frame: self.clocks.performance_frame,
                 arrangement_frame: self.clocks.arrangement_frame,
                 route_generation: self.route_state.generation,
@@ -435,6 +438,7 @@ impl SessionPlayback {
         self.visit_stream_chunk_sources_at(
             StreamChunkQuery {
                 routes: &self.route_state.routes,
+                pending_scene_follow: self.route_state.pending_scene_follow,
                 performance_frame: self.clocks.performance_frame,
                 arrangement_frame: self.clocks.arrangement_frame,
                 route_generation: self.route_state.generation,

@@ -11,6 +11,7 @@ impl SessionPlayback {
     ) -> Result<StreamChunkWindow, Invalid> {
         let StreamChunkQuery {
             routes,
+            pending_scene_follow,
             performance_frame,
             arrangement_frame,
             route_generation,
@@ -46,6 +47,11 @@ impl SessionPlayback {
             .filter_map(|route| route.pending)
             .filter(|pending| pending.frame > performance_frame)
             .map(|pending| pending.frame)
+            .chain(
+                pending_scene_follow
+                    .filter(|follow| follow.trigger_frame > performance_frame)
+                    .map(|follow| follow.trigger_frame),
+            )
             .min()
         {
             window.frames = window
@@ -77,17 +83,22 @@ impl SessionPlayback {
             {
                 continue;
             }
-            let owner = if let Some(pending) = route
+            let due_transition = if let Some(pending) = route
                 .pending
                 .filter(|pending| pending.frame <= performance_frame)
             {
+                Some((pending.target, pending.beat, pending.note_chase))
+            } else if let Some(follow) =
+                pending_scene_follow.filter(|follow| follow.trigger_frame <= performance_frame)
+            {
+                self.scene_follow_target_for_track(follow, route.id)
+                    .map(|target| (target, follow.trigger_beat, follow.note_chase))
+            } else {
+                None
+            };
+            let owner = if let Some((target, beat, note_chase)) = due_transition {
                 let next = self
-                    .owner_for_target(
-                        pending.target,
-                        pending.beat,
-                        performance_frame,
-                        pending.note_chase,
-                    )
+                    .owner_for_target(target, beat, performance_frame, note_chase)
                     .map_err(|error| Invalid(error.diagnostic_message()))?;
                 // The owner left at this frame fades out over the window.
                 if let RouteOwner::SessionAudio { clip, launch_frame } = route.owner
@@ -419,6 +430,57 @@ impl SessionPlayback {
                     Ok(())
                 },
             );
+        }
+        let prefetch_end = self.clocks.performance_frame.saturating_add(horizon);
+        if let Some(follow) = self
+            .route_state
+            .pending_scene_follow
+            .filter(|follow| follow.trigger_frame < prefetch_end)
+            && let Some((cell_start, cell_end)) =
+                self.revision.session().scene_cell_range(follow.next_scene)
+        {
+            let follow_start = follow.trigger_frame.max(self.clocks.performance_frame);
+            let follow_frames =
+                usize::try_from(prefetch_end.saturating_sub(follow_start)).unwrap_or(usize::MAX);
+            for scene_position in cell_start..cell_end {
+                let Some(cell_index) = self.revision.session().scene_cell_index(scene_position)
+                else {
+                    continue;
+                };
+                let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+                    continue;
+                };
+                let crate::PreparedSessionCellContent::Audio(clip) = cell.content else {
+                    continue;
+                };
+                let Some(track_index) = self
+                    .route_state
+                    .routes
+                    .iter()
+                    .position(|route| route.id == cell.track)
+                else {
+                    continue;
+                };
+                if raw_audio
+                    && !tracks
+                        .get(track_index)
+                        .is_some_and(crate::Track::audio_content_enabled)
+                {
+                    continue;
+                }
+                let _ = self.visit_session_audio_demand(
+                    clip,
+                    follow.trigger_frame,
+                    follow_start,
+                    follow_frames,
+                    &mut |extent| {
+                        if let crate::StreamResourceKey::Audio(source) = extent.source {
+                            pages.prefetch_exact_page(source, extent.page_index);
+                        }
+                        Ok(())
+                    },
+                );
+            }
         }
 
         let scalar_bindings = self

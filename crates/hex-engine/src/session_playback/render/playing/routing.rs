@@ -185,9 +185,70 @@ impl SessionPlayback {
         }
     }
 
+    pub(in crate::session_playback) fn retained_scene_follow(
+        &self,
+        pending: Option<PendingSceneFollow>,
+    ) -> Option<PendingSceneFollow> {
+        pending.filter(|follow| {
+            matches!(
+                self.revision
+                    .session()
+                    .scene_follow_action(follow.source_scene),
+                Some(hex_project::SceneFollowAction::NextScene { .. })
+            ) && self
+                .revision
+                .session()
+                .scene_cell_range(follow.next_scene)
+                .is_some()
+        })
+    }
+
+    pub(in crate::session_playback) fn scene_follow_cell_target(
+        &self,
+        cell: crate::PreparedSessionCell,
+    ) -> Option<RouteTarget> {
+        match cell.content {
+            crate::PreparedSessionCellContent::Stop => Some(RouteTarget::Silence),
+            crate::PreparedSessionCellContent::Midi(clip) => {
+                crate::session_inventory::EffectiveSessionMidi::new(
+                    self.revision.session(),
+                    self.midi_admission.as_ref(),
+                )
+                .midi_clip(clip)
+                .is_some_and(|prepared| prepared.track == cell.track)
+                .then_some(RouteTarget::Session(clip))
+            }
+            crate::PreparedSessionCellContent::Audio(clip) => self
+                .revision
+                .session()
+                .audio_clip(clip)
+                .is_some_and(|prepared| prepared.track == cell.track)
+                .then_some(RouteTarget::Session(clip)),
+        }
+    }
+
+    pub(in crate::session_playback) fn scene_follow_target_for_track(
+        &self,
+        follow: PendingSceneFollow,
+        track: TrackId,
+    ) -> Option<RouteTarget> {
+        let (start, end) = self
+            .revision
+            .session()
+            .scene_cell_range(follow.next_scene)?;
+        for scene_position in start..end {
+            let cell_index = self.revision.session().scene_cell_index(scene_position)?;
+            let cell = self.revision.session().cells().get(cell_index).copied()?;
+            if cell.track == track {
+                return self.scene_follow_cell_target(cell);
+            }
+        }
+        None
+    }
+
     /// Stage a due deterministic next-scene follow action into `self.route_scratch`
     /// right before `apply_due_routes` executes, performing zero heap allocations.
-    pub(super) fn stage_due_scene_follow(&mut self, performance_frame: u64) {
+    pub(in crate::session_playback) fn stage_due_scene_follow(&mut self, performance_frame: u64) {
         let Some(follow) = self.scratch.pending_scene_follow else {
             return;
         };
@@ -205,33 +266,8 @@ impl SessionPlayback {
             let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
                 continue;
             };
-            let target = match cell.content {
-                crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
-                crate::PreparedSessionCellContent::Midi(clip) => {
-                    if crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    )
-                    .midi_clip(clip)
-                    .is_some_and(|prepared| prepared.track == cell.track)
-                    {
-                        RouteTarget::Session(clip)
-                    } else {
-                        continue;
-                    }
-                }
-                crate::PreparedSessionCellContent::Audio(clip) => {
-                    if self
-                        .revision
-                        .session()
-                        .audio_clip(clip)
-                        .is_some_and(|prepared| prepared.track == cell.track)
-                    {
-                        RouteTarget::Session(clip)
-                    } else {
-                        continue;
-                    }
-                }
+            let Some(target) = self.scene_follow_cell_target(cell) else {
+                continue;
             };
             let Some(track_index) = self
                 .scratch

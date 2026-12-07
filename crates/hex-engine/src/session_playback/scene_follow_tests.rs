@@ -338,3 +338,99 @@ fn rollback_at_scene_follow_trigger_preserves_pending_scene_follow() {
         Some((scenes[1], scenes[2], 192_000))
     );
 }
+
+#[test]
+fn stream_demand_caps_window_and_visits_due_scene_follow_targets_and_release() {
+    let FollowFixture {
+        editor,
+        scenes,
+        clips,
+        ..
+    } = three_scene_audio_project(120_000_000, None);
+    let clip_frames = RATE as u64 * 4;
+    let project = editor.project();
+    let assets: Vec<_> = project.assets().map(|asset| asset.id()).collect();
+    let sources: BTreeMap<_, _> = assets
+        .iter()
+        .enumerate()
+        .map(|(i, &asset)| {
+            (
+                asset,
+                crate::compile::PreparedAudioSource::Streamed(Arc::new(
+                    crate::StreamedSourceMetadata::new(
+                        crate::StreamSourceKey::new(7, asset),
+                        RATE,
+                        RATE,
+                        clip_frames,
+                        clip_frames,
+                        hex_project::IDENTITY_CONVERSION,
+                        [(i + 1) as u8; 32],
+                    )
+                    .unwrap(),
+                )),
+            )
+        })
+        .collect();
+    let table = Arc::new(SineTable::new());
+    let prepared = Arc::new(
+        PreparedRevision::prepare_with_prepared_audio_sources(project, &sources, 7, table, None)
+            .unwrap(),
+    );
+    let mut pb = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
+    pb.apply(SessionPlaybackCommand::LaunchScene {
+        scene: scenes[0],
+        quantization: LaunchQuantization::Immediate,
+    })
+    .unwrap();
+    pb.apply(SessionPlaybackCommand::Play).unwrap();
+    assert_eq!(
+        pb.pending_scene_follow(),
+        Some((scenes[0], scenes[1], 96_000))
+    );
+
+    // 1. `preview_stream_device_insert` must refuse while a scene follow is pending.
+    let mut candidate = SessionPlayback::new(prepared).unwrap();
+    let mut ignored = Vec::new();
+    let err = candidate.preview_stream_device_insert(&mut pb, 64, 256, true, &mut |e| {
+        ignored.push(e);
+        Ok(())
+    });
+    assert_eq!(err, Err(SessionPlaybackError::InvalidCommand));
+
+    // 2. Just before `trigger_frame`, stream demand must cap `window.frames` at `trigger_frame - performance_frame`.
+    pb.clocks.performance_frame = 95_900;
+    let mut before_extents = Vec::new();
+    let before_window = pb
+        .visit_ordinary_stream_chunk(256, Some(true), &mut |e| {
+            before_extents.push(e);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(before_window.frames, 100);
+
+    // 3. At `trigger_frame`, stream demand must visit BOTH the outgoing clip-0
+    // release-fade pages and the incoming clip-1 pages.
+    pb.clocks.performance_frame = 96_000;
+    let mut due_extents = Vec::new();
+    let due_window = pb
+        .visit_ordinary_stream_chunk(256, Some(true), &mut |e| {
+            due_extents.push(e);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(due_window.frames, 256);
+
+    let clip0_asset = assets[0];
+    let clip1_asset = assets[1];
+    let _ = clips;
+    assert!(
+        due_extents.iter().any(|e| e.source
+            == crate::StreamResourceKey::Audio(crate::StreamSourceKey::new(7, clip0_asset))),
+        "due scene follow must include outgoing clip release-fade demand"
+    );
+    assert!(
+        due_extents.iter().any(|e| e.source
+            == crate::StreamResourceKey::Audio(crate::StreamSourceKey::new(7, clip1_asset))),
+        "due scene follow must include incoming follow-scene clip demand"
+    );
+}

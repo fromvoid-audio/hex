@@ -474,18 +474,7 @@ impl SessionPlayback {
         );
         self.clocks.performance_frame = previous.clocks.performance_frame;
         self.route_state.pending_scene_follow =
-            previous.route_state.pending_scene_follow.filter(|follow| {
-                matches!(
-                    self.revision
-                        .session()
-                        .scene_follow_action(follow.source_scene),
-                    Some(hex_project::SceneFollowAction::NextScene { .. })
-                ) && self
-                    .revision
-                    .session()
-                    .scene_cell_range(follow.next_scene)
-                    .is_some()
-            });
+            self.retained_scene_follow(previous.route_state.pending_scene_follow);
         self.clocks.arrangement_frame = arrangement_cut;
         self.clocks.arrangement_loop_pass = arrangement_cut_pass;
         self.clocks.interactive_start_frame = previous.clocks.interactive_start_frame;

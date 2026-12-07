@@ -11,31 +11,34 @@ impl SessionPlayback {
             .ok_or(SessionPlaybackError::UnknownTrack)
     }
 
+    pub(in crate::session_playback) fn pending_scene_follow_after_route_command(
+        &self,
+        command: SessionPlaybackCommand,
+        target_beat: BeatTime,
+    ) -> Option<PendingSceneFollow> {
+        match command {
+            SessionPlaybackCommand::LaunchScene { scene, .. } => {
+                self.plan_scene_follow(scene, target_beat, crate::NoteChase::On)
+            }
+            SessionPlaybackCommand::LaunchSceneWithNoteChase {
+                scene, note_chase, ..
+            } => self.plan_scene_follow(scene, target_beat, note_chase),
+            SessionPlaybackCommand::LaunchClip { .. }
+            | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+            | SessionPlaybackCommand::StopAllClips { .. }
+            | SessionPlaybackCommand::BackToArrangement { .. } => None,
+            _ => self.route_state.pending_scene_follow,
+        }
+    }
+
     pub(super) fn apply_route_command(
         &mut self,
         command: SessionPlaybackCommand,
     ) -> Result<(), SessionPlaybackError> {
         let moment = self.plan_route_command(command)?;
         self.commit_route_scratch();
-        match command {
-            SessionPlaybackCommand::LaunchScene { scene, .. } => {
-                self.route_state.pending_scene_follow =
-                    self.plan_scene_follow(scene, moment.target_beat, crate::NoteChase::On);
-            }
-            SessionPlaybackCommand::LaunchSceneWithNoteChase {
-                scene, note_chase, ..
-            } => {
-                self.route_state.pending_scene_follow =
-                    self.plan_scene_follow(scene, moment.target_beat, note_chase);
-            }
-            SessionPlaybackCommand::LaunchClip { .. }
-            | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
-            | SessionPlaybackCommand::StopAllClips { .. }
-            | SessionPlaybackCommand::BackToArrangement { .. } => {
-                self.route_state.pending_scene_follow = None;
-            }
-            _ => {}
-        }
+        self.route_state.pending_scene_follow =
+            self.pending_scene_follow_after_route_command(command, moment.target_beat);
         Ok(())
     }
 
