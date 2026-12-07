@@ -384,6 +384,5 @@ pub(in crate::editor) fn source_effect_card(
         .child(rendered)
         .children(marker);
     let card = outer.track_focus(&focus).child(rendered).child(output);
-    let card = keyboard::activation_card(view, cx, id, class, focus.clone(), card);
-    device_comparison::card(view, cx, id, class, focus, card)
+    keyboard::activation_card(view, cx, id, class, focus, card)
 }

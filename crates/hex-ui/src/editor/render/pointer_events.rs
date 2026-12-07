@@ -319,6 +319,10 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            if view.handle_device_comparison_key_down(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if view.section_loop_key_down(event, window) {
                 cx.stop_propagation();
                 return;

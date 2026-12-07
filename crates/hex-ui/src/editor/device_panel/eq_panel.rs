@@ -12,7 +12,7 @@
 //! node moves the group as one parameter-snapshot gesture, and removal deletes
 //! the group in one atomic replacement, so one Undo reverts either.
 use super::*;
-use gpui::{Entity, Subscription};
+use gpui::{Entity, Focusable as _, Subscription};
 use hex_devices::eq::{self, EqState, Node, NodeId, NodeParameter};
 use hex_lattice_contract::ParameterId;
 use hex_session::device_gesture::{
@@ -82,6 +82,7 @@ pub(super) struct Panel {
     armed: bool,
     show_input: bool,
     focus_subscription: Option<Subscription>,
+    graph_focus_subscription: Option<Subscription>,
     pair_drag: Option<gestures::PairDrag>,
     slope_scroll: Option<gestures::SlopeScroll>,
     scroll_queue: scroll_queue::Queue,
@@ -99,16 +100,24 @@ impl Panel {
         self.entity.entity_id()
     }
 
+    pub(in crate::editor) fn entity_focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.entity.read(cx).focus_handle(cx)
+    }
+
     pub(super) fn cancel(&self, cx: &mut Context<EditorView>) {
         self.entity.update(cx, |graph, cx| graph.cancel(cx));
     }
 
-    pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) {
-        self.entity
+    pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) -> bool {
+        let had_active = self.pair_drag.take().is_some()
+            | self.group_drag.take().is_some()
+            | self.command_delete.take().is_some()
+            | self.slope_scroll.take().is_some();
+        self.scroll_queue.clear_pending();
+        let had_graph = self
+            .entity
             .update(cx, |graph, cx| graph.release_pointer_capture(cx));
-        self.pair_drag = None;
-        self.group_drag = None;
-        self.command_delete = None;
+        had_active || had_graph
     }
 }
 

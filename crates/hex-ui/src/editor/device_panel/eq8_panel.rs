@@ -9,7 +9,10 @@ use super::{
     parameter_control_with_presentation,
 };
 use crate::theme;
-use gpui::{Context, Div, ElementId, Entity, Stateful, Subscription, div, prelude::*, px, rgb};
+use gpui::{
+    Context, Div, ElementId, Entity, Focusable as _, Stateful, Subscription, div, prelude::*, px,
+    rgb,
+};
 use graph::{GraphModelRequest, band_id, choice, graph_entity, graph_model, id, parameter, value};
 use hex_engine::{NativeDeviceClass, NativeDeviceParameterView, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
@@ -87,10 +90,16 @@ impl GraphControl {
         self.entity.entity_id()
     }
 
-    pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) {
-        self.entity
+    pub(in crate::editor) fn entity_focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.entity.read(cx).focus_handle(cx)
+    }
+
+    pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) -> bool {
+        let had_active = self.group_drag.take().is_some();
+        let had_graph = self
+            .entity
             .update(cx, |graph, cx| graph.release_pointer_capture(cx));
-        self.group_drag = None;
+        had_active || had_graph
     }
 }
 

@@ -506,14 +506,6 @@ pub(in crate::editor) fn render_track(
                         focus.clone(),
                         wrapped,
                     );
-                    let wrapped = crate::editor::device_comparison::card(
-                        view,
-                        cx,
-                        id,
-                        NativeDeviceClass::Effect,
-                        focus.clone(),
-                        wrapped,
-                    );
                     crate::editor::device_preset::card(
                         view,
                         cx,
@@ -585,14 +577,6 @@ pub(in crate::editor) fn render_track(
         )
         .track_focus(&focus);
         let card = keyboard::card(view, cx, device.id(), class, focus.clone(), card);
-        let card = crate::editor::device_comparison::card(
-            view,
-            cx,
-            device.id(),
-            class,
-            focus.clone(),
-            card,
-        );
         let mut card =
             crate::editor::device_preset::card(view, cx, device.id(), class, focus, card);
         if sample_drop && class == NativeDeviceClass::Instrument {

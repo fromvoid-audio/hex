@@ -386,3 +386,112 @@ fn arrow_and_tab_keys_do_not_inject_nested_begin_during_active_node_drag(cx: &mu
         1
     );
 }
+
+#[gpui::test]
+fn release_pointer_capture_clears_drag_marquee_and_scroll_without_cancel(cx: &mut TestAppContext) {
+    cx.update(super::bind_response_graph_keys);
+    let Fixture { handle, graph, .. } = fixture(cx, false);
+    let phases = Rc::new(RefCell::new(Vec::new()));
+    let marquee_phases = Rc::new(RefCell::new(Vec::new()));
+    let scroll_phases = Rc::new(RefCell::new(Vec::new()));
+    let p_target = phases.clone();
+    let m_target = marquee_phases.clone();
+    let s_target = scroll_phases.clone();
+    let _sub = cx.update(|cx| {
+        cx.subscribe(&graph, move |_, event: &ResponseGraphEvent, _| {
+            p_target.borrow_mut().push(event.phase);
+        })
+    });
+    let _msub = cx.update(|cx| {
+        cx.subscribe(&graph, move |_, event: &ResponseGraphMarqueeEvent, _| {
+            m_target.borrow_mut().push(event.phase);
+        })
+    });
+    let _ssub = cx.update(|cx| {
+        cx.subscribe(&graph, move |_, event: &ResponseGraphScrollEvent, _| {
+            s_target.borrow_mut().push(event.phase);
+        })
+    });
+    graph.update(cx, |g, cx| {
+        g.set_blank_marquee_enabled(true, cx);
+        g.set_scroll_nodes(vec![1], cx).unwrap();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(440.), px(150.)));
+    visual.run_until_parked();
+    let bounds = graph.read_with(cx, |g, _| g.plot_bounds().unwrap());
+
+    // Idle release reports false.
+    assert!(!graph.update(&mut visual, |g, cx| g.release_pointer_capture(cx)));
+
+    // 1. Node drag: release_pointer_capture clears drag without Cancel; further
+    //    pointer moves/up emit nothing.
+    let start = bounds.center();
+    let dragged = start + point(px(16.0), px(-8.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.drag.is_some()));
+    let before_release = phases.borrow().len();
+    assert!(graph.update(&mut visual, |g, cx| g.release_pointer_capture(cx)));
+    assert!(graph.read_with(cx, |g, _| g.drag.is_none() && g.press.is_none()));
+    visual.simulate_mouse_move(
+        dragged + point(px(12.0), px(-6.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        dragged + point(px(12.0), px(-6.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert_eq!(phases.borrow().len(), before_release);
+    assert!(!phases.borrow().contains(&ResponseGraphPhase::Cancel));
+
+    // 2. Blank marquee drag: release_pointer_capture clears marquee without Cancel.
+    let blank = bounds.origin + point(px(12.0), px(12.0));
+    visual.simulate_mouse_down(blank, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        blank + point(px(30.0), px(20.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.marquee.is_some()));
+    let before_marquee = marquee_phases.borrow().len();
+    assert!(graph.update(&mut visual, |g, cx| g.release_pointer_capture(cx)));
+    assert!(graph.read_with(cx, |g, _| g.marquee.is_none()));
+    visual.simulate_mouse_up(
+        blank + point(px(30.0), px(20.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert_eq!(marquee_phases.borrow().len(), before_marquee);
+    assert!(
+        !marquee_phases
+            .borrow()
+            .contains(&ResponseGraphMarqueePhase::Cancel)
+    );
+
+    // 3. Active scroll stream: release_pointer_capture clears scroll without Cancel.
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: start,
+        delta: gpui::ScrollDelta::Lines(point(0.0, 2.0)),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        wheel_ticks: None,
+        direction_inverted_from_device: false,
+        is_momentum: false,
+    });
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |g, _| g.scroll.active()));
+    assert!(graph.update(&mut visual, |g, cx| g.release_pointer_capture(cx)));
+    assert!(graph.read_with(cx, |g, _| !g.scroll.active()));
+    assert!(
+        !scroll_phases
+            .borrow()
+            .contains(&ResponseGraphScrollPhase::Cancel)
+    );
+}

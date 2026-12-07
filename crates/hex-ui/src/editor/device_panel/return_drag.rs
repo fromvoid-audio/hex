@@ -111,14 +111,6 @@ pub(super) fn render_chain(
                 focus.clone(),
                 rendered,
             );
-            let rendered = super::super::device_comparison::card(
-                view,
-                cx,
-                device.id(),
-                NativeDeviceClass::Effect,
-                focus.clone(),
-                rendered,
-            );
             let rendered = super::super::device_preset::card(
                 view,
                 cx,

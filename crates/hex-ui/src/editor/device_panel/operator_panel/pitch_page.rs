@@ -45,11 +45,22 @@ pub(in crate::editor::device_panel) struct GraphControl {
 }
 
 impl GraphControl {
+    pub(in crate::editor::device_panel) fn entity_id(&self) -> gpui::EntityId {
+        self.entity.entity_id()
+    }
+
+    pub(in crate::editor::device_panel) fn cancel(&mut self, cx: &mut Context<EditorView>) {
+        self.gesture = None;
+        self.entity.update(cx, |graph, cx| graph.cancel(cx));
+    }
+
     pub(in crate::editor::device_panel) fn release_pointer_capture(
-        &self,
+        &mut self,
         cx: &mut Context<EditorView>,
     ) {
-        self.entity.update(cx, |graph, cx| graph.cancel(cx));
+        self.gesture = None;
+        self.entity
+            .update(cx, |graph, cx| graph.release_pointer_capture(cx));
     }
 }
 

@@ -222,6 +222,17 @@ impl Selector {
         self.open
     }
 
+    /// Release any active dial drag and close any open dropdown popup without
+    /// changing the selected choice or emitting `SelectorChanged`.
+    pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
+        let changed = self.dial_press.take().is_some()
+            | std::mem::take(&mut self.open)
+            | self.highlighted.take().is_some();
+        if changed {
+            cx.notify();
+        }
+    }
+
     pub fn set_selected(
         &mut self,
         selected: usize,

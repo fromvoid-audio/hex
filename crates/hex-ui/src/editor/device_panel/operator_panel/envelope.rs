@@ -30,6 +30,20 @@ pub(in crate::editor::device_panel) struct GraphControl {
     _subscription: Subscription,
 }
 
+impl GraphControl {
+    pub(in crate::editor::device_panel) fn entity_id(&self) -> gpui::EntityId {
+        self.entity.entity_id()
+    }
+
+    pub(in crate::editor::device_panel) fn release_pointer_capture(
+        &self,
+        cx: &mut Context<EditorView>,
+    ) {
+        self.entity
+            .update(cx, |graph, cx| graph.release_pointer_capture(cx));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct ModelInput {
     values: [f32; 6],

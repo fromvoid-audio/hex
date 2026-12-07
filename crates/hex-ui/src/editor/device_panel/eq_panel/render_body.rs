@@ -126,6 +126,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 armed: false,
                 show_input: true,
                 focus_subscription: None,
+                graph_focus_subscription: None,
                 pair_drag: None,
                 slope_scroll: None,
                 scroll_queue: Default::default(),

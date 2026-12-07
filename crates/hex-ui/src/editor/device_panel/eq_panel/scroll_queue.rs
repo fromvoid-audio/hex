@@ -11,6 +11,12 @@ pub(super) struct Queue {
     latest_input: Option<(u64, u32)>,
 }
 
+impl Queue {
+    pub(super) fn clear_pending(&mut self) {
+        self.streams.clear();
+    }
+}
+
 struct Retiring {
     key: GestureKey,
     owner: Option<DevicePanelOwner>,

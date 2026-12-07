@@ -254,18 +254,52 @@ impl Directory {
         track: TrackId,
         bus: Option<hex_project::ReturnId>,
     ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
+        self.open_window(cx, service, state, track, bus, false)
+    }
+
+    pub(super) fn hosted_window(
+        &self,
+        cx: &mut TestAppContext,
+        service: Service,
+        state: Arc<ViewState>,
+        track: TrackId,
+        bus: Option<hex_project::ReturnId>,
+    ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
+        self.open_window(cx, service, state, track, bus, true)
+    }
+
+    fn open_window(
+        &self,
+        cx: &mut TestAppContext,
+        service: Service,
+        state: Arc<ViewState>,
+        track: TrackId,
+        bus: Option<hex_project::ReturnId>,
+        hosted: bool,
+    ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
         cx.update(crate::editor::bind_editor_keys);
         let handle = *cx.add_window(|_, _| gpui::Empty);
         let editor = cx
             .update_window(handle, |_, window, cx| {
-                let editor = window.replace_root(cx, |window, cx| {
-                    EditorView::new_for_test_with_browser_directory(
-                        window,
-                        cx,
-                        service,
-                        self.0.path(),
-                    )
-                });
+                let editor = if hosted {
+                    cx.new(|cx| {
+                        EditorView::new_for_test_with_browser_directory(
+                            window,
+                            cx,
+                            service,
+                            self.0.path(),
+                        )
+                    })
+                } else {
+                    window.replace_root(cx, |window, cx| {
+                        EditorView::new_for_test_with_browser_directory(
+                            window,
+                            cx,
+                            service,
+                            self.0.path(),
+                        )
+                    })
+                };
                 editor.update(cx, |view, cx| {
                     assert_eq!(view.browser.directory, self.0.join("samples"));
                     view.state = Some(state);
@@ -276,6 +310,12 @@ impl Directory {
                     view.mode = crate::editor::EditorMode::Session;
                     cx.notify();
                 });
+                if hosted {
+                    let hosted_editor = editor.clone();
+                    window.replace_root(cx, move |_, cx| {
+                        crate::editor::playback_subviews::EditorWindowRoot::new(hosted_editor, cx)
+                    });
+                }
                 editor
             })
             .unwrap();
@@ -2597,4 +2637,344 @@ fn compressor_generic_ab_track_rms_mix_banks_copy_and_persistence(cx: &mut TestA
 #[gpui::test]
 fn compressor_generic_ab_return_rms_mix_banks_copy_and_persistence(cx: &mut TestAppContext) {
     compressor_rms_banks_roundtrip(cx, true);
+}
+
+#[gpui::test]
+fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch_and_copy(
+    cx: &mut TestAppContext,
+) {
+    use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
+    let directory = Directory::new();
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "hosted eq ab".into(),
+            },
+        )))
+        .unwrap();
+    let track = receive_service_event(&service).state.project.tracks()[0].id();
+    let utility_state = hex_engine::default_native_device_state_for_class(
+        NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility_state,
+            },
+        )))
+        .unwrap();
+    let utility = receive_service_event(&service).state.project.tracks()[0].devices()[0].id();
+    let mut eq_state = EqState::default();
+    let node_id = NodeId::new(1).unwrap();
+    eq_state
+        .add(Node::new(node_id, 1000.0, 0.0, 0).unwrap())
+        .unwrap();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: eq_state.encode().unwrap(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let eq_device = state.project.tracks()[0].devices()[1].id();
+
+    let (handle, editor) = directory.hosted_window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.0), px(800.0)));
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()),
+        "EditorWindowRoot must host EQ ResponseGraph in sibling DeviceOverlaysView"
+    );
+
+    let eq_node_gain = |editor: &Entity<EditorView>, cx: &TestAppContext| -> f32 {
+        editor.read_with(cx, |view, _| {
+            let entry = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(eq_device)
+                .unwrap();
+            let decoded = EqState::decode(entry.state()).unwrap();
+            decoded.node(node_id).unwrap().gain_db
+        })
+    };
+
+    // Initialize Slot B at baseline 0 dB so Slot A and Slot B are distinct.
+    title(&mut visual, eq_device);
+    for key in [".", ","] {
+        visual.simulate_keystrokes(key);
+        pump_until(&editor, cx, settled);
+        visual.run_until_parked();
+    }
+
+    let graph = editor.read_with(&visual, |view, _| {
+        crate::editor::device_panel::eq_graph_for_test(view, eq_device)
+    });
+    let plot_bounds = graph
+        .read_with(&visual, |graph, _| graph.plot_bounds())
+        .expect("mounted EQ plot bounds");
+    let to_screen = |pos: [f32; 2]| {
+        gpui::point(
+            plot_bounds.left() + plot_bounds.size.width * pos[0],
+            plot_bounds.top() + plot_bounds.size.height * (1.0 - pos[1]),
+        )
+    };
+
+    // 1. Adjust an EQ node via drag + release in sibling DeviceOverlaysView, then
+    //    press `.` and `,` while focus remains on the sibling EQ ResponseGraph.
+    let start_pos = graph
+        .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
+        .expect("node position");
+    let first_target = to_screen([start_pos[0], 0.72]);
+    visual.simulate_mouse_down(
+        to_screen(start_pos),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(first_target, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(first_target, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let adjusted_a = eq_node_gain(&editor, cx);
+    assert!(adjusted_a > 2.0, "dragged EQ node must raise Slot A gain");
+
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::B);
+    assert_eq!(slot(&editor, cx, utility), DeviceVariant::A);
+    assert!(
+        eq_node_gain(&editor, cx).abs() < 0.01,
+        "Slot B must keep its baseline 0 dB node"
+    );
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::A);
+    assert!((eq_node_gain(&editor, cx) - adjusted_a).abs() < 0.01);
+
+    // 2. Select Utility so EQ's header is NOT selected, then drag the EQ node
+    //    and press `.` MID-DRAG (mouse button still held).
+    title(&mut visual, utility);
+    let mid_start = graph
+        .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
+        .expect("node position");
+    let mid_drag = to_screen([mid_start[0], 0.85]);
+    visual.simulate_mouse_down(
+        to_screen(mid_start),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(mid_drag, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(graph.read_with(&visual, |graph, _| graph.is_dragging()));
+
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(eq_device))
+                .is_some_and(|entry| entry.active_variant() == DeviceVariant::B)
+    });
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::B);
+    assert_eq!(slot(&editor, cx, utility), DeviceVariant::A);
+    assert!(
+        eq_node_gain(&editor, cx).abs() < 0.01,
+        "Slot B must remain at 0 dB after mid-drag A/B switch"
+    );
+
+    // Subsequent held-mouse moves and release must not touch Slot B.
+    let further = to_screen([mid_start[0], 0.2]);
+    visual.simulate_mouse_move(further, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(further, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert!(eq_node_gain(&editor, cx).abs() < 0.01);
+
+    // Switching back to A from the still-focused EQ graph reveals the committed
+    // mid-drag gain, and Option-, copies Slot A to Slot B.
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let mid_committed_a = eq_node_gain(&editor, cx);
+    assert!(
+        mid_committed_a > adjusted_a + 1.0,
+        "mid-drag EQ adjustment must commit to Slot A before switching"
+    );
+    visual.simulate_keystrokes("alt-,");
+    pump_until(&editor, cx, settled);
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::B);
+    assert!((eq_node_gain(&editor, cx) - mid_committed_a).abs() < 0.01);
+
+    // 3. Text input blocking: entering text edit on an EQ node numeric field
+    //    must block `,` / `.`; exiting with Escape restores immediate switching.
+    let gain_param = node_id.parameter(NodeParameter::Gain).unwrap();
+    let gain_field = visual
+        .debug_bounds(Box::leak(
+            format!(
+                "device-{}-parameter-{}-value",
+                eq_device.value(),
+                gain_param.value()
+            )
+            .into_boxed_str(),
+        ))
+        .expect("EQ node gain numeric field");
+    visual.simulate_click(gain_field.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes(",");
+    visual.run_until_parked();
+    assert_eq!(
+        slot(&editor, cx, eq_device),
+        DeviceVariant::B,
+        "entering text in a numeric input field must block A/B switching"
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::A);
+}
+
+#[gpui::test]
+fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_editor_drag(
+    cx: &mut TestAppContext,
+) {
+    let directory = Directory::new();
+    let (service, state, track, bus, operator) = catalog_fixture(
+        NativeDeviceClass::Instrument,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        false,
+    );
+    let (handle, editor) = directory.hosted_window(cx, service, state, track, bus);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.0), px(800.0)));
+    visual.run_until_parked();
+
+    // Initialize Slot B distinct from Slot A on Operator.
+    title(&mut visual, operator);
+    for key in [".", ","] {
+        visual.simulate_keystrokes(key);
+        pump_until(&editor, cx, settled);
+        visual.run_until_parked();
+    }
+
+    // Open Operator's oscillator page to access the harmonics BarEditor.
+    let osc_tab = visual
+        .debug_bounds(Box::leak(
+            format!("operator-page-{}-oscillator", operator.value()).into_boxed_str(),
+        ))
+        .expect("operator oscillator tab");
+    visual.simulate_click(osc_tab.center(), Modifiers::default());
+    visual.run_until_parked();
+
+    let harmonics_bounds = visual
+        .debug_bounds(Box::leak(
+            format!("operator-harmonics-{}-0", operator.value()).into_boxed_str(),
+        ))
+        .expect("operator harmonics bar editor");
+    let start = harmonics_bounds.center();
+    let moved = gpui::point(start.x + px(12.0), start.y - px(10.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+
+    // Press `.` while STILL dragging the BarEditor (whose bubble key handler
+    // consumes keys during an active drag). Capture-phase A/B must take precedence.
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(operator))
+                .is_some_and(|entry| entry.active_variant() == DeviceVariant::B)
+    });
+    assert_eq!(slot(&editor, cx, operator), DeviceVariant::B);
+    let slot_b_before_release = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(operator)
+            .unwrap()
+            .state()
+            .clone()
+    });
+    visual.simulate_mouse_move(
+        gpui::point(start.x + px(24.0), start.y - px(20.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        gpui::point(start.x + px(24.0), start.y - px(20.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(operator)
+                .unwrap()
+                .state(),
+            &slot_b_before_release,
+            "releasing a terminated BarEditor drag must not alter Slot B"
+        );
+    });
+
+    // Open a discrete Selector dropdown inside Operator and verify `,` switches
+    // back to Slot A and closes the open popup cleanly.
+    let wave_param = hex_lattice_contract::ParameterId::from_static(57);
+    let wave_bounds = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-57", operator.value()).into_boxed_str(),
+        ))
+        .expect("operator waveform selector");
+    visual.simulate_click(wave_bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, cx| {
+        let ParameterControl::Choice { entity, .. } = &view.device_panel.controls[&ParameterKey {
+            device: operator,
+            parameter: wave_param,
+        }] else {
+            panic!("waveform selector");
+        };
+        assert!(entity.read(cx).is_open());
+    });
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(slot(&editor, cx, operator), DeviceVariant::A);
+    editor.read_with(cx, |view, cx| {
+        let ParameterControl::Choice { entity, .. } = &view.device_panel.controls[&ParameterKey {
+            device: operator,
+            parameter: wave_param,
+        }] else {
+            panic!("waveform selector");
+        };
+        assert!(!entity.read(cx).is_open());
+    });
 }

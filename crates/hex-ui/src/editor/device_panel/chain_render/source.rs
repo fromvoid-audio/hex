@@ -176,9 +176,7 @@ pub(in crate::editor) fn render_source(
                 .children(std::iter::once(close)),
         )
         .child(body);
-    let panel =
-        keyboard::activation_card(view, cx, device.id(), identity.class, focus.clone(), panel);
-    device_comparison::card(view, cx, device.id(), identity.class, focus, panel)
+    keyboard::activation_card(view, cx, device.id(), identity.class, focus, panel)
 }
 
 fn source_housing_element() -> Div {

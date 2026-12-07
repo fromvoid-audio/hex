@@ -169,3 +169,53 @@ fn bar_editor_propagates_idle_escape_and_ignores_modified_arrows(cx: &mut TestAp
         BarEditorPhase::Cancel
     );
 }
+
+#[gpui::test]
+fn release_pointer_capture_clears_drag_without_cancel(cx: &mut TestAppContext) {
+    let handle = cx.add_window(|_, cx| {
+        let mut bars = BarEditor::new(cx, "bars", crate::tests::STYLE);
+        bars.set_values([0.5; 64], 8, cx).unwrap();
+        bars
+    });
+    let bars = handle.entity(cx).unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let _subscription = cx
+        .update(|app| app.subscribe(&bars, move |_, event, _| captured.borrow_mut().push(*event)));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(gpui::size(px(320.0), px(80.0)));
+    visual.run_until_parked();
+
+    let bounds = visual.debug_bounds("bars").unwrap();
+    let start = bounds.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + point(px(12.0), px(-10.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let before = events.borrow().len();
+    assert!(before >= 1);
+
+    bars.update(&mut visual, |b, cx| b.release_pointer_capture(cx));
+    visual.simulate_mouse_move(
+        start + point(px(24.0), px(-20.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        start + point(px(24.0), px(-20.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    assert_eq!(events.borrow().len(), before);
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| event.phase != BarEditorPhase::Cancel)
+    );
+}
