@@ -243,10 +243,14 @@ impl TrackLaneCanvas {
                     .map(Rc::new),
                 };
                 if let Some(visible_notes) = visible_notes {
-                    let note_color = Hsla::from(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::ClipText,
-                    )))
+                    let note_color = Hsla::from(rgb(if clip.active {
+                        theme::color_in(active_theme, theme::PaletteRole::ClipText)
+                    } else {
+                        theme::readable_text(
+                            clip.body_fill,
+                            theme::color_in(active_theme, theme::PaletteRole::Text),
+                        )
+                    }))
                     .opacity(theme::clip_detail_opacity(clip.active));
                     let fit = visible_notes.fit;
                     let clipped_body = body_bounds.intersect(&window.content_mask().bounds);

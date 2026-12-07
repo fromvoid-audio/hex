@@ -201,6 +201,13 @@ impl EditorView {
             scale_factor,
             active_theme,
         ));
+        clip_area = clip_area.children(self.group_head_top_bar_overlays(
+            state,
+            track,
+            viewport,
+            scale_factor,
+            active_theme,
+        ));
         if let Some(overlay) = self.in_place_bounce_lane_overlay(track, viewport, active_theme) {
             clip_area = clip_area.child(overlay);
         }

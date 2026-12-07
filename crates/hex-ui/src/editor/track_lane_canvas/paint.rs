@@ -370,6 +370,7 @@ impl TrackLaneCanvas {
                             header_gradient: header_gradient.as_ref(),
                             cut,
                             color: outline_color,
+                            muted_hatch: !clip.active,
                         },
                         window,
                         active_theme,
@@ -426,6 +427,15 @@ impl TrackLaneCanvas {
                         ),
                     );
                     window.paint_quad(fill(header_rect, rgb(clip.header_fill)));
+                    if !clip.active {
+                        clip_boundary::paint_muted_hatch(
+                            clip.bounds,
+                            0.0,
+                            active_theme,
+                            false,
+                            window,
+                        );
+                    }
                     let leading = Bounds::new(
                         clip.bounds.origin,
                         size(px(stroke), clip.bounds.size.height),

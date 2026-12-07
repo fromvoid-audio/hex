@@ -52,8 +52,7 @@ pub(super) fn resolve_element_colors(
         && ((hue >> 16) & 255) == ((hue >> 8) & 255)
         && ((hue >> 8) & 255) == (hue & 255);
     let surface = if is_neutral_gray {
-        let channel = ((surface >> 16 & 255) + (surface >> 8 & 255) + (surface & 255)) / 3;
-        channel * 0x010101
+        neutral_gray(surface)
     } else {
         surface
     };
@@ -268,10 +267,61 @@ pub fn clip_fill(
     }
 }
 
-pub(super) const INACTIVE_CLIP_FILL: u32 = 0x777777;
-const INACTIVE_CLIP_SELECTED_FILL: u32 = 0x858585;
+const INACTIVE_BASE_STEP: f32 = 0.12;
+const INACTIVE_HUE_TINT: f32 = 0.15;
+const INACTIVE_SELECTED_STEP: f32 = 0.10;
+const INACTIVE_OUTLINE_STEP: f32 = 0.22;
+const INACTIVE_ACTIVE_OUTLINE_STEP: f32 = 0.44;
 
-/// Inactive clips share a subdued neutral fill across track hues and color flavors.
+pub(super) fn neutral_gray(color: u32) -> u32 {
+    let channel = (((color >> 16) & 255) + ((color >> 8) & 255) + (color & 255)) / 3;
+    channel * 0x010101
+}
+
+fn contrasting_pole(color: u32) -> u32 {
+    if contrast_ratio(color, 0xffffff) >= contrast_ratio(color, 0x000000) {
+        0xffffff
+    } else {
+        0x000000
+    }
+}
+
+fn inactive_selected_fill(base: u32) -> u32 {
+    mix(base, contrasting_pole(base), INACTIVE_SELECTED_STEP)
+}
+
+pub(super) struct InactiveSurfaceTokens {
+    pub(super) neutral_fill: u32,
+    pub(super) clip_fills: [[u32; 2]; 10],
+    pub(super) clip_outline: u32,
+    pub(super) active_outline: u32,
+}
+
+/// Derive dull, background-receding muted surfaces that merge neutral graying
+/// with a restrained trace of the track hue so muted clips and muted groups
+/// share one visual language across dark and light themes.
+pub(super) fn resolve_inactive_surface_tokens(
+    background: u32,
+    elements: &[ElementColors; 10],
+) -> InactiveSurfaceTokens {
+    let bg_gray = neutral_gray(background);
+    let pole = contrasting_pole(bg_gray);
+    let base_neutral = mix(bg_gray, pole, INACTIVE_BASE_STEP);
+    let clip_fills = elements.map(|colors| {
+        let unselected = mix(base_neutral, colors.muted, INACTIVE_HUE_TINT);
+        [unselected, inactive_selected_fill(unselected)]
+    });
+    let neutral_fill = neutral_gray(clip_fills[hex_project::ElementColor::Gray as usize][0]);
+    InactiveSurfaceTokens {
+        neutral_fill,
+        clip_fills,
+        clip_outline: mix(bg_gray, pole, INACTIVE_OUTLINE_STEP),
+        active_outline: mix(bg_gray, pole, INACTIVE_ACTIVE_OUTLINE_STEP),
+    }
+}
+
+/// Inactive clips and muted group surfaces share one subdued, background-receding
+/// fill that merges neutral graying with a restrained trace of the track hue.
 pub fn clip_activity_fill(
     theme: impl ThemeSource,
     color: hex_project::ElementColor,
@@ -281,10 +331,8 @@ pub fn clip_activity_fill(
 ) -> u32 {
     if active {
         clip_fill(theme, color, flavor, selected)
-    } else if selected {
-        INACTIVE_CLIP_SELECTED_FILL
     } else {
-        INACTIVE_CLIP_FILL
+        theme.active_theme().tokens.inactive_clip_fills[color as usize][usize::from(selected)]
     }
 }
 
@@ -292,21 +340,50 @@ pub fn arrangement_clip_activity_body_fill(header: u32, selected: bool, active: 
     if active {
         arrangement_clip_body_fill(header, selected)
     } else if selected {
-        INACTIVE_CLIP_SELECTED_FILL
+        inactive_selected_fill(header)
     } else {
         header
     }
 }
 
-/// The neutral outline still distinguishes a selected or hovered inactive clip.
+/// The neutral outline still distinguishes a selected or hovered inactive surface.
 pub fn clip_activity_outline(theme: impl ThemeSource, active: bool, role: PaletteRole) -> u32 {
     if active {
         theme.active_theme().color(role)
     } else if role == PaletteRole::ClipOutline {
-        0x606060
+        theme.active_theme().tokens.inactive_clip_outline
     } else {
-        0x999999
+        theme.active_theme().tokens.inactive_active_outline
     }
+}
+
+/// Shared diagonal stripe geometry and opacity for muted clips and muted group ranges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MutedSurfaceHatch {
+    pub angle_degrees: f32,
+    pub spacing: f32,
+    pub alpha: f32,
+    pub inherited_alpha: f32,
+    pub stroke_device_px: f32,
+}
+
+pub const MUTED_SURFACE_HATCH: MutedSurfaceHatch = MutedSurfaceHatch {
+    angle_degrees: 45.0,
+    spacing: 8.0,
+    alpha: 0.26,
+    inherited_alpha: 0.22,
+    stroke_device_px: 1.0,
+};
+
+/// Neutral stripe ink and opacity shared by muted clips and muted group overlays.
+pub fn muted_surface_hatch_ink(theme: impl ThemeSource, inherited: bool) -> (u32, f32) {
+    let ink = clip_activity_outline(theme, false, PaletteRole::Text);
+    let alpha = if inherited {
+        MUTED_SURFACE_HATCH.inherited_alpha
+    } else {
+        MUTED_SURFACE_HATCH.alpha
+    };
+    (ink, alpha)
 }
 
 pub fn clip_detail_opacity(active: bool) -> f32 {

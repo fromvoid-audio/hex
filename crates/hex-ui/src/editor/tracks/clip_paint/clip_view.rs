@@ -429,6 +429,7 @@ impl EditorView {
                             None
                         },
                         notch: notch.clone(),
+                        muted_hatch: !active,
                     },
                     !active_trim_preview,
                     move || format!("clip-trailing-{}", clip_id.value()),

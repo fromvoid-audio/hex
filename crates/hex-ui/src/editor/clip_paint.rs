@@ -95,6 +95,13 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
+        if state
+            .project
+            .track(track)
+            .is_some_and(hex_project::Track::is_group)
+        {
+            return false;
+        }
         let viewport = self.visible_viewport(state.timeline_frames);
         let Some(frame) = super::seek::pointer_to_frame(x, lane.left, lane.width, viewport) else {
             return false;

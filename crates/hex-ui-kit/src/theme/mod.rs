@@ -32,11 +32,12 @@ pub use device::{
 };
 pub use elements::{
     CLIP_FADE_SHADE, CLIP_FADE_STROKE, ClipHeaderRamp, ClipWaveformBackground, ElementColors,
-    FadeHandleState, FadeHandleStyle, SECTION_FOCUS_BACKGROUND_TINT_OPACITY, SECTION_FOCUS_HATCH,
+    FadeHandleState, FadeHandleStyle, MUTED_SURFACE_HATCH, MutedSurfaceHatch,
+    SECTION_FOCUS_BACKGROUND_TINT_OPACITY, SECTION_FOCUS_HATCH,
     SECTION_MARKER_ONLY_OUTLINE_DEVICE_PX, SectionFocusHatch, arrangement_clip_activity_body_fill,
     arrangement_clip_body_fill, clip_activity_fill, clip_activity_outline, clip_detail_opacity,
-    clip_fill, clip_waveform_ink, element_colors, fade_handle_style, section_colors,
-    section_focus_background_tint, section_focus_ink, section_marker_only_colors,
+    clip_fill, clip_waveform_ink, element_colors, fade_handle_style, muted_surface_hatch_ink,
+    section_colors, section_focus_background_tint, section_focus_ink, section_marker_only_colors,
     waveform_ink_for_fill,
 };
 pub use palette::{PaletteRole, colors_are_legible, contrast_ratio, readable_text};

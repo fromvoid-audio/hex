@@ -679,7 +679,22 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
         }
         let notes = visual.rendered_filled_quads(selector("clip-notes", f.midi));
         let black: gpui::Background = gpui::rgb(0).into();
-        let expected_note = if active { black } else { black.opacity(0.28) };
+        let expected_note = if active {
+            black
+        } else {
+            let muted_fill = theme::clip_activity_fill(
+                &visual,
+                ElementColor::Cyan,
+                ClipFlavor::Accent,
+                false,
+                false,
+            );
+            gpui::Background::from(gpui::rgb(theme::readable_text(
+                muted_fill,
+                theme::color_in(&visual, theme::PaletteRole::Text),
+            )))
+            .opacity(0.28)
+        };
         assert!(
             notes.iter().any(|(_, color)| *color == expected_note),
             "MIDI note paint must reflect activation: {notes:?}",

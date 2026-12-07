@@ -1,5 +1,5 @@
 use super::{
-    elements::{INACTIVE_CLIP_FILL, element_hue, resolve_element_colors},
+    elements::{element_hue, resolve_element_colors},
     palette::{ThemeTokens, lighten, locked_marker_colors_for, mix},
     *,
 };
@@ -88,7 +88,11 @@ fn waveform_hues_contrast_with_each_actual_clip_backdrop() {
                 let ink = tokens.inactive_waveform_inks[usize::from(selected)];
                 assert_eq!(ink >> 16, (ink >> 8) & 255);
                 assert_eq!(ink >> 16, ink & 255);
-                let fill = arrangement_clip_activity_body_fill(INACTIVE_CLIP_FILL, selected, false);
+                let fill = arrangement_clip_activity_body_fill(
+                    tokens.inactive_clip_fills[hex_project::ElementColor::Gray as usize][0],
+                    selected,
+                    false,
+                );
                 assert!((1.5..3.0).contains(&contrast_ratio(ink, fill)));
             }
         }
@@ -250,8 +254,8 @@ fn illegible_draft_is_rejected_without_replacing_any_saved_color_role() {
 }
 
 #[test]
-fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
-    for background in [0x101010, 0xf5f0e6, 0x2a1438] {
+fn inactive_clip_surfaces_recede_into_background_and_labels_remain_legible() {
+    for background in [0x101010, 0x1b1b1b, 0xf5f0e6, 0x2a1438] {
         let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
             background: hex_preferences::RgbColor::new(
                 (background >> 16) as u8,
@@ -260,26 +264,60 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
             ),
             ..hex_preferences::ThemePreferences::default()
         });
+        let text = theme.color(PaletteRole::Text);
         for selected in [false, true] {
-            let expected = clip_activity_fill(
+            let neutral = clip_activity_fill(
                 theme,
                 hex_project::ElementColor::Gray,
                 hex_project::ClipFlavor::Muted,
                 selected,
                 false,
             );
-            assert_eq!(expected >> 16, expected & 0xff);
-            assert_eq!((expected >> 8) & 0xff, expected & 0xff);
-            assert!(contrast_ratio(expected, 0x000000) >= 4.5);
+            assert_eq!(neutral >> 16, neutral & 0xff);
+            assert_eq!((neutral >> 8) & 0xff, neutral & 0xff);
+            assert!(contrast_ratio(neutral, readable_text(neutral, text)) >= 4.5);
             for color in hex_project::ElementColor::ALL {
+                let inactive_muted = clip_activity_fill(
+                    theme,
+                    color,
+                    hex_project::ClipFlavor::Muted,
+                    selected,
+                    false,
+                );
+                let inactive_accent = clip_activity_fill(
+                    theme,
+                    color,
+                    hex_project::ClipFlavor::Accent,
+                    selected,
+                    false,
+                );
+                assert_eq!(
+                    inactive_muted, inactive_accent,
+                    "both flavors share one subdued muted fill"
+                );
+                assert!(
+                    contrast_ratio(inactive_muted, readable_text(inactive_muted, text)) >= 4.5,
+                    "muted label must stay legible on {background:06x} for {color:?}"
+                );
+                assert_eq!(
+                    arrangement_clip_activity_body_fill(
+                        clip_activity_fill(
+                            theme,
+                            color,
+                            hex_project::ClipFlavor::Muted,
+                            false,
+                            false,
+                        ),
+                        selected,
+                        false,
+                    ),
+                    inactive_muted,
+                    "selected arrangement body fill matches clip_activity_fill"
+                );
                 for flavor in [
                     hex_project::ClipFlavor::Muted,
                     hex_project::ClipFlavor::Accent,
                 ] {
-                    assert_eq!(
-                        clip_activity_fill(theme, color, flavor, selected, false),
-                        expected
-                    );
                     assert_eq!(
                         clip_activity_fill(theme, color, flavor, selected, true),
                         clip_fill(theme, color, flavor, selected)
@@ -287,6 +325,25 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
                 }
             }
         }
+        // Inactive clips must recede closer to the theme background than vivid active clips.
+        let red_active = clip_activity_fill(
+            theme,
+            hex_project::ElementColor::Red,
+            hex_project::ClipFlavor::Accent,
+            false,
+            true,
+        );
+        let red_inactive = clip_activity_fill(
+            theme,
+            hex_project::ElementColor::Red,
+            hex_project::ClipFlavor::Accent,
+            false,
+            false,
+        );
+        assert!(
+            contrast_ratio(red_inactive, background) < contrast_ratio(red_active, background),
+            "inactive red ({red_inactive:06x}) should sit closer to background ({background:06x}) than active ({red_active:06x})"
+        );
         assert_ne!(
             clip_activity_fill(
                 theme,
@@ -303,6 +360,20 @@ fn inactive_clip_surfaces_are_neutral_and_labels_remain_legible() {
                 false
             )
         );
+        // Inactive outlines and hatch ink stay strictly neutral.
+        for role in [
+            PaletteRole::ClipOutline,
+            PaletteRole::Primary,
+            PaletteRole::Text,
+        ] {
+            let outline = clip_activity_outline(theme, false, role);
+            assert_eq!(outline >> 16, outline & 0xff);
+            assert_eq!((outline >> 8) & 0xff, outline & 0xff);
+        }
+        let (own_ink, own_alpha) = muted_surface_hatch_ink(theme, false);
+        let (inh_ink, inh_alpha) = muted_surface_hatch_ink(theme, true);
+        assert_eq!(own_ink, inh_ink);
+        assert!(own_alpha > 0.0 && inh_alpha > 0.0 && inh_alpha <= own_alpha);
     }
 }
 

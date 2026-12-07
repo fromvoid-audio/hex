@@ -1,23 +1,27 @@
 //! Visual overlays for authored `group_output_mutes` ranges on group lanes and
-//! their expanded descendants. Passive display only; owns no hitbox or edits.
-use super::{EditorView, ViewState, viewport::Viewport};
+//! their expanded descendants, plus 1/3 top-bar affordances and selection for
+//! group head blocks and muted group ranges.
+use super::{
+    EditorMode, EditorView, ViewState,
+    arrangement_map::Interval,
+    edit_cursor::{EditCursor, UNRESOLVED_PULSE_COLOR},
+    time_selection::{TimeSelection, header_hit_height},
+    viewport::Viewport,
+};
 use crate::theme;
-use gpui::{AnyElement, Hsla, PathBuilder, canvas, div, point, prelude::*, px, relative, rgb};
-use hex_project::{GroupOutputMuteRange, MAX_GROUP_DEPTH, Project, Track, TrackId};
-use hex_ui_model::section_focus_geometry::{HatchGeometry, segments};
+use gpui::{AnyElement, CursorStyle, Hsla, canvas, div, prelude::*, px, relative, rgb};
+use hex_project::{
+    ClipFlavor, ElementColor, GroupOutputMuteRange, MAX_GROUP_DEPTH, Project, Track, TrackId,
+};
+use std::time::Instant;
 
-const OWN_VEIL_ALPHA: f32 = 0.56;
-const OWN_HATCH_ALPHA: f32 = 0.38;
-const OWN_HATCH_SPACING: f32 = 8.0;
-const OWN_BORDER_ALPHA: f32 = 0.72;
-const OWN_TOP_RULE_PX: f32 = 2.0;
+const OWN_VEIL_ALPHA: f32 = 0.80;
+const OWN_BORDER_ALPHA: f32 = 0.92;
 const OWN_BADGE_MIN_PX: f32 = 46.0;
 const OWN_BADGE_FALLBACK_FRAC: f32 = 0.05;
 
-const INHERITED_VEIL_ALPHA: f32 = 0.42;
-const INHERITED_HATCH_ALPHA: f32 = 0.24;
-const INHERITED_HATCH_SPACING: f32 = 10.0;
-const INHERITED_BORDER_ALPHA: f32 = 0.48;
+const INHERITED_VEIL_ALPHA: f32 = 0.76;
+const INHERITED_BORDER_ALPHA: f32 = 0.72;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct VisibleMuteSpan {
@@ -26,6 +30,104 @@ pub(super) struct VisibleMuteSpan {
     pub(super) width_frac: f32,
     pub(super) show_left_edge: bool,
     pub(super) show_right_edge: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor) struct GroupHeadSegment {
+    pub(in crate::editor) start: u64,
+    pub(in crate::editor) end: u64,
+    pub(in crate::editor) muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct VisibleGroupHeadSegment {
+    pub(super) index: usize,
+    pub(super) segment: GroupHeadSegment,
+    pub(super) left_frac: f32,
+    pub(super) width_frac: f32,
+}
+
+/// Partition a group head's overview blocks and authored `group_output_mutes`
+/// into canonical sorted, disjoint segments so both active blocks and muted
+/// group sections expose consistent 1/3 top bars.
+pub(super) fn group_head_segments(
+    blocks: &[Interval],
+    own_mutes: &[GroupOutputMuteRange],
+) -> Vec<GroupHeadSegment> {
+    let mut segments = Vec::with_capacity(blocks.len().saturating_add(own_mutes.len()));
+    for &mute in own_mutes {
+        segments.push(GroupHeadSegment {
+            start: mute.start(),
+            end: mute.end(),
+            muted: true,
+        });
+    }
+    let mut mute_index = 0;
+    for &block in blocks {
+        if block.start >= block.end {
+            continue;
+        }
+        let mut cursor = block.start;
+        while mute_index < own_mutes.len() && own_mutes[mute_index].end() <= cursor {
+            mute_index += 1;
+        }
+        let mut scan = mute_index;
+        while scan < own_mutes.len() && own_mutes[scan].start() < block.end {
+            let cut = own_mutes[scan];
+            if cut.start() > cursor {
+                segments.push(GroupHeadSegment {
+                    start: cursor,
+                    end: cut.start(),
+                    muted: false,
+                });
+            }
+            cursor = cursor.max(cut.end());
+            if cursor >= block.end {
+                break;
+            }
+            scan += 1;
+        }
+        if cursor < block.end {
+            segments.push(GroupHeadSegment {
+                start: cursor,
+                end: block.end,
+                muted: false,
+            });
+        }
+    }
+    segments.sort_unstable_by_key(|segment| (segment.start, segment.end));
+    segments
+}
+
+pub(super) fn visible_group_head_segments(
+    segments: &[GroupHeadSegment],
+    viewport: Viewport,
+) -> Vec<VisibleGroupHeadSegment> {
+    if segments.is_empty() || viewport.length == 0 {
+        return Vec::new();
+    }
+    let Some(viewport_end) = viewport.end() else {
+        return Vec::new();
+    };
+    let first = segments.partition_point(|segment| segment.end <= viewport.start);
+    let mut visible = Vec::new();
+    for (offset, &segment) in segments[first..].iter().enumerate() {
+        if segment.start >= viewport_end {
+            break;
+        }
+        let visible_start = segment.start.max(viewport.start);
+        let visible_end = segment.end.min(viewport_end);
+        if visible_start >= visible_end {
+            continue;
+        }
+        visible.push(VisibleGroupHeadSegment {
+            index: first + offset,
+            segment,
+            left_frac: (visible_start - viewport.start) as f32 / viewport.length as f32,
+            width_frac: (visible_end - visible_start) as f32 / viewport.length as f32,
+        });
+    }
+    visible
 }
 
 /// Merge sorted or unsorted group output mute ranges into a canonical sorted,
@@ -149,49 +251,11 @@ pub(super) fn visible_group_output_mute_spans(
     spans
 }
 
-fn hatch_canvas(hatch_color: Hsla, spacing: f32) -> AnyElement {
+fn hatch_canvas(active_theme: theme::ActiveTheme, inherited: bool) -> AnyElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let scale = window.scale_factor();
-            if !scale.is_finite() || scale <= 0.0 {
-                return;
-            }
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-                return;
-            }
-            let visible = bounds.intersect(&window.content_mask().bounds);
-            let mut path = PathBuilder::stroke(px(1.0 / scale));
-            let count = segments(
-                [width, height],
-                0.0,
-                [
-                    f32::from(visible.left() - bounds.left()),
-                    f32::from(visible.top() - bounds.top()),
-                    f32::from(visible.right() - bounds.left()),
-                    f32::from(visible.bottom() - bounds.top()),
-                ],
-                scale,
-                HatchGeometry {
-                    angle_degrees: 45.0,
-                    spacing,
-                    outline_device_px: 1.0,
-                },
-                |[from, to]| {
-                    path.move_to(point(
-                        bounds.left() + px(from[0]),
-                        bounds.top() + px(from[1]),
-                    ));
-                    path.line_to(point(bounds.left() + px(to[0]), bounds.top() + px(to[1])));
-                },
-            );
-            if count > 0
-                && let Ok(built) = path.build()
-            {
-                window.paint_path(built, hatch_color);
-            }
+            super::clip_boundary::paint_muted_hatch(bounds, 0.0, active_theme, inherited, window);
         },
     )
     .absolute()
@@ -200,12 +264,11 @@ fn hatch_canvas(hatch_color: Hsla, spacing: f32) -> AnyElement {
 }
 
 struct MuteSpanStyle {
+    track_color: ElementColor,
     veil_alpha: f32,
-    hatch_alpha: f32,
-    hatch_spacing: f32,
     border_alpha: f32,
-    edge_width: f32,
     hairline: f32,
+    top_bar_height: f32,
     layer_opacity: f32,
     show_badge: bool,
     inherited: bool,
@@ -218,11 +281,20 @@ fn build_mute_span_overlay(
     style: MuteSpanStyle,
 ) -> AnyElement {
     let active_theme = theme.active_theme();
-    let background = theme::color_in(active_theme, theme::PaletteRole::Background);
-    let muted_outline = theme::clip_activity_outline(active_theme, false, theme::PaletteRole::Text);
-    let muted_text = theme::color_in(active_theme, theme::PaletteRole::SecondaryText);
-    let veil = Hsla::from(rgb(background)).alpha(style.veil_alpha);
-    let hatch_color = Hsla::from(rgb(muted_outline)).alpha(style.hatch_alpha);
+    let muted_fill = theme::clip_activity_fill(
+        active_theme,
+        style.track_color,
+        ClipFlavor::Muted,
+        false,
+        false,
+    );
+    let muted_outline =
+        theme::clip_activity_outline(active_theme, false, theme::PaletteRole::ClipOutline);
+    let muted_text = theme::readable_text(
+        muted_fill,
+        theme::color_in(active_theme, theme::PaletteRole::Text),
+    );
+    let veil = Hsla::from(rgb(muted_fill)).alpha(style.veil_alpha);
     let border_color = Hsla::from(rgb(muted_outline)).alpha(style.border_alpha);
     let index = span.index;
     let inherited = style.inherited;
@@ -244,13 +316,23 @@ fn build_mute_span_overlay(
         .opacity(style.layer_opacity)
         .bg(veil)
         .border_color(border_color)
-        .when(!inherited, |el| {
-            el.border_t(px(OWN_TOP_RULE_PX))
-                .border_b(px(style.hairline))
-        })
-        .when(span.show_left_edge, |el| el.border_l(px(style.edge_width)))
-        .when(span.show_right_edge, |el| el.border_r(px(style.edge_width)))
-        .child(hatch_canvas(hatch_color, style.hatch_spacing));
+        .when(!inherited, |el| el.border_t(px(1.0)).border_b(px(1.0)))
+        .when(span.show_left_edge, |el| el.border_l(px(style.hairline)))
+        .when(span.show_right_edge, |el| el.border_r(px(style.hairline)))
+        .child(hatch_canvas(active_theme, inherited))
+        .when(!inherited && style.top_bar_height > 0.0, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(style.top_bar_height))
+                    .bg(Hsla::from(rgb(muted_fill)).alpha(0.32))
+                    .border_b(px(style.hairline))
+                    .border_color(Hsla::from(rgb(muted_text)).alpha(0.28)),
+            )
+        });
 
     if style.show_badge {
         overlay = overlay.child(
@@ -259,17 +341,16 @@ fn build_mute_span_overlay(
                     format!("group-output-mute-badge-{}-{index}", track_id.value())
                 })
                 .absolute()
-                .top(px(4.0))
-                .left(px(5.0))
-                .px(px(4.0))
-                .py(px(1.0))
-                .rounded(px(2.0))
-                .bg(Hsla::from(rgb(background)).alpha(0.88))
-                .border_1()
-                .border_color(Hsla::from(rgb(muted_outline)).alpha(0.6))
+                .top_0()
+                .left_0()
+                .h(px(style.top_bar_height))
+                .px(px(5.0))
+                .flex()
+                .items_center()
+                .overflow_hidden()
                 .text_size(px(9.0))
                 .line_height(px(11.0))
-                .text_color(rgb(muted_text))
+                .text_color(Hsla::from(rgb(muted_text)).alpha(0.82))
                 .child(theme::text("muted")),
         );
     }
@@ -279,7 +360,8 @@ fn build_mute_span_overlay(
 
 impl EditorView {
     /// Passive overlays marking authored `group_output_mutes` on the owning
-    /// group head lane and subtly across its expanded descendant rows.
+    /// group head lane and across its expanded descendant rows using the shared
+    /// muted clip surface and diagonal hatch language.
     pub(in crate::editor) fn group_output_mute_lane_overlays(
         &self,
         state: &ViewState,
@@ -295,8 +377,9 @@ impl EditorView {
             return Vec::new();
         }
         let track_id = track.id();
+        let track_color = track.color();
         let hairline = 1.0 / scale_factor.max(1.0);
-        let own_edge_width = (1.5_f32).max(hairline);
+        let top_bar_height = header_hit_height(self.track_body_height(track_id));
         let layer_opacity = if self.tracks.automation_view.enabled {
             0.35
         } else {
@@ -315,12 +398,11 @@ impl EditorView {
                 span,
                 active_theme,
                 MuteSpanStyle {
+                    track_color,
                     veil_alpha: INHERITED_VEIL_ALPHA,
-                    hatch_alpha: INHERITED_HATCH_ALPHA,
-                    hatch_spacing: INHERITED_HATCH_SPACING,
                     border_alpha: INHERITED_BORDER_ALPHA,
-                    edge_width: hairline,
                     hairline,
+                    top_bar_height,
                     layer_opacity,
                     show_badge: false,
                     inherited: true,
@@ -338,12 +420,11 @@ impl EditorView {
                 span,
                 active_theme,
                 MuteSpanStyle {
+                    track_color,
                     veil_alpha: OWN_VEIL_ALPHA,
-                    hatch_alpha: OWN_HATCH_ALPHA,
-                    hatch_spacing: OWN_HATCH_SPACING,
                     border_alpha: OWN_BORDER_ALPHA,
-                    edge_width: own_edge_width,
                     hairline,
+                    top_bar_height,
                     layer_opacity,
                     show_badge,
                     inherited: false,
@@ -351,6 +432,203 @@ impl EditorView {
             ));
         }
         overlays
+    }
+
+    /// Interactive 1/3 top bars over active group overview blocks and authored
+    /// muted group sections so users can click to select or pick them up and
+    /// immediately toggle mute (`/`).
+    pub(in crate::editor) fn group_head_top_bar_overlays(
+        &self,
+        state: &ViewState,
+        track: &Track,
+        viewport: Viewport,
+        scale_factor: f32,
+        theme: impl theme::ThemeSource,
+    ) -> Vec<AnyElement> {
+        if !track.is_group() {
+            return Vec::new();
+        }
+        let track_id = track.id();
+        let segments = self.group_head_segments_for(state, track);
+        let visible = visible_group_head_segments(&segments, viewport);
+        if visible.is_empty() {
+            return Vec::new();
+        }
+        let active_theme = theme.active_theme();
+        let top_bar_height = header_hit_height(self.track_body_height(track_id));
+        if top_bar_height <= 0.0 {
+            return Vec::new();
+        }
+        let hairline = 1.0 / scale_factor.max(1.0);
+        let drag_available = self.range_input_available();
+        let layer_opacity = if self.tracks.automation_view.enabled {
+            0.35
+        } else {
+            1.0
+        };
+        let (section_fill, _, section_border) =
+            theme::section_colors(active_theme, track.color(), false, false);
+        let (section_hover_fill, _, _) =
+            theme::section_colors(active_theme, track.color(), false, true);
+        let muted_hover_fill =
+            theme::clip_activity_fill(active_theme, track.color(), ClipFlavor::Muted, true, false);
+
+        let mut bars = Vec::with_capacity(visible.len());
+        for span in visible {
+            let index = span.index;
+            let muted = span.segment.muted;
+            let id = gpui::ElementId::Name(
+                format!("group-head-top-bar-{}-{index}", track_id.value()).into(),
+            );
+            let hover_bg = if muted {
+                Hsla::from(rgb(muted_hover_fill)).alpha(0.36)
+            } else {
+                Hsla::from(rgb(section_hover_fill)).alpha(0.65)
+            };
+            bars.push(
+                div()
+                    .id(id)
+                    .debug_selector(move || {
+                        format!("group-head-top-bar-{}-{index}", track_id.value())
+                    })
+                    .absolute()
+                    .top_0()
+                    .left(relative(span.left_frac))
+                    .w(relative(span.width_frac))
+                    .h(px(top_bar_height))
+                    .opacity(layer_opacity)
+                    .when(!muted, |bar| {
+                        bar.bg(Hsla::from(rgb(section_fill)).alpha(0.45))
+                            .border_b(px(hairline))
+                            .border_color(Hsla::from(rgb(section_border)).alpha(0.55))
+                    })
+                    .cursor(if drag_available {
+                        CursorStyle::OpenHand
+                    } else {
+                        CursorStyle::Arrow
+                    })
+                    .when(drag_available, move |bar| {
+                        bar.hover(move |style| style.bg(hover_bg))
+                    })
+                    .into_any_element(),
+            );
+        }
+        bars
+    }
+
+    pub(in crate::editor) fn group_head_segments_for(
+        &self,
+        state: &ViewState,
+        track: &Track,
+    ) -> Vec<GroupHeadSegment> {
+        if !track.is_group() {
+            return Vec::new();
+        }
+        let overview = self.timeline_caches.group_overview_cache.borrow_mut().read(
+            self.project_generation,
+            state.revision,
+            &state.project,
+        );
+        let blocks = overview
+            .get(&track.id())
+            .map_or(&[][..], |group| group.blocks.as_slice());
+        group_head_segments(blocks, track.group_output_mutes())
+    }
+
+    /// Hit-test a group head block or muted group range at window coordinates `(x, y)`.
+    /// When `top_bar_only` is true, only hits inside the 1/3 top bar match.
+    pub(in crate::editor) fn group_head_segment_at(
+        &self,
+        x: f32,
+        y: f32,
+        top_bar_only: bool,
+    ) -> Option<(TrackId, GroupHeadSegment)> {
+        if self.mode != EditorMode::Arrangement {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let (track_id, lane) = self.visible_lane_at(x, y)?;
+        let track = state.project.track(track_id)?;
+        if !track.is_group() {
+            return None;
+        }
+        if top_bar_only && y >= lane.top + header_hit_height(lane.height) {
+            return None;
+        }
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let frame = super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)?;
+        let segments = self.group_head_segments_for(state, track);
+        let index = segments.partition_point(|segment| segment.end <= frame);
+        let segment = segments.get(index).copied()?;
+        (segment.start <= frame && frame < segment.end).then_some((track_id, segment))
+    }
+
+    /// Select a group head segment's exact `[start, end)` time range on its
+    /// owning group track so `/` immediately unmutes or mutes it.
+    pub(in crate::editor) fn select_group_head_segment(
+        &mut self,
+        track_id: TrackId,
+        segment: GroupHeadSegment,
+        extend: bool,
+    ) -> bool {
+        if !self.range_input_available() || segment.start >= segment.end {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if !state.project.track(track_id).is_some_and(Track::is_group) {
+            return false;
+        }
+        let (anchor_track, end_track, anchor_frame, end_frame) = if extend {
+            if let Some(existing) = self.interaction.time_selection {
+                let current_start = existing.anchor_frame.min(existing.end_frame);
+                let current_end = existing.anchor_frame.max(existing.end_frame);
+                (
+                    existing.anchor_track.unwrap_or(track_id),
+                    track_id,
+                    current_start.min(segment.start),
+                    current_end.max(segment.end),
+                )
+            } else if let Some(cursor) = self
+                .interaction
+                .edit_cursor
+                .filter(|cursor| cursor.generation == self.project_generation)
+            {
+                (
+                    cursor.track.unwrap_or(track_id),
+                    track_id,
+                    cursor.frame.min(segment.start),
+                    cursor.frame.max(segment.end),
+                )
+            } else {
+                (track_id, track_id, segment.start, segment.end)
+            }
+        } else {
+            (track_id, track_id, segment.start, segment.end)
+        };
+        self.clear_automation_range();
+        self.retire_section_pointer_context_for_range();
+        self.advance_selection_intent();
+        self.interaction.time_selection_project_scope = false;
+        self.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(anchor_track),
+            end_track: Some(end_track),
+            anchor_frame,
+            end_frame,
+        });
+        self.interaction.edit_cursor = Some(EditCursor {
+            track: Some(track_id),
+            frame: anchor_frame.min(end_frame),
+            generation: self.project_generation,
+            pulse_color: UNRESOLVED_PULSE_COLOR,
+            pulse_started: Instant::now(),
+        });
+        self.select_lane_span(anchor_track, end_track);
+        self.selected_clip = None;
+        self.cancel_midi_note_gesture();
+        self.interaction.suppress_cursor_click = true;
+        true
     }
 }
 
@@ -447,5 +725,251 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn group_head_segments_partition_active_blocks_and_authored_mutes() {
+        let blocks = [
+            Interval { start: 0, end: 400 },
+            Interval {
+                start: 500,
+                end: 700,
+            },
+        ];
+        let mutes = [
+            GroupOutputMuteRange::new(100, 250).unwrap(),
+            GroupOutputMuteRange::new(800, 950).unwrap(),
+        ];
+        let segments = group_head_segments(&blocks, &mutes);
+        assert_eq!(
+            segments,
+            vec![
+                GroupHeadSegment {
+                    start: 0,
+                    end: 100,
+                    muted: false,
+                },
+                GroupHeadSegment {
+                    start: 100,
+                    end: 250,
+                    muted: true,
+                },
+                GroupHeadSegment {
+                    start: 250,
+                    end: 400,
+                    muted: false,
+                },
+                GroupHeadSegment {
+                    start: 500,
+                    end: 700,
+                    muted: false,
+                },
+                GroupHeadSegment {
+                    start: 800,
+                    end: 950,
+                    muted: true,
+                },
+            ]
+        );
+        let visible = visible_group_head_segments(
+            &segments,
+            Viewport {
+                start: 200,
+                length: 400,
+            },
+        );
+        assert_eq!(visible.len(), 3);
+        assert_eq!(visible[0].index, 1);
+        assert!(visible[0].segment.muted);
+        assert!((visible[0].left_frac - 0.0).abs() < 1e-6);
+        assert!((visible[0].width_frac - 0.125).abs() < 1e-6);
+        assert_eq!(visible[1].index, 2);
+        assert!(!visible[1].segment.muted);
+        assert_eq!(visible[2].index, 3);
+        assert!(!visible[2].segment.muted);
+        assert!(
+            visible_group_head_segments(
+                &segments,
+                Viewport {
+                    start: 0,
+                    length: 0
+                }
+            )
+            .is_empty()
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod ui_tests {
+    use super::*;
+    use crate::editor::track_reorder_ui_test::{live_tracks, receive};
+    use gpui::{Modifiers, MouseButton, TestAppContext, point};
+    use hex_project::{BeatTime, Command, TrackSelectionIds};
+    use hex_session::service::Request;
+
+    #[gpui::test]
+    fn group_head_top_bars_select_and_toggle_mute_on_active_and_muted_segments(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut visual, view, ids) = live_tracks(cx, 2, false);
+        view.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: ids[0],
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(8).unwrap(),
+                }
+            ))));
+        });
+        receive(&mut visual, &view);
+        view.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&ids).unwrap(),
+                    name: "drums".into(),
+                }
+            ))));
+        });
+        receive(&mut visual, &view);
+        let group = view.update(&mut visual, |v, cx| {
+            let group = v.state.as_ref().unwrap().project.tracks()[0].id();
+            v.viewport = Some(Viewport {
+                start: 0,
+                length: 384_000,
+            });
+            cx.notify();
+            group
+        });
+        visual.run_until_parked();
+
+        let lane_sel = Box::leak(format!("arrangement-lane-{}", group.value()).into_boxed_str())
+            as &'static str;
+        let top_bar_0 =
+            Box::leak(format!("group-head-top-bar-{}-0", group.value()).into_boxed_str())
+                as &'static str;
+        let top_bar_1 =
+            Box::leak(format!("group-head-top-bar-{}-1", group.value()).into_boxed_str())
+                as &'static str;
+        let top_bar_2 =
+            Box::leak(format!("group-head-top-bar-{}-2", group.value()).into_boxed_str())
+                as &'static str;
+        let mute_0 = Box::leak(format!("group-output-mute-{}-0", group.value()).into_boxed_str())
+            as &'static str;
+
+        let lane = visual.debug_bounds(lane_sel).unwrap();
+        let bar = visual
+            .debug_bounds(top_bar_0)
+            .expect("active group overview block must expose a 1/3 top bar");
+        let expected_top_bar_h = header_hit_height(f32::from(lane.size.height));
+        assert!(
+            (f32::from(bar.size.height) - expected_top_bar_h).abs() < 0.5,
+            "top bar height must match 1/3 header_hit_height"
+        );
+
+        // Single-clicking the active group block's 1/3 top bar selects the exact block.
+        visual.simulate_click(bar.center(), Modifiers::default());
+        visual.run_until_parked();
+        let selected = view.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
+        assert_eq!(selected.tracks(), &[group]);
+        assert_eq!((selected.start(), selected.end()), (0, 192_000));
+
+        // Pressing `/` immediately mutes that exact group range.
+        visual.simulate_keystrokes("/");
+        receive(&mut visual, &view);
+        view.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(group)
+                    .unwrap()
+                    .group_output_mutes(),
+                &[GroupOutputMuteRange::new(0, 192_000).unwrap()]
+            );
+        });
+        assert!(visual.debug_bounds(mute_0).is_some());
+
+        // Clicking empty space in the lower 2/3 clears the time selection.
+        let lower_empty = point(
+            lane.origin.x + lane.size.width * 0.75,
+            lane.origin.y + lane.size.height * 0.75,
+        );
+        visual.simulate_click(lower_empty, Modifiers::default());
+        visual.run_until_parked();
+        assert!(view.read_with(&visual, |v, _| v.normalized_time_selection().is_none()));
+
+        // Clicking the 1/3 top bar of the muted group range re-selects it so `/` unmutes it.
+        let muted_bar = visual
+            .debug_bounds(top_bar_0)
+            .expect("muted group range must expose a 1/3 top bar");
+        visual.simulate_click(muted_bar.center(), Modifiers::default());
+        visual.run_until_parked();
+        let reselected = view.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
+        assert_eq!(reselected.tracks(), &[group]);
+        assert_eq!((reselected.start(), reselected.end()), (0, 192_000));
+
+        visual.simulate_keystrokes("/");
+        receive(&mut visual, &view);
+        view.read_with(&visual, |v, _| {
+            assert!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(group)
+                    .unwrap()
+                    .group_output_mutes()
+                    .is_empty()
+            );
+        });
+        assert!(visual.debug_bounds(mute_0).is_none());
+
+        // Dragging in the lower 2/3 still creates a partial freehand time selection,
+        // and muting that slice partitions the group head into 3 selectable top bars.
+        let from = point(
+            lane.origin.x + lane.size.width * 0.125,
+            lane.origin.y + lane.size.height * 0.75,
+        );
+        let to = point(
+            lane.origin.x + lane.size.width * 0.25,
+            lane.origin.y + lane.size.height * 0.75,
+        );
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("/");
+        receive(&mut visual, &view);
+
+        assert!(visual.debug_bounds(top_bar_0).is_some());
+        let middle_muted_bar = visual
+            .debug_bounds(top_bar_1)
+            .expect("partial mute must expose its own middle 1/3 top bar");
+        assert!(visual.debug_bounds(top_bar_2).is_some());
+
+        // Clear selection, then click the middle muted top bar to select and unmute just that slice.
+        visual.simulate_click(lower_empty, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_click(middle_muted_bar.center(), Modifiers::default());
+        visual.run_until_parked();
+        let middle_range = view.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
+        assert_eq!(middle_range.tracks(), &[group]);
+        assert!(middle_range.start() > 0 && middle_range.end() < 192_000);
+        visual.simulate_keystrokes("/");
+        receive(&mut visual, &view);
+        view.read_with(&visual, |v, _| {
+            assert!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(group)
+                    .unwrap()
+                    .group_output_mutes()
+                    .is_empty()
+            );
+        });
     }
 }
