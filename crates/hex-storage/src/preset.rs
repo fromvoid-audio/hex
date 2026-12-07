@@ -182,6 +182,11 @@ pub fn encode(preset: &Preset) -> Result<Vec<u8>, Error> {
             "comparison host gains must be device-global",
         ));
     }
+    if preset.state.input_gain_millidb() != 0 || preset.state.output_gain_millidb() != 0 {
+        return Err(Error::Invalid(
+            "state-only device preset does not support host trims · use a complete unit preset",
+        ));
+    }
     if !preset.state.asset_references().is_empty()
         || preset
             .comparison
@@ -488,6 +493,41 @@ mod tests {
             let path = directory.join("refused.hex-device-preset.json");
             assert!(save_new(&path, &preset).is_err());
             assert!(!path.exists());
+            fs::remove_dir(&directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn preset_encode_refuses_nonzero_host_trims_before_publication() {
+        for input in [true, false] {
+            let mut preset = fixture();
+            preset.state = if input {
+                preset.state.with_input_gain_millidb(-1200).unwrap()
+            } else {
+                preset.state.with_output_gain_millidb(2300).unwrap()
+            };
+            assert!(
+                encode(&preset).is_err(),
+                "state-only preset must refuse non-zero host trims rather than discarding them"
+            );
+            // Matching trims on both active and inactive comparison variants must also refuse.
+            preset.comparison = Some(hex_project::DeviceComparison::new(
+                hex_project::DeviceVariant::B,
+                preset.state.clone(),
+            ));
+            let err = encode(&preset).unwrap_err().to_string();
+            assert!(err.contains("host trims"), "unexpected error: {err}");
+
+            let directory = std::env::temp_dir().join(format!(
+                "hex-preset-nonzero-trim-refusal-{}-{}",
+                std::process::id(),
+                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&directory).unwrap();
+            let path = directory.join("refused.hex-device-preset.json");
+            assert!(save_new(&path, &preset).is_err());
+            assert!(!path.exists());
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
             fs::remove_dir(&directory).unwrap();
         }
     }
