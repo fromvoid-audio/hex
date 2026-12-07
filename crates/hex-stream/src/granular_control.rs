@@ -115,6 +115,7 @@ impl GranularWorkerControl {
             bank,
             queue_capacity,
             allowance,
+            None,
             #[cfg(feature = "test-support")]
             None,
         )
@@ -123,6 +124,7 @@ impl GranularWorkerControl {
         bank: GranularWorkerBank,
         queue_capacity: usize,
         allowance: GranularWorkerAllowance,
+        parent_signal: Option<Arc<crate::worker::WorkerSignal>>,
         #[cfg(feature = "test-support")] gate: Option<crate::test_support::PageGate>,
     ) -> Result<Self, StreamRuntimeError> {
         let data = Self::data_bound(&bank, queue_capacity)?;
@@ -155,6 +157,7 @@ impl GranularWorkerControl {
                         },
                         &worker_stop,
                         &worker_demand,
+                        parent_signal,
                         || {
                             if let Some(gate) = gate.take() {
                                 let _ = gate.wait(&worker_stop);
@@ -170,6 +173,7 @@ impl GranularWorkerControl {
                     },
                     &worker_stop,
                     &worker_demand,
+                    parent_signal,
                 )
             })
             .map_err(|_| StreamRuntimeError::WorkerSpawnFailed)?;

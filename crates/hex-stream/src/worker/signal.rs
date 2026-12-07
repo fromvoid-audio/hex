@@ -137,11 +137,16 @@ impl IdleBackoff {
         self.idle_step = 0;
     }
 
-    pub(super) fn wait(&mut self, signal: &WorkerSignal, seen_epoch: u64) -> u64 {
+    pub(super) fn wait(
+        &mut self,
+        signal: &WorkerSignal,
+        seen_epoch: u64,
+        allow_indefinite_park: bool,
+    ) -> u64 {
         if signal.is_stopped() {
             return seen_epoch;
         }
-        if signal.is_idle_parked() {
+        if allow_indefinite_park && signal.is_idle_parked() {
             self.spins = Self::BURST_YIELDS;
             return signal.wait_event(seen_epoch, None);
         }

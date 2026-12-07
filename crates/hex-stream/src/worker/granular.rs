@@ -134,12 +134,17 @@ impl PreparedGranular {
     pub(crate) fn metadata(&self) -> &[StreamedSourceMetadata] {
         &self.metadata
     }
-    pub(crate) fn start(mut self, stop: &AtomicBool) -> Result<GranularRouting, StreamFailureKind> {
+    pub(crate) fn start(
+        mut self,
+        stop: &AtomicBool,
+        parent_signal: Option<std::sync::Arc<crate::worker::WorkerSignal>>,
+    ) -> Result<GranularRouting, StreamFailureKind> {
         self.bank.validate_for_catalog(stop)?;
         let control = GranularWorkerControl::try_start_inner(
             self.bank,
             self.capacity,
             self.allowance,
+            parent_signal,
             #[cfg(feature = "test-support")]
             self.gate,
         )
@@ -173,6 +178,9 @@ impl GranularRouting {
     }
     pub(crate) fn faulted(&self) -> bool {
         self.fault || self.control.worker_finished()
+    }
+    pub(crate) fn has_active_loans(&self) -> bool {
+        !self.loans.is_empty()
     }
     pub(crate) fn can_submit(&self) -> bool {
         !self.faulted() && self.loans.len() < self.loan_limit

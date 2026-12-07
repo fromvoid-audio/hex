@@ -1050,7 +1050,7 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
         max_shared_handles: 64,
     };
     let prepared = granular::PreparedGranular::new(bank, config, allowance).unwrap();
-    let mut routing = prepared.start(&AtomicBool::new(false)).unwrap();
+    let mut routing = prepared.start(&AtomicBool::new(false), None).unwrap();
 
     // Submit an out-of-range page (page_index 999) so the granular worker
     // produces a failure outcome.
@@ -1215,7 +1215,7 @@ fn granular_routing_supersedes_active_replay_on_seek_jump_but_keeps_lookahead() 
         max_shared_handles: 64,
     };
     let prepared = granular::PreparedGranular::new(bank, config, allowance).unwrap();
-    let mut routing = prepared.start(&AtomicBool::new(false)).unwrap();
+    let mut routing = prepared.start(&AtomicBool::new(false), None).unwrap();
     assert_eq!(routing.current_epoch(), 1);
 
     // Start a segmented replay at page 6.
@@ -1320,5 +1320,145 @@ fn granular_routing_supersedes_active_replay_on_seek_jump_but_keeps_lookahead() 
     assert_eq!(ready_status, Ok(()));
     assert!(ready_page.valid_frames > 0);
     free_pages.push(ready_page);
+    routing.stop_into(&mut free_pages).unwrap();
+}
+
+#[test]
+fn idle_park_does_not_deadlock_active_granular_loans_or_held_outputs() {
+    let signal = Arc::new(WorkerSignal::new());
+    signal.set_idle_park(true);
+
+    // 1. Bounded wait (`allow_indefinite_park = false`) must never park
+    // indefinitely even when `idle_park` is set (protects held_pages/held_failures
+    // and active granular loans).
+    let mut backoff = signal::IdleBackoff::new();
+    let seen = signal.current_epoch();
+    let started = Instant::now();
+    for _ in 0..10 {
+        let _ = backoff.wait(&signal, seen, false);
+    }
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "bounded wait must return promptly even when idle_park is enabled"
+    );
+
+    // 2. Granular worker result publication wakes `parent_signal`, unblocking a
+    // parent waiting on the condvar.
+    let fixture = Fixture::pcm16_frames(32_767);
+    let limits = VerifiedWavReaderLimits::new(
+        WavReaderLimits::new(1024 * 1024, 32_767, 128, 32_768),
+        1024 * 1024,
+    );
+    let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
+    let Created::Asset(asset) = editor
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "granular-wake.wav".into(),
+            sample_rate: 48_000,
+            frames: 32_767,
+        }))
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let raw = StreamedSourceMetadata::new(
+        StreamSourceKey::new(122, asset),
+        48_000,
+        48_000,
+        32_767,
+        32_767,
+        IDENTITY_CONVERSION,
+        *reader.fingerprint(),
+    )
+    .unwrap();
+    let region = hex_warp::SourceRegion::new(32_767, 0, 32_767, 0, false, vec![]).unwrap();
+    let map = hex_warp::TimeMap::new(
+        vec![hex_warp::MapSegment {
+            output_start: 0,
+            output_end: 32_767,
+            source_start_q32: 0,
+            source_end_q32: 32_767_i128 << 32,
+        }],
+        32_767,
+    )
+    .unwrap();
+    let root = hex_engine::audio_transform::StreamedGranularRoot::new_warped(
+        &raw,
+        region,
+        map,
+        hex_warp::Mode::Tones { grain_ms: 30 },
+        0,
+        Resampler::V2,
+        Vec::new(),
+    )
+    .unwrap();
+    let kernel = ResampleKernel::new(48_000, 48_000).unwrap();
+    let plan = ResamplePlan::with_kernel(
+        kernel,
+        32_767,
+        32_767,
+        32_767,
+        hex_engine::STREAM_PAGE_FRAMES,
+    )
+    .unwrap();
+    let granular_source = crate::VerifiedGranularSource::prepare_from_reader_on_control(
+        raw,
+        root,
+        reader,
+        plan,
+        crate::GranularSourcePreparationLimits {
+            source_scratch_frames: 32_768,
+            checkpoint_entries: 4,
+            checkpoint_budget: 2 * 1024 * 1024,
+            max_processing_bytes: 8 * 1024 * 1024,
+            max_construction_peak_bytes: hex_warp::MAX_SCRATCH_BYTES * 3,
+        },
+        || false,
+    )
+    .unwrap();
+    let gkey = granular_source.metadata().key();
+    let bank = crate::GranularWorkerBank::try_new_on_control(
+        vec![granular_source],
+        crate::GranularBankAllowance {
+            max_sources: 4,
+            max_data_bytes: 32 * 1024 * 1024,
+        },
+    )
+    .unwrap();
+    let config = StreamConfig::with_pool_pages(4);
+    let allowance = crate::GranularWorkerAllowance {
+        max_data_bytes: 64 * 1024 * 1024,
+        max_shared_handles: 64,
+    };
+    let prepared = granular::PreparedGranular::new(bank, config, allowance).unwrap();
+    let mut routing = prepared
+        .start(&AtomicBool::new(false), Some(Arc::clone(&signal)))
+        .unwrap();
+
+    let epoch_before = signal.current_epoch();
+    let page = PageBuffer::new().unwrap();
+    routing
+        .submit(
+            crate::ResourcePageKey {
+                source: gkey.into(),
+                page_index: 0,
+            },
+            page,
+        )
+        .ok()
+        .expect("submit granular page");
+    assert!(routing.has_active_loans());
+
+    // Even an indefinite `wait_event(..., None)` under `idle_park = true` must
+    // be woken immediately when the granular worker publishes the completed page.
+    let epoch_after = signal.wait_event(epoch_before, None);
+    assert_ne!(
+        epoch_after, epoch_before,
+        "granular worker result publication must wake parent WorkerSignal"
+    );
+    let (ready_page, ready_status) = routing.poll().expect("granular result ready after wake");
+    assert_eq!(ready_status, Ok(()));
+    assert!(!routing.has_active_loans());
+    let mut free_pages = vec![ready_page];
     routing.stop_into(&mut free_pages).unwrap();
 }
