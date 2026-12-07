@@ -1,12 +1,19 @@
 //! Shared window, sinc, and fast ADAA transcendental math primitives.
 //!
 //! Control-side filter design calls [`bessel_i0`], [`sinc`], [`kaiser_window`],
-//! and [`blackman_window`]. Audio-rate antiderivative anti-aliasing calls
-//! [`fast_ln_f64`] and [`fast_ln_cosh_f64`], which are pure safe Rust,
-//! allocation-free, table-free (zero atomics/memory lookups), inlineable, and
-//! accurate within `< 1e-8` across the full input range (`< 1e-15` near zero).
+//! and [`blackman_window`]. Audio-rate shaping and antiderivative anti-aliasing
+//! call [`fast_ln_f64`], [`fast_ln_cosh_f64`], [`fast_tanh_f64`], and the
+//! half-pi trig kernels, which are pure safe Rust, allocation-free, table-free
+//! (zero atomics/memory lookups), inlineable, and accurate across the full
+//! audio range.
 
+mod fast_trig_tanh;
 mod ln_cosh_slice;
+pub use fast_trig_tanh::{
+    fast_one_minus_cos_half_pi_f64, fast_one_minus_cos_half_pi_f64_8,
+    fast_one_minus_cos_half_pi_unit_f64, fast_one_minus_cos_half_pi_unit_f64_8,
+    fast_sin_half_pi_f64, fast_sin_half_pi_unit_f64, fast_tanh_f64,
+};
 pub use ln_cosh_slice::{
     fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_shifted_slice_with_scratch,
     fast_ln_cosh_f64_slice,

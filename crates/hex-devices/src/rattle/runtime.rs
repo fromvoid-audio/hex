@@ -33,12 +33,12 @@ impl Shape {
         Self {
             pre_gain: 1.0 + 30.0 * amount,
             bias,
-            bias_offset: bias.tanh(),
+            bias_offset: hex_dsp::fast_tanh_f64(bias),
             high_drive,
             high_gain: high_drive.sqrt().recip(),
             grit: 0.35 * amount * drive,
             slew_step: slew_hz * coefficients.slew_per_hz,
-            output_gain: (1.0 + COMPENSATION * (6.0 * amount).tanh()).recip(),
+            output_gain: (1.0 + COMPENSATION * hex_dsp::fast_tanh_f64(6.0 * amount)).recip(),
             wet: wet_curve(drive),
         }
     }
@@ -87,6 +87,7 @@ impl Channel {
     }
 
     /// Uniform white noise in [-1, 1) from a xorshift generator.
+    #[inline(always)]
     fn white(&mut self) -> f64 {
         let mut x = self.noise;
         x ^= x << 13;
@@ -98,6 +99,7 @@ impl Channel {
 
     /// Three-pole approximation of a -3 db/octave spectrum, roughly unit peak,
     /// using poles scaled to the 2x oversampled rate in `Coefficients`.
+    #[inline(always)]
     fn pink(&mut self, c: &Coefficients) -> f64 {
         let white = self.white();
         for i in 0..3 {
@@ -106,9 +108,11 @@ impl Channel {
         (self.pink[0] + self.pink[1] + self.pink[2] + 0.184_8 * white) * 0.2
     }
 
+    #[inline(always)]
     fn shape(&mut self, input: f64, shape: &Shape, c: &Coefficients) -> f64 {
         // Biased tanh drive; subtracting the bias keeps silence at zero.
-        let driven = (shape.pre_gain * input + shape.bias).tanh() - shape.bias_offset;
+        let driven =
+            hex_dsp::fast_tanh_f64(shape.pre_gain * input + shape.bias) - shape.bias_offset;
         // One-pole DC blocker removes the asymmetric stage's offset.
         let blocked = quiet(driven - self.dc_input + c.dc_pole * self.dc_output);
         self.dc_input = driven;
@@ -119,7 +123,8 @@ impl Channel {
             .svf
             .process_outputs_precomputed(soft, c.svf_g, c.svf_damping, c.svf_norm)
             .high;
-        let split = (soft - high) + (shape.high_drive * high).tanh() * shape.high_gain;
+        let split =
+            (soft - high) + hex_dsp::fast_tanh_f64(shape.high_drive * high) * shape.high_gain;
         // Grit follows the program envelope, so silence stays silent.
         let level = split.abs();
         let pole = if level > self.envelope {
@@ -131,12 +136,108 @@ impl Channel {
         let gritty = split + shape.grit * self.envelope * self.pink(c);
         let step = (gritty - self.slew).clamp(-shape.slew_step, shape.slew_step);
         self.slew = quiet(self.slew + step);
-        let bounded = self.slew.tanh();
+        let bounded = hex_dsp::fast_tanh_f64(self.slew);
         // The asymmetric shaping above can leave a small offset; block it again.
         let [previous_in, previous_out] = self.out_dc;
         let centred = quiet(bounded - previous_in + c.dc_pole * previous_out);
         self.out_dc = [bounded, centred];
         centred * shape.output_gain
+    }
+
+    /// Process one 2x-oversampled stereo pair `[left, right]` in lockstep so
+    /// LLVM packs all three `fast_tanh_f64`, `sqrt`, SVF, DC-blocker, envelope,
+    /// pink-noise, and slew stages into 128-bit NEON `f64x2` instructions while
+    /// preserving bit-exact IEEE-754 parity with scalar `Channel::shape`.
+    #[inline]
+    fn shape_stereo(
+        left: &mut Self,
+        right: &mut Self,
+        inputs: [f64; 2],
+        shape: &Shape,
+        c: &Coefficients,
+    ) -> [f64; 2] {
+        let driven = [
+            hex_dsp::fast_tanh_f64(shape.pre_gain * inputs[0] + shape.bias) - shape.bias_offset,
+            hex_dsp::fast_tanh_f64(shape.pre_gain * inputs[1] + shape.bias) - shape.bias_offset,
+        ];
+        let blocked = [
+            quiet(driven[0] - left.dc_input + c.dc_pole * left.dc_output),
+            quiet(driven[1] - right.dc_input + c.dc_pole * right.dc_output),
+        ];
+        left.dc_input = driven[0];
+        right.dc_input = driven[1];
+        left.dc_output = blocked[0];
+        right.dc_output = blocked[1];
+
+        let soft = [
+            blocked[0] / (1.0 + blocked[0] * blocked[0]).sqrt(),
+            blocked[1] / (1.0 + blocked[1] * blocked[1]).sqrt(),
+        ];
+        let high = [
+            left.svf
+                .process_outputs_precomputed(soft[0], c.svf_g, c.svf_damping, c.svf_norm)
+                .high,
+            right
+                .svf
+                .process_outputs_precomputed(soft[1], c.svf_g, c.svf_damping, c.svf_norm)
+                .high,
+        ];
+        let split = [
+            (soft[0] - high[0])
+                + hex_dsp::fast_tanh_f64(shape.high_drive * high[0]) * shape.high_gain,
+            (soft[1] - high[1])
+                + hex_dsp::fast_tanh_f64(shape.high_drive * high[1]) * shape.high_gain,
+        ];
+
+        let level = [split[0].abs(), split[1].abs()];
+        let pole = [
+            if level[0] > left.envelope {
+                c.attack
+            } else {
+                c.release
+            },
+            if level[1] > right.envelope {
+                c.attack
+            } else {
+                c.release
+            },
+        ];
+        let env = [
+            quiet(level[0] + pole[0] * (left.envelope - level[0])),
+            quiet(level[1] + pole[1] * (right.envelope - level[1])),
+        ];
+        left.envelope = env[0];
+        right.envelope = env[1];
+
+        let pink = [left.pink(c), right.pink(c)];
+        let gritty = [
+            split[0] + shape.grit * env[0] * pink[0],
+            split[1] + shape.grit * env[1] * pink[1],
+        ];
+        let step = [
+            (gritty[0] - left.slew).clamp(-shape.slew_step, shape.slew_step),
+            (gritty[1] - right.slew).clamp(-shape.slew_step, shape.slew_step),
+        ];
+        let slew = [quiet(left.slew + step[0]), quiet(right.slew + step[1])];
+        left.slew = slew[0];
+        right.slew = slew[1];
+
+        let bounded = [
+            hex_dsp::fast_tanh_f64(slew[0]),
+            hex_dsp::fast_tanh_f64(slew[1]),
+        ];
+        let [l_prev_in, l_prev_out] = left.out_dc;
+        let [r_prev_in, r_prev_out] = right.out_dc;
+        let centred = [
+            quiet(bounded[0] - l_prev_in + c.dc_pole * l_prev_out),
+            quiet(bounded[1] - r_prev_in + c.dc_pole * r_prev_out),
+        ];
+        left.out_dc = [bounded[0], centred[0]];
+        right.out_dc = [bounded[1], centred[1]];
+        [
+            centred[0] * shape.output_gain,
+            centred[1] * shape.output_gain,
+        ]
     }
 
     /// Process one base-rate sample, returning `(delayed dry, wet)`.
@@ -262,14 +363,19 @@ impl RattleRuntime {
                 coeffs.halfband,
             );
         }
-        // Interleave left and right shaper steps to expose cross-channel ILP
-        // across the serial tanh/sqrt/IIR chains while remaining bit-exact.
+        // Run left and right shaper steps in paired stereo lockstep so LLVM
+        // lowers the 3x tanh, sqrt, SVF, DC-blocker, envelope, pink, and slew
+        // chains into 128-bit NEON `f64x2` while remaining bit-exact.
         let [left, right] = &mut self.channels;
         for i in 0..n {
-            up0[0][i] = left.shape(up0[0][i], &shape, &coeffs);
-            up0[1][i] = right.shape(up0[1][i], &shape, &coeffs);
-            up1[0][i] = left.shape(up1[0][i], &shape, &coeffs);
-            up1[1][i] = right.shape(up1[1][i], &shape, &coeffs);
+            let [y0l, y0r] =
+                Channel::shape_stereo(left, right, [up0[0][i], up0[1][i]], &shape, &coeffs);
+            up0[0][i] = y0l;
+            up0[1][i] = y0r;
+            let [y1l, y1r] =
+                Channel::shape_stereo(left, right, [up1[0][i], up1[1][i]], &shape, &coeffs);
+            up1[0][i] = y1l;
+            up1[1][i] = y1r;
         }
         for (ch, channel) in self.channels.iter_mut().enumerate() {
             channel.halfband.downsample_chunk_f64(
@@ -353,10 +459,14 @@ impl RattleRuntime {
                     let shape = self.shape;
                     wet_mixes[i] = shape.wet;
                     let [left, right] = &mut self.channels;
-                    up0[0][i] = left.shape(up0[0][i], &shape, &coeffs);
-                    up0[1][i] = right.shape(up0[1][i], &shape, &coeffs);
-                    up1[0][i] = left.shape(up1[0][i], &shape, &coeffs);
-                    up1[1][i] = right.shape(up1[1][i], &shape, &coeffs);
+                    let [y0l, y0r] =
+                        Channel::shape_stereo(left, right, [up0[0][i], up0[1][i]], &shape, &coeffs);
+                    up0[0][i] = y0l;
+                    up0[1][i] = y0r;
+                    let [y1l, y1r] =
+                        Channel::shape_stereo(left, right, [up1[0][i], up1[1][i]], &shape, &coeffs);
+                    up1[0][i] = y1l;
+                    up1[1][i] = y1r;
                 }
                 for (ch, channel) in self.channels.iter_mut().enumerate() {
                     channel.halfband.downsample_chunk_f64(

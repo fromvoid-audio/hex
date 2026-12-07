@@ -85,20 +85,69 @@ impl Shaper for SoftSine {
     fn tag(&self) -> u8 {
         3
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
         if x.abs() <= 1.0 {
-            (FRAC_PI_2 * x).sin()
+            hex_dsp::fast_sin_half_pi_unit_f64(x)
         } else {
             x.signum()
         }
     }
+    #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
         let magnitude = x.abs();
         if magnitude <= 1.0 {
-            FRAC_2_PI * (1.0 - (FRAC_PI_2 * x).cos())
+            FRAC_2_PI * hex_dsp::fast_one_minus_cos_half_pi_unit_f64(magnitude)
         } else {
             magnitude - 1.0 + FRAC_2_PI
         }
+    }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let mag = [
+            x[0].abs(),
+            x[1].abs(),
+            x[2].abs(),
+            x[3].abs(),
+            x[4].abs(),
+            x[5].abs(),
+            x[6].abs(),
+            x[7].abs(),
+        ];
+        let min_mag = mag[0]
+            .min(mag[1])
+            .min(mag[2].min(mag[3]))
+            .min(mag[4].min(mag[5]).min(mag[6].min(mag[7])));
+        if min_mag > 1.0 {
+            return [
+                mag[0] - 1.0 + FRAC_2_PI,
+                mag[1] - 1.0 + FRAC_2_PI,
+                mag[2] - 1.0 + FRAC_2_PI,
+                mag[3] - 1.0 + FRAC_2_PI,
+                mag[4] - 1.0 + FRAC_2_PI,
+                mag[5] - 1.0 + FRAC_2_PI,
+                mag[6] - 1.0 + FRAC_2_PI,
+                mag[7] - 1.0 + FRAC_2_PI,
+            ];
+        }
+        let clamped = [
+            mag[0].min(1.0),
+            mag[1].min(1.0),
+            mag[2].min(1.0),
+            mag[3].min(1.0),
+            mag[4].min(1.0),
+            mag[5].min(1.0),
+            mag[6].min(1.0),
+            mag[7].min(1.0),
+        ];
+        let omc = hex_dsp::fast_one_minus_cos_half_pi_unit_f64_8(&clamped);
+        let mut out = [0.0_f64; 8];
+        for i in 0..8 {
+            let sine_ad = FRAC_2_PI * omc[i];
+            let clip_ad = mag[i] - 1.0 + FRAC_2_PI;
+            out[i] = if mag[i] <= 1.0 { sine_ad } else { clip_ad };
+        }
+        out
     }
 }
 
@@ -109,8 +158,9 @@ impl Shaper for MediumCurve {
     fn tag(&self) -> u8 {
         4
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
-        x.tanh()
+        hex_dsp::fast_tanh_f64(x)
     }
     fn antiderivative(&self, x: f64) -> f64 {
         hex_dsp::fast_ln_cosh_f64(x)
@@ -196,11 +246,27 @@ impl Shaper for SinoidFold {
     fn tag(&self) -> u8 {
         6
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
-        (FRAC_PI_2 * x).sin()
+        hex_dsp::fast_sin_half_pi_f64(x)
     }
+    #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
-        FRAC_2_PI * (1.0 - (FRAC_PI_2 * x).cos())
+        FRAC_2_PI * hex_dsp::fast_one_minus_cos_half_pi_f64(x)
+    }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let omc = hex_dsp::fast_one_minus_cos_half_pi_f64_8(x);
+        [
+            FRAC_2_PI * omc[0],
+            FRAC_2_PI * omc[1],
+            FRAC_2_PI * omc[2],
+            FRAC_2_PI * omc[3],
+            FRAC_2_PI * omc[4],
+            FRAC_2_PI * omc[5],
+            FRAC_2_PI * omc[6],
+            FRAC_2_PI * omc[7],
+        ]
     }
 }
 
@@ -292,11 +358,15 @@ pub(super) struct Waveshaper {
     pub(super) tag: u8,
     pub(super) a: f64,
     k1: f64,
+    a_over_k1: f64,
     pub(super) b: f64,
     k2: f64,
+    b_over_k2: f64,
     pub(super) r: f64,
-    pub(super) omega: f64,
+    omega_half_pi: f64,
+    r_over_omega: f64,
     pub(super) d: f64,
+    d_over_damp: f64,
 }
 
 impl Waveshaper {
@@ -314,18 +384,27 @@ impl Waveshaper {
         let k2 = k1 * (1.0 + 3.0 * curve);
         let beta = 0.65 * curve;
         let ripple = 0.65 * depth;
+        let omega_half_pi = 2.0 * (1.0 + 5.0 * period);
         let omega = PI * (1.0 + 5.0 * period);
         let damp_weight = (0.85 * alpha * k1 / WS_DAMP_SLOPE).min(0.55) * damp;
         let norm = 1.0 / (alpha + beta + 0.5 * ripple).max(1.0);
+        let a = alpha * norm;
+        let b = beta * norm;
+        let r = ripple * norm;
+        let d = damp_weight * norm;
         Self {
             tag,
-            a: alpha * norm,
+            a,
             k1,
-            b: beta * norm,
+            a_over_k1: a / k1,
+            b,
             k2,
-            r: ripple * norm,
-            omega,
-            d: damp_weight * norm,
+            b_over_k2: b / k2,
+            r,
+            omega_half_pi,
+            r_over_omega: r / omega,
+            d,
+            d_over_damp: d / WS_DAMP_SLOPE,
         }
     }
 }
@@ -334,29 +413,105 @@ impl Shaper for Waveshaper {
     fn tag(&self) -> u8 {
         self.tag
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
-        let mut y = self.a * (self.k1 * x).tanh();
+        let mut y = self.a * hex_dsp::fast_tanh_f64(self.k1 * x);
         if self.b != 0.0 {
-            y += self.b * (self.k2 * x).tanh();
+            y += self.b * hex_dsp::fast_tanh_f64(self.k2 * x);
         }
         if self.r != 0.0 {
-            y += self.r * (self.omega * x).sin();
+            y += self.r * hex_dsp::fast_sin_half_pi_f64(self.omega_half_pi * x);
         }
         if self.d != 0.0 {
-            y -= self.d * (WS_DAMP_SLOPE * x).tanh();
+            y -= self.d * hex_dsp::fast_tanh_f64(WS_DAMP_SLOPE * x);
         }
         y
     }
+    #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
-        let mut f = (self.a / self.k1) * hex_dsp::fast_ln_cosh_f64(self.k1 * x);
+        let mut f = self.a_over_k1 * hex_dsp::fast_ln_cosh_f64(self.k1 * x);
         if self.b != 0.0 {
-            f += (self.b / self.k2) * hex_dsp::fast_ln_cosh_f64(self.k2 * x);
+            f += self.b_over_k2 * hex_dsp::fast_ln_cosh_f64(self.k2 * x);
         }
         if self.r != 0.0 {
-            f += (self.r / self.omega) * (1.0 - (self.omega * x).cos());
+            f +=
+                self.r_over_omega * hex_dsp::fast_one_minus_cos_half_pi_f64(self.omega_half_pi * x);
         }
         if self.d != 0.0 {
-            f -= (self.d / WS_DAMP_SLOPE) * hex_dsp::fast_ln_cosh_f64(WS_DAMP_SLOPE * x);
+            f -= self.d_over_damp * hex_dsp::fast_ln_cosh_f64(WS_DAMP_SLOPE * x);
+        }
+        f
+    }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let k1x = [
+            self.k1 * x[0],
+            self.k1 * x[1],
+            self.k1 * x[2],
+            self.k1 * x[3],
+            self.k1 * x[4],
+            self.k1 * x[5],
+            self.k1 * x[6],
+            self.k1 * x[7],
+        ];
+        let lc1 = hex_dsp::fast_ln_cosh_f64_8(&k1x);
+        let mut f = [
+            self.a_over_k1 * lc1[0],
+            self.a_over_k1 * lc1[1],
+            self.a_over_k1 * lc1[2],
+            self.a_over_k1 * lc1[3],
+            self.a_over_k1 * lc1[4],
+            self.a_over_k1 * lc1[5],
+            self.a_over_k1 * lc1[6],
+            self.a_over_k1 * lc1[7],
+        ];
+        if self.b != 0.0 {
+            let k2x = [
+                self.k2 * x[0],
+                self.k2 * x[1],
+                self.k2 * x[2],
+                self.k2 * x[3],
+                self.k2 * x[4],
+                self.k2 * x[5],
+                self.k2 * x[6],
+                self.k2 * x[7],
+            ];
+            let lc2 = hex_dsp::fast_ln_cosh_f64_8(&k2x);
+            for i in 0..8 {
+                f[i] += self.b_over_k2 * lc2[i];
+            }
+        }
+        if self.r != 0.0 {
+            let wx = [
+                self.omega_half_pi * x[0],
+                self.omega_half_pi * x[1],
+                self.omega_half_pi * x[2],
+                self.omega_half_pi * x[3],
+                self.omega_half_pi * x[4],
+                self.omega_half_pi * x[5],
+                self.omega_half_pi * x[6],
+                self.omega_half_pi * x[7],
+            ];
+            let omc = hex_dsp::fast_one_minus_cos_half_pi_f64_8(&wx);
+            for i in 0..8 {
+                f[i] += self.r_over_omega * omc[i];
+            }
+        }
+        if self.d != 0.0 {
+            let dx = [
+                WS_DAMP_SLOPE * x[0],
+                WS_DAMP_SLOPE * x[1],
+                WS_DAMP_SLOPE * x[2],
+                WS_DAMP_SLOPE * x[3],
+                WS_DAMP_SLOPE * x[4],
+                WS_DAMP_SLOPE * x[5],
+                WS_DAMP_SLOPE * x[6],
+                WS_DAMP_SLOPE * x[7],
+            ];
+            let lcd = hex_dsp::fast_ln_cosh_f64_8(&dx);
+            for i in 0..8 {
+                f[i] -= self.d_over_damp * lcd[i];
+            }
         }
         f
     }

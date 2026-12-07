@@ -57,6 +57,8 @@ pub use true_peak::{measure_true_peak_4x, measure_true_peak_4x_chunk, true_peak_
 pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,
     fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_shifted_slice_with_scratch,
-    fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, kaiser_window,
-    polyphase_blackman_sinc_table, polyphase_kaiser_sinc_table, sinc,
+    fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, fast_one_minus_cos_half_pi_f64,
+    fast_one_minus_cos_half_pi_f64_8, fast_one_minus_cos_half_pi_unit_f64,
+    fast_one_minus_cos_half_pi_unit_f64_8, fast_sin_half_pi_f64, fast_sin_half_pi_unit_f64,
+    fast_tanh_f64, kaiser_window, polyphase_blackman_sinc_table, polyphase_kaiser_sinc_table, sinc,
 };
