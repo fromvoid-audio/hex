@@ -60,13 +60,19 @@ impl PersistentClapSession {
         let instance_gen = NEXT_INSTANCE_GEN.fetch_add(1, Ordering::Relaxed);
 
         let mut cmd = Command::new(&policy.sandbox_exec);
-        cmd.arg("-p")
+        cmd.env_clear()
+            .arg("-p")
             .arg(&profile)
             .arg(&canonical_helper)
             .arg(instance_gen.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
 
         let mut child = cmd
             .spawn()

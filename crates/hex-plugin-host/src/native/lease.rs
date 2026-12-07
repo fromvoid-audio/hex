@@ -243,26 +243,23 @@ impl Lease {
                 pause(until);
                 return false;
             }
-            let mut count = 2;
-            let mut watched = [
-                (self.channel.as_fd(), rustix::event::PollFlags::IN),
-                (
-                    self.cancellation.stream.as_fd(),
-                    rustix::event::PollFlags::IN,
-                ),
-                (
-                    self.cancellation.stream.as_fd(),
-                    rustix::event::PollFlags::IN,
-                ),
+            let mut exit_fds = [
+                self.cancellation.stream.as_fd(),
+                self.cancellation.stream.as_fd(),
             ];
+            let mut exit_count = 1usize;
             if let ChildCustody::Owned(child, _) = &self.child
                 && let Some(stdout) = child.stdout.as_ref()
             {
-                watched[2] = (stdout.as_fd(), rustix::event::PollFlags::IN);
-                count = 3;
+                exit_fds[1] = stdout.as_fd();
+                exit_count = 2;
             }
-            crate::channel::wait_fds_slice(&watched[..count], until, Duration::from_millis(1))
-                != crate::channel::FdWaitOutcome::Closed
+            crate::channel::wait_channel_and_exit_fds(
+                self.channel.as_fd(),
+                &exit_fds[..exit_count],
+                until,
+                Duration::from_millis(1),
+            ) != crate::channel::FdWaitOutcome::Closed
         }
         #[cfg(not(unix))]
         {

@@ -174,6 +174,9 @@ struct Session {
   }
 
   ~Session() {
+    if (faulted) {
+      std::_Exit(3);
+    }
     std::string ignored;
     try {
       teardown_all(ignored);

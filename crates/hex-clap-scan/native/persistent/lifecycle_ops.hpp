@@ -9,7 +9,6 @@ namespace PersistentHelper {
 inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<uint8_t>& payload,
                       uint64_t expected_gen, uint64_t op_gen, uint8_t opcode,
                       bool& keep_running) {
-  (void)keep_running;
   switch (opcode) {
         case OP_CREATE_INIT: {
           auto path_bytes = r.blob(2048);
@@ -44,126 +43,140 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
                         session.lifecycle);
           };
 
-          session.module = dlopen(mod_path.c_str(), RTLD_NOW | RTLD_LOCAL);
-          if (!session.module) {
-            fail_init("dlopen failed");
-            break;
-          }
-          session.entry = static_cast<const clap_plugin_entry_t*>(
-              dlsym(session.module, "clap_entry"));
-          if (!session.entry || session.entry->clap_version.major != 1 ||
-              !session.entry->init || !session.entry->deinit ||
-              !session.entry->get_factory) {
-            fail_init("invalid clap_entry");
-            break;
-          }
-          if (!session.entry->init(mod_path.c_str())) {
-            fail_init("clap_entry.init returned false");
-            break;
-          }
-          session.entry_ready = true;
-          session.log_lifecycle("entry init main");
-
-          auto* factory = static_cast<const clap_plugin_factory_t*>(
-              session.entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-          if (!factory || !factory->get_plugin_count ||
-              !factory->get_plugin_descriptor || !factory->create_plugin) {
-            fail_init("invalid clap_plugin_factory");
-            break;
-          }
-          uint32_t count = factory->get_plugin_count(factory);
-          if (count == 0 || count > 1024) {
-            fail_init("invalid factory plugin count");
-            break;
-          }
-          const clap_plugin_descriptor_t* chosen = nullptr;
-          if (req_id.empty()) {
-            if (count != 1) {
-              fail_init("plugin_id required when factory exports multiple plugins");
+          try {
+            session.module = dlopen(mod_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (!session.module) {
+              fail_init("dlopen failed");
               break;
             }
-            chosen = factory->get_plugin_descriptor(factory, 0);
-          } else {
-            for (uint32_t i = 0; i < count; ++i) {
-              auto* d = factory->get_plugin_descriptor(factory, i);
-              if (d && d->id && req_id == d->id) {
-                chosen = d;
+            session.entry = static_cast<const clap_plugin_entry_t*>(
+                dlsym(session.module, "clap_entry"));
+            if (!session.entry || session.entry->clap_version.major != 1 ||
+                !session.entry->init || !session.entry->deinit ||
+                !session.entry->get_factory) {
+              fail_init("invalid clap_entry");
+              break;
+            }
+            if (!session.entry->init(mod_path.c_str())) {
+              fail_init("clap_entry.init returned false");
+              break;
+            }
+            session.entry_ready = true;
+            session.log_lifecycle("entry init main");
+
+            auto* factory = static_cast<const clap_plugin_factory_t*>(
+                session.entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+            if (!factory || !factory->get_plugin_count ||
+                !factory->get_plugin_descriptor || !factory->create_plugin) {
+              fail_init("invalid clap_plugin_factory");
+              break;
+            }
+            uint32_t count = factory->get_plugin_count(factory);
+            if (count == 0 || count > 1024) {
+              fail_init("invalid factory plugin count");
+              break;
+            }
+            const clap_plugin_descriptor_t* chosen = nullptr;
+            if (req_id.empty()) {
+              if (count != 1) {
+                fail_init("plugin_id required when factory exports multiple plugins");
                 break;
               }
+              chosen = factory->get_plugin_descriptor(factory, 0);
+            } else {
+              for (uint32_t i = 0; i < count; ++i) {
+                auto* d = factory->get_plugin_descriptor(factory, i);
+                if (d && d->id && req_id == d->id) {
+                  chosen = d;
+                  break;
+                }
+              }
             }
-          }
-          if (!chosen || !chosen->id || !chosen->name ||
-              chosen->clap_version.major != 1) {
-            fail_init("descriptor missing or incompatible API version");
-            break;
-          }
-          session.plugin_id = chosen->id;
-          session.plugin_name = chosen->name;
-          if (session.plugin_id.empty() || session.plugin_id.size() > 512 ||
-              session.plugin_name.size() > 512) {
-            fail_init("descriptor id or name exceeds text capacity");
-            break;
-          }
-          session.api_version[0] = chosen->clap_version.major;
-          session.api_version[1] = chosen->clap_version.minor;
-          session.api_version[2] = chosen->clap_version.revision;
+            if (!chosen || !chosen->id || !chosen->name ||
+                chosen->clap_version.major != 1) {
+              fail_init("descriptor missing or incompatible API version");
+              break;
+            }
+            session.plugin_id = chosen->id;
+            session.plugin_name = chosen->name;
+            if (session.plugin_id.empty() || session.plugin_id.size() > 512 ||
+                session.plugin_name.size() > 512) {
+              fail_init("descriptor id or name exceeds text capacity");
+              break;
+            }
+            session.api_version[0] = chosen->clap_version.major;
+            session.api_version[1] = chosen->clap_version.minor;
+            session.api_version[2] = chosen->clap_version.revision;
 
-          auto* p = factory->create_plugin(factory, &session.host.host,
-                                           session.plugin_id.c_str());
-          if (!p || !p->destroy) {
-            fail_init("incomplete clap_plugin instance vtable");
-            break;
-          }
-          session.plugin = p;
-          if (!p->desc || !p->desc->id || session.plugin_id != p->desc->id ||
-              !p->init || !p->activate || !p->deactivate ||
-              !p->start_processing || !p->stop_processing || !p->process ||
-              !p->get_extension || !p->on_main_thread) {
-            fail_init("incomplete clap_plugin instance vtable");
-            break;
-          }
-          session.log_lifecycle("create main");
+            auto* p = factory->create_plugin(factory, &session.host.host,
+                                             session.plugin_id.c_str());
+            if (!p || !p->destroy) {
+              fail_init("incomplete clap_plugin instance vtable");
+              break;
+            }
+            session.plugin = p;
+            if (!p->desc || !p->desc->id || session.plugin_id != p->desc->id ||
+                !p->init || !p->activate || !p->deactivate ||
+                !p->start_processing || !p->stop_processing || !p->process ||
+                !p->get_extension || !p->on_main_thread) {
+              fail_init("incomplete clap_plugin instance vtable");
+              break;
+            }
+            session.log_lifecycle("create main");
 
-          if (!p->init(p)) {
-            fail_init("plugin->init returned false");
-            break;
-          }
-          session.initialized = true;
-          session.log_lifecycle("init main");
-          session.host.service_main(p);
+            if (!p->init(p)) {
+              fail_init("plugin->init returned false");
+              break;
+            }
+            session.initialized = true;
+            session.log_lifecycle("init main");
+            session.host.service_main(p);
 
-          std::string bound_err;
-          if (!session.host.is_bounded(bound_err)) {
-            fail_init(bound_err);
-            break;
-          }
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              fail_init(bound_err);
+              break;
+            }
 
-          session.audio_ports = static_cast<const clap_plugin_audio_ports_t*>(
-              p->get_extension(p, CLAP_EXT_AUDIO_PORTS));
-          session.note_ports = static_cast<const clap_plugin_note_ports_t*>(
-              p->get_extension(p, CLAP_EXT_NOTE_PORTS));
-          session.render = static_cast<const clap_plugin_render_t*>(
-              p->get_extension(p, CLAP_EXT_RENDER));
-          session.params = static_cast<const clap_plugin_params_t*>(
-              p->get_extension(p, CLAP_EXT_PARAMS));
-          session.state = static_cast<const clap_plugin_state_t*>(
-              p->get_extension(p, CLAP_EXT_STATE));
-          session.latency = static_cast<const clap_plugin_latency_t*>(
-              p->get_extension(p, CLAP_EXT_LATENCY));
-          session.tail = static_cast<const clap_plugin_tail_t*>(
-              p->get_extension(p, CLAP_EXT_TAIL));
-          session.gui = static_cast<const clap_plugin_gui_t*>(
-              p->get_extension(p, CLAP_EXT_GUI));
+            session.audio_ports = static_cast<const clap_plugin_audio_ports_t*>(
+                p->get_extension(p, CLAP_EXT_AUDIO_PORTS));
+            session.note_ports = static_cast<const clap_plugin_note_ports_t*>(
+                p->get_extension(p, CLAP_EXT_NOTE_PORTS));
+            session.render = static_cast<const clap_plugin_render_t*>(
+                p->get_extension(p, CLAP_EXT_RENDER));
+            session.params = static_cast<const clap_plugin_params_t*>(
+                p->get_extension(p, CLAP_EXT_PARAMS));
+            session.state = static_cast<const clap_plugin_state_t*>(
+                p->get_extension(p, CLAP_EXT_STATE));
+            session.latency = static_cast<const clap_plugin_latency_t*>(
+                p->get_extension(p, CLAP_EXT_LATENCY));
+            session.tail = static_cast<const clap_plugin_tail_t*>(
+                p->get_extension(p, CLAP_EXT_TAIL));
+            session.gui = static_cast<const clap_plugin_gui_t*>(
+                p->get_extension(p, CLAP_EXT_GUI));
 
-          if (!session.render || !session.render->has_hard_realtime_requirement ||
-              !session.render->set ||
-              session.render->has_hard_realtime_requirement(p) ||
-              !session.render->set(p, CLAP_RENDER_OFFLINE)) {
-            fail_init("offline render mode refused");
+            if (!session.render || !session.render->has_hard_realtime_requirement ||
+                !session.render->set ||
+                session.render->has_hard_realtime_requirement(p) ||
+                !session.render->set(p, CLAP_RENDER_OFFLINE)) {
+              fail_init("offline render mode refused");
+              break;
+            }
+            if (!session.host.is_bounded(bound_err)) {
+              fail_init(bound_err);
+              break;
+            }
+          } catch (const std::exception& e) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_INIT_FAILED, true, e.what(),
+                        session.lifecycle);
+            keep_running = false;
             break;
-          }
-          if (!session.host.is_bounded(bound_err)) {
-            fail_init(bound_err);
+          } catch (...) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_INIT_FAILED, true,
+                        "plugin threw non-standard exception during init", session.lifecycle);
+            keep_running = false;
             break;
           }
 
@@ -437,6 +450,7 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
 #endif
           auto cbs = session.host.records();
           if (!unloaded_cleanly) {
+            session.faulted = true;
             write_error(expected_gen, op_gen, opcode, ERR_TEARDOWN_FAULT, true,
                         tear_err, session.lifecycle);
             keep_running = false;
