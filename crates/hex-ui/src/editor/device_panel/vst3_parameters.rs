@@ -27,7 +27,15 @@ use std::{
 };
 
 const PAGE_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_IDLE_PAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const TOGGLE_BURST_SETTLE_DELAY: Duration = Duration::from_millis(250);
+
+pub(super) fn idle_page_refresh_interval(unchanged_polls: u8) -> Duration {
+    let shift = u32::from(unchanged_polls.saturating_sub(1).min(3));
+    PAGE_REFRESH_INTERVAL
+        .saturating_mul(1_u32 << shift)
+        .min(MAX_IDLE_PAGE_REFRESH_INTERVAL)
+}
 const MAX_AUTOMATIC_RETRIES: u8 = 3;
 const MAX_CACHED_STEPS: u32 = 64;
 const MAX_FORMATTED_STEP_ENTRIES: usize = 512;
@@ -416,6 +424,7 @@ struct Panel {
     knobs: HashMap<u32, Knob>,
     row_placeholders: HashMap<u32, RowPlaceholder>,
     next_query_at: Instant,
+    unchanged_page_polls: u8,
     retry_count: u8,
 }
 

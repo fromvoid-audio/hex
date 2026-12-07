@@ -342,6 +342,7 @@ pub(in crate::editor) fn queue_touch_refresh(
         // current inventory. A plug-in can report non-exposed edit targets.
         panel.priority_page = None;
     }
+    panel.unchanged_page_polls = 0;
     panel.next_query_at = Instant::now();
 }
 

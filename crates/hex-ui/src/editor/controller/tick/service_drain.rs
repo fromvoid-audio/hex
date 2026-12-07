@@ -41,11 +41,55 @@ impl EditorView {
         }
     }
 
+    fn is_pure_plugin_parameter_poll(&self, event: &Event) -> bool {
+        event.plugin_parameter_observation
+            && event.plugin_parameters.is_some()
+            && event.plugin_parameter_conversion.is_none()
+            && !event.project_replaced
+            && !event.save_complete
+            && !event.open_complete
+            && event.playback.is_none()
+            && event.status.is_none()
+            && event.error.is_none()
+            && event.resident_edit_source_unavailable.is_none()
+            && event.audio_batch_failure.is_none()
+            && event.import_truncation.is_none()
+            && event.sampler_load_complete.is_none()
+            && event.sampler_edit_complete.is_none()
+            && event.plugin_effect_complete.is_empty()
+            && event.device_insert_proposal_complete.is_none()
+            && event.device_insert_confirmation.is_none()
+            && event.device_insert_complete.is_none()
+            && event.computer_keyboard_complete.is_none()
+            && event.midi_take_complete.is_none()
+            && event.device_automation_take_complete.is_none()
+            && event.tuning_audition_complete.is_none()
+            && event.live_expression_complete.is_none()
+            && event.live_expression_note_only.is_none()
+            && event.bounce_complete.is_none()
+            && event.audio_batch_complete.is_none()
+            && !event.stopped_playback_restore_complete
+            && !event.stopped_playback_restore_cancelled
+            && self.state.as_ref().is_some_and(|current| {
+                current.revision == event.state.revision
+                    && current.unsaved == event.state.unsaved
+                    && current.document_path == event.state.document_path
+            })
+            && match (&self.diagnostics.recovery_failure, &event.recovery_failure) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+            && self.persistence.document_format_upgrade_required
+                == event.document_format_upgrade_required
+    }
+
     pub(super) fn drain_service_events_for_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let mut visible_change = false;
         for _ in 0..UI_EVENT_BUDGET {
             match self.service.try_event() {
                 Ok(event) => {
+                    let pure_param_poll = self.is_pure_plugin_parameter_poll(&event);
                     let update_save = event.save_complete.then_some((
                         event.save_correlation,
                         event.error.is_none()
@@ -86,7 +130,9 @@ impl EditorView {
                     if let Some((correlation, success, confirmation_required)) = update_save {
                         self.update_save_terminal(correlation, success, confirmation_required, cx);
                     }
-                    visible_change = true;
+                    if !pure_param_poll {
+                        visible_change = true;
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     visible_change |= self.handle_service_disconnected(cx);
