@@ -285,19 +285,33 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn eq_option_bell_drag_changes_only_q_and_has_one_canonical_undo_redo(cx: &mut TestAppContext) {
+fn eq_command_bell_drag_changes_only_q_and_has_one_canonical_undo_redo(cx: &mut TestAppContext) {
     let (handle, editor, _root, device) = node_window(cx, 0.5);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let before = editor.read_with(cx, |view, _| read(view, device));
     let start = plot(&mut visual, device, 0.5, 0.5);
     let moved = plot(&mut visual, device, 0.72, 0.73);
-    let option = Modifiers {
-        alt: true,
-        ..Default::default()
-    };
+    // Option-drag no longer edits Q; it moves frequency and gain like an ordinary drag.
+    let option = Modifiers::alt();
     visual.simulate_mouse_down(start, MouseButton::Left, option);
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), option);
+    visual.simulate_mouse_up(moved, MouseButton::Left, option);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes[0].frequency_hz != before.nodes[0].frequency_hz
+    });
+    let after_option = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(after_option.nodes[0].q, before.nodes[0].q);
+    assert_ne!(after_option.nodes[0].gain_db, before.nodes[0].gain_db);
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) == before
+    });
+    visual.run_until_parked();
+
+    let command = Modifiers::command();
+    visual.simulate_mouse_down(start, MouseButton::Left, command);
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), command);
     // Modifiers are captured at press, including a release before mouse-up.
     visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
     pump_until(&editor, cx, |view| {
@@ -323,7 +337,7 @@ fn eq_option_bell_drag_changes_only_q_and_has_one_canonical_undo_redo(cx: &mut T
     pump_until(&editor, cx, |view| {
         settled(view) && read(view, device) == after
     });
-    let _temp_file = crate::test_temp::TestTempFile::new("hex-eq-option-q", "hex");
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-eq-command-q", "hex");
     let path = _temp_file.path().to_path_buf();
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))
@@ -342,7 +356,7 @@ fn eq_option_bell_drag_changes_only_q_and_has_one_canonical_undo_redo(cx: &mut T
 }
 
 #[gpui::test]
-fn eq_option_bell_drag_escape_and_blur_restore_without_hover_or_click_edits(
+fn eq_command_bell_drag_escape_and_blur_restore_without_hover_or_click_edits(
     cx: &mut TestAppContext,
 ) {
     let (handle, editor, _root, device) = node_window(cx, 0.5);
@@ -351,18 +365,20 @@ fn eq_option_bell_drag_escape_and_blur_restore_without_hover_or_click_edits(
     let before = editor.read_with(cx, |view, _| read(view, device));
     let start = plot(&mut visual, device, 0.5, 0.5);
     let moved = plot(&mut visual, device, 0.6, 0.3);
-    let option = Modifiers {
-        alt: true,
+    let command = Modifiers::command();
+    let shift_command = Modifiers {
+        shift: true,
+        platform: true,
         ..Default::default()
     };
-    visual.simulate_mouse_move(start, None, option);
-    visual.simulate_click(start, option);
+    visual.simulate_mouse_move(start, None, command);
+    visual.simulate_click(start, shift_command);
     visual.run_until_parked();
     assert_eq!(editor.read_with(cx, |view, _| read(view, device)), before);
     for blur in [false, true] {
         visual.update(|window, _| window.activate_window());
-        visual.simulate_mouse_down(start, MouseButton::Left, option);
-        visual.simulate_mouse_move(moved, Some(MouseButton::Left), option);
+        visual.simulate_mouse_down(start, MouseButton::Left, command);
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), command);
         visual.run_until_parked();
         if blur {
             visual.update(|window, _| window.blur());
@@ -370,7 +386,7 @@ fn eq_option_bell_drag_escape_and_blur_restore_without_hover_or_click_edits(
             visual.simulate_keystrokes("escape");
         }
         visual.run_until_parked();
-        visual.simulate_mouse_up(moved, MouseButton::Left, option);
+        visual.simulate_mouse_up(moved, MouseButton::Left, command);
         pump_until(&editor, cx, settled);
         assert_eq!(
             editor.read_with(cx, |view, _| read(view, device)),
@@ -778,7 +794,9 @@ fn eq_consumed_cut_wheel_cannot_scroll_the_outer_chain(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn eq_option_drag_refused_begin_preserves_the_other_canonical_gesture_key(cx: &mut TestAppContext) {
+fn eq_command_drag_refused_begin_preserves_the_other_canonical_gesture_key(
+    cx: &mut TestAppContext,
+) {
     let (handle, editor, _root, device) = node_window(cx, 0.5);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -796,13 +814,10 @@ fn eq_option_drag_refused_begin_preserves_the_other_canonical_gesture_key(cx: &m
     });
     let start = plot(&mut visual, device, 0.5, 0.5);
     let moved = plot(&mut visual, device, 0.7, 0.8);
-    let option = Modifiers {
-        alt: true,
-        ..Default::default()
-    };
-    visual.simulate_mouse_down(start, MouseButton::Left, option);
-    visual.simulate_mouse_move(moved, Some(MouseButton::Left), option);
-    visual.simulate_mouse_up(moved, MouseButton::Left, option);
+    let command = Modifiers::command();
+    visual.simulate_mouse_down(start, MouseButton::Left, command);
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), command);
+    visual.simulate_mouse_up(moved, MouseButton::Left, command);
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(view.device_panel.gesture.snapshot().unwrap().key, key);
@@ -818,7 +833,7 @@ fn eq_option_drag_refused_begin_preserves_the_other_canonical_gesture_key(cx: &m
 }
 
 #[gpui::test]
-fn eq_review_option_q_moves_both_ways_at_both_gain_boundaries(cx: &mut TestAppContext) {
+fn eq_review_command_q_moves_both_ways_at_both_gain_boundaries(cx: &mut TestAppContext) {
     let mut completed = 0;
     for gain in [-24.0_f32, 24.0] {
         // Native text selection is strict before the first window of each app.
@@ -848,13 +863,10 @@ fn eq_review_option_q_moves_both_ways_at_both_gain_boundaries(cx: &mut TestAppCo
                 ((gain + 24.0) / 48.0).clamp(0.001, 0.999),
             );
             let moved = start + point(px(0.0), px(pixels));
-            let option = Modifiers {
-                alt: true,
-                ..Default::default()
-            };
-            visual.simulate_mouse_down(start, MouseButton::Left, option);
-            visual.simulate_mouse_move(moved, Some(MouseButton::Left), option);
-            visual.simulate_mouse_up(moved, MouseButton::Left, option);
+            let command = Modifiers::command();
+            visual.simulate_mouse_down(start, MouseButton::Left, command);
+            visual.simulate_mouse_move(moved, Some(MouseButton::Left), command);
+            visual.simulate_mouse_up(moved, MouseButton::Left, command);
             visual.run_until_parked();
             pump_until(&editor, cx, settled);
             let after = editor.read_with(cx, |view, _| read(view, device));
@@ -975,7 +987,9 @@ fn eq_review_horizontal_cut_wheel_bubbles_while_fractional_vertical_still_coales
 }
 
 #[gpui::test]
-fn eq_review_option_q_reaches_real_bounds_with_captured_outside_plot_drag(cx: &mut TestAppContext) {
+fn eq_review_command_q_reaches_real_bounds_with_captured_outside_plot_drag(
+    cx: &mut TestAppContext,
+) {
     let (handle, editor, _root, device) = node_window(cx, 0.5);
     let mut visual = VisualTestContext::from_window(handle, cx);
     for (delta, q) in [(-400.0_f32, 18.0_f32), (400.0, 0.1)] {
@@ -985,13 +999,10 @@ fn eq_review_option_q_reaches_real_bounds_with_captured_outside_plot_drag(cx: &m
         // A captured pointer may leave the plot/window. Its displacement must
         // remain independent of the bounded frequency/gain display coordinates.
         let moved = start + point(px(0.0), px(delta));
-        let option = Modifiers {
-            alt: true,
-            ..Default::default()
-        };
-        visual.simulate_mouse_down(start, MouseButton::Left, option);
-        visual.simulate_mouse_move(moved, Some(MouseButton::Left), option);
-        visual.simulate_mouse_up(moved, MouseButton::Left, option);
+        let command = Modifiers::command();
+        visual.simulate_mouse_down(start, MouseButton::Left, command);
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), command);
+        visual.simulate_mouse_up(moved, MouseButton::Left, command);
         visual.run_until_parked();
         pump_until(&editor, cx, settled);
         let after = editor.read_with(cx, |view, _| read(view, device));

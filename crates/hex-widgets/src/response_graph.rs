@@ -74,7 +74,7 @@ pub struct ResponseGraph {
     bounds: Option<Bounds<Pixels>>,
     drag: Option<Drag>,
     press: Option<Press>,
-    relative_option_y_nodes: Vec<u32>,
+    relative_command_y_nodes: Vec<u32>,
     editable: bool,
     creation_enabled: bool,
     creation_drag_enabled: bool,

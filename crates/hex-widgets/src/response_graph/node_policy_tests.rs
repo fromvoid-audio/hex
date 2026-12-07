@@ -181,7 +181,7 @@ fn set_model_with_node_policies_rejects_invalid_atomically(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_option_y(
+fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_command_y(
     cx: &mut TestAppContext,
 ) {
     let nodes = vec![node(1, [0.2, 0.5], true), node(2, [0.6, 0.5], false)];
@@ -204,7 +204,7 @@ fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_option_
     let (handle, graph, events) = mount_graph(cx, nodes, policies);
     graph
         .update(cx, |graph, cx| {
-            graph.set_relative_option_y_nodes(vec![2], cx)
+            graph.set_relative_command_y_nodes(vec![2], cx)
         })
         .unwrap();
 
@@ -250,8 +250,7 @@ fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_option_
     assert!((nudge_commit.position[0] - 0.2).abs() < 1e-4);
     assert!((nudge_commit.position[1] - 0.51).abs() < 1e-4);
 
-    // Option-drag on node 2 preserves unclamped relative_option_y even though Y is Locked,
-    // while still clamping X to 0.4..=0.8.
+    // Option-drag on node 2 no longer unlocks relative Y and stays locked to 0.5.
     events.borrow_mut().clear();
     let start2 = point_for(plot, [0.6, 0.5]);
     let target2 = point(plot.left() + plot.size.width * 0.99, plot.top() - px(40.));
@@ -260,16 +259,33 @@ fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_option_
     v.simulate_mouse_up(target2, MouseButton::Left, Modifiers::alt());
     v.run_until_parked();
 
-    let commit2 = events
+    let alt_commit2 = events
         .borrow()
         .iter()
         .copied()
         .find(|e| e.node_id == 2 && e.phase == ResponseGraphPhase::Commit)
         .expect("option-drag commit for node 2");
+    assert!((alt_commit2.position[0] - 0.8).abs() < 1e-4);
+    assert!((alt_commit2.position[1] - 0.5).abs() < 1e-4);
+
+    // Command-drag on node 2 preserves unclamped relative_command_y even though Y is Locked,
+    // while still clamping X to 0.4..=0.8.
+    events.borrow_mut().clear();
+    v.simulate_mouse_down(start2, MouseButton::Left, Modifiers::command());
+    v.simulate_mouse_move(target2, Some(MouseButton::Left), Modifiers::command());
+    v.simulate_mouse_up(target2, MouseButton::Left, Modifiers::command());
+    v.run_until_parked();
+
+    let commit2 = events
+        .borrow()
+        .iter()
+        .copied()
+        .find(|e| e.node_id == 2 && e.phase == ResponseGraphPhase::Commit)
+        .expect("command-drag commit for node 2");
     assert!((commit2.position[0] - 0.8).abs() < 1e-4);
     assert!(
         commit2.position[1] > 1.0,
-        "relative Option-Y must remain unclamped for EQ Q gestures"
+        "relative Command-Y must remain unclamped for EQ Q gestures"
     );
 }
 

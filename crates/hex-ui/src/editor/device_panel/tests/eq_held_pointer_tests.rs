@@ -1948,7 +1948,7 @@ fn eq_command_click_deletes_only_the_clicked_node_and_preserves_drag_escape_and_
         assert_eq!(read(view, device).nodes.len(), 2);
     });
 
-    // Command+drag on an existing node moves it without deleting.
+    // Command+drag on a grouped node moves the group without deleting.
     let drag_target = plot(&mut visual, device, 0.42, 0.58);
     visual.simulate_mouse_down(first_pos, MouseButton::Left, command);
     visual.simulate_mouse_move(drag_target, Some(MouseButton::Left), command);

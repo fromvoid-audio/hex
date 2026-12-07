@@ -123,10 +123,10 @@ pub(super) fn handle_graph_event(
             } else {
                 Vec::new()
             };
-            let option_q_origin = (group_origins.is_empty()
+            let command_q_origin = (group_origins.is_empty()
                 && node.kind == NodeKind::Bell
-                && event.modifiers.alt
-                && !event.modifiers.platform
+                && event.modifiers.platform
+                && !event.modifiers.alt
                 && !event.modifiers.control)
                 .then_some(node.q);
             local.drag = Some(DragSnapshot {
@@ -134,7 +134,7 @@ pub(super) fn handle_graph_event(
                 selected: local.selected,
                 group: local.group.clone(),
                 origin: event.position,
-                option_q_origin,
+                command_q_origin,
                 group_origins,
             });
             local.selected = Some(id);
@@ -161,10 +161,10 @@ pub(super) fn handle_graph_event(
                     }
                 }
             } else if let Some(drag) = local.drag.as_ref()
-                && let Some(initial_q) = drag.option_q_origin
+                && let Some(initial_q) = drag.command_q_origin
             {
                 if let Some(node) = state.nodes.iter_mut().find(|n| n.id == id) {
-                    node.q = group_move::option_q(initial_q, event.position[1] - drag.origin[1]);
+                    node.q = group_move::relative_q(initial_q, event.position[1] - drag.origin[1]);
                 }
             } else if let Some(node) = state.nodes.iter_mut().find(|n| n.id == id) {
                 group_move::apply_node_position(node, event.position, SAMPLE_RATE);

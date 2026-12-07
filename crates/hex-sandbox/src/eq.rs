@@ -40,7 +40,7 @@ pub(super) struct DragSnapshot {
     pub(super) selected: Option<NodeId>,
     pub(super) group: Vec<NodeId>,
     pub(super) origin: [f32; 2],
-    pub(super) option_q_origin: Option<f32>,
+    pub(super) command_q_origin: Option<f32>,
     pub(super) group_origins: Vec<(NodeId, NodeKind, [f32; 2])>,
 }
 

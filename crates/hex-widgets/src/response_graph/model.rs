@@ -112,11 +112,11 @@ impl ResponseGraphNodePolicy {
         self,
         raw: [f32; 2],
         origin: [f32; 2],
-        relative_option_y: bool,
+        relative_command_y: bool,
     ) -> [f32; 2] {
         [
             self.x.apply(raw[0], origin[0]),
-            if relative_option_y {
+            if relative_command_y {
                 raw[1]
             } else {
                 self.y.apply(raw[1], origin[1])
@@ -329,7 +329,7 @@ pub(super) struct Drag {
     pub(super) pointer_origin: [f32; 2],
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
-    pub(super) relative_option_y: bool,
+    pub(super) relative_command_y: bool,
     pub(super) policy: Option<ResponseGraphNodePolicy>,
 }
 
@@ -353,7 +353,7 @@ pub(super) struct Press {
     pub(super) pointer_origin: [f32; 2],
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
-    pub(super) relative_option_y: bool,
+    pub(super) relative_command_y: bool,
     pub(super) policy: Option<ResponseGraphNodePolicy>,
     /// A plain press on a hovered curve preview waits for the drag threshold
     /// before emitting `Create`, so stationary clicks remain blank clicks.

@@ -460,9 +460,17 @@ pub(super) fn handle_event(
             }
         }
         ResponseGraphPhase::Begin => {
-            if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
-                p.collapse = None;
-                p.command_delete = None;
+            let start_audition = view
+                .device_panel
+                .eq_panels
+                .get_mut(&device)
+                .is_some_and(|p| {
+                    p.collapse = None;
+                    let deferred = p.command_delete.take().is_some();
+                    deferred && p.armed
+                });
+            if start_audition {
+                audition(view, device, id);
             }
             if group.len() > 1 && group.contains(&id) {
                 gestures::group_event(view, cx, device, *node, &group, event);
@@ -471,10 +479,13 @@ pub(super) fn handle_event(
             }
         }
         ResponseGraphPhase::Change | ResponseGraphPhase::Commit | ResponseGraphPhase::Cancel => {
-            if event.phase == ResponseGraphPhase::Cancel
-                && let Some(p) = view.device_panel.eq_panels.get_mut(&device)
-            {
-                p.command_delete = None;
+            if event.phase == ResponseGraphPhase::Cancel {
+                if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
+                    p.command_delete = None;
+                }
+                if let Some(audio) = view.audio.as_mut() {
+                    let _ = audio.control.audition_cancel();
+                }
             }
             if view
                 .device_panel

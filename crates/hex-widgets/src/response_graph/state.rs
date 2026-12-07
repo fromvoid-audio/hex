@@ -27,7 +27,7 @@ impl ResponseGraph {
             bounds: None,
             drag: None,
             press: None,
-            relative_option_y_nodes: Vec::new(),
+            relative_command_y_nodes: Vec::new(),
             editable: false,
             creation_enabled: false,
             creation_drag_enabled: false,
@@ -176,11 +176,11 @@ impl ResponseGraph {
         self.marquee_start = start;
     }
 
-    /// Opt existing nodes into relative vertical Option drags, independent of
+    /// Opt existing nodes into relative vertical Command drags, independent of
     /// their bounded display Y coordinate. Empty by default. Only these pointer
     /// streams may emit position Y outside [0, 1], bounded to [-8, 8]. Owners
     /// subtract the Begin node origin and apply their existing parameter codec.
-    pub fn set_relative_option_y_nodes(
+    pub fn set_relative_command_y_nodes(
         &mut self,
         mut nodes: Vec<u32>,
         cx: &mut Context<Self>,
@@ -192,14 +192,14 @@ impl ResponseGraph {
         nodes.dedup();
         if self
             .drag
-            .is_some_and(|drag| drag.relative_option_y && !nodes.contains(&drag.node_id))
+            .is_some_and(|drag| drag.relative_command_y && !nodes.contains(&drag.node_id))
             || self
                 .press
-                .is_some_and(|press| press.relative_option_y && !nodes.contains(&press.node_id))
+                .is_some_and(|press| press.relative_command_y && !nodes.contains(&press.node_id))
         {
             self.cancel(cx);
         }
-        self.relative_option_y_nodes = nodes;
+        self.relative_command_y_nodes = nodes;
         Ok(())
     }
 

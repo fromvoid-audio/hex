@@ -6,7 +6,8 @@
 //! that a plain drag grabs to add and position, and a double-click creates a
 //! node. Holding the second press or Command-dragging blank space also creates
 //! and positions a node.
-//! Command-clicking an existing node deletes it in one atomic edit.
+//! Command-clicking an existing node deletes it in one atomic edit; Command-dragging
+//! a bell node vertically adjusts its Q factor without moving frequency or gain.
 //! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped
 //! node moves the group as one parameter-snapshot gesture, and removal deletes
