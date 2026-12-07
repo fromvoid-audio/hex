@@ -289,16 +289,18 @@ impl ClapComponentSession {
             prior_out = Some(offset);
         }
 
-        // Whole-transaction commit only after every output check succeeds.
-        self.drain_ledger = speculative_ledger;
-        self.next_sequence = self
+        // Whole-transaction commit only after every output and counter check succeeds.
+        let next_sequence = self
             .next_sequence
             .checked_add(1)
             .ok_or(ClapSessionError::CapacityExceeded)?;
-        self.next_frame = self
+        let next_frame = self
             .next_frame
             .checked_add(frames as u64)
             .ok_or(ClapSessionError::ClockMismatch)?;
+        self.drain_ledger = speculative_ledger;
+        self.next_sequence = next_sequence;
+        self.next_frame = next_frame;
         Ok(ClapBlockOutput {
             left: out_left,
             right: out_right,
@@ -361,5 +363,98 @@ impl ClapComponentSession {
         self.layout_valid = false;
         self.phase = ClapLifecyclePhase::Destroyed;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+    use crate::clap::ClapAudioPort;
+
+    fn processing_session_with_tail(tail_frames: u32) -> ClapComponentSession {
+        let mut session = ClapComponentSession::create(ClapThreadRole::MainThread).unwrap();
+        let layout = ClapBusLayout {
+            audio_inputs: vec![ClapAudioPort {
+                id: 1,
+                channels: 2,
+                is_main: true,
+            }],
+            audio_outputs: vec![ClapAudioPort {
+                id: 1,
+                channels: 2,
+                is_main: true,
+            }],
+            note_inputs: Vec::new(),
+            note_outputs: Vec::new(),
+            allow_sidechain: false,
+            allowed_note_dialects: 0,
+        };
+        session
+            .configure(
+                ClapThreadRole::MainThread,
+                48_000,
+                64,
+                layout,
+                ClapLatencyMetadata {
+                    plugin_processing_samples: 0,
+                    bridge_buffering_samples: None,
+                    hardware_latency_samples: None,
+                    max_tail_frames: tail_frames,
+                },
+            )
+            .unwrap();
+        session.activate(ClapThreadRole::MainThread).unwrap();
+        session
+            .start_processing(ClapThreadRole::AudioThread)
+            .unwrap();
+        session
+    }
+
+    #[test]
+    fn process_block_sequence_or_frame_overflow_preserves_drain_ledger() {
+        let drain_block = ClapPcmBlock {
+            left: vec![0.0; 4],
+            right: vec![0.0; 4],
+            events: Vec::new(),
+            drain: true,
+        };
+
+        let mut seq_session = processing_session_with_tail(16);
+        seq_session.next_sequence = u64::MAX;
+        let err = seq_session
+            .process_block(
+                ClapThreadRole::AudioThread,
+                u64::MAX,
+                0,
+                &drain_block,
+                |_, l, r, _| {
+                    l.fill(0.0);
+                    r.fill(0.0);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, ClapSessionError::CapacityExceeded);
+        assert_eq!(seq_session.remaining_tail_frames(), 16);
+        assert_eq!(seq_session.next_frame(), 0);
+
+        let mut frame_session = processing_session_with_tail(16);
+        frame_session.next_frame = u64::MAX - 2;
+        let err = frame_session
+            .process_block(
+                ClapThreadRole::AudioThread,
+                1,
+                u64::MAX - 2,
+                &drain_block,
+                |_, l, r, _| {
+                    l.fill(0.0);
+                    r.fill(0.0);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, ClapSessionError::ClockMismatch);
+        assert_eq!(frame_session.remaining_tail_frames(), 16);
+        assert_eq!(frame_session.next_sequence, 1);
     }
 }

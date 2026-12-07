@@ -338,12 +338,13 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
             break;
           }
           // Isolated synthetic Cocoa parent handle confined strictly to helper memory.
+          const uint64_t prev_sentinel = session.synthetic_cocoa_parent_sentinel;
           session.synthetic_cocoa_parent_sentinel = parent_token;
           clap_window_t win{};
           win.api = CLAP_WINDOW_API_COCOA;
           win.cocoa = &session.synthetic_cocoa_parent_sentinel;
           if (!session.gui->set_parent(session.plugin, &win)) {
-            session.synthetic_cocoa_parent_sentinel = 0;
+            session.synthetic_cocoa_parent_sentinel = prev_sentinel;
             write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
                         "plugin gui->set_parent returned false");
             break;

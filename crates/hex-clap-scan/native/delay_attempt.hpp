@@ -7,8 +7,7 @@ static int delay_attempt(const uint8_t* header,char** argv,uint64_t expected)  {
   check(size<=1024*1024,"request capacity");
   std::vector<uint8_t> bytes(size);
   io(bytes.data(),size,false);
-  uint8_t extra;
-  check(read(0,&extra,1)==0,"trailing bytes");
+  check_stdin_eof("trailing bytes");
   Reader r {
     bytes
   };

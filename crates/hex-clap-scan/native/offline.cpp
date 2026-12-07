@@ -82,6 +82,14 @@ static clap_event_param_value_t value(uint32_t offset,double gain)  {
   e.value=gain;
   return e;
 }
+static void check_stdin_eof(const char* reason) {
+  uint8_t extra = 0;
+  ssize_t got = 0;
+  do {
+    got = read(0, &extra, 1);
+  } while (got < 0 && errno == EINTR);
+  check(got == 0, reason);
+}
 #include "delay_attempt.hpp"
 int main(int argc,char** argv)  {
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -112,8 +120,7 @@ int main(int argc,char** argv)  {
     check(size<=1024*1024,"request capacity");
     std::vector<uint8_t> bytes(size);
     io(bytes.data(),bytes.size(),false);
-    uint8_t extra;
-    check(read(0,&extra,1)==0,"request trailing bytes");
+    check_stdin_eof("request trailing bytes");
     Reader r  {
       bytes
     };

@@ -671,4 +671,25 @@ fn rpc_response_malformed_or_stale_faults_and_reaps_helper_for_any_opcode() {
     ));
     assert_eq!(s3.phase(), SessionPhase::Faulted);
     assert!(s3.is_direct_reaped());
+
+    // Case 4: helper-reported faulted error clears active GUI state and marks session Faulted.
+    let mut s4 = spawn_dummy();
+    let mut faulted_err = Vec::new();
+    faulted_err.extend_from_slice(&7u64.to_le_bytes());
+    faulted_err.extend_from_slice(&1u64.to_le_bytes());
+    faulted_err.push(OP_PROCESS_BLOCK);
+    faulted_err.push(0); // error status
+    faulted_err.extend_from_slice(&10u16.to_le_bytes()); // ERR_PROCESS_FAULT
+    faulted_err.push(1); // faulted = true
+    let msg = b"plugin faulted";
+    faulted_err.extend_from_slice(&(msg.len() as u32).to_le_bytes());
+    faulted_err.extend_from_slice(msg);
+    faulted_err.extend_from_slice(&0u32.to_le_bytes());
+    assert!(matches!(
+        s4.finish_rpc_payload(&faulted_err, 1, OP_PROCESS_BLOCK, |_| Ok(())),
+        Err(PersistentError::HelperRefused { faulted: true, .. })
+    ));
+    assert_eq!(s4.phase(), SessionPhase::Faulted);
+    assert!(s4.active_gui_gen().is_none());
+    assert_eq!(s4.gui_phase(), PersistentGuiPhase::Closed);
 }
