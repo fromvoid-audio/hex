@@ -92,8 +92,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 SessionError::Invalid("native preview output unavailable"),
                             )?;
                             let mut recording = plugin_recording::Preparation {
-                                state: &mut ctx.worker.io.plugin_recording,
-                                lane: &mut ctx.worker.io.native_automation_take,
+                                state: ctx.worker.io.plugin_recording,
+                                lane: ctx.worker.io.native_automation_take,
                                 document_base: ctx.worker.doc.media_base.as_deref(),
                                 recovery: ctx.worker.doc.recovery.as_deref(),
                                 may_defer: matches!(
@@ -328,7 +328,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             project_generation: ctx.worker.doc.project_generation,
                             editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.io.events,
+                        ctx.worker.io.events,
                         &mut ctx.worker.media.resident_snapshot,
                         ctx.worker.io.export_lane.admission_with_resident_owners(
                             ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {

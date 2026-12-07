@@ -85,7 +85,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         project_generation: ctx.worker.doc.project_generation,
                         editor_revision: ctx.worker.doc.revision.saturating_add(1),
                     },
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                     &mut ctx.worker.media.resident_snapshot,
                     ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -144,7 +144,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             project_generation: ctx.worker.doc.project_generation,
                             editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.io.events,
+                        ctx.worker.io.events,
                         &mut ctx.worker.media.resident_snapshot,
                         ctx.worker.io.export_lane.admission_with_resident_owners(
                             ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -219,7 +219,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         project_generation: ctx.worker.doc.project_generation,
                         editor_revision: ctx.worker.doc.revision.saturating_add(1),
                     },
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                     &mut ctx.worker.media.resident_snapshot,
                     ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -293,7 +293,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         project_generation: ctx.worker.doc.project_generation,
                         editor_revision: ctx.worker.doc.revision.saturating_add(1),
                     },
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                     &mut ctx.worker.media.resident_snapshot,
                     ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -380,7 +380,7 @@ fn handle_paste(
             editor_revision: ctx.worker.doc.revision.saturating_add(1),
         },
         resident_audio::ResidentWorkerContext {
-            events: &mut ctx.worker.io.events,
+            events: ctx.worker.io.events,
             admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                 ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
                     hex_engine::native_device_resources::ControlSamplerSelection {

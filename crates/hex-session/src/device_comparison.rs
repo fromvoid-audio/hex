@@ -35,10 +35,40 @@ pub(crate) fn validate_project(project: &Project) -> Result<(), Invalid> {
                 device.comparison(),
             )?;
         }
+        if let Some(device) = track
+            .midi_processor()
+            .filter(|device| device.comparison().is_some())
+        {
+            validate_states(
+                NativeDeviceClass::MidiProcessor,
+                device.state(),
+                device.comparison(),
+            )?;
+        }
         for device in track
             .devices()
             .iter()
             .filter(|device| device.comparison().is_some())
+        {
+            validate_states(
+                NativeDeviceClass::Effect,
+                device.state(),
+                device.comparison(),
+            )?;
+        }
+    }
+    for source in project.native_sources() {
+        let instrument = source.instrument();
+        if instrument.comparison().is_some() {
+            validate_states(
+                NativeDeviceClass::Instrument,
+                instrument.state(),
+                instrument.comparison(),
+            )?;
+        }
+        for device in source
+            .devices()
+            .filter(|device| device.id() != instrument.id() && device.comparison().is_some())
         {
             validate_states(
                 NativeDeviceClass::Effect,
@@ -118,6 +148,12 @@ pub(crate) fn metadata_pair(
                     .iter_mut()
                     .flat_map(|source| source.devices.iter_mut()),
             )
+            .chain(
+                snapshot
+                    .track_midi_processors
+                    .iter_mut()
+                    .map(|processor| &mut processor.device),
+            )
             .for_each(|device| device.comparison = None);
     };
     devices(&mut left);
@@ -141,6 +177,11 @@ pub(crate) fn metadata_pair(
                 from.native_sources()
                     .iter()
                     .flat_map(|source| source.devices()),
+            )
+            .chain(
+                from.tracks()
+                    .iter()
+                    .filter_map(|track| track.midi_processor()),
             )
         {
             if to

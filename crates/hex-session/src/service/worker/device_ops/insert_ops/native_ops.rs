@@ -70,7 +70,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         &ctx.worker.doc.session,
                         command,
                         class,
-                        ctx.worker.doc.defaults_root,
+                        ctx.worker.defaults_root,
                     )
                 });
             match command {
@@ -89,7 +89,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .compiled
                                 .as_ref()
                                 .map(|(_, artifact)| artifact.as_ref()),
-                            events: &mut ctx.worker.io.events,
+                            events: ctx.worker.io.events,
                             resident: &mut ctx.worker.media.resident_snapshot,
                             admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                                 ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -166,7 +166,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             state,
                         }),
                         class,
-                        ctx.worker.doc.defaults_root,
+                        ctx.worker.defaults_root,
                     )
                 });
             match replacement {
@@ -203,7 +203,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .compiled
                                 .as_ref()
                                 .map(|(_, artifact)| artifact.as_ref()),
-                            events: &mut ctx.worker.io.events,
+                            events: ctx.worker.io.events,
                             resident: &mut ctx.worker.media.resident_snapshot,
                             admission: ctx.worker.io.export_lane.admission_with_resident_owners(
                                 ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -300,7 +300,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                         ctx.worker.media.resident_preview.as_ref(),
                                     ),
                                     ctx.worker.media.resident_snapshot.as_ref(),
-                                    ctx.worker.devices.comparison_binding.is_some(),
+                                    ctx.worker.comparison_binding.is_some(),
                                 )
                             })
                             .map(|(created, outcome)| {
@@ -327,7 +327,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .media
                                 .compiled
                                 .as_ref()
-                                .filter(|_| ctx.worker.devices.comparison_binding.is_some())
+                                .filter(|_| ctx.worker.comparison_binding.is_some())
                                 .map(|(_, artifact)| artifact),
                             hex_engine::AudioSourceContext {
                                 project_generation: ctx.worker.doc.project_generation,
@@ -342,7 +342,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 .media
                                 .compiled
                                 .as_ref()
-                                .filter(|_| ctx.worker.devices.comparison_binding.is_some())
+                                .filter(|_| ctx.worker.comparison_binding.is_some())
                                 .map(|(_, artifact)| artifact),
                         )
                     };

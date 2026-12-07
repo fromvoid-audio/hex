@@ -115,7 +115,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         project_generation: ctx.worker.doc.project_generation,
                         editor_revision: ctx.worker.doc.revision.saturating_add(1),
                     },
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                     &mut ctx.worker.media.resident_snapshot,
                     ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -362,7 +362,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     project_generation: ctx.worker.doc.project_generation,
                                     editor_revision: ctx.worker.doc.revision.saturating_add(1),
                                 },
-                                &mut ctx.worker.io.events,
+                                ctx.worker.io.events,
                                 &mut ctx.worker.media.resident_snapshot,
                                 ctx.worker.io.export_lane.admission_with_resident_owners(
                                     ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -427,7 +427,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .as_ref()
                         .map(|(_, artifact)| artifact.as_ref()),
                     context,
-                    &mut ctx.worker.io.events,
+                    ctx.worker.io.events,
                     &mut ctx.worker.media.resident_snapshot,
                     admission,
                 ) {

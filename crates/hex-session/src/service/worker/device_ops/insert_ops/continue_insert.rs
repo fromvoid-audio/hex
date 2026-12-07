@@ -297,7 +297,7 @@ fn reconcile_audio_after_commit_failure(ctx: &mut WorkerDispatch<'_>, was_verifi
     ctx.outcome.error = Some(reconcile_commit_failure_audio(
         CommitFailureAudio {
             session: &ctx.worker.doc.session,
-            events: &mut ctx.worker.io.events,
+            events: ctx.worker.io.events,
             resident_snapshot: &mut ctx.worker.media.resident_snapshot,
             compiled: ctx.worker.media.compiled.as_ref(),
             admission,
