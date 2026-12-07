@@ -3,6 +3,35 @@
 use super::exchange::{self, EditSequenceMode, ExchangeChannel};
 use super::*;
 use crate::protocol::{ControllerRequest, ParameterPageProgress, ParameterPageQuery};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Shared host-side mutual exclusion for the native helper's single `page_stage`
+/// controller slot across [`Prepared`] and a detached [`ControlClient`].
+#[derive(Clone, Default)]
+pub(super) struct ControllerPageGate(Arc<AtomicBool>);
+
+impl ControllerPageGate {
+    pub(super) fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub(super) fn try_acquire(&self) -> bool {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(super) fn release(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct PendingControlPage {
@@ -37,6 +66,7 @@ pub struct ControlClient {
     live_capture_sequence: u64,
     parameter_page: Option<PendingControlPage>,
     parameter_page_sequence: u64,
+    controller_page_gate: ControllerPageGate,
 }
 
 impl ControlClient {
@@ -46,6 +76,7 @@ impl ControlClient {
         config: &Configuration,
         limits: Limits,
         cancellation: Cancellation,
+        controller_page_gate: ControllerPageGate,
     ) -> Self {
         let mut control_config = config.clone();
         // Never duplicate restored plugin state bytes on the control channel.
@@ -65,6 +96,7 @@ impl ControlClient {
             live_capture_sequence: 0,
             parameter_page: None,
             parameter_page_sequence: 0,
+            controller_page_gate,
         }
     }
 
@@ -215,6 +247,9 @@ impl ControlClient {
             .parameter_page_sequence
             .checked_add(1)
             .ok_or(Error::Protocol("controller page operation exhausted"))?;
+        if !self.controller_page_gate.try_acquire() {
+            return Err(Error::Protocol("controller page is still pending"));
+        }
         let pending = PendingControlPage {
             operation,
             query,
@@ -240,10 +275,16 @@ impl ControlClient {
                 self.parameter_page_sequence = operation;
                 Ok(())
             }
-            Ok(_) => self.refuse(Error::Protocol(
-                "controller page completed before admission",
-            )),
-            Err(error) => self.refuse(error),
+            Ok(_) => {
+                self.controller_page_gate.release();
+                self.refuse(Error::Protocol(
+                    "controller page completed before admission",
+                ))
+            }
+            Err(error) => {
+                self.controller_page_gate.release();
+                self.refuse(error)
+            }
         }
     }
 
@@ -269,10 +310,15 @@ impl ControlClient {
             Ok(result) => {
                 if !matches!(result, ParameterPageProgress::Pending) {
                     self.parameter_page = None;
+                    self.controller_page_gate.release();
                 }
                 Ok(result)
             }
-            Err(error) => self.refuse(error),
+            Err(error) => {
+                self.parameter_page = None;
+                self.controller_page_gate.release();
+                self.refuse(error)
+            }
         }
     }
 
@@ -337,5 +383,34 @@ impl ControlClient {
             }
             Err(cause) => self.refuse(cause),
         }
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::ControllerPageGate;
+
+    #[test]
+    fn shared_controller_page_gate_prevents_concurrent_overlap_across_detached_handles() {
+        let prepared_gate = ControllerPageGate::new();
+        let control_gate = prepared_gate.clone();
+
+        assert!(!prepared_gate.is_busy());
+        assert!(!control_gate.is_busy());
+
+        // Detached ControlClient claims the slot; Prepared sees busy and refuses overlap.
+        assert!(control_gate.try_acquire());
+        assert!(prepared_gate.is_busy());
+        assert!(!prepared_gate.try_acquire());
+
+        // Releasing from ControlClient lets Prepared claim the slot next, blocking ControlClient.
+        control_gate.release();
+        assert!(!prepared_gate.is_busy());
+        assert!(prepared_gate.try_acquire());
+        assert!(control_gate.is_busy());
+        assert!(!control_gate.try_acquire());
+
+        prepared_gate.release();
+        assert!(!control_gate.is_busy());
     }
 }

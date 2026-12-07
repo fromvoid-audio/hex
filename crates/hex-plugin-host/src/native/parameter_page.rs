@@ -64,6 +64,9 @@ impl Prepared {
             .parameter_page_sequence
             .checked_add(1)
             .ok_or(Error::Protocol("controller page operation exhausted"))?;
+        if !self.controller_page_gate.try_acquire() {
+            return Err(Error::Protocol("controller page is still pending"));
+        }
         let pending = PendingPage {
             operation,
             query,
@@ -96,10 +99,16 @@ impl Prepared {
                 self.parameter_page_sequence = operation;
                 Ok(())
             }
-            Ok(_) => self.refuse_parameter_page(Error::Protocol(
-                "controller page completed before admission",
-            )),
-            Err(error) => self.refuse_parameter_page(error),
+            Ok(_) => {
+                self.controller_page_gate.release();
+                self.refuse_parameter_page(Error::Protocol(
+                    "controller page completed before admission",
+                ))
+            }
+            Err(error) => {
+                self.controller_page_gate.release();
+                self.refuse_parameter_page(error)
+            }
         }
     }
 
@@ -153,10 +162,15 @@ impl Prepared {
             Ok(result) => {
                 if !matches!(result, ParameterPageProgress::Pending) {
                     self.parameter_page = None;
+                    self.controller_page_gate.release();
                 }
                 Ok(result)
             }
-            Err(error) => self.refuse_parameter_page(error),
+            Err(error) => {
+                self.parameter_page = None;
+                self.controller_page_gate.release();
+                self.refuse_parameter_page(error)
+            }
         }
     }
 
