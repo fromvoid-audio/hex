@@ -43,28 +43,42 @@ pub(super) fn drain(
     input: &mut UnixStream,
     output: &mut Vec<u8>,
     limit: usize,
-) -> Result<bool, String> {
+) -> Result<hex_plugin_scan::DrainOutcome, String> {
     hex_plugin_scan::drain_bounded(input, output, limit, "scanner output bound exceeded", |e| {
         format!("scanner output unavailable: {e}")
     })
-    .map(|outcome| outcome.any_read)
 }
 
 /// Discard buffered bytes from an already-overflowed non-blocking stream so a
 /// flooded child cannot wedge on a full OS pipe before observing cancellation.
-pub(super) fn discard_pending(input: &mut UnixStream) -> Result<bool, String> {
+pub(super) fn discard_pending(
+    input: &mut UnixStream,
+) -> Result<hex_plugin_scan::DrainOutcome, String> {
     let mut scratch = [0_u8; 16 * 1024];
     let mut any_read = false;
     for _ in 0..16 {
         match std::io::Read::read(input, &mut scratch) {
-            Ok(0) => return Ok(any_read),
+            Ok(0) => {
+                return Ok(hex_plugin_scan::DrainOutcome {
+                    any_read,
+                    eof: true,
+                });
+            }
             Ok(_) => any_read = true,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(any_read),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                return Ok(hex_plugin_scan::DrainOutcome {
+                    any_read,
+                    eof: false,
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("scanner output unavailable: {e}")),
         }
     }
-    Ok(any_read)
+    Ok(hex_plugin_scan::DrainOutcome {
+        any_read,
+        eof: false,
+    })
 }
 
 // Observe direct-child retirement before deciding that currently empty channels
@@ -74,6 +88,7 @@ pub(super) fn poll_and_drain<T>(
     observe: impl FnOnce() -> std::io::Result<Option<T>>,
     streams: [(&mut UnixStream, &mut Vec<u8>, usize); 2],
     overflowed: &mut [bool; 2],
+    eof: &mut [bool; 2],
 ) -> Result<(bool, Option<String>), String> {
     if exit.is_none() {
         match observe() {
@@ -88,11 +103,20 @@ pub(super) fn poll_and_drain<T>(
     }
     let mut received = false;
     let mut error = None;
-    for ((stream, bytes, maximum), is_overflowed) in streams.into_iter().zip(overflowed.iter_mut())
+    for (((stream, bytes, maximum), is_overflowed), is_eof) in streams
+        .into_iter()
+        .zip(overflowed.iter_mut())
+        .zip(eof.iter_mut())
     {
+        if *is_eof {
+            continue;
+        }
         if *is_overflowed {
             match discard_pending(stream) {
-                Ok(value) => received |= value,
+                Ok(outcome) => {
+                    received |= outcome.any_read;
+                    *is_eof = outcome.eof;
+                }
                 Err(value) => {
                     error.get_or_insert(value);
                 }
@@ -100,17 +124,57 @@ pub(super) fn poll_and_drain<T>(
             continue;
         }
         match drain(stream, bytes, maximum) {
-            Ok(value) => received |= value,
+            Ok(outcome) => {
+                received |= outcome.any_read;
+                *is_eof = outcome.eof;
+            }
             Err(value) => {
                 *is_overflowed = true;
                 error.get_or_insert(value);
-                if let Ok(drained) = discard_pending(stream) {
-                    received |= drained;
+                if let Ok(outcome) = discard_pending(stream) {
+                    received |= outcome.any_read;
+                    *is_eof = outcome.eof;
                 }
             }
         }
     }
     Ok((received, error))
+}
+
+/// Wait up to `timeout` for readability on any scanner pipe that has not yet
+/// reached EOF. Closed/EOF pipes are excluded so `poll(2)` never busy-spins.
+pub(super) fn wait_for_scanner_io(
+    output: &UnixStream,
+    diagnostic: &UnixStream,
+    eof: [bool; 2],
+    timeout: Duration,
+) {
+    #[cfg(unix)]
+    {
+        let mut wait_fds = Vec::with_capacity(2);
+        if !eof[0] {
+            wait_fds.push(rustix::event::PollFd::new(
+                output,
+                rustix::event::PollFlags::IN,
+            ));
+        }
+        if !eof[1] {
+            wait_fds.push(rustix::event::PollFd::new(
+                diagnostic,
+                rustix::event::PollFlags::IN,
+            ));
+        }
+        let ts = rustix::event::Timespec {
+            tv_sec: timeout.as_secs().min(i64::MAX as u64) as i64,
+            tv_nsec: i64::from(timeout.subsec_nanos()),
+        };
+        let _ = rustix::event::poll(&mut wait_fds, Some(&ts));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (output, diagnostic, eof);
+        std::thread::sleep(timeout);
+    }
 }
 
 pub(super) struct DiscoveryOutcome {
@@ -202,6 +266,7 @@ pub(super) fn wait_scanner_child(
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut overflowed = [false; 2];
+    let mut eof = [false; 2];
     let mut cause = None;
     let mut cancel_sent = false;
     let mut cancel_requested_at: Option<Instant> = None;
@@ -220,6 +285,7 @@ pub(super) fn wait_scanner_child(
                 (diagnostic, &mut err, ERROR_LIMIT),
             ],
             &mut overflowed,
+            &mut eof,
         );
         diagnostics.scanner_exit = exit;
         let (received, error) = match polled {
@@ -279,20 +345,7 @@ pub(super) fn wait_scanner_child(
             break;
         }
         if !received {
-            #[cfg(unix)]
-            {
-                let mut wait_fds = [
-                    rustix::event::PollFd::new(&*output, rustix::event::PollFlags::IN),
-                    rustix::event::PollFd::new(&*diagnostic, rustix::event::PollFlags::IN),
-                ];
-                let timeout = rustix::event::Timespec {
-                    tv_sec: 0,
-                    tv_nsec: 10_000_000,
-                };
-                let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
-            }
-            #[cfg(not(unix))]
-            std::thread::sleep(Duration::from_millis(10));
+            wait_for_scanner_io(output, diagnostic, eof, Duration::from_millis(10));
         }
     }
     Ok(WaitChildOutcome {

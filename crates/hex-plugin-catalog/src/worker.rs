@@ -35,7 +35,8 @@ pub use clap_worker::{scan_clap_folders, scan_clap_standard};
 #[cfg(test)]
 use vst3_worker::{
     CachedResult, DiscoveryOutcome, ScanTools, ScannerChildPipes, cached_result, discover,
-    discovery_app_path, drain, poll_and_drain, scan_batch, scanner_command, wait_scanner_child,
+    discovery_app_path, drain, poll_and_drain, scan_batch, scanner_command, wait_for_scanner_io,
+    wait_scanner_child,
 };
 pub use vst3_worker::{
     available_app, scan, scan_folders, scan_folders_with_deadline, scan_folders_with_mode,
@@ -109,9 +110,10 @@ mod tests {
         let mut err = Vec::new();
         // The old loop observed empty input here, then reaped and broke,
         // discarding the report published immediately before successful reap.
-        assert!(!drain(&mut output, &mut out, OUTPUT_LIMIT).unwrap());
+        assert!(!drain(&mut output, &mut out, OUTPUT_LIMIT).unwrap().any_read);
         let mut exit = None;
         let mut overflowed = [false; 2];
+        let mut eof = [false; 2];
         let (received, error) = poll_and_drain(
             &mut exit,
             || {
@@ -124,6 +126,7 @@ mod tests {
                 (&mut diagnostic, &mut err, ERROR_LIMIT),
             ],
             &mut overflowed,
+            &mut eof,
         )
         .unwrap();
         assert!(received);
@@ -138,6 +141,7 @@ mod tests {
                     (&mut diagnostic, &mut err, ERROR_LIMIT),
                 ],
                 &mut overflowed,
+                &mut eof,
             )
             .unwrap();
             assert!(error.is_none());
@@ -169,6 +173,7 @@ mod tests {
         let mut err = Vec::new();
         let mut exit: Option<()> = None;
         let mut overflowed = [false; 2];
+        let mut eof = [false; 2];
         let started = Instant::now();
         let mut saw_error = false;
         while started.elapsed() < Duration::from_secs(2) {
@@ -180,6 +185,7 @@ mod tests {
                     (&mut diagnostic, &mut err, ERROR_LIMIT),
                 ],
                 &mut overflowed,
+                &mut eof,
             )
             .unwrap();
             if error.is_some() {
@@ -203,6 +209,68 @@ mod tests {
             out.len() <= 8 * 1024,
             "retained bytes must stay within limit: {}",
             out.len()
+        );
+    }
+
+    #[test]
+    fn poll_and_drain_tracks_eof_and_wait_excludes_closed_pipes() {
+        let (mut output, output_writer) = UnixStream::pair().unwrap();
+        let (mut diagnostic, diag_writer) = UnixStream::pair().unwrap();
+        output.set_nonblocking(true).unwrap();
+        diagnostic.set_nonblocking(true).unwrap();
+        drop(output_writer);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut exit: Option<()> = None;
+        let mut overflowed = [false; 2];
+        let mut eof = [false; 2];
+        let (received, error) = poll_and_drain(
+            &mut exit,
+            || Ok(None),
+            [
+                (&mut output, &mut out, OUTPUT_LIMIT),
+                (&mut diagnostic, &mut err, ERROR_LIMIT),
+            ],
+            &mut overflowed,
+            &mut eof,
+        )
+        .unwrap();
+        assert!(!received);
+        assert!(error.is_none());
+        assert_eq!(eof, [true, false]);
+
+        // With stdout at EOF and stderr open/quiet, wait must honor the poll timeout
+        // instead of waking immediately on POLLHUP.
+        let started = Instant::now();
+        wait_for_scanner_io(&output, &diagnostic, eof, Duration::from_millis(15));
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "closed output stream must not busy-spin poll: elapsed {:?}",
+            started.elapsed()
+        );
+
+        drop(diag_writer);
+        let (_, error) = poll_and_drain(
+            &mut exit,
+            || Ok(None),
+            [
+                (&mut output, &mut out, OUTPUT_LIMIT),
+                (&mut diagnostic, &mut err, ERROR_LIMIT),
+            ],
+            &mut overflowed,
+            &mut eof,
+        )
+        .unwrap();
+        assert!(error.is_none());
+        assert_eq!(eof, [true, true]);
+
+        let started = Instant::now();
+        wait_for_scanner_io(&output, &diagnostic, eof, Duration::from_millis(15));
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "both streams at EOF must still honor poll timeout: elapsed {:?}",
+            started.elapsed()
         );
     }
 
