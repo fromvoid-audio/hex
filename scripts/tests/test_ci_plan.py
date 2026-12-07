@@ -15,7 +15,11 @@ import sys
 import tempfile
 import time
 import unittest
-from test_local_ci import install_delivery_source_fixture, load_delivery_source_fixture
+from test_local_ci import (
+    install_delivery_source_fixture,
+    isolated_cargo_home,
+    load_delivery_source_fixture,
+)
 from unittest.mock import patch
 
 
@@ -464,7 +468,11 @@ class ScopeTests(unittest.TestCase):
             source = root / "src/lib.rs"
             source.write_text('#[test] fn library_case() { assert_eq!(2 + 2, 4); }\n')
             (root / "tests/roundtrip.rs").write_text('#[test] fn integration_case() {}\n')
-            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(root / "target"),
+            }
             def command(*argv):
                 return subprocess.check_output(argv, cwd=root, env=env).decode().strip()
             command("git", "init", "-q")
@@ -588,9 +596,10 @@ class ScopeTests(unittest.TestCase):
                 return subprocess.check_output(argv, cwd=root).decode().strip()
             command("git", "init", "-q");command("git", "config", "user.name", "workspace fixture");command("git", "config", "user.email", "fixture@invalid")
             command("cargo", "generate-lockfile", "--offline");command("git", "add", ".");command("git", "commit", "-qm", "old test")
+            cargo_home = isolated_cargo_home(self)
             def run(name):
                 runner = ci.LocalCiRunner(root, mode="component", run_id=name, min_free_bytes=0,
-                    env={**os.environ, "CARGO_TARGET_DIR": str(root / "target")},
+                    env={**os.environ, "CARGO_HOME": cargo_home, "CARGO_TARGET_DIR": str(root / "target")},
                     steps=(ci.Step("list", ("cargo", "test", "--offline", "--locked", "--", "--list")),))
                 self.assertEqual(runner.run(), 0)
                 return runner, (runner.output_dir / "01-list.log").read_text()
@@ -665,7 +674,12 @@ class ScopeTests(unittest.TestCase):
                     'os.execv(sys.argv[1],sys.argv[1:])\n')
                 wrapper.chmod(0o755)
             write_wrapper("first")
-            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target"), "RUSTC_WRAPPER": str(wrapper)}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(root / "target"),
+                "RUSTC_WRAPPER": str(wrapper),
+            }
             def command(*argv):
                 return subprocess.check_output(argv, cwd=root, env=env).decode().strip()
             command("git", "init", "-q");command("git", "config", "user.name", "compiler fixture");command("git", "config", "user.email", "fixture@invalid")
@@ -2133,7 +2147,10 @@ class SingleRunFeatureTests(unittest.TestCase):
                                         (path, consumer, filters))
         unit_source = (root / paths[1]).read_text()
         fixture_source = (root / paths[2]).read_text()
-        self.assertIn("additive_range_on_another_track_preserves_toggle_fallback", unit_source)
+        self.assertIn(
+            "multitrack_shift_and_additive_range_select_2d_rectangle_with_toggle_fallback",
+            unit_source,
+        )
         self.assertIn("Command::PlaceMidiClip", fixture_source)
         self.assertIn("Command::PlaceClip", fixture_source)
 
@@ -2263,6 +2280,18 @@ class SingleRunFeatureTests(unittest.TestCase):
             unknown.unlink()
             recognized.write_text('#[cfg(not(feature = "ui-test-support"))]\nfn runtime() {}\n')
             self.assertEqual(plan.single_run_packages(root, ["hex-ui"], inventory), {})
+
+    def test_real_hex_ui_retains_single_run_with_screenshot_showcase_units(self):
+        root = SCRIPTS.parent
+        inventory = [{"name": "hex-ui", "manifest": "crates/hex-ui/Cargo.toml",
+                      "features": {"ui-test-support": [], "ui-unit-tier": []}, "dependencies": [],
+                      "targets": [{"kind": ["lib"]}]}]
+        self.assertEqual(plan.single_run_packages(root, ["hex-ui"], inventory),
+                         {"hex-ui": "ui-test-support"})
+        self.assertEqual(
+            plan.UI_DEFAULT_LIB_UNIT_MODULES.get("src/editor/screenshot_showcase.rs"),
+            ("editor::screenshot_showcase::tests::",),
+        )
 
 
 class BaseAdvanceCarryTests(unittest.TestCase):
@@ -2665,7 +2694,11 @@ class CacheIdentityTests(unittest.TestCase):
                 'fn main() { println!("{}", env!("SELECTOR_PROBE")); }\n')
             selector = root / "scripts/ci_plan.py"
             selector.write_bytes(selector.read_bytes() + b"\n# CACHE_PROBE=A\n")
-            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(root / "target"),
+            }
 
             def command(*argv):
                 return subprocess.check_output(argv, cwd=root, env=env, text=True).strip()
@@ -2757,7 +2790,11 @@ class CacheIdentityTests(unittest.TestCase):
                 'fn main() { println!("{}", external_selector::selected()); }\n')
             selector = root / "scripts/selector.txt"
             selector.write_text("A\n")
-            env = {**os.environ, "CARGO_CACHE_RUSTC_INFO": "0"}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_CACHE_RUSTC_INFO": "0",
+            }
             target = root / "target-a"
             target.mkdir()
             fresh_target = root / "target-b"
@@ -2860,7 +2897,11 @@ class CacheIdentityTests(unittest.TestCase):
             source.write_text('pub fn value()->u32 { 7 }\n')
             main = root / "app/src/main.rs"
             main.write_text('fn main(){let value:u32=cache_dependency::value();println!("{value}");}\n')
-            env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(root / "target"),
+            }
             def command(*argv):
                 return subprocess.check_output(argv, cwd=root, env=env).decode().strip()
             command("git", "init", "-q")
@@ -2926,7 +2967,11 @@ class CacheIdentityTests(unittest.TestCase):
                 'fn main() { println!("{}", external_selector::selected()); }\n')
             selector = root / "app/build_support/selector.txt"
             selector.write_text("A\n")
-            env = dict(os.environ, CARGO_CACHE_RUSTC_INFO="0")
+            env = dict(
+                os.environ,
+                CARGO_HOME=isolated_cargo_home(self),
+                CARGO_CACHE_RUSTC_INFO="0",
+            )
             target = root / "target-a"
             state_dir = root / "artifacts/target-state"
             stages = (ci.Step("build", ("cargo", "build", "--offline", "--locked")),)
