@@ -207,7 +207,7 @@
     "src/platform/linux/x11/client.rs": "df5110245cfaec8dcf9df3eec2c11b10d36c9ba365be6f46e238912d27f46ae8",
     "src/platform/mac/events.rs": "e4f972d4353c7352d106aa396754206c6891448685a766ab750687b601070f07",
     "src/platform/mac/platform.rs": "a666801b27a4c0c4880c30502aa9e757ae68f5fa1bcc8a0c3f5f34ac64bfb9fd",
-    "src/platform/mac/window.rs": "3f21f744232f7ac691fc0c784f2a51addbc6211eebc0f68939ad46ff19b3c51e",
+    "src/platform/mac/window.rs": "87dfff9fd2cf16050427f6c7e91f3297d952e8210c26894d757ac78c408dd5b8",
     "src/platform/test/platform.rs": "805d57535284d790bec80d2e9464a1b6d9acee69b6132f6da2740b9adbf8ab6f",
     "src/platform/windows/events.rs": "57ec8c2a9b6ceda1e25d88ce45334423feec499b995919f3fa92a60e265adf15",
     "src/platform/windows/util.rs": "f81851f840f468e187739162f23840a1f8e81c7e17648fc244a5b2edc9eb62b2",

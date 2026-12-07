@@ -1,4 +1,4 @@
-diff --git a/curr/src/accessibility.rs b/src/accessibility.rs
+diff --git a/src/accessibility.rs b/src/accessibility.rs
 new file mode 100644
 index 0000000..8a02144
 --- /dev/null
@@ -1948,7 +1948,7 @@ index 047a005..63b7423 100644
 +    /// other platforms retain a horizontal resize fallback.
 +    Loop,
 +
-diff --git a/curr/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
+diff --git a/src/platform/accessibility_bridge.rs b/src/platform/accessibility_bridge.rs
 new file mode 100644
 index 0000000..cc321d8
 --- /dev/null
@@ -3140,7 +3140,7 @@ index fa9d018..e7252ad 100644
 +        is_momentum: false,
 @@ -2219,0 +2222 @@ fn make_scroll_wheel_event(
 +        wheel_ticks: Some(delta.map(|lines| lines / SCROLL_LINES)),
-diff --git a/curr/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
+diff --git a/src/platform/mac/accessibility.rs b/src/platform/mac/accessibility.rs
 new file mode 100644
 index 0000000..7a26c90
 --- /dev/null
@@ -4476,7 +4476,7 @@ index ee393fb..5c12b7d 100644
 +}
 +
 diff --git a/src/platform/mac/window.rs b/src/platform/mac/window.rs
-index 95efffa..cc13f2b 100644
+index 95efffa..f20ba19 100644
 --- a/src/platform/mac/window.rs
 +++ b/src/platform/mac/window.rs
 @@ -0,0 +1,2 @@
@@ -4598,7 +4598,14 @@ index 95efffa..cc13f2b 100644
 +        native_accessibility::publish(&bridge, nodes, frames, refused);
 +    }
 +
-@@ -1476,0 +1583,13 @@ impl PlatformWindow for MacWindow {
+@@ -1191,2 +1297,4 @@ impl PlatformWindow for MacWindow {
+-                if let Some(done_tx) = done_tx.take() {
+-                    let _ = done_tx.send(answer.try_into().unwrap());
++                if let Some(done_tx) = done_tx.take()
++                    && let Ok(index) = usize::try_from(answer)
++                {
++                    let _ = done_tx.send(index);
+@@ -1476,0 +1585,13 @@ impl PlatformWindow for MacWindow {
 +    fn capture_rgba(&self, scene: &crate::Scene) -> Result<(u32, u32, Vec<u8>), String> {
 +        #[cfg(feature = "macos-blade")]
 +        {
@@ -4612,16 +4619,21 @@ index 95efffa..cc13f2b 100644
 +        }
 +    }
 +
-@@ -1610,0 +1730 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
+@@ -1610,0 +1732 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
 +        native_accessibility::detach(this);
-@@ -1617,0 +1738 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
+@@ -1617,0 +1740 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
 +        native_accessibility::detach(this);
-@@ -2058,0 +2180 @@ extern "C" fn close_window(this: &Object, _: Sel) {
+@@ -2058,0 +2182 @@ extern "C" fn close_window(this: &Object, _: Sel) {
 +    native_accessibility::revoke_object(this);
-@@ -2404 +2526 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
+@@ -2294,0 +2419 @@ extern "C" fn attributed_substring_for_proposed_range(
++            && !actual_range.is_null()
+@@ -2301 +2426 @@ extern "C" fn attributed_substring_for_proposed_range(
+-            Some(string)
++            Some(string.autorelease())
+@@ -2404 +2529 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
 -    send_new_event(
 +    let accepted = send_new_event(
-@@ -2407,2 +2529,5 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
+@@ -2407,2 +2532,5 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
 -    )
 -    .to_objc()
 +    );
@@ -4629,8 +4641,11 @@ index 95efffa..cc13f2b 100644
 +        window_state.lock().external_files_dragged = false;
 +    }
 +    accepted.to_objc()
-@@ -2429,0 +2555 @@ extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
+@@ -2429,0 +2558 @@ extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
 +    window_state.lock().external_files_dragged = false;
+@@ -2453,0 +2583,2 @@ async fn synthetic_drag(
++        } else {
++            break;
 diff --git a/src/platform/test/platform.rs b/src/platform/test/platform.rs
 index 15b9091..e962e7f 100644
 --- a/src/platform/test/platform.rs
