@@ -446,3 +446,47 @@ fn load_and_prepare_honors_cancel_and_render_wav_protects_source() {
     crate::import::render(&wav_path, &output_wav).unwrap();
     assert!(output_wav.is_file());
 }
+
+#[test]
+fn load_and_prepare_promotes_source_gain_envelope_clips_to_resident() {
+    let dir = temp_dir("source-gain-envelope");
+    let wav_path = dir.join("env.wav");
+    let project_path = dir.join("env-song.hex");
+    fs::write(&wav_path, mono_wav_bytes(&[8_192; 128], 48_000)).unwrap();
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let hex_project::Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "env".into(),
+            path: wav_path,
+            sample_rate: 48_000,
+            frames: 128,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported clip");
+    };
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    hex_project::SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 1 << 15, // 0.5
+                    },
+                    hex_project::SourceGainPoint {
+                        frame: 64,
+                        gain_q16: 1 << 16, // 1.0
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    hex_storage::save_new(&project_path, editor.project()).unwrap();
+
+    let cancel = AtomicBool::new(false);
+    let prepared = load_and_prepare_project(&project_path, &cancel)
+        .expect("clip with source_gain envelope must prepare cleanly via resident promotion");
+    assert_eq!(prepared.project.tracks().len(), 1);
+}
