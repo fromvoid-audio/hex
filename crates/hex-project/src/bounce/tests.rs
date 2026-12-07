@@ -389,6 +389,95 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
     );
     assert!(editor.redo());
     assert_eq!(editor.project(), &bounced);
+
+    // H16: Duplicating a bounced retained-source-path receiver must clear `retained_source_path`
+    // on the independent copy, and unlinking / reassigning receiver / removing instrument / moving
+    // the instrument off the receiver must all succeed and clear `retained_source_path`.
+    let Created::Tracks { first: dup, .. } = editor
+        .execute(Command::from(crate::TrackCommand::DuplicateTracks {
+            tracks: crate::TrackSelectionIds::new(&[receiver]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap()
+    else {
+        panic!("duplicated track")
+    };
+    assert!(
+        !editor.project().track(dup).unwrap().retained_source_path(),
+        "duplicated track with independent source must not inherit retained_source_path"
+    );
+    assert!(editor.undo());
+
+    // Reassigning receiver to `peer` succeeds and clears `retained_source_path` on `receiver`.
+    editor
+        .execute(Command::from(
+            crate::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(peer),
+            },
+        ))
+        .unwrap();
+    assert!(
+        !editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .retained_source_path()
+    );
+    assert!(editor.undo());
+
+    // Removing the instrument from `receiver` succeeds and clears `retained_source_path`.
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track: receiver,
+        }))
+        .unwrap();
+    assert!(
+        !editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .retained_source_path()
+    );
+    assert!(editor.undo());
+
+    // Moving the instrument off `receiver` to a new track succeeds and clears `retained_source_path`.
+    let Created::Track(other) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "moved-target".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("target track")
+    };
+    let inst_id = editor
+        .project()
+        .track(receiver)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    editor
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
+            device: inst_id,
+            track: other,
+            before: None,
+        }))
+        .unwrap();
+    assert!(
+        !editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .retained_source_path()
+    );
+    assert!(
+        !editor
+            .project()
+            .track(other)
+            .unwrap()
+            .retained_source_path()
+    );
 }
 
 #[test]

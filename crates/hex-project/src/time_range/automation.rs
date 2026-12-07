@@ -66,6 +66,21 @@ struct CapturedRowAutomation {
     devices: BTreeMap<DeviceId, Vec<CapturedDeviceLane>>,
 }
 
+impl CapturedRowAutomation {
+    fn is_empty(&self) -> bool {
+        self.gain.base.is_none()
+            && self.gain.spans.is_empty()
+            && self.balance.is_none()
+            && self.mute.is_none()
+            && self.sends.is_empty()
+            && self.devices.is_empty()
+    }
+}
+
+/// Hard bound on tiled automation repetitions to prevent unbounded worker CPU
+/// loops when pasting short non-empty automation clips into huge time ranges.
+const MAX_TILED_AUTOMATION_REPEATS: u64 = 4_096;
+
 fn frame_range_to_beats(
     project: &Project,
     start_frame: u64,
@@ -248,6 +263,39 @@ pub(crate) fn overwrite_tiled_range_automation(
     if clipboard_duration == 0 || target_start_frame >= target_end_frame || captured.rows.is_empty()
     {
         return Ok(());
+    }
+    let all_empty = matched.iter().all(|&(row_index, _)| {
+        captured
+            .rows
+            .get(row_index)
+            .is_none_or(CapturedRowAutomation::is_empty)
+    });
+    if all_empty {
+        let Some((dst_start, dst_end)) =
+            frame_range_to_beats(project, target_start_frame, target_end_frame)?
+        else {
+            return Ok(());
+        };
+        let mut seen_sources = BTreeSet::<SourceId>::new();
+        for &(row_index, dst_track) in matched {
+            let Some(captured_row) = captured.rows.get(row_index) else {
+                continue;
+            };
+            overwrite_single_row(
+                project,
+                dst_track,
+                captured_row,
+                captured.source_beat_len,
+                dst_start,
+                dst_end,
+                &mut seen_sources,
+            )?;
+        }
+        return validate_project_automation_budgets(project);
+    }
+    let tile_count = (target_end_frame - target_start_frame).div_ceil(clipboard_duration);
+    if tile_count > MAX_TILED_AUTOMATION_REPEATS {
+        return Err(Invalid("tiled automation repeat limit reached"));
     }
     let mut tile_start = target_start_frame;
     while tile_start < target_end_frame {

@@ -1039,3 +1039,77 @@ fn grouped_track_clipboard_keeps_complete_children_and_setup_only_clears_content
         assert_eq!(e.project().assets().count(), before.assets().count());
     }
 }
+
+#[test]
+fn paste_tracks_drops_deleted_mark_types_and_return_track_sends_and_lanes() {
+    let (p, [a, _, _]) = fixture();
+    let mut e = Editor::new(p, 16).unwrap();
+    let return_id = e.project().return_tracks()[0].id();
+    if e.project().mark_types().is_empty() {
+        e.execute(Command::from(crate::TrackCommand::SeedDefaultMarkTypes))
+            .unwrap();
+    }
+    let mark_type = e.project().mark_types()[0].id();
+
+    // Author a focal range, a return send, and a send automation lane on track `a`.
+    e.execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
+        tracks: vec![a],
+        start: BeatTime::ZERO,
+        end: BeatTime::from_quarters(4).unwrap(),
+        mark_type: crate::FocalMarkTarget::Existing(mark_type),
+    }))
+    .unwrap();
+    e.execute(Command::from(crate::TrackCommand::SetReturnSend {
+        track: a,
+        return_track: return_id,
+        gain: 0.6,
+    }))
+    .unwrap();
+    e.execute(Command::from(
+        crate::AutomationCommand::SetTrackMixerAutomation {
+            track: a,
+            target: crate::MixerLaneTarget::Send(return_id),
+            points: vec![crate::MixerAutomationPoint {
+                beat: BeatTime::ZERO,
+                value: 0.4,
+                outgoing: crate::AutomationInterpolation::Linear,
+            }],
+        },
+    ))
+    .unwrap();
+
+    let clipboard = Arc::new(
+        e.project()
+            .capture_tracks(&TrackSelectionIds::new(&[a]).unwrap(), false)
+            .unwrap(),
+    );
+
+    // Delete both the referenced MarkType and the referenced ReturnTrack.
+    e.execute(Command::from(crate::TrackCommand::RemoveMarkType(
+        mark_type,
+    )))
+    .unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveReturnTrack(
+        return_id,
+    )))
+    .unwrap();
+
+    // Pasting the copied track must succeed, stripping deleted mark_type & return_track refs.
+    let Created::Tracks { first: pasted, .. } = e
+        .execute(Command::from(crate::TrackCommand::PasteTracks {
+            clipboard,
+            destination: crate::TrackDestination {
+                parent_group: None,
+                before: None,
+            },
+        }))
+        .unwrap()
+    else {
+        panic!("pasted track")
+    };
+    let track = e.project().track(pasted).unwrap();
+    assert!(track.focal_ranges().is_empty());
+    assert!(track.sends().is_empty());
+    assert!(track.send_lanes().is_empty());
+    Project::from_snapshot(e.project().snapshot()).unwrap();
+}

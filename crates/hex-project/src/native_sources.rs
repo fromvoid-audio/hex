@@ -246,10 +246,20 @@ impl Project {
         {
             return Err(Invalid("source receiver must be a bound track"));
         }
+        let previous_receiver = self
+            .native_source(id)
+            .and_then(NativeSource::receiver)
+            .filter(|prev| Some(*prev) != receiver);
         self.edit_native_source(id, |definition| {
             definition.receiver = receiver;
             Ok(())
-        })
+        })?;
+        if let Some(old_track) = previous_receiver
+            && let Some(track) = self.tracks.iter_mut().find(|t| t.id == old_track)
+        {
+            track.retained_source_path = false;
+        }
+        Ok(())
     }
     pub(crate) fn register_instrument(
         &mut self,
@@ -356,6 +366,7 @@ impl Project {
         let target = self.track_mut(track)?;
         target.instrument = binding;
         target.instrument_position = target.instrument.as_ref().map(|_| position);
+        target.retained_source_path = false;
         if assign_first_receiver {
             self.set_source_receiver(
                 source.ok_or(Invalid("native source no longer exists"))?,

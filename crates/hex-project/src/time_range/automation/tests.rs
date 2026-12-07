@@ -822,3 +822,56 @@ fn overwrite_and_clear_preserve_backward_held_prefix_when_first_point_is_late() 
             < 1e-6
     );
 }
+
+#[test]
+fn paste_time_range_into_empty_clipboard_is_o1_and_caps_huge_non_empty_tiling() {
+    let (mut editor, track_a, _, _, _, _) = automated_fixture();
+    // 1. Capture a 1-frame empty range (zero automation in [100_000, 100_001)) on a fresh track
+    //    and paste into a huge 10-minute target range (28_800_000 frames) -> must complete instantly.
+    let Created::Track(empty_track) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "empty".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let tiny_empty = Arc::new(
+        editor
+            .project()
+            .capture_time_range(&TimeRange::new(vec![empty_track], 0, 1).unwrap())
+            .unwrap(),
+    );
+    let huge_target = TimeRange::new(vec![track_a], 0, 28_800_000).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+            clipboard: tiny_empty,
+            target: huge_target,
+        }))
+        .unwrap();
+
+    // 2. Capture a 1-frame automation-only range (no clips, so clip `tile_capacity` is bypassed)
+    //    and attempt to tile it > MAX_TILED_AUTOMATION_REPEATS times -> must fail explicitly
+    //    rather than freezing the worker.
+    assert!(editor.undo());
+    let clip_id = editor.project().track(track_a).unwrap().midi_clips()[0].id();
+    editor
+        .execute(Command::from(crate::ClipCommand::EditClips {
+            clips: vec![clip_id],
+            edit: crate::ClipEdit::Delete,
+        }))
+        .unwrap();
+    let tiny_automated = Arc::new(
+        editor
+            .project()
+            .capture_time_range(&TimeRange::new(vec![track_a], 0, 1).unwrap())
+            .unwrap(),
+    );
+    let err = editor
+        .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+            clipboard: tiny_automated,
+            target: TimeRange::new(vec![track_a], 0, 100_000).unwrap(),
+        }))
+        .unwrap_err();
+    assert_eq!(err, Invalid("tiled automation repeat limit reached"));
+}

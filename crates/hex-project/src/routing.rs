@@ -328,4 +328,65 @@ mod tests {
             .unwrap();
         matches_snapshot_guard(&candidate, Ok(()));
     }
+
+    #[test]
+    fn removing_unbinding_or_moving_instrument_prunes_incoming_midi_routes() {
+        let (mut editor, source, _) = fixture();
+        let destination = instrument(&mut editor);
+        let Created::Track(other) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+                destination,
+                source: Some(source),
+            }))
+            .unwrap();
+        assert_eq!(editor.project().midi_source_track(destination), source);
+
+        // 1. RemoveInstrument prunes incoming MIDI route cleanly.
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+                track: destination,
+            }))
+            .unwrap();
+        assert!(editor.project().midi_routes().is_empty());
+        Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert!(editor.undo());
+        assert_eq!(editor.project().midi_source_track(destination), source);
+
+        // 2. BindTrackSource(_, None) prunes incoming MIDI route cleanly.
+        editor
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+                track: destination,
+                source: None,
+            }))
+            .unwrap();
+        assert!(editor.project().midi_routes().is_empty());
+        Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert!(editor.undo());
+
+        // 3. MoveDevice moving instrument to `other` prunes incoming MIDI route on `destination`.
+        let inst_id = editor
+            .project()
+            .track(destination)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        editor
+            .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
+                device: inst_id,
+                track: other,
+                before: None,
+            }))
+            .unwrap();
+        assert!(editor.project().midi_routes().is_empty());
+        Project::from_snapshot(editor.project().snapshot()).unwrap();
+    }
 }
