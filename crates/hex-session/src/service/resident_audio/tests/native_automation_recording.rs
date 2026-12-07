@@ -811,7 +811,8 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
     )));
     let clip = with_clip.state.project.tracks()[0].midi_clips()[0].id();
     let rev = with_clip.state.revision;
-    let binding = Arc::new(MidiTakeBinding::capture(&with_clip.state.project, track, clip).unwrap());
+    let binding =
+        Arc::new(MidiTakeBinding::capture(&with_clip.state.project, track, clip).unwrap());
 
     // 1. Begin a tuning gesture; ArmGainRecording, ArmNativeParameterRecording,
     //    ReloadPlugin, and SetAutomationRecordTracks must all respect the active
@@ -908,12 +909,7 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
     assert_eq!(valid_midi.state.revision, rev + 2);
     assert_eq!(valid_midi.state.project.tuning().scale().count(), 19);
     assert_eq!(
-        valid_midi
-            .state
-            .project
-            .track(track)
-            .unwrap()
-            .midi_clips()[0]
+        valid_midi.state.project.track(track).unwrap().midi_clips()[0]
             .notes()
             .len(),
         1

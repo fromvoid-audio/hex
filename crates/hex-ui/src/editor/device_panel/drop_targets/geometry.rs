@@ -23,6 +23,7 @@ pub(in crate::editor) fn sample_insertion_marker(theme: impl theme::ThemeSource)
 #[derive(Clone)]
 pub(in crate::editor) struct DeviceCardDropGeometry {
     pub(in crate::editor) track: TrackId,
+    pub(in crate::editor) section: hex_project::DeviceChainSection,
     pub(in crate::editor) device: DeviceId,
     pub(in crate::editor) class: NativeDeviceClass,
     pub(in crate::editor) width: f32,
@@ -207,10 +208,11 @@ pub(in crate::editor) fn resolve_device_card_drop_target(
     })
 }
 
-pub(in crate::editor) fn device_move_would_be_noop(
+pub(in crate::editor) fn device_move_would_be_noop_in_section(
     project: &hex_project::Project,
     device: DeviceId,
     target_track: TrackId,
+    target_section: hex_project::DeviceChainSection,
     before: Option<DeviceId>,
 ) -> bool {
     let Some(source_track) = project.tracks().iter().find(|track| {
@@ -225,17 +227,17 @@ pub(in crate::editor) fn device_move_would_be_noop(
     if source_track.id() != target_track {
         return false;
     }
+    if source_track.device_section(device) != Some(target_section) {
+        return false;
+    }
     if before == Some(device) {
         return true;
     }
-    let current: Vec<_> = source_track
-        .ordered_device_chain()
-        .map(|node| match node {
-            hex_project::TrackDeviceRef::MidiProcessor(candidate)
-            | hex_project::TrackDeviceRef::Instrument(candidate)
-            | hex_project::TrackDeviceRef::Effect(candidate) => candidate.id(),
-        })
-        .collect();
+    let current = super::section_chain_ids(
+        project,
+        DevicePanelOwner::Track(target_track),
+        target_section,
+    );
     let mut moved: Vec<_> = current
         .iter()
         .copied()

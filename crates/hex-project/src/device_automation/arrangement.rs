@@ -690,9 +690,7 @@ mod tests {
         let q = |beats: u64| BeatTime::from_quarters(beats).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::from(TrackCommand::AddTrack {
-                name: "fx".into(),
-            }))
+            .execute(Command::from(TrackCommand::AddTrack { name: "fx".into() }))
             .unwrap()
         else {
             panic!("track");

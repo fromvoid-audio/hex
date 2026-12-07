@@ -11,6 +11,7 @@ impl EditorView {
     ) {
         use drag::EffectBusDropSlot;
         let owner = target.owner;
+        let section = target.section;
         let before = match target.slot {
             EffectBusDropSlot::Before(before) => before,
             EffectBusDropSlot::Replace(_) => None,
@@ -76,7 +77,7 @@ impl EditorView {
             let Some(destination) = project_owner(panel_owner) else {
                 return;
             };
-            let request = self.duplicate_device_drag_request(drag, destination, before);
+            let request = self.duplicate_device_drag_request(drag, destination, section, before);
             self.clear_native_device_drag(drag);
             match request {
                 Ok(request) => {
@@ -90,33 +91,50 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if self.reorder_selected_devices_on_drop(drag, panel_owner, before, cx) {
+        if self.reorder_selected_devices_on_drop(drag, panel_owner, section, before, cx) {
             return;
         }
         let request = match drag.source {
             drag::NativeDeviceDragSource::Browser {
                 class: NativeDeviceClass::Effect,
                 type_id,
-            } => Ok(owner.insert_request(drag.project_generation, drag.revision, before, type_id)),
+            } => Ok(owner.insert_request_in_section(
+                drag.project_generation,
+                drag.revision,
+                section,
+                before,
+                type_id,
+            )),
             drag::NativeDeviceDragSource::Browser {
                 class: NativeDeviceClass::Instrument | NativeDeviceClass::MidiProcessor,
                 ..
             } => Err("this effect chain accepts effects only".to_owned()),
             drag::NativeDeviceDragSource::PluginEffect(ref selection) => {
                 use hex_session::service::PluginEffectDestination;
-                let destination = match (owner, target.slot) {
-                    (EffectBusOwner::Main, EffectBusDropSlot::Replace(replacing)) => {
+                let destination = match (owner, target.slot, section) {
+                    (EffectBusOwner::Main, EffectBusDropSlot::Replace(replacing), _) => {
                         PluginEffectDestination::ReplaceMainEffect { replacing }
                     }
                     (
                         EffectBusOwner::Return(return_track),
                         EffectBusDropSlot::Replace(replacing),
+                        _,
                     ) => PluginEffectDestination::ReplaceReturnEffect {
                         return_track,
                         replacing,
                     },
-                    (EffectBusOwner::Main, _) => PluginEffectDestination::Main,
-                    (EffectBusOwner::Return(id), _) => PluginEffectDestination::Return(id),
+                    (EffectBusOwner::Main, _, hex_project::DeviceChainSection::Main) => {
+                        PluginEffectDestination::Main
+                    }
+                    (EffectBusOwner::Main, _, hex_project::DeviceChainSection::Out) => {
+                        PluginEffectDestination::MainOut
+                    }
+                    (EffectBusOwner::Return(id), _, hex_project::DeviceChainSection::Main) => {
+                        PluginEffectDestination::Return(id)
+                    }
+                    (EffectBusOwner::Return(id), _, hex_project::DeviceChainSection::Out) => {
+                        PluginEffectDestination::ReturnOut(id)
+                    }
                 };
                 self.clear_native_device_drag(drag);
                 self.insert_plugin_effect(selection, destination, before, cx);
@@ -124,6 +142,11 @@ impl EditorView {
                 return;
             }
             drag::NativeDeviceDragSource::Existing { device, .. } => {
+                let Some(project_chain_owner) = project_owner(panel_owner) else {
+                    self.clear_native_device_drag(drag);
+                    cx.notify();
+                    return;
+                };
                 let devices = self
                     .state
                     .as_ref()
@@ -131,22 +154,45 @@ impl EditorView {
                 let owns_device = devices
                     .is_some_and(|devices| devices.iter().any(|effect| effect.id() == device));
                 if owns_device {
-                    let unchanged = devices.is_some_and(|devices| {
-                        before == Some(device)
-                            || devices
-                                .iter()
-                                .position(|entry| entry.id() == device)
-                                .is_some_and(|index| {
-                                    devices.get(index + 1).map(|next| next.id()) == before
-                                })
+                    let current_section = self.state.as_ref().and_then(|state| {
+                        state.project.device_section(project_chain_owner, device)
                     });
+                    let section_devices = self
+                        .state
+                        .as_ref()
+                        .and_then(|state| owner.section_devices(&state.project, section));
+                    let unchanged = current_section == Some(section)
+                        && section_devices.is_some_and(|devices| {
+                            before == Some(device)
+                                || devices
+                                    .iter()
+                                    .position(|entry| entry.id() == device)
+                                    .is_some_and(|index| {
+                                        devices.get(index + 1).map(|next| next.id()) == before
+                                    })
+                        });
                     if unchanged {
                         self.status = "device order unchanged".into();
                         self.clear_native_device_drag(drag);
                         cx.notify();
                         return;
                     }
-                    Ok(Request::Edit(owner.reorder(device, before)))
+                    if section == hex_project::DeviceChainSection::Out
+                        || current_section == Some(hex_project::DeviceChainSection::Out)
+                    {
+                        hex_project::DeviceSelectionIds::new(&[device])
+                            .map(|selected| Request::ReorderDevicesInSection {
+                                project_generation: drag.project_generation,
+                                revision: drag.revision,
+                                owner: project_chain_owner,
+                                section,
+                                selected,
+                                before,
+                            })
+                            .map_err(|error| error.to_string())
+                    } else {
+                        Ok(Request::Edit(owner.reorder(device, before)))
+                    }
                 } else {
                     Err("devices can only be reordered within their current owner".to_owned())
                 }

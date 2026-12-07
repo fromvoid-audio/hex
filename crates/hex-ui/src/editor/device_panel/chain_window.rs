@@ -16,7 +16,7 @@ pub(super) struct ChainWindow {
     reveal_after_prepare: Option<DeviceId>,
     focus_after_prepare: Option<DeviceId>,
     pub(super) refused_delete: Option<super::keyboard::RefusedDelete>,
-    width: Rc<Cell<f32>>,
+    pub(super) width: Rc<Cell<f32>>,
 }
 
 impl ChainWindow {
@@ -73,16 +73,20 @@ impl ChainWindow {
         }
         if self.cards != cards {
             // Keep the leftmost surviving visible card at its prior screen
-            // position when topology changes. Offsets are clamped by GPUI.
+            // position when scrolled into the rail. At offset 0, keep newly
+            // prepended devices visible at the start instead of scrolling them
+            // off the left edge. Offsets are clamped by GPUI.
             let offset = f32::from(self.scroll.offset().x);
-            let anchor = self.cards.iter().find(|(id, start, width)| {
-                start + width + offset > 0.0 && cards.iter().any(|card| card.0 == *id)
-            });
-            if let Some((id, old, _)) = anchor
-                && let Some((_, new, _)) = cards.iter().find(|card| card.0 == *id)
-            {
-                self.scroll
-                    .set_offset(point(px(offset + old - new), px(0.0)));
+            if offset < 0.0 {
+                let anchor = self.cards.iter().find(|(id, start, width)| {
+                    start + width + offset > 0.0 && cards.iter().any(|card| card.0 == *id)
+                });
+                if let Some((id, old, _)) = anchor
+                    && let Some((_, new, _)) = cards.iter().find(|card| card.0 == *id)
+                {
+                    self.scroll
+                        .set_offset(point(px(offset + old - new), px(0.0)));
+                }
             }
             self.focus.retain(|id, focus| {
                 let keep = devices.iter().any(|device| device.0 == *id);
@@ -153,6 +157,10 @@ impl ChainWindow {
         self.selection_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone()
+    }
+
+    pub(super) fn contains(&self, device: DeviceId) -> bool {
+        self.cards.iter().any(|card| card.0 == device)
     }
 
     pub(super) fn device_is_focused(&self, device: DeviceId, window: &Window) -> bool {
@@ -234,17 +242,27 @@ pub(super) fn must_mount(
     window: Option<&Window>,
     cx: &App,
 ) -> bool {
+    must_mount_in(view, &view.device_panel.chain_window, device, window, cx)
+}
+
+pub(super) fn must_mount_in(
+    view: &EditorView,
+    chain_window: &ChainWindow,
+    device: DeviceId,
+    window: Option<&Window>,
+    cx: &App,
+) -> bool {
     let panel = &view.device_panel;
     // Callers without a painted window cannot establish focus containment.
     // Preserve the entire chain in that case rather than risk a focused draft.
     let Some(window) = window else {
         return true;
     };
-    panel.chain_window.visible(device, Some(f32::from(window.viewport_size().width)))
+    chain_window.visible(device, Some(f32::from(window.viewport_size().width)))
         // Keep the housing's keyed disclosure state while it is scrolled offscreen.
-        || panel.chain_window.source_effect_width(device)
+        || chain_window.source_effect_width(device)
             > modulators::SOURCE_EFFECT_CARD_WIDTH + device_meter::WIDTH
-        || panel.chain_window.focus.get(&device).is_some_and(|focus| focus.contains_focused(window, cx))
+        || chain_window.focus.get(&device).is_some_and(|focus| focus.contains_focused(window, cx))
         || panel.controls.iter().any(|(key, control)| key.device == device && matches!(control,
             ParameterControl::Float { entity, .. } if entity.read_with(cx, |control, _| control.is_interacting() || control.is_editing())))
         || panel.controls.keys().any(|key| key.device == device && super::parameter_rows::pinned(view, *key, window, cx))
@@ -278,8 +296,18 @@ pub(super) fn spacer(device: DeviceId, width: f32) -> Stateful<Div> {
 pub(super) fn rail(view: &mut EditorView, cx: &Context<EditorView>) -> Div {
     super::navigation::sync_rail_scroll(view);
     let width = view.device_panel.chain_window.width.clone();
-    let entity = cx.entity();
     let scroll = view.device_panel.chain_window.scroll.clone();
+    rail_for(view, &width, scroll, cx)
+}
+
+pub(super) fn rail_for(
+    view: &mut EditorView,
+    width_cell: &Rc<Cell<f32>>,
+    scroll: ScrollHandle,
+    cx: &Context<EditorView>,
+) -> Div {
+    let width = width_cell.clone();
+    let entity = cx.entity();
     let expected_offset = scroll.offset();
     // Observe the already-laid-out rail without introducing a child that
     // could change its scroll extent, padding, order or drop geometry.

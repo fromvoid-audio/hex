@@ -8,8 +8,8 @@ use super::devices::{
     SectionSer, SidechainDto, TempoPointDto, TrackIoDto, TrackMixerAutomationDto, TrackSer,
 };
 use super::dto::{
-    AutoFirstSectionDto, DocumentDe, DocumentSer, FocalRangeDto, MarkTypeDto, ProjectSer,
-    SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
+    AutoFirstSectionDto, DeviceChainOutSectionDto, DocumentDe, DocumentSer, FocalRangeDto,
+    MarkTypeDto, ProjectSer, SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -138,6 +138,36 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             }
             entries.sort_by_key(|entry| entry.track);
             entries
+        },
+        device_chain_out_sections: {
+            let mut entries = Vec::new();
+            if project.main_out_device_count() > 0 {
+                entries.push(hex_project::DeviceChainOutSectionSnapshot {
+                    owner: hex_project::DeviceChainOwnerSnapshot::Main,
+                    count: project.main_out_device_count(),
+                });
+            }
+            for ret in project.return_tracks() {
+                if ret.out_device_count() > 0 {
+                    entries.push(hex_project::DeviceChainOutSectionSnapshot {
+                        owner: hex_project::DeviceChainOwnerSnapshot::Return(ret.id().value()),
+                        count: ret.out_device_count(),
+                    });
+                }
+            }
+            for track in project.tracks() {
+                if track.out_device_count() > 0 {
+                    entries.push(hex_project::DeviceChainOutSectionSnapshot {
+                        owner: hex_project::DeviceChainOwnerSnapshot::Track(track.id().value()),
+                        count: track.out_device_count(),
+                    });
+                }
+            }
+            entries.sort_by_key(|entry| entry.owner);
+            entries
+                .into_iter()
+                .map(DeviceChainOutSectionDto::from)
+                .collect()
         },
         device_output_routes: project
             .device_output_routes()
@@ -365,6 +395,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
                 })
             })
             .collect::<Result<Vec<_>, _>>()?,
+        device_chain_out_sections: body
+            .device_chain_out_sections
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         mark_types,
         track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),

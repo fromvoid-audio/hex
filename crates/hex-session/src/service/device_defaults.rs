@@ -55,6 +55,14 @@ pub(super) fn track_picker_command(
                 state,
             })
         }
+        TrackCatalogPlacement::InsertInOut { before } => {
+            Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                owner: hex_project::DeviceChainOwner::Track(track),
+                section: hex_project::DeviceChainSection::Out,
+                before,
+                state,
+            })
+        }
     };
     initialize(session, command, class, root)
 }
@@ -69,6 +77,7 @@ pub(super) fn initialize(
     let state = match &mut command {
         Command::Device(device) => match device.as_mut() {
             DeviceCommand::InsertDevice { state, .. }
+            | DeviceCommand::InsertDeviceInSection { state, .. }
             | DeviceCommand::InsertNestedDevice { state, .. }
             | DeviceCommand::InsertMidiProcessor { state, .. }
             | DeviceCommand::ReplaceTrackMidiProcessor { state, .. }

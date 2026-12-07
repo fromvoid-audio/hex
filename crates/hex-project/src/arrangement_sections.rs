@@ -360,6 +360,7 @@ impl Project {
             master_gain,
             target_gain_db,
             main_devices,
+            main_out_device_count,
             tempo_map,
             meter_map,
         } = self;
@@ -386,6 +387,7 @@ impl Project {
             && *returns == other.returns
             && *session == other.session
             && *main_devices == other.main_devices
+            && *main_out_device_count == other.main_out_device_count
             && *tracks == other.tracks
     }
     pub fn preview_section_reorder(

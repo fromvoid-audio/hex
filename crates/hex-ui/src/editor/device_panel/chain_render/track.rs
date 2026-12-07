@@ -18,7 +18,12 @@ pub(in crate::editor) fn render_track(
         .and_then(|source| state.project.native_source(source))
         .map_or(&[][..], hex_project::NativeSource::post_instrument_effects);
     let is_source_effect = |id| source_effects.iter().any(|effect| effect.id() == id);
-    let nodes: Vec<_> = track
+    let out_ids: HashSet<DeviceId> = track
+        .out_devices()
+        .iter()
+        .map(hex_project::Device::id)
+        .collect();
+    let all_nodes: Vec<_> = track
         .ordered_device_chain()
         .flat_map(|node| {
             let suffix = if matches!(node, hex_project::TrackDeviceRef::Instrument(_)) {
@@ -39,6 +44,14 @@ pub(in crate::editor) fn render_track(
                 &state.project,
                 id,
             )
+        })
+        .collect();
+    let nodes: Vec<_> = all_nodes
+        .iter()
+        .copied()
+        .filter(|node| match node {
+            hex_project::TrackDeviceRef::Effect(device) => !out_ids.contains(&device.id()),
+            _ => true,
         })
         .collect();
     let already_reconciled = view
@@ -246,7 +259,7 @@ pub(in crate::editor) fn render_track(
 
     // Prepare the full read-only inventory, including unavailable descriptors
     // and unsupported-state errors, without constructing offscreen controls.
-    for node in nodes.iter().copied() {
+    for node in all_nodes.iter().copied() {
         let (device, class) = match node {
             hex_project::TrackDeviceRef::MidiProcessor(device) => {
                 (device, NativeDeviceClass::MidiProcessor)
@@ -300,7 +313,7 @@ pub(in crate::editor) fn render_track(
         .w_full()
         .flex_shrink_0()
         .flex()
-        .flex_col()
+        .flex_row()
         .relative()
         .group("sampler-drop-panel")
         .on_drop(crate::editor::sampler_load::track_drop_listener(
@@ -316,7 +329,12 @@ pub(in crate::editor) fn render_track(
         .border_color(rgb(theme::color_in(
             active_theme,
             theme::PaletteRole::Border,
-        )));
+        )))
+        .child(
+            out_section::panel_bounds_observer(view)
+                .absolute()
+                .inset_0(),
+        );
 
     let mut chain = chain_window::rail(view, cx)
         .id("device-chain-scroll")
@@ -355,19 +373,22 @@ pub(in crate::editor) fn render_track(
         if inside {
             payload.return_destination.set(None);
         }
-        if !inside && payload.destination.take().is_some() {
+        if !inside
+            && payload
+                .destination
+                .get()
+                .is_some_and(|target| target.section == hex_project::DeviceChainSection::Main)
+        {
+            payload.destination.set(None);
             chain_entity.update(cx, |_, cx| cx.notify());
         }
     });
 
-    let device_ids: Vec<_> = track
-        .ordered_device_chain()
-        .map(|node| match node {
-            hex_project::TrackDeviceRef::MidiProcessor(device)
-            | hex_project::TrackDeviceRef::Instrument(device)
-            | hex_project::TrackDeviceRef::Effect(device) => device.id(),
-        })
-        .collect();
+    let device_ids = section_chain_ids(
+        &state.project,
+        DevicePanelOwner::Track(track_id),
+        hex_project::DeviceChainSection::Main,
+    );
     let geometry: Vec<_> = nodes
         .iter()
         .map(|node| {
@@ -405,8 +426,8 @@ pub(in crate::editor) fn render_track(
             .chain_window
             .apply_focus_after_prepare(window, cx);
     }
-    let window = window.as_deref();
-    let spectrum_identities: Vec<_> = nodes
+    let window_ref = window.as_deref();
+    let mut spectrum_identities: Vec<_> = nodes
         .iter()
         .filter_map(|node| {
             let hex_project::TrackDeviceRef::Effect(device) = node else {
@@ -415,7 +436,7 @@ pub(in crate::editor) fn render_track(
             (!is_source_effect(device.id())
                 && !view.device_panel.collapsed.contains(&device.id())
                 && eq_panel::is_spectrum_eq(device.state().type_id())
-                && chain_window::must_mount(view, device.id(), window, cx))
+                && chain_window::must_mount(view, device.id(), window_ref, cx))
             .then(|| {
                 hex_engine::PostNodeIdentity::new(
                     hex_engine::ProcessorChainOwner::Track(track_id.value()),
@@ -425,11 +446,10 @@ pub(in crate::editor) fn render_track(
             })
         })
         .collect();
-    eq_panel::sync_visible_spectra(view, &spectrum_identities);
     let first_device = device_ids.first().copied();
     chain = chain.child(device_add::leading_chain_section(
         view,
-        window,
+        window_ref,
         cx,
         geometry.is_empty() && proposed.is_none(),
     ));
@@ -455,7 +475,7 @@ pub(in crate::editor) fn render_track(
             }
             hex_project::TrackDeviceRef::Effect(device) => (device, NativeDeviceClass::Effect),
         };
-        let mounted = chain_window::must_mount(view, device.id(), window, cx);
+        let mounted = chain_window::must_mount(view, device.id(), window.as_deref(), cx);
         if is_source_effect(device.id()) {
             let is_utility = device.state().type_id().as_str() == Ok("hex.utility");
             let default_width = if is_utility {
@@ -479,7 +499,7 @@ pub(in crate::editor) fn render_track(
                         .measure_source_effect_with_default(id, default_width);
                     let entity = cx.entity();
                     let focus = view.device_panel.chain_window.focus(id, cx);
-                    let rendered = render_effect(view, window, cx, track_id, device);
+                    let rendered = render_effect(view, window.as_deref(), cx, track_id, device);
                     let wrapped = div()
                         .on_children_prepainted(move |children, _, cx| {
                             let width = children.first().map_or(default_width, |frame| {
@@ -546,9 +566,15 @@ pub(in crate::editor) fn render_track(
             continue;
         }
         let rendered = match class {
-            NativeDeviceClass::MidiProcessor => render_midi_processor(view, window, cx, device),
-            NativeDeviceClass::Instrument => render_instrument(view, window, cx, track_id, device),
-            NativeDeviceClass::Effect => render_effect(view, window, cx, track_id, device),
+            NativeDeviceClass::MidiProcessor => {
+                render_midi_processor(view, window.as_deref(), cx, device)
+            }
+            NativeDeviceClass::Instrument => {
+                render_instrument(view, window.as_deref(), cx, track_id, device)
+            }
+            NativeDeviceClass::Effect => {
+                render_effect(view, window.as_deref(), cx, track_id, device)
+            }
         };
         let focus = view.device_panel.chain_window.focus(device.id(), cx);
         let card = render_device_card_target(
@@ -556,6 +582,7 @@ pub(in crate::editor) fn render_track(
             cx,
             DeviceCardDropGeometry {
                 track: track_id,
+                section: hex_project::DeviceChainSection::Main,
                 device: device.id(),
                 class,
                 width: device_card_width(view, class, device),
@@ -601,6 +628,7 @@ pub(in crate::editor) fn render_track(
         cx,
         drag::NativeDeviceDropTarget {
             track: track_id,
+            section: hex_project::DeviceChainSection::Main,
             before: None,
             replace: None,
         },
@@ -675,14 +703,18 @@ pub(in crate::editor) fn render_track(
         .get(&state.project, track_id)
     {
         let summary = source_summary_card(active_theme, summary);
-        let card = source_picker::button(view, window, cx, track_id, Some(summary));
+        let card = source_picker::button(view, window.as_deref(), cx, track_id, Some(summary));
         header = header.child(card);
     } else if !track.is_group() && track.source_id().is_none() {
-        let card = source_picker::button(view, window, cx, track_id, None);
+        let card = source_picker::button(view, window.as_deref(), cx, track_id, None);
         header = header.child(card);
     }
     if track.is_group() || !view.tracks.selection.only_or_empty(track_id) {
-        header = header.children(std::iter::once(source_manager::button(view, window, cx)));
+        header = header.children(std::iter::once(source_manager::button(
+            view,
+            window.as_deref(),
+            cx,
+        )));
     }
     header = header.child(track_name_view);
     if let Some(label) = retained_source_path_label(track) {
@@ -693,6 +725,17 @@ pub(in crate::editor) fn render_track(
     if catalog_unavailable {
         header = header.child(menu_message(active_theme, "device catalog unavailable"));
     }
-    root = root.child(header).child(chain);
+    let main_column = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(chain);
+    let out_elements =
+        out_section::render_track_out(view, window, cx, track, &mut spectrum_identities);
+    eq_panel::sync_visible_spectra(view, &spectrum_identities);
+    root = root.child(main_column).children(out_elements);
     root
 }

@@ -144,6 +144,7 @@ impl WorkerLoop {
                     | Request::ReparentTracks { .. }
                     | Request::MoveTrackDevices { .. }
                     | Request::ReorderDevices { .. }
+                    | Request::ReorderDevicesInSection { .. }
                     | Request::MoveExistingClips { .. }
                     | Request::ImportDeviceAsset { .. }
             );
@@ -185,6 +186,7 @@ impl WorkerLoop {
                     | Request::ReparentTracks { .. }
                     | Request::MoveTrackDevices { .. }
                     | Request::ReorderDevices { .. }
+                    | Request::ReorderDevicesInSection { .. }
                     | Request::MoveExistingClips { .. }
                     | Request::ImportDeviceAsset { .. }
                     | Request::SaveNew(_)
@@ -429,6 +431,7 @@ impl WorkerLoop {
                 | Request::RemoveSourceUtility { .. }
                 | Request::RenameRetainedSource { .. }
                 | Request::ReorderDevices { .. }
+                | Request::ReorderDevicesInSection { .. }
                 | Request::ReplaceDeviceModulation { .. }
                 | Request::ReplaceNativeDevice { .. }
                 | Request::SamplerEdit(..)

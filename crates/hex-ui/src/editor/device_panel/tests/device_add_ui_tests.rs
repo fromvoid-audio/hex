@@ -137,6 +137,8 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original);
                 assert_eq!(view.state.as_ref().unwrap().revision, revision);
             });
+            visual.simulate_keystrokes("utility");
+            visual.run_until_parked();
             click(&mut visual, catalog_entry(owner));
             pump(&editor, &mut visual);
             visual.update(|window, cx| {
@@ -217,6 +219,8 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
         );
         view.state.as_ref().unwrap().project.snapshot()
     });
+    visual.simulate_keystrokes("utility");
+    visual.run_until_parked();
     click(&mut visual, catalog_entry(DevicePanelOwner::Track(track)));
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -620,6 +624,8 @@ fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
             "leading Target::First must skip the MIDI processor slot and anchor before the first effect"
         );
     });
+    visual.simulate_keystrokes("utility");
+    visual.run_until_parked();
     click(&mut visual, catalog_entry(DevicePanelOwner::Track(track)));
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {

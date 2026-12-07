@@ -156,7 +156,11 @@ fn main_and_return_catalog_menu_and_browser_drop_reach_worker_with_one_history_s
         );
         visual.run_until_parked();
         let target = visual
-            .debug_bounds(Box::leak(owner.end_selector().into_boxed_str()))
+            .debug_bounds(Box::leak(
+                owner
+                    .end_selector_in_section(hex_project::DeviceChainSection::Main)
+                    .into_boxed_str(),
+            ))
             .unwrap()
             .center();
         visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());

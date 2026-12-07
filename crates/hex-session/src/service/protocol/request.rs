@@ -133,6 +133,15 @@ pub enum Request {
         selected: hex_project::DeviceSelectionIds,
         before: Option<hex_project::DeviceId>,
     },
+    /// Reorder or move the captured selection into an explicit chain section (`Main` or `Out`).
+    ReorderDevicesInSection {
+        project_generation: u64,
+        revision: u64,
+        owner: hex_project::DeviceChainOwner,
+        section: hex_project::DeviceChainSection,
+        selected: hex_project::DeviceSelectionIds,
+        before: Option<hex_project::DeviceId>,
+    },
     TrackClipboard {
         project_generation: u64,
         revision: u64,

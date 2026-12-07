@@ -207,17 +207,20 @@ impl EditorView {
             ..
         } = &request
         {
-            let (before, replace) = match *placement {
-                TrackCatalogPlacement::Insert { before } => (before, None),
+            let (before, replace, destination) = match *placement {
+                TrackCatalogPlacement::Insert { before } => {
+                    (before, None, track_slot(*track, *class, None))
+                }
+                TrackCatalogPlacement::InsertInOut { before } => {
+                    (before, None, Destination::TrackOut(*track))
+                }
                 TrackCatalogPlacement::ReplaceInstrument(device)
-                | TrackCatalogPlacement::ReplaceMidiProcessor(device) => (None, Some(device)),
+                | TrackCatalogPlacement::ReplaceMidiProcessor(device) => {
+                    (None, Some(device), track_slot(*track, *class, Some(device)))
+                }
             };
-            let (class, type_id, destination, control) = (
-                *class,
-                *type_id,
-                track_slot(*track, *class, replace),
-                Arc::clone(control),
-            );
+            let _ = replace;
+            let (class, type_id, control) = (*class, *type_id, Arc::clone(control));
             return self.enqueue_builtin_proposal(
                 request,
                 control,
@@ -269,7 +272,9 @@ impl EditorView {
             } => {
                 let position = match *destination {
                     EffectBusDestination::Main => Destination::Main,
+                    EffectBusDestination::MainOut => Destination::MainOut,
                     EffectBusDestination::Return(id) => Destination::Return(id),
+                    EffectBusDestination::ReturnOut(id) => Destination::ReturnOut(id),
                 };
                 (*class, *type_id, position, *before, control)
             }

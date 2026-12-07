@@ -15,8 +15,8 @@ pub(super) fn insertion_command(
         return Err("this effect chain accepts effects only".into());
     }
     let devices = match destination {
-        EffectBusDestination::Main => project.main_devices(),
-        EffectBusDestination::Return(id) => project
+        EffectBusDestination::Main | EffectBusDestination::MainOut => project.main_devices(),
+        EffectBusDestination::Return(id) | EffectBusDestination::ReturnOut(id) => project
             .return_tracks()
             .iter()
             .find(|track| track.id() == id)
@@ -32,9 +32,25 @@ pub(super) fn insertion_command(
         EffectBusDestination::Main => {
             Command::from(hex_project::DeviceCommand::InsertMainDevice { before, state })
         }
+        EffectBusDestination::MainOut => {
+            Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                owner: hex_project::DeviceChainOwner::Main,
+                section: hex_project::DeviceChainSection::Out,
+                before,
+                state,
+            })
+        }
         EffectBusDestination::Return(return_track) => {
             Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
+                before,
+                state,
+            })
+        }
+        EffectBusDestination::ReturnOut(return_track) => {
+            Command::from(hex_project::DeviceCommand::InsertDeviceInSection {
+                owner: hex_project::DeviceChainOwner::Return(return_track),
+                section: hex_project::DeviceChainSection::Out,
                 before,
                 state,
             })

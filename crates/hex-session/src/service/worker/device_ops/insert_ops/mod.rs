@@ -12,7 +12,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.error = Some("device move was not resolved".into());
         }
 
-        Request::ReorderDevices { .. } => {
+        Request::ReorderDevices { .. } | Request::ReorderDevicesInSection { .. } => {
             ctx.outcome.error = Some("device reorder was not resolved".into());
         }
 

@@ -98,6 +98,24 @@ impl EditorView {
             return;
         }
 
+        let target_section = drop_target.section;
+        let is_midi_processor_drag = matches!(
+            drag.source,
+            drag::NativeDeviceDragSource::Browser {
+                class: NativeDeviceClass::MidiProcessor,
+                ..
+            } | drag::NativeDeviceDragSource::Existing {
+                class: NativeDeviceClass::MidiProcessor,
+                ..
+            }
+        );
+        let is_existing_instrument_drag = matches!(
+            drag.source,
+            drag::NativeDeviceDragSource::Existing {
+                class: NativeDeviceClass::Instrument,
+                ..
+            }
+        );
         let is_instrument_drag = matches!(
             drag.source,
             drag::NativeDeviceDragSource::Browser {
@@ -105,6 +123,16 @@ impl EditorView {
                 ..
             }
         ) || drag.source.is_catalog_vst3_instrument();
+        if target_section == hex_project::DeviceChainSection::Out
+            && (is_instrument_drag || is_existing_instrument_drag || is_midi_processor_drag)
+        {
+            let message = "out section accepts effects only";
+            self.error = Some(message.into());
+            self.device_panel.message = Some(message.into());
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
         let before = if is_instrument_drag && drop_target.replace.is_none() {
             target_track
                 .ordered_device_chain()
@@ -167,6 +195,7 @@ impl EditorView {
             let request = self.duplicate_device_drag_request(
                 drag,
                 hex_project::DeviceChainOwner::Track(track),
+                target_section,
                 before,
             );
             self.clear_native_device_drag(drag);
@@ -182,12 +211,24 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if self.reorder_selected_devices_on_drop(drag, DevicePanelOwner::Track(track), before, cx) {
+        if self.reorder_selected_devices_on_drop(
+            drag,
+            DevicePanelOwner::Track(track),
+            target_section,
+            before,
+            cx,
+        ) {
             return;
         }
         if let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source
             && self.state.as_ref().is_some_and(|state| {
-                device_move_would_be_noop(&state.project, device, track, before)
+                device_move_would_be_noop_in_section(
+                    &state.project,
+                    device,
+                    track,
+                    target_section,
+                    before,
+                )
             })
         {
             self.status = "device order unchanged".into();
@@ -198,33 +239,60 @@ impl EditorView {
 
         let source = match drag.source {
             drag::NativeDeviceDragSource::Browser { class, type_id } => {
+                if target_section == hex_project::DeviceChainSection::Out {
+                    let request = Request::LoadTrackCatalogDevice {
+                        project_generation: drag.project_generation,
+                        revision: drag.revision,
+                        track,
+                        class,
+                        type_id,
+                        placement: hex_session::service::TrackCatalogPlacement::InsertInOut {
+                            before,
+                        },
+                        control: std::sync::Arc::new(
+                            hex_session::service::PluginEffectControl::default(),
+                        ),
+                    };
+                    self.clear_native_device_drag(drag);
+                    if self.enqueue_catalog_device(request) {
+                        self.error = None;
+                        self.device_panel.message = None;
+                        self.status = "adding device".into();
+                    }
+                    cx.notify();
+                    return;
+                }
                 NativeDeviceDropSource::Browser { class, type_id }
             }
             drag::NativeDeviceDragSource::PluginEffect(ref selection) => {
                 use hex_plugin_catalog::PluginRole;
                 use hex_session::service::PluginEffectDestination;
-                let (destination, insert_before) = match (selection.role, drop_target.replace) {
-                    (PluginRole::Instrument, Some(instrument)) => (
-                        PluginEffectDestination::ReplaceInstrument {
-                            track: drop_target.track,
-                            instrument,
-                        },
-                        None,
-                    ),
-                    (PluginRole::Instrument, None) => {
-                        (PluginEffectDestination::Instrument(drop_target.track), None)
-                    }
-                    (PluginRole::Effect, Some(replacing)) => (
-                        PluginEffectDestination::ReplaceTrackEffect {
-                            track: drop_target.track,
-                            replacing,
-                        },
-                        None,
-                    ),
-                    (PluginRole::Effect, None) => {
-                        (PluginEffectDestination::Track(drop_target.track), before)
-                    }
-                };
+                let (destination, insert_before) =
+                    match (selection.role, drop_target.replace, target_section) {
+                        (PluginRole::Instrument, Some(instrument), _) => (
+                            PluginEffectDestination::ReplaceInstrument {
+                                track: drop_target.track,
+                                instrument,
+                            },
+                            None,
+                        ),
+                        (PluginRole::Instrument, None, _) => {
+                            (PluginEffectDestination::Instrument(drop_target.track), None)
+                        }
+                        (PluginRole::Effect, Some(replacing), _) => (
+                            PluginEffectDestination::ReplaceTrackEffect {
+                                track: drop_target.track,
+                                replacing,
+                            },
+                            None,
+                        ),
+                        (PluginRole::Effect, None, hex_project::DeviceChainSection::Out) => {
+                            (PluginEffectDestination::TrackOut(drop_target.track), before)
+                        }
+                        (PluginRole::Effect, None, hex_project::DeviceChainSection::Main) => {
+                            (PluginEffectDestination::Track(drop_target.track), before)
+                        }
+                    };
                 self.clear_native_device_drag(drag);
                 self.insert_plugin_effect(selection, destination, insert_before, cx);
                 cx.notify();
@@ -234,11 +302,39 @@ impl EditorView {
                 device,
                 class,
                 type_id,
-            } => NativeDeviceDropSource::Existing {
-                device,
-                class,
-                type_id,
-            },
+            } => {
+                let current_section = self
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.project.track(track))
+                    .and_then(|t| t.device_section(device));
+                if (target_section == hex_project::DeviceChainSection::Out
+                    || current_section == Some(hex_project::DeviceChainSection::Out))
+                    && let Ok(selected) = hex_project::DeviceSelectionIds::new(&[device])
+                {
+                    let request = Request::ReorderDevicesInSection {
+                        project_generation: drag.project_generation,
+                        revision: drag.revision,
+                        owner: hex_project::DeviceChainOwner::Track(track),
+                        section: target_section,
+                        selected,
+                        before,
+                    };
+                    self.clear_native_device_drag(drag);
+                    if self.enqueue_device_barrier(request) {
+                        self.error = None;
+                        self.device_panel.message = None;
+                        self.status = "moving device".into();
+                    }
+                    cx.notify();
+                    return;
+                }
+                NativeDeviceDropSource::Existing {
+                    device,
+                    class,
+                    type_id,
+                }
+            }
         };
         let request = Request::DropNativeDevice {
             project_generation: drag.project_generation,

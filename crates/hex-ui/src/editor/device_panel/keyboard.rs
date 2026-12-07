@@ -71,11 +71,7 @@ pub(super) fn after_pointer_removal(
     window: &mut Window,
     cx: &Context<EditorView>,
 ) {
-    if view
-        .device_panel
-        .chain_window
-        .device_is_focused(device, window)
-    {
+    if view.device_panel.device_is_focused(device, window) {
         view.device_panel.chain_window.refused_delete = None;
         view.device_panel
             .chain_window
@@ -168,14 +164,19 @@ fn clipboard(
         .copied()
         .filter(|id| view.device_panel.is_selected(*id))
         .collect();
-    let before = view
+    let (section, before) = view
         .device_panel
-        .insertion_before(&order)
+        .insertion_target(&order)
         .unwrap_or_else(|| {
-            order
-                .iter()
-                .rposition(|id| selected.contains(id))
-                .and_then(|index| order.get(index + 1).copied())
+            let last_selected = order.iter().rposition(|id| selected.contains(id));
+            let section = last_selected
+                .and_then(|idx| state.project.device_section(project_owner, order[idx]))
+                .unwrap_or(hex_project::DeviceChainSection::Main);
+            let section_order = section_chain_ids(&state.project, owner, section);
+            let before = last_selected
+                .and_then(|idx| section_order.iter().position(|id| *id == order[idx]))
+                .and_then(|idx| section_order.get(idx + 1).copied());
+            (section, before)
         });
     let action = match intent {
         ClipboardIntent::Copy | ClipboardIntent::Cut => {
@@ -194,10 +195,20 @@ fn clipboard(
                 ClipboardIntent::Paste => return,
             }
         }
-        ClipboardIntent::Paste => Action::Paste {
-            owner: project_owner,
-            before,
-        },
+        ClipboardIntent::Paste => {
+            if section == hex_project::DeviceChainSection::Out {
+                Action::PasteInSection {
+                    owner: project_owner,
+                    section,
+                    before,
+                }
+            } else {
+                Action::Paste {
+                    owner: project_owner,
+                    before,
+                }
+            }
+        }
     };
     let request = Request::DeviceClipboard {
         project_generation: view.project_generation,
@@ -339,27 +350,39 @@ fn duplicate(
         cx.notify();
         return;
     };
-    let last = order.iter().rposition(|id| selected.ids().contains(id));
-    // Clipboard copies are roots at the destination. Use the next gap
-    // outside the enclosing serial unit so its existing subtree stays intact.
-    let before = last.and_then(|index| {
-        order[index + 1..].iter().copied().find(|id| {
-            owned_device(&state.project, stamp.owner, *id)
-                .is_some_and(|device| device.parent().is_none())
-        })
-    });
     let Some(destination) = project_owner(stamp.owner) else {
         return;
     };
-    let action =
-        match duplicate_device_action(&state.project, stamp.owner, selected, destination, before) {
-            Ok(action) => action,
-            Err(reason) => {
-                view.error = Some(reason.into());
-                cx.notify();
-                return;
-            }
-        };
+    let last = order.iter().rposition(|id| selected.ids().contains(id));
+    let section = last
+        .and_then(|index| state.project.device_section(destination, order[index]))
+        .unwrap_or(hex_project::DeviceChainSection::Main);
+    let section_order = section_chain_ids(&state.project, stamp.owner, section);
+    // Clipboard copies are roots at the destination. Use the next gap
+    // outside the enclosing serial unit within the same section.
+    let before = last
+        .and_then(|index| section_order.iter().position(|id| *id == order[index]))
+        .and_then(|index| {
+            section_order[index + 1..].iter().copied().find(|id| {
+                owned_device(&state.project, stamp.owner, *id)
+                    .is_some_and(|device| device.parent().is_none())
+            })
+        });
+    let action = match duplicate_device_action_in_section(
+        &state.project,
+        stamp.owner,
+        selected,
+        destination,
+        section,
+        before,
+    ) {
+        Ok(action) => action,
+        Err(reason) => {
+            view.error = Some(reason.into());
+            cx.notify();
+            return;
+        }
+    };
     view.device_panel.pending_duplicate = Some(PendingDuplicate {
         stamp,
         action: action.clone(),

@@ -247,7 +247,12 @@ pub(in crate::service) fn resident_graph_edit_operation(
             }
             _ => catalog_graph_edit_operation(command, controlled),
         },
-        Command::Device(cmd) if matches!(cmd.as_ref(), DeviceCommand::PasteDevices { .. }) => {
+        Command::Device(cmd)
+            if matches!(
+                cmd.as_ref(),
+                DeviceCommand::PasteDevices { .. } | DeviceCommand::PasteDevicesInSection { .. }
+            ) =>
+        {
             Some(GraphEditOperation::InsertDevice)
         }
         _ => catalog_graph_edit_operation(command, controlled),
@@ -271,6 +276,7 @@ pub(super) fn catalog_graph_edit_operation(
                 Some(GraphEditOperation::InsertDevice)
             }
             DeviceCommand::InsertDevice { .. }
+            | DeviceCommand::InsertDeviceInSection { .. }
             | DeviceCommand::InsertInstrument { .. }
             | DeviceCommand::LoadInstrument { .. }
             | DeviceCommand::InsertMainDevice { .. }
@@ -284,7 +290,8 @@ pub(super) fn catalog_graph_edit_operation(
             | DeviceCommand::MoveReturnDevice { .. }
             | DeviceCommand::MoveTrackDevice { .. }
             | DeviceCommand::MoveTrackDevices { .. }
-            | DeviceCommand::ReorderDevices { .. } => Some(GraphEditOperation::MoveDevice),
+            | DeviceCommand::ReorderDevices { .. }
+            | DeviceCommand::ReorderDevicesInSection { .. } => Some(GraphEditOperation::MoveDevice),
             _ => None,
         },
         Command::Track(cmd) => match cmd.as_ref() {

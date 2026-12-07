@@ -40,6 +40,65 @@ pub(in crate::editor) fn chain_ids(
     }
 }
 
+pub(in crate::editor) fn section_chain_ids(
+    project: &hex_project::Project,
+    owner: DevicePanelOwner,
+    section: hex_project::DeviceChainSection,
+) -> Vec<DeviceId> {
+    match owner {
+        DevicePanelOwner::Track(id) => project
+            .track(id)
+            .map(|track| match section {
+                hex_project::DeviceChainSection::Main => {
+                    let out_start = track.out_section_start();
+                    let mut effect_idx = 0usize;
+                    let mut ids = Vec::new();
+                    for node in track.ordered_device_chain() {
+                        match node {
+                            hex_project::TrackDeviceRef::MidiProcessor(item)
+                            | hex_project::TrackDeviceRef::Instrument(item) => {
+                                ids.push(item.id());
+                            }
+                            hex_project::TrackDeviceRef::Effect(item) => {
+                                if effect_idx < out_start {
+                                    ids.push(item.id());
+                                }
+                                effect_idx += 1;
+                            }
+                        }
+                    }
+                    ids
+                }
+                hex_project::DeviceChainSection::Out => track
+                    .out_devices()
+                    .iter()
+                    .map(hex_project::Device::id)
+                    .collect(),
+            })
+            .unwrap_or_default(),
+        DevicePanelOwner::Main => project
+            .main_section_devices(section)
+            .iter()
+            .map(hex_project::Device::id)
+            .collect(),
+        DevicePanelOwner::Return(id) => project
+            .return_tracks()
+            .iter()
+            .find(|track| track.id() == id)
+            .map(|track| {
+                match section {
+                    hex_project::DeviceChainSection::Main => track.main_devices(),
+                    hex_project::DeviceChainSection::Out => track.out_devices(),
+                }
+                .iter()
+                .map(hex_project::Device::id)
+                .collect()
+            })
+            .unwrap_or_default(),
+        DevicePanelOwner::Source(_) => Vec::new(),
+    }
+}
+
 pub(in crate::editor) fn project_owner(
     owner: DevicePanelOwner,
 ) -> Option<hex_project::DeviceChainOwner> {
@@ -113,11 +172,12 @@ pub(in crate::editor) fn device_selection_listener(
     })
 }
 
-pub(in crate::editor) fn duplicate_device_action(
+pub(in crate::editor) fn duplicate_device_action_in_section(
     project: &hex_project::Project,
     owner: DevicePanelOwner,
     selected: hex_project::DeviceSelectionIds,
     destination: hex_project::DeviceChainOwner,
+    section: hex_project::DeviceChainSection,
     before: Option<DeviceId>,
 ) -> Result<hex_session::service::DeviceClipboardAction, &'static str> {
     let copies_instrument = match owner {
@@ -128,20 +188,36 @@ pub(in crate::editor) fn duplicate_device_action(
         _ => false,
     };
     if copies_instrument
-        && !matches!(
-            destination,
-            hex_project::DeviceChainOwner::Track(id)
-                if project.track(id).is_some_and(|track|
-                    !track.is_group() && track.instrument().is_none())
-        )
+        && (section == hex_project::DeviceChainSection::Out
+            || !matches!(
+                destination,
+                hex_project::DeviceChainOwner::Track(id)
+                    if project.track(id).is_some_and(|track|
+                        !track.is_group() && track.instrument().is_none())
+            ))
     {
-        return Err("destination cannot accept another instrument");
+        return Err(if section == hex_project::DeviceChainSection::Out {
+            "out section accepts effects only"
+        } else {
+            "destination cannot accept another instrument"
+        });
     }
-    Ok(hex_session::service::DeviceClipboardAction::Duplicate {
-        source: project_owner(owner).ok_or("source view does not support device copying")?,
-        selected,
-        destination,
-        before,
+    let source = project_owner(owner).ok_or("source view does not support device copying")?;
+    Ok(if section == hex_project::DeviceChainSection::Out {
+        hex_session::service::DeviceClipboardAction::DuplicateInSection {
+            source,
+            selected,
+            destination,
+            section,
+            before,
+        }
+    } else {
+        hex_session::service::DeviceClipboardAction::Duplicate {
+            source,
+            selected,
+            destination,
+            before,
+        }
     })
 }
 
@@ -164,6 +240,7 @@ impl EditorView {
         &self,
         drag: &drag::NativeDeviceDrag,
         destination: hex_project::DeviceChainOwner,
+        section: hex_project::DeviceChainSection,
         before: Option<DeviceId>,
     ) -> Result<Request, &'static str> {
         let (owner, selected) = self
@@ -177,7 +254,14 @@ impl EditorView {
         Ok(Request::DeviceClipboard {
             project_generation: drag.project_generation,
             revision: drag.revision,
-            action: duplicate_device_action(project, owner, selected.clone(), destination, before)?,
+            action: duplicate_device_action_in_section(
+                project,
+                owner,
+                selected.clone(),
+                destination,
+                section,
+                before,
+            )?,
         })
     }
 
@@ -185,6 +269,7 @@ impl EditorView {
         &mut self,
         drag: &drag::NativeDeviceDrag,
         owner: DevicePanelOwner,
+        section: hex_project::DeviceChainSection,
         before: Option<DeviceId>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -202,13 +287,31 @@ impl EditorView {
         let Some(project_owner) = project_owner(owner) else {
             return false;
         };
-        if self.enqueue_device_barrier(Request::ReorderDevices {
-            project_generation: drag.project_generation,
-            revision: drag.revision,
-            owner: project_owner,
-            selected: selected.clone(),
-            before,
-        }) {
+        let request = if section == hex_project::DeviceChainSection::Out
+            || self.state.as_ref().is_some_and(|state| {
+                selected
+                    .ids()
+                    .iter()
+                    .any(|id| state.project.device_section(project_owner, *id) != Some(section))
+            }) {
+            Request::ReorderDevicesInSection {
+                project_generation: drag.project_generation,
+                revision: drag.revision,
+                owner: project_owner,
+                section,
+                selected: selected.clone(),
+                before,
+            }
+        } else {
+            Request::ReorderDevices {
+                project_generation: drag.project_generation,
+                revision: drag.revision,
+                owner: project_owner,
+                selected: selected.clone(),
+                before,
+            }
+        };
+        if self.enqueue_device_barrier(request) {
             self.device_panel.select_only(Some(device));
             self.device_panel
                 .selected_others

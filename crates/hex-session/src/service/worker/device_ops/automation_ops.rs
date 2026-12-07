@@ -545,7 +545,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                 }
                 Err(reason) => {
-                    ctx.worker.doc.session.set_automation_record_tracks(previous);
+                    ctx.worker
+                        .doc
+                        .session
+                        .set_automation_record_tracks(previous);
                     ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
                         &reason.to_string(),
                     ));

@@ -160,8 +160,12 @@ pub(super) fn device_drop_source(value: &crate::service::NativeDeviceDropSource)
 pub(super) fn effect_bus_destination(value: &crate::service::EffectBusDestination) -> Description {
     match value {
         crate::service::EffectBusDestination::Main => describe!("main"; []; omitted=""),
+        crate::service::EffectBusDestination::MainOut => describe!("main_out"; []; omitted=""),
         crate::service::EffectBusDestination::Return(value0) => {
             describe!("return"; ["value0" => value0.value()]; omitted="")
+        }
+        crate::service::EffectBusDestination::ReturnOut(value0) => {
+            describe!("return_out"; ["value0" => value0.value()]; omitted="")
         }
     }
 }

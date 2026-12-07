@@ -53,12 +53,15 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
         | Request::ReplaceNativeDevice { .. }
         | Request::MoveTrackDevices { .. }
         | Request::ReorderDevices { .. }
+        | Request::ReorderDevicesInSection { .. }
         | Request::ReparentTracks { .. }
         | Request::DeviceClipboard {
             action:
                 DeviceClipboardAction::Cut { .. }
                 | DeviceClipboardAction::Paste { .. }
-                | DeviceClipboardAction::Duplicate { .. },
+                | DeviceClipboardAction::PasteInSection { .. }
+                | DeviceClipboardAction::Duplicate { .. }
+                | DeviceClipboardAction::DuplicateInSection { .. },
             ..
         }
         | Request::TrackClipboard {

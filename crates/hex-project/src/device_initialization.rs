@@ -260,6 +260,7 @@ fn state_mut(command: &mut Command) -> Result<&mut NativeDeviceState, Invalid> {
     match command {
         Command::Device(cmd) => match cmd.as_mut() {
             DeviceCommand::InsertDevice { state, .. }
+            | DeviceCommand::InsertDeviceInSection { state, .. }
             | DeviceCommand::InsertNestedDevice { state, .. }
             | DeviceCommand::InsertMidiProcessor { state, .. }
             | DeviceCommand::ReplaceTrackMidiProcessor { state, .. }

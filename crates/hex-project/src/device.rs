@@ -167,6 +167,8 @@ impl Project {
 }
 
 mod apply;
+#[cfg(test)]
+mod out_section_tests;
 mod reorder;
 #[cfg(test)]
 mod tests;

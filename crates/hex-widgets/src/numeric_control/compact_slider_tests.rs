@@ -1194,8 +1194,15 @@ fn numeric_control_ignores_keyboard_steps_during_active_pointer_drag(cx: &mut Te
                         "test-control",
                         "gain",
                         NumericControlPresentation::FilledSlider,
-                        NumericSpec::new(0.0, 1.0, 0.5, crate::NumericScale::Linear, 2, None::<&str>)
-                            .unwrap(),
+                        NumericSpec::new(
+                            0.0,
+                            1.0,
+                            0.5,
+                            crate::NumericScale::Linear,
+                            2,
+                            None::<&str>,
+                        )
+                        .unwrap(),
                         0.5,
                         STYLE,
                     )

@@ -135,16 +135,22 @@ pub(in crate::editor) fn bottom_bar(
     let mut cards = Vec::new();
     if let Some(state) = &view.state {
         match owner {
-            Some(DevicePanelOwner::Main) => {
-                cards.extend(state.project.main_devices().iter().map(|device| {
-                    (
-                        device_card_width(view, NativeDeviceClass::Effect, device),
-                        device.id(),
-                    )
-                }))
-            }
+            Some(DevicePanelOwner::Main) => cards.extend(
+                state
+                    .project
+                    .main_section_devices(hex_project::DeviceChainSection::Main)
+                    .iter()
+                    .map(|device| {
+                        (
+                            device_card_width(view, NativeDeviceClass::Effect, device),
+                            device.id(),
+                        )
+                    }),
+            ),
             Some(DevicePanelOwner::Track(id)) => {
                 if let Some(track) = state.project.track(id) {
+                    let out_start = track.out_section_start();
+                    let mut effect_idx = 0usize;
                     for node in track.ordered_device_chain() {
                         let (device, class) = match node {
                             hex_project::TrackDeviceRef::MidiProcessor(device) => {
@@ -154,6 +160,11 @@ pub(in crate::editor) fn bottom_bar(
                                 (device, NativeDeviceClass::Instrument)
                             }
                             hex_project::TrackDeviceRef::Effect(device) => {
+                                let idx = effect_idx;
+                                effect_idx += 1;
+                                if idx >= out_start {
+                                    continue;
+                                }
                                 (device, NativeDeviceClass::Effect)
                             }
                         };
@@ -168,7 +179,7 @@ pub(in crate::editor) fn bottom_bar(
                     .iter()
                     .find(|track| track.id() == id)
                 {
-                    cards.extend(track.devices().iter().map(|device| {
+                    cards.extend(track.main_devices().iter().map(|device| {
                         (
                             device_card_width(view, NativeDeviceClass::Effect, device),
                             device.id(),

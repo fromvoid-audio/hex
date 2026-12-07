@@ -493,6 +493,7 @@ pub(super) fn same_shell(
         master_gain,
         target_gain_db,
         main_devices,
+        main_out_device_count,
         tempo_map,
         meter_map,
         offline_assets,
@@ -567,6 +568,7 @@ pub(super) fn same_shell(
         || master_gain != &b.master_gain
         || target_gain_db != &b.target_gain_db
         || main_devices != &b.main_devices
+        || main_out_device_count != &b.main_out_device_count
         || tempo_map != &b.tempo_map
         || meter_map != &b.meter_map
         || tracks.len() != b.tracks.len()
@@ -599,6 +601,7 @@ pub(super) fn same_shell(
             muted,
             soloed,
             devices,
+            out_device_count,
             midi_processor,
             instrument,
             retained_source_path,
@@ -631,6 +634,7 @@ pub(super) fn same_shell(
             && muted == &b.muted
             && soloed == &b.soloed
             && devices == &b.devices
+            && out_device_count == &b.out_device_count
             && midi_processor == &b.midi_processor
             && instrument == &b.instrument
             && retained_source_path == &b.retained_source_path

@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn render(
     view: &mut EditorView,
     hovered_meter: &mut Option<DeviceId>,
-    window: Option<&mut Window>,
+    mut window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
     state: &ViewState,
     owner: EffectBusOwner,
@@ -13,6 +13,14 @@ pub(super) fn render(
     let Some(devices) = owner.devices(&state.project).map(<[_]>::to_vec) else {
         return empty_panel(active_theme, "effect target is no longer available");
     };
+    let main_devices = owner
+        .section_devices(&state.project, hex_project::DeviceChainSection::Main)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
+    let out_devices = owner
+        .section_devices(&state.project, hex_project::DeviceChainSection::Out)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
     let alive: HashSet<_> = devices.iter().map(hex_project::Device::id).collect();
     view.device_panel.reconcile_selection(&alive);
     let stale_keys: Vec<_> = view
@@ -160,7 +168,7 @@ pub(super) fn render(
         .w_full()
         .flex_shrink_0()
         .flex()
-        .flex_col()
+        .flex_row()
         .relative()
         .bg(rgb(theme::color_in(
             active_theme,
@@ -170,7 +178,12 @@ pub(super) fn render(
         .border_color(rgb(theme::color_in(
             active_theme,
             theme::PaletteRole::Border,
-        )));
+        )))
+        .child(
+            out_section::panel_bounds_observer(view)
+                .absolute()
+                .inset_0(),
+        );
     let add_open = view.device_panel.add_menu_open;
     let add_button = div()
         .id("device-add-toggle")
@@ -234,12 +247,37 @@ pub(super) fn render(
         )))
         .child(track_name_view)
         .child(add_button);
-    let chain = super::return_drag::render_chain(view, window, cx, owner, &devices);
+    let mut spectrum_identities = Vec::new();
+    let chain = super::return_drag::render_chain(
+        view,
+        window.as_deref_mut(),
+        cx,
+        owner,
+        &main_devices,
+        &mut spectrum_identities,
+    );
     let chain = navigation::rail(view, chain);
-    root = root.child(header).child(chain);
+    let mut main_column = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(chain);
     if catalog_unavailable {
-        root = root.child(menu_message(active_theme, "device catalog unavailable"));
+        main_column = main_column.child(menu_message(active_theme, "device catalog unavailable"));
     }
+    let out_elements = out_section::render_bus_out(
+        view,
+        window,
+        cx,
+        owner,
+        &out_devices,
+        &mut spectrum_identities,
+    );
+    eq_panel::sync_visible_spectra(view, &spectrum_identities);
+    root = root.child(main_column).children(out_elements);
     root
 }
 

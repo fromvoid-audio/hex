@@ -2260,6 +2260,115 @@ fn schema_141_round_trips_project_target_gain_and_migrates_older_projects() {
 }
 
 #[test]
+fn schema_142_round_trips_device_chain_out_sections_and_migrates_older_projects() {
+    let historical_bytes =
+        include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let migrated = crate::decode(historical_bytes).unwrap();
+    assert!(!migrated.has_out_section_devices());
+    assert!(crate::schema_version_for(&migrated) < crate::DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(migrated, 16).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap(),
+        1,
+        b"out".to_vec(),
+    )
+    .unwrap();
+    for owner in [
+        hex_project::DeviceChainOwner::Track(track),
+        hex_project::DeviceChainOwner::Return(ret),
+        hex_project::DeviceChainOwner::Main,
+    ] {
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner,
+                    section: hex_project::DeviceChainSection::Out,
+                    before: None,
+                    state: fx.clone(),
+                },
+            ))
+            .unwrap();
+    }
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        serde_json::json!(crate::DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION)
+    );
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "device_chain_out_section")
+    );
+    assert_eq!(
+        json["project"]["device_chain_out_sections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(crate::decode(&encoded).unwrap(), project);
+
+    // Schema 141 must refuse device_chain_out_sections cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::TARGET_GAIN_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Malformed count exceeding devices length is rejected.
+    let mut malformed = json.clone();
+    malformed["project"]["device_chain_out_sections"][0]["count"] = serde_json::json!(99);
+    assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+
+    // Legacy encoders refuse projects carrying out-section devices.
+    assert!(crate::encode_schema22(&project).is_err());
+    assert!(crate::encode_schema20(&project).is_err());
+
+    // Removing all out-section devices drops back below schema 142.
+    let out_ids: Vec<_> = project
+        .track(track)
+        .unwrap()
+        .out_devices()
+        .iter()
+        .chain(
+            project
+                .return_tracks()
+                .iter()
+                .find(|r| r.id() == ret)
+                .unwrap()
+                .out_devices(),
+        )
+        .chain(project.main_section_devices(hex_project::DeviceChainSection::Out))
+        .map(|d| d.id())
+        .collect();
+    for id in out_ids {
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
+    }
+    assert!(
+        crate::schema_version_for(editor.project())
+            < crate::DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION
+    );
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1

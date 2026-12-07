@@ -58,6 +58,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) owner: Option<DevicePanelOwner>,
     pub(in crate::editor) main_selected: Option<u64>,
     pub(super) chain_window: chain_window::ChainWindow,
+    pub(in crate::editor) out_section: out_section::State,
     pub(super) source_summary: source_summary::SourceSummaryCache,
     pub(super) source_picker: source_picker::State,
     pub(super) source_manager: source_manager::State,
@@ -205,9 +206,10 @@ pub(in crate::editor) struct DeviceDragSelection {
     pub(in crate::editor) selected: hex_project::DeviceSelectionIds,
 }
 
-/// A gap in the current owner's chain; `before: None` is the chain end.
+/// A gap in the current owner's chain; `before: None` is the end of `section`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct InsertionPoint {
+    pub(in crate::editor) section: hex_project::DeviceChainSection,
     pub(in crate::editor) before: Option<DeviceId>,
 }
 
@@ -228,13 +230,41 @@ impl DevicePanelState {
         self.insertion = None;
     }
 
+    #[cfg(test)]
     pub(in crate::editor) fn select_insertion(&mut self, before: Option<DeviceId>) {
-        self.select_only(None);
-        self.insertion = Some(InsertionPoint { before });
+        self.select_insertion_in_section(hex_project::DeviceChainSection::Main, before);
     }
 
+    pub(in crate::editor) fn select_insertion_in_section(
+        &mut self,
+        section: hex_project::DeviceChainSection,
+        before: Option<DeviceId>,
+    ) {
+        self.select_only(None);
+        self.insertion = Some(InsertionPoint { section, before });
+    }
+
+    #[cfg(test)]
     pub(in crate::editor) fn insertion_is(&self, before: Option<DeviceId>) -> bool {
-        self.insertion == Some(InsertionPoint { before })
+        self.insertion_is_in_section(hex_project::DeviceChainSection::Main, before)
+    }
+
+    pub(in crate::editor) fn insertion_is_in_section(
+        &self,
+        section: hex_project::DeviceChainSection,
+        before: Option<DeviceId>,
+    ) -> bool {
+        self.insertion == Some(InsertionPoint { section, before })
+    }
+
+    /// The insertion point's `(section, before)` while it still names a gap in `order`.
+    pub(in crate::editor) fn insertion_target(
+        &self,
+        order: &[DeviceId],
+    ) -> Option<(hex_project::DeviceChainSection, Option<DeviceId>)> {
+        self.insertion
+            .filter(|point| point.before.is_none_or(|id| order.contains(&id)))
+            .map(|point| (point.section, point.before))
     }
 
     /// The insertion point's `before` while it still names a gap in `order`.
@@ -242,9 +272,31 @@ impl DevicePanelState {
         &self,
         order: &[DeviceId],
     ) -> Option<Option<DeviceId>> {
-        self.insertion
-            .map(|point| point.before)
-            .filter(|before| before.is_none_or(|id| order.contains(&id)))
+        self.insertion_target(order).map(|(_, before)| before)
+    }
+
+    pub(super) fn focus_device(&mut self, device: DeviceId, cx: &App) -> gpui::FocusHandle {
+        if self.out_section.chain_window.contains(device) {
+            self.out_section.chain_window.focus(device, cx)
+        } else {
+            self.chain_window.focus(device, cx)
+        }
+    }
+
+    pub(super) fn reveal_device(&self, device: DeviceId) {
+        if self.out_section.chain_window.contains(device) {
+            self.out_section.chain_window.reveal(device);
+        } else {
+            self.chain_window.reveal(device);
+        }
+    }
+
+    pub(super) fn device_is_focused(&self, device: DeviceId, window: &Window) -> bool {
+        self.chain_window.device_is_focused(device, window)
+            || self
+                .out_section
+                .chain_window
+                .device_is_focused(device, window)
     }
 
     /// Arrow-key target: the neighbor of the primary selection or of the

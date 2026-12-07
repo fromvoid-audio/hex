@@ -84,6 +84,32 @@ impl WorkerLoop {
                     }))
                 },
             ),
+            Request::ReorderDevicesInSection {
+                project_generation: generation,
+                revision: source_revision,
+                owner,
+                section,
+                selected,
+                before,
+            } => Some(
+                if *generation != project_generation || *source_revision != revision {
+                    Err("device reorder canceled · project changed".into())
+                } else if pending_sampler_parameter.is_some()
+                    || device_gesture.snapshot().is_some()
+                    || tuning_gesture.snapshot().is_some()
+                {
+                    Err("finish or cancel the active gesture before reordering devices".into())
+                } else {
+                    Ok(Command::from(
+                        hex_project::DeviceCommand::ReorderDevicesInSection {
+                            owner: *owner,
+                            section: *section,
+                            selected: selected.clone(),
+                            before: *before,
+                        },
+                    ))
+                },
+            ),
             Request::DeviceClipboard {
                 project_generation: generation,
                 revision: source_revision,
@@ -140,6 +166,27 @@ impl WorkerLoop {
                                     })
                                 }),
                         ),
+                        DeviceClipboardAction::PasteInSection {
+                            owner,
+                            section,
+                            before,
+                        } => Some(
+                            device_clipboard
+                                .as_ref()
+                                .ok_or_else(|| {
+                                    "device clipboard is empty · copy devices first".to_owned()
+                                })
+                                .map(|clipboard| {
+                                    Command::from(
+                                        hex_project::DeviceCommand::PasteDevicesInSection {
+                                            clipboard: Arc::clone(clipboard),
+                                            owner: *owner,
+                                            section: *section,
+                                            before: *before,
+                                        },
+                                    )
+                                }),
+                        ),
                         DeviceClipboardAction::Duplicate {
                             source,
                             selected,
@@ -168,6 +215,39 @@ impl WorkerLoop {
                                 owner: *destination,
                                 before: *before,
                             }))
+                        })()),
+                        DeviceClipboardAction::DuplicateInSection {
+                            source,
+                            selected,
+                            destination,
+                            section,
+                            before,
+                        } => Some((|| {
+                            let cancellation = RequestCancellation::new(
+                                Arc::clone(&session.shutdown),
+                                Arc::clone(document_intent),
+                                exec.meta.request_document_intent,
+                            );
+                            let clipboard = plugin_state_save::capture_devices_for_clipboard(
+                                session.project(),
+                                *source,
+                                selected,
+                                hex_engine::AudioSourceContext {
+                                    project_generation,
+                                    editor_revision: revision,
+                                },
+                                &cancellation,
+                                events.sampler_edit_audio(),
+                                "device duplication cancelled",
+                            )?;
+                            Ok(Command::from(
+                                hex_project::DeviceCommand::PasteDevicesInSection {
+                                    clipboard: Arc::new(clipboard),
+                                    owner: *destination,
+                                    section: *section,
+                                    before: *before,
+                                },
+                            ))
                         })()),
                     }
                 }

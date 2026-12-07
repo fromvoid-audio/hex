@@ -315,7 +315,10 @@ pub fn migrate_lfo_to_shared_slot(
     } else if settings.lfo.sync() || settings.lfo_ext.is_sync() {
         (shared_lfo::Rate::BeatsPerCycle(settings.lfo.beats()), false)
     } else {
-        (shared_lfo::Rate::Hertz(settings.lfo.rate().max(0.01)), false)
+        (
+            shared_lfo::Rate::Hertz(settings.lfo.rate().max(0.01)),
+            false,
+        )
     };
     let slot_state = shared_lfo::Settings {
         rate,

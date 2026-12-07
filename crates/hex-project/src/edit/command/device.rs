@@ -127,6 +127,29 @@ pub enum DeviceCommand {
         selected: crate::DeviceSelectionIds,
         before: Option<DeviceId>,
     },
+    /// Insert an effect into an explicit chain section (`Main` or `Out`).
+    /// `before: None` appends at the end of `section`.
+    InsertDeviceInSection {
+        owner: crate::DeviceChainOwner,
+        section: crate::DeviceChainSection,
+        before: Option<DeviceId>,
+        state: hex_lattice_contract::NativeDeviceState,
+    },
+    /// Move selected units together to a gap inside an explicit section (`Main` or `Out`),
+    /// allowing intra-section reorder and cross-section moves within one owner.
+    ReorderDevicesInSection {
+        owner: crate::DeviceChainOwner,
+        section: crate::DeviceChainSection,
+        selected: crate::DeviceSelectionIds,
+        before: Option<DeviceId>,
+    },
+    /// Insert captured devices into an explicit chain section (`Main` or `Out`).
+    PasteDevicesInSection {
+        clipboard: std::sync::Arc<crate::DeviceClipboard>,
+        owner: crate::DeviceChainOwner,
+        section: crate::DeviceChainSection,
+        before: Option<DeviceId>,
+    },
     /// Move a complete unit within one retained source, keeping its parent.
     /// The designated instrument moves with its children. None appends; invalid
     /// membership placement must stay inside the owning chain.

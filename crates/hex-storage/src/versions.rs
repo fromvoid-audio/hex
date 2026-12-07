@@ -39,7 +39,7 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = TARGET_GAIN_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
@@ -50,6 +50,12 @@ pub const NEWEST_SCHEMA_VERSION: u32 = TARGET_GAIN_SCHEMA_VERSION;
 pub const fn is_capability_manifest_schema(version: u32) -> bool {
     version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
 }
+/// Schema142 persists far-right `out` section device counts on tracks, return
+/// tracks, and Main (`device_chain_out_section` capability) on top of the
+/// unified capability manifest layout. Older schema141 readers refuse schema142
+/// cleanly; historical schemas `<= 141` migrate with zero out-section devices,
+/// and projects without out-section devices keep their oldest compatible schema.
+pub const DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION: u32 = 142;
 /// Schema141 persists the optional project-wide meter target gain in dBFS
 /// (`project_target_gain` capability) on top of the unified capability manifest
 /// layout. Older schema140 readers refuse schema141 cleanly; historical schemas

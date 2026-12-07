@@ -89,6 +89,10 @@ pub struct TrackData {
     pub(crate) muted: bool,
     pub(crate) soloed: bool,
     pub(crate) devices: Vec<Device>,
+    /// Number of trailing devices in `devices` that belong to the collapsible
+    /// far-right `out` section. Always `<= devices.len()`, never splits a
+    /// nested serial unit, and always leaves `instrument_position` in `Main`.
+    pub(crate) out_device_count: usize,
     /// Optional bounded pre-instrument native MIDI processor on an ordinary track.
     pub(crate) midi_processor: Option<Device>,
     pub(crate) instrument: Option<native_sources::SourceBinding>,
@@ -214,6 +218,36 @@ impl Track {
     }
     pub fn devices(&self) -> &[Device] {
         &self.devices
+    }
+    /// Number of trailing audio effects assigned to the far-right `out` section.
+    pub fn out_device_count(&self) -> usize {
+        self.out_device_count.min(self.devices.len())
+    }
+    /// Index in [`Track::devices`] where the `out` section begins.
+    pub fn out_section_start(&self) -> usize {
+        self.devices.len().saturating_sub(self.out_device_count())
+    }
+    /// Track-local audio effects belonging to the primary (left) device chain.
+    pub fn main_devices(&self) -> &[Device] {
+        &self.devices[..self.out_section_start()]
+    }
+    /// Track-local audio effects locked into the far-right `out` section.
+    pub fn out_devices(&self) -> &[Device] {
+        &self.devices[self.out_section_start()..]
+    }
+    /// Which chain section owns `id` on this track, if present.
+    pub fn device_section(&self, id: DeviceId) -> Option<crate::DeviceChainSection> {
+        if self.midi_processor.as_ref().is_some_and(|d| d.id == id)
+            || self.instrument.as_ref().is_some_and(|d| d.id == id)
+        {
+            return Some(crate::DeviceChainSection::Main);
+        }
+        let index = self.devices.iter().position(|d| d.id == id)?;
+        Some(if index >= self.out_section_start() {
+            crate::DeviceChainSection::Out
+        } else {
+            crate::DeviceChainSection::Main
+        })
     }
     /// Optional bounded pre-instrument native MIDI processor on this track.
     pub fn midi_processor(&self) -> Option<&Device> {
