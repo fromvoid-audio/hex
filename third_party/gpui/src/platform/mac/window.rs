@@ -2523,11 +2523,14 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
 extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -> BOOL {
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
-    send_new_event(
+    let accepted = send_new_event(
         &window_state,
         PlatformInput::FileDrop(FileDropEvent::Submit { position }),
-    )
-    .to_objc()
+    );
+    if !accepted {
+        window_state.lock().external_files_dragged = false;
+    }
+    accepted.to_objc()
 }
 
 fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths> {
@@ -2549,6 +2552,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
 
 extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
+    window_state.lock().external_files_dragged = false;
     send_new_event(
         &window_state,
         PlatformInput::FileDrop(FileDropEvent::Exited),

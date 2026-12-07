@@ -617,3 +617,12 @@ RGBA8, and destroys all temporary GPU resources before returning. Exposed via
 exact GPU frames without requiring macOS Screen Recording permissions or an
 unlocked display session. Confined to `src/platform/blade/blade_renderer.rs`,
 `src/platform/mac/window.rs`, `src/platform.rs`, and `src/window.rs`.
+
+7 December `render_to_rgba` format/wait hardening & file-drop drag reset:
+`BladeRenderer::render_to_rgba` validates 8-bit 4-bpp BGRA/RGBA surface format
+and checked byte sizes before allocating GPU resources and loops on
+`self.gpu.wait_for(&sync_point, MAX_FRAME_TIME_MS)` (matching `wait_for_gpu`)
+before reading or destroying readback resources. macOS `conclude_drag_operation`
+(and rejected `perform_drag_operation`) clears `external_files_dragged = false`
+so `synthetic_drag` stays active after external file drops. Confined to
+`src/platform/blade/blade_renderer.rs` and `src/platform/mac/window.rs`.

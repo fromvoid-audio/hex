@@ -672,6 +672,11 @@ impl BladeRenderer {
             return Err("cannot capture zero-sized GPU surface".into());
         }
         let format = self.surface.info().format;
+        let bgra = match format {
+            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb => true,
+            gpu::TextureFormat::Rgba8Unorm | gpu::TextureFormat::Rgba8UnormSrgb => false,
+            other => return Err(format!("unsupported capture surface format: {other:?}")),
+        };
         let unaligned_row = width
             .checked_mul(4)
             .ok_or_else(|| "capture row size overflow".to_owned())?;
@@ -682,6 +687,12 @@ impl BladeRenderer {
         let total_bytes = u64::from(bytes_per_row)
             .checked_mul(u64::from(height))
             .ok_or_else(|| "capture buffer size overflow".to_owned())?;
+        let total_bytes_usize =
+            usize::try_from(total_bytes).map_err(|_| "capture buffer size overflow".to_owned())?;
+        let rgba_bytes = u64::from(unaligned_row)
+            .checked_mul(u64::from(height))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or_else(|| "capture pixel vector overflow".to_owned())?;
         let extent = gpu::Extent {
             width,
             height,
@@ -739,17 +750,13 @@ impl BladeRenderer {
         let sync_point = self.gpu.submit(&mut self.command_encoder);
         self.instance_belt.flush(&sync_point);
         self.atlas.after_frame(&sync_point);
-        self.gpu.wait_for(&sync_point, !0);
+        if !self.gpu.wait_for(&sync_point, MAX_FRAME_TIME_MS) {
+            log::error!("GPU hung during capture readback");
+            while !self.gpu.wait_for(&sync_point, MAX_FRAME_TIME_MS) {}
+        }
         self.last_sync_point = None;
 
-        let bgra = matches!(
-            format,
-            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
-        );
-        let mut rgba = Vec::with_capacity(
-            usize::try_from(u64::from(unaligned_row) * u64::from(height))
-                .map_err(|_| "capture pixel vector overflow".to_owned())?,
-        );
+        let mut rgba = Vec::with_capacity(rgba_bytes);
         let raw_ptr = readback_buffer.data();
         if raw_ptr.is_null() {
             self.gpu.destroy_buffer(readback_buffer);
@@ -759,7 +766,7 @@ impl BladeRenderer {
         }
         // SAFETY: `wait_for` has completed GPU writes to `readback_buffer`, which
         // was allocated with `total_bytes` in `Memory::Shared` host-readable memory.
-        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes as usize) };
+        let mapped = unsafe { std::slice::from_raw_parts(raw_ptr, total_bytes_usize) };
         let row_stride = bytes_per_row as usize;
         let row_bytes = unaligned_row as usize;
         for y in 0..(height as usize) {
