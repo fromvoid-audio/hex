@@ -160,11 +160,7 @@ impl Prepared {
             return Err(Error::Protocol("authored parameter capacity is full"));
         }
         query.validate()?;
-        if self
-            .control
-            .as_deref()
-            .is_some_and(ControlClient::has_pending_controller_request)
-        {
+        if self.controller_page_gate.is_busy() {
             return Err(Error::Protocol("controller page is still pending"));
         }
         let until = end_after(self.limits.startup)?;

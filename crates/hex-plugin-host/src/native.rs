@@ -100,6 +100,7 @@ pub struct Prepared {
     last_edit_frame: u64,
     parameter_page: Option<parameter_page::PendingPage>,
     parameter_page_sequence: u64,
+    controller_page_gate: control::ControllerPageGate,
     authored_parameter_metadata: Option<AuthoredParameterMetadata>,
     control: Option<Box<ControlClient>>,
     grouped_editor_callbacks: bool,

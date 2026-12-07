@@ -559,12 +559,14 @@ impl Pending {
                 ));
             }
         };
+        let controller_page_gate = control::ControllerPageGate::new();
         let control = ControlClient::new(
             self.control_channel,
             self.control_packet,
             &self.config,
             self.limits,
             self.lease.cancellation.clone(),
+            controller_page_gate.clone(),
         );
         Ok(Prepared {
             lease: self.lease,
@@ -587,6 +589,7 @@ impl Pending {
             last_edit_frame: 0,
             parameter_page: None,
             parameter_page_sequence: 0,
+            controller_page_gate,
             authored_parameter_metadata: None,
             control: Some(Box::new(control)),
             grouped_editor_callbacks: self.source.grouped_editor_callbacks,
