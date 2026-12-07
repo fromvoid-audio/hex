@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from test_local_ci import install_delivery_source_fixture
+from test_local_ci import install_delivery_source_fixture, isolated_cargo_home
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("stream_input_ci", ROOT / "scripts/local-ci.py")
@@ -28,7 +28,11 @@ class StreamBuildInputsTests(unittest.TestCase):
             (compiler / ".gitignore").write_text('/target/\n/artifacts/\n')
             (compiler / "Cargo.toml").write_text('[package]\nname="stream-build-observer"\nversion="0.1.0"\nedition="2024"\n[dependencies]\nsha2="=0.10.9"\n')
             (compiler / "src/main.rs").write_bytes((ROOT / "crates/hex-stream/build.rs").read_bytes())
-            env = {**os.environ, "CARGO_TARGET_DIR": str(compiler / "target")}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(compiler / "target"),
+            }
             def command(*argv):
                 return subprocess.check_output(argv, cwd=compiler, env=env).decode().strip()
             command("git", "init", "-q")

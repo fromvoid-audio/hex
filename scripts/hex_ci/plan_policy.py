@@ -248,6 +248,7 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/device_panel/device_add.rs": ("editor::device_panel::device_add::tests::",),
     "src/editor/keybindings.rs": ("editor::keybindings::tests::",),
     "src/editor/recovery/mod.rs": ("editor::recovery::classification_tests::", "editor::recovery::cursor_tests::"),
+    "src/editor/screenshot_showcase.rs": ("editor::screenshot_showcase::tests::",),
     "src/editor/tuning/edits.rs": ("editor::tuning::edits::snap_tests::",),
     "src/editor/tuning/view.rs": ("editor::tuning::view::tests::",),
 }

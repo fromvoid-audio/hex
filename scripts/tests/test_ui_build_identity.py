@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from test_ci_target_storage import reuse_fixed_scratch_observations
-from test_local_ci import install_delivery_source_fixture
+from test_local_ci import install_delivery_source_fixture, isolated_cargo_home
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("identity_ci", ROOT / "scripts/local-ci.py")
@@ -64,7 +64,11 @@ class UiBuildIdentityTests(unittest.TestCase):
         self.command("git", "init", "-q")
         self.command("git", "config", "user.name", "identity fixture")
         self.command("git", "config", "user.email", "fixture@invalid")
-        self.env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target")}
+        self.env = {
+            **os.environ,
+            "CARGO_HOME": isolated_cargo_home(self),
+            "CARGO_TARGET_DIR": str(root / "target"),
+        }
         for key in (
             "HEX_GUARDED_BUILD_SOURCE",
             "HEX_GUARDED_UI_ASSETS_SHA256",

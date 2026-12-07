@@ -19,7 +19,11 @@ from unittest.mock import Mock, patch
 from contextlib import contextmanager, nullcontext, redirect_stderr
 from test_ci_target_storage import reuse_fixed_scratch_observations
 import test_local_ci
-from test_local_ci import install_delivery_source_fixture, load_delivery_source_fixture
+from test_local_ci import (
+    install_delivery_source_fixture,
+    isolated_cargo_home,
+    load_delivery_source_fixture,
+)
 
 delivery = load_delivery_source_fixture("hex_test_build")
 SIGNING = {"certificate_sha1": "4EDF56A7ADD0B4786C2EEE23A50D61620BCE7E4E", "team_identifier": "DKTKQ8U5T8"}
@@ -1924,7 +1928,12 @@ class ReleaseCargoTests(unittest.TestCase):
             command(["git", "commit", "-qm", "B incompatible API"], other)
             target = base / "target"
             state = base / "ownership"
-            env = {**os.environ, "CARGO_TARGET_DIR":str(target), "CARGO_INCREMENTAL":"0"}
+            env = {
+                **os.environ,
+                "CARGO_HOME": isolated_cargo_home(self),
+                "CARGO_TARGET_DIR": str(target),
+                "CARGO_INCREMENTAL": "0",
+            }
             def runner(cwd, name, selected_env=env):
                 return delivery.ci.LocalCiRunner(cwd, run_id=name, env=selected_env,
                     min_free_bytes=0, target_state_dir=state)

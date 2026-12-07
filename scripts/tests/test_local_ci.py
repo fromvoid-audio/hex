@@ -31,6 +31,20 @@ sys.modules[SPEC.name] = local_ci
 SPEC.loader.exec_module(local_ci)
 
 
+def isolated_cargo_home(test_case: unittest.TestCase) -> str:
+    """Create an external Cargo home sharing cached registry/git data without host config.toml."""
+    temporary = tempfile.TemporaryDirectory(prefix="hex-cargo-home-")
+    test_case.addCleanup(temporary.cleanup)
+    dest = Path(temporary.name).resolve()
+    host_home = Path(os.environ.get("CARGO_HOME") or (Path.home() / ".cargo"))
+    for subdir in ("registry", "git"):
+        source = host_home / subdir
+        link = dest / subdir
+        if source.exists() and not link.exists():
+            link.symlink_to(source, target_is_directory=True)
+    return str(dest)
+
+
 def install_delivery_source_fixture(root: Path) -> None:
     """Install independent copies of the actual delivery input sources."""
     scripts = root / "scripts"
@@ -1159,6 +1173,7 @@ class LocalCiRunnerTests(unittest.TestCase):
             tool.chmod(0o755)
         self.env = {
             "PATH": str(self.bin),
+            "CARGO_HOME": isolated_cargo_home(self),
             "CALL_LOG": str(self.call_log),
             "FAIL_MATCH": "never-match",
             "MUTATE_FILE": "",
@@ -3685,6 +3700,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             (git_bin / "git").symlink_to(self.bin / "git")
             env = dict(os.environ, **env)
             env.update(PATH=str(git_bin) + os.pathsep + os.environ["PATH"],
+                       CARGO_HOME=isolated_cargo_home(self),
                        CARGO_NET_OFFLINE="true", CARGO_CACHE_RUSTC_INFO="0",
                        FAKE_FILE_LIST="Cargo.toml")
             (self.repo / "Cargo.toml").write_text('[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2021"\n')
@@ -4469,7 +4485,11 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         target = self.base / "isolated-cargo-target"
         state = self.base / "real-target-ownership"
         env = dict(os.environ)
-        env.update({"CARGO_TARGET_DIR": str(target), "CARGO_INCREMENTAL": "0"})
+        env.update({
+            "CARGO_HOME": isolated_cargo_home(self),
+            "CARGO_TARGET_DIR": str(target),
+            "CARGO_INCREMENTAL": "0",
+        })
         real_cargo = shutil.which("cargo")
         self.assertIsNotNone(real_cargo)
         steps = (

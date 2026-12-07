@@ -97,7 +97,7 @@ def hardcoded_color_call_errors(stream: list[Token], label: str) -> list[str]:
         if token.text in COLOR_CONSTRUCTORS and following == "(" and previous != "fn":
             depth = 1
             j = index + 2
-            arg_tokens: list[Token] = []
+            arg_tokens: list[tuple[int, Token]] = []
             while j < n and depth:
                 t = stream[j].text
                 if t == "(":
@@ -106,9 +106,12 @@ def hardcoded_color_call_errors(stream: list[Token], label: str) -> list[str]:
                     depth -= 1
                     if depth == 0:
                         break
-                arg_tokens.append(stream[j])
+                arg_tokens.append((depth, stream[j]))
                 j += 1
-            if any(t.text.startswith("0x") or t.text[:1].isdigit() for t in arg_tokens):
+            if any(
+                t.text.startswith("0x") or (arg_depth == 1 and t.text[:1].isdigit())
+                for arg_depth, t in arg_tokens
+            ):
                 errors.append(
                     f"{label}:{token.line}: hardcoded non-theme {token.text}(...) color literal; use a semantic theme role"
                 )
