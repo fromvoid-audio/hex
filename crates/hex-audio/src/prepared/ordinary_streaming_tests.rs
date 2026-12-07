@@ -787,3 +787,120 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
     assert!(deferred_weak.upgrade().is_none());
     assert!(queued_weak.upgrade().is_none());
 }
+
+#[test]
+fn stream_command_rejections_validate_generation_and_source_without_settling_fade() {
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    let mut outcomes = wire_action_outcomes(&mut control, &mut callback);
+    let (playback, _) = super::tests::spectrum_eq8_graph_with_params(true, 0, -12.0, 1.0);
+    let source = hex_engine::AudioSourceContext {
+        project_generation: 7,
+        editor_revision: 1,
+    };
+    let revision = control
+        .publish_unaccounted_pcm_obligation(
+            playback,
+            PublicationPolicy::InstallFreshRuntime,
+            7,
+            true,
+            false,
+            Some(source),
+        )
+        .unwrap();
+    callback.begin_block();
+    let active_source = callback.recording_source().expect("active source");
+    assert_eq!(active_source.context, source);
+    assert_eq!(active_source.audio_revision, revision);
+
+    // Stage an active de-click transport fade that must NOT be settled by
+    // rejected commands.
+    callback.begin_transport_fade(1, PlaybackAction::Transport(PlaybackCommand::Pause), true);
+    assert!(callback.custody.transport_fade().is_some());
+
+    // Queue a stale project_generation command and a mismatched expected_source command.
+    let wrong_gen_ticket = 2;
+    let wrong_source_ticket = 3;
+    assert!(
+        control
+            .action_admission
+            .as_mut()
+            .unwrap()
+            .reserve(wrong_gen_ticket)
+    );
+    assert!(
+        control
+            .action_admission
+            .as_mut()
+            .unwrap()
+            .reserve(wrong_source_ticket)
+    );
+    control
+        .commands
+        .push(QueuedCommand {
+            ticket: wrong_gen_ticket,
+            action: PlaybackAction::Transport(PlaybackCommand::Play),
+            project_generation: Some(99),
+            expected_source: None,
+            sampler_edit_gate: 0,
+            transport_epoch: 0,
+        })
+        .unwrap();
+    let stale_source = AppliedAudioSource {
+        audio_revision: revision + 1,
+        ..active_source
+    };
+    control
+        .commands
+        .push(QueuedCommand {
+            ticket: wrong_source_ticket,
+            action: PlaybackAction::Transport(PlaybackCommand::Play),
+            project_generation: Some(7),
+            expected_source: Some(stale_source),
+            sampler_edit_gate: 0,
+            transport_epoch: 0,
+        })
+        .unwrap();
+    control
+        .status
+        .admitted_ticket
+        .store(wrong_source_ticket, Release);
+
+    let mut run = || {
+        callback.consume_stream_commands();
+        callback.flush_stream_outcomes();
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let info = allocation_counter::measure(&mut run);
+        assert_eq!(
+            (
+                info.count_total,
+                info.bytes_total,
+                info.count_current,
+                info.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    run();
+
+    assert_eq!(
+        outcomes.try_take(),
+        Some(ActionOutcomeReceipt {
+            ticket: wrong_gen_ticket,
+            outcome: ActionOutcome::Rejected(PlaybackActionRejection::ProjectChanged),
+        })
+    );
+    assert_eq!(
+        outcomes.try_take(),
+        Some(ActionOutcomeReceipt {
+            ticket: wrong_source_ticket,
+            outcome: ActionOutcome::Rejected(PlaybackActionRejection::AudioSourceChanged),
+        })
+    );
+    assert!(
+        callback.custody.transport_fade().is_some(),
+        "rejected stream commands must not settle an active transport fade"
+    );
+}

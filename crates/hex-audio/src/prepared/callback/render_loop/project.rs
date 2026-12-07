@@ -300,13 +300,16 @@ impl Callback {
         let base_tracks =
             crate::sample_recording::merge_tracks(spectrum_tracks, record_tracks, &mut joined_base);
         let mut joined = [0; crate::sample_recording::TRACKS];
-        let tracks = match (base_tracks, rolling_track_slice.as_ref()) {
-            (Some(base), Some(rolling)) => {
-                crate::sample_recording::merge_tracks(base, rolling, &mut joined)
-            }
-            (base, None) => base,
-            (None, Some(_)) => None,
-        };
+        let (tracks, rolling_observed) = merge_observed_tracks(
+            base_tracks,
+            rolling_track_slice.as_ref().map(|s| s.as_slice()),
+            &mut joined,
+        );
+        if rolling_track.is_some() && !rolling_observed {
+            // Passive rolling capture yields on track-slot overflow so active
+            // recording and spectrum observation remain intact.
+            rolling_recorder.discard_stage();
+        }
         // A failed selection merge must invalidate recording even when its
         // timing-only layout no longer relies on a Main PCM observation.
         if project_observed
@@ -316,7 +319,6 @@ impl Callback {
             stage.observe(layout, hex_engine::ProjectSignal::Unavailable, 0, &[]);
         }
         let recording_observed = recording.is_some();
-        let rolling_observed = rolling_track.is_some();
         let timing_only_recording = recording
             .as_ref()
             .is_some_and(|(layout, _)| layout.timing_only);
@@ -632,5 +634,64 @@ impl Callback {
         self.publish_transport();
         self.publish_active_routes(false);
         Ok(())
+    }
+}
+
+/// Merge passive rolling-recorder track observation into active project/recording
+/// track slots. Returns `(tracks, rolling_observed)`: when adding the passive
+/// rolling track would overflow `sample_recording::TRACKS`, rolling yields
+/// (`rolling_observed = false`) while active `base_tracks` are preserved.
+fn merge_observed_tracks<'a>(
+    base_tracks: Option<&'a [u64]>,
+    rolling_track: Option<&'a [u64]>,
+    joined: &'a mut [u64; crate::sample_recording::TRACKS],
+) -> (Option<&'a [u64]>, bool) {
+    match (base_tracks, rolling_track) {
+        (Some(base), Some(rolling)) => {
+            match crate::sample_recording::merge_tracks(base, rolling, joined) {
+                Some(merged) => (Some(merged), true),
+                None => (Some(base), false),
+            }
+        }
+        (base, None) => (base, false),
+        (None, Some(_)) => (None, false),
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn rolling_track_yields_on_slot_overflow_without_dropping_base_tracks() {
+        let mut base = [0_u64; crate::sample_recording::TRACKS];
+        for (i, slot) in base.iter_mut().enumerate() {
+            *slot = (i as u64) + 2;
+        }
+        let mut joined = [0_u64; crate::sample_recording::TRACKS];
+
+        // Overflow: base already fills all TRACKS slots and rolling requests a distinct ID (1).
+        let (tracks, rolling_observed) =
+            merge_observed_tracks(Some(&base), Some(&[1]), &mut joined);
+        assert!(!rolling_observed);
+        assert_eq!(tracks, Some(base.as_slice()));
+
+        // Existing track ID in base does not overflow and stays observed.
+        let (tracks, rolling_observed) =
+            merge_observed_tracks(Some(&base), Some(&[2]), &mut joined);
+        assert!(rolling_observed);
+        assert_eq!(tracks, Some(base.as_slice()));
+
+        // Non-full base merges distinct rolling track cleanly.
+        let small = [2_u64, 5_u64];
+        let (tracks, rolling_observed) =
+            merge_observed_tracks(Some(&small), Some(&[1]), &mut joined);
+        assert!(rolling_observed);
+        assert_eq!(tracks, Some([1_u64, 2, 5].as_slice()));
+
+        // Failed base merge still returns None and yields rolling.
+        let (tracks, rolling_observed) = merge_observed_tracks(None, Some(&[1]), &mut joined);
+        assert!(!rolling_observed);
+        assert_eq!(tracks, None);
     }
 }
