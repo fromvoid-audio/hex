@@ -372,6 +372,14 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           session.sleeping = false;
           session.host.phase.store(PersistentHost::inactive);
           session.log_lifecycle("deactivate main");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_PROCESS_FAULT, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           write_ok(expected_gen, op_gen, opcode, body);
           break;
@@ -397,6 +405,14 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           }
           session.drained_frames = 0;
           session.log_lifecycle("reset audio");
+          {
+            std::string bound_err;
+            if (!session.host.is_bounded(bound_err)) {
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_PROCESS_FAULT, true, bound_err);
+              break;
+            }
+          }
           Writer body;
           write_ok(expected_gen, op_gen, opcode, body);
           break;

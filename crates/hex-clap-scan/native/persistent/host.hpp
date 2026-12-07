@@ -116,7 +116,7 @@ struct PersistentHost {
       x.invalidated = true;
       return 0;
     }
-    return CLAP_NOTE_DIALECT_MIDI;
+    return CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP;
   }
   static void rescan(const clap_host_t* p, uint32_t) {
     if (auto* xp = self_ptr(p)) xp->invalidated = true;

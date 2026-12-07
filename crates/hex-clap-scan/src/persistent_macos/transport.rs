@@ -298,12 +298,16 @@ fn poll_fd<Fd: std::os::fd::AsFd>(
     events: rustix::event::PollFlags,
     timeout: Duration,
 ) -> Result<rustix::event::PollFlags, IoDeadlineErr> {
-    let ts = rustix::event::Timespec {
-        tv_sec: timeout.as_secs().min(i64::MAX as u64) as i64,
-        tv_nsec: i64::from(timeout.subsec_nanos()),
-    };
+    let deadline = Instant::now() + timeout;
     let mut fds = [rustix::event::PollFd::new(fd, events)];
     loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(IoDeadlineErr::TimedOut)?;
+        let ts = rustix::event::Timespec {
+            tv_sec: remaining.as_secs().min(i64::MAX as u64) as i64,
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
         match rustix::event::poll(&mut fds, Some(&ts)) {
             Ok(0) => return Err(IoDeadlineErr::TimedOut),
             Ok(_) => return Ok(fds[0].revents()),
