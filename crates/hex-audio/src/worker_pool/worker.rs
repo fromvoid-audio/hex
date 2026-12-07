@@ -47,6 +47,7 @@ fn pop_local_or_steal(
 
 #[inline]
 fn run_slot(task: &mut WaveTaskSlot, clock: &WaveClockSpec, sample_timing: bool) -> u32 {
+    let _rt_guard = hex_lattice_contract::enter_realtime_callback();
     if sample_timing {
         let t0 = Instant::now();
         if let Some(uniform) = clock.as_uniform() {
@@ -100,6 +101,8 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
     let mut last_active = Instant::now();
     let mut idle_spins = 0_u32;
     let mut observed_epoch = shared.wave_epoch.load(Acquire);
+    let mut unreturned_slot: Option<Box<WaveTaskSlot>> = None;
+    let mut unreturned_clock: Option<WaveClockSpec> = None;
 
     'outer: loop {
         let mut progressed = false;
@@ -122,6 +125,8 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
                 let mut pending = (slot_index, task, ns);
                 while let Err(rtrb::PushError::Full(returned)) = done_tx.push(pending) {
                     if shared.shutdown.load(Acquire) {
+                        unreturned_slot = Some(returned.1);
+                        unreturned_clock = Some(clock);
                         break 'outer;
                     }
                     pending = returned;
@@ -216,5 +221,8 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
 
     parked.store(false, Release);
     deadline.leave();
+    // Drop any shutdown-interrupted slot or clock only after leaving Mach RT.
+    drop(unreturned_slot);
+    drop(unreturned_clock);
     exit_guard.clean = true;
 }

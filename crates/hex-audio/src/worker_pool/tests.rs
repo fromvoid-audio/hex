@@ -1697,3 +1697,119 @@ fn benchmark_48_track_wave_pool_release() {
         }
     }
 }
+
+#[test]
+fn worker_threads_enter_realtime_callback_guard_during_dsp() {
+    use hex_lattice::{
+        DeviceMeter, DeviceResources, NativeProcessorRuntime, PreparedNativeProcessor,
+        PreparedProcessorInstance, ProcessorChainOwner, StereoFrame, StereoMatrix,
+    };
+    use hex_lattice_contract::DeviceTypeId;
+    use std::any::Any;
+    use std::sync::atomic::AtomicUsize;
+
+    struct RtGuardProbePrepared {
+        coordinator_tid: thread::ThreadId,
+        worker_in_rt: Arc<AtomicUsize>,
+        worker_outside_rt: Arc<AtomicUsize>,
+    }
+
+    struct RtGuardProbeRuntime {
+        coordinator_tid: thread::ThreadId,
+        worker_in_rt: Arc<AtomicUsize>,
+        worker_outside_rt: Arc<AtomicUsize>,
+    }
+
+    impl PreparedNativeProcessor for RtGuardProbePrepared {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_runtime_bytes(&self) -> usize {
+            std::mem::size_of::<RtGuardProbeRuntime>()
+        }
+        fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
+            Box::new(RtGuardProbeRuntime {
+                coordinator_tid: self.coordinator_tid,
+                worker_in_rt: Arc::clone(&self.worker_in_rt),
+                worker_outside_rt: Arc::clone(&self.worker_outside_rt),
+            })
+        }
+    }
+
+    impl NativeProcessorRuntime for RtGuardProbeRuntime {
+        fn process_block(&mut self, _frames: &mut [StereoFrame], _resources: &dyn DeviceResources) {
+            if thread::current().id() != self.coordinator_tid {
+                if hex_lattice_contract::is_in_realtime_callback() {
+                    self.worker_in_rt.fetch_add(1, Relaxed);
+                } else {
+                    self.worker_outside_rt.fetch_add(1, Relaxed);
+                }
+            }
+        }
+        fn reset(&mut self) {}
+        fn can_copy_history_from(&self, _previous: &dyn NativeProcessorRuntime) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _previous: &dyn NativeProcessorRuntime) {}
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    let worker_in_rt = Arc::new(AtomicUsize::new(0));
+    let worker_outside_rt = Arc::new(AtomicUsize::new(0));
+    let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
+    let input = [[0.25_f32, -0.25_f32]; 32];
+    let mut slots = Vec::new();
+    for owner_index in 0..6usize {
+        let prepared: Arc<dyn PreparedNativeProcessor> = Arc::new(RtGuardProbePrepared {
+            coordinator_tid: thread::current().id(),
+            worker_in_rt: Arc::clone(&worker_in_rt),
+            worker_outside_rt: Arc::clone(&worker_outside_rt),
+        });
+        let instance = PreparedProcessorInstance {
+            meter: Arc::new(DeviceMeter::default()),
+            owner: ProcessorChainOwner::Track(owner_index as u64 + 1),
+            device_id: owner_index as u64 + 900,
+            device_type: DeviceTypeId::from_static("hex.test.rt_guard_probe"),
+            matrix: StereoMatrix::identity(),
+            bypassed: false,
+            sample_rate: 48_000,
+            configuration: None,
+            definition: Some(prepared),
+        };
+        let chain = NativeRuntimeChain::new(vec![instance]).unwrap();
+        let slot = pool
+            .push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain,
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
+            .ok()
+            .unwrap();
+        slots.push(slot);
+    }
+    pool.execute_staged();
+    let mut out = [[0.0_f32; 2]; 32];
+    for slot in slots {
+        let (_, _, err) = pool.reclaim_task(slot, &mut out);
+        assert!(err.is_none());
+    }
+    pool.finish_wave();
+    assert_eq!(
+        worker_outside_rt.load(Acquire),
+        0,
+        "every worker-thread DSP execution must observe is_in_realtime_callback() == true"
+    );
+    assert!(
+        worker_in_rt.load(Acquire) > 0,
+        "at least one task must execute on a background worker thread"
+    );
+}
