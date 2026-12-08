@@ -86,12 +86,24 @@ impl SpectrumBallistics {
 
     /// Replace `frame.bins_dbfs` with the smoothed level and `frame.peak_dbfs`
     /// with the held peak, `elapsed` after the previous update.
+    /// Non-finite input bins (`NaN`, `+/-Inf`) are sanitized to [`FLOOR_DBFS`].
     pub fn apply(&mut self, frame: &mut SpectrumFrame, elapsed: Duration) {
+        let sanitize = |value: f32| {
+            if value.is_finite() {
+                value.max(FLOOR_DBFS)
+            } else {
+                FLOOR_DBFS
+            }
+        };
         if !self.primed {
-            self.level = frame.bins_dbfs;
-            self.peak = frame.bins_dbfs;
+            for point in 0..SPECTRUM_BANDS {
+                let sanitized = sanitize(frame.bins_dbfs[point]);
+                self.level[point] = sanitized;
+                self.peak[point] = sanitized;
+            }
             self.hold_left = [self.settings.peak_hold_seconds; SPECTRUM_BANDS];
             self.primed = true;
+            frame.bins_dbfs = self.level;
             frame.peak_dbfs = self.peak;
             return;
         }
@@ -106,7 +118,7 @@ impl SpectrumBallistics {
         let attack = coefficient(self.settings.attack_seconds);
         let release = coefficient(self.settings.release_seconds);
         for point in 0..SPECTRUM_BANDS {
-            let target = frame.bins_dbfs[point];
+            let target = sanitize(frame.bins_dbfs[point]);
             let level = &mut self.level[point];
             let step = if target > *level { attack } else { release };
             *level = (*level + (target - *level) * step).max(FLOOR_DBFS);
@@ -126,5 +138,36 @@ impl SpectrumBallistics {
         }
         frame.bins_dbfs = self.level;
         frame.peak_dbfs = self.peak;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_input_bins_sanitize_to_floor_without_poisoning_state() {
+        let mut ballistics = SpectrumBallistics::default();
+        let mut frame = SpectrumFrame::silent(48_000);
+        frame.bins_dbfs[0] = f32::NAN;
+        frame.bins_dbfs[1] = f32::INFINITY;
+        frame.bins_dbfs[2] = f32::NEG_INFINITY;
+        frame.bins_dbfs[3] = -12.0;
+
+        ballistics.apply(&mut frame, Duration::from_millis(16));
+        assert_eq!(frame.bins_dbfs[0], FLOOR_DBFS);
+        assert_eq!(frame.bins_dbfs[1], FLOOR_DBFS);
+        assert_eq!(frame.bins_dbfs[2], FLOOR_DBFS);
+        assert_eq!(frame.bins_dbfs[3], -12.0);
+        assert!(frame.bins_dbfs.iter().all(|v| v.is_finite()));
+        assert!(frame.peak_dbfs.iter().all(|v| v.is_finite()));
+
+        frame.bins_dbfs[3] = f32::NAN;
+        frame.bins_dbfs[4] = f32::INFINITY;
+        ballistics.apply(&mut frame, Duration::from_millis(16));
+        assert!(frame.bins_dbfs.iter().all(|v| v.is_finite()));
+        assert!(frame.peak_dbfs.iter().all(|v| v.is_finite()));
+        assert!(frame.bins_dbfs[3] < -12.0 && frame.bins_dbfs[3] >= FLOOR_DBFS);
+        assert_eq!(frame.bins_dbfs[4], FLOOR_DBFS);
     }
 }

@@ -98,6 +98,37 @@ impl Default for WakeSignal {
     }
 }
 
+/// Wait up to `timeout` for a worker thread signaling `exited` to finish, then join it.
+pub(crate) fn join_bounded(
+    handle: &mut Option<std::thread::JoinHandle<()>>,
+    exited: &(std::sync::Mutex<bool>, std::sync::Condvar),
+    timeout: std::time::Duration,
+) -> bool {
+    let Some(thread) = handle.as_ref() else {
+        return true;
+    };
+    let deadline = std::time::Instant::now().checked_add(timeout);
+    while !thread.is_finished() {
+        let (lock, cvar) = exited;
+        let Ok(done) = lock.lock() else {
+            break;
+        };
+        if *done || thread.is_finished() {
+            break;
+        }
+        let Some(remaining) =
+            deadline.and_then(|d| d.checked_duration_since(std::time::Instant::now()))
+        else {
+            return false;
+        };
+        let _ = cvar.wait_timeout(done, remaining.min(std::time::Duration::from_millis(20)));
+    }
+    if let Some(thread) = handle.take() {
+        let _ = thread.join();
+    }
+    true
+}
+
 pub mod audio_diagnostics;
 pub mod callback_clock;
 pub mod clap_bridge;

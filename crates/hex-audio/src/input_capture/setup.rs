@@ -25,7 +25,7 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Result of preparing a coordinated physical-input Arrangement take off the UI thread.
@@ -56,7 +56,7 @@ impl TakeSetupJob {
     pub fn try_recv(&mut self) -> Result<Result<PreparedTake, String>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
         }
         received
     }
@@ -64,7 +64,7 @@ impl TakeSetupJob {
     /// Cancel setup and join the worker thread within `timeout`.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.cancel();
-        join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, &self.exited, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
@@ -151,14 +151,14 @@ impl MonitorInputSetupJob {
     pub fn try_recv(&mut self) -> Result<Result<PreparedMonitorInput, String>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
         }
         received
     }
 
     /// Wait up to `timeout` for the monitor setup worker to finish and join its thread.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, &self.exited, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
@@ -289,35 +289,6 @@ fn open_selected_take(
         job.stop_on_control();
     }
     Ok(PreparedTake { job, monitor })
-}
-
-fn join_bounded(
-    handle: &mut Option<JoinHandle<()>>,
-    exited: &(Mutex<bool>, Condvar),
-    timeout: Duration,
-) -> bool {
-    let Some(thread) = handle.as_ref() else {
-        return true;
-    };
-    let deadline = Instant::now().checked_add(timeout);
-    while !thread.is_finished() {
-        let (lock, cvar) = exited;
-        let Ok(done) = lock.lock() else {
-            break;
-        };
-        if *done || thread.is_finished() {
-            break;
-        }
-        let Some(remaining) = deadline.and_then(|d| d.checked_duration_since(Instant::now()))
-        else {
-            return false;
-        };
-        let _ = cvar.wait_timeout(done, remaining.min(Duration::from_millis(2)));
-    }
-    if let Some(thread) = handle.take() {
-        let _ = thread.join();
-    }
-    true
 }
 
 #[cfg(test)]

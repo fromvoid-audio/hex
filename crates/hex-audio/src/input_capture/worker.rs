@@ -185,7 +185,7 @@ impl CaptureWorker {
                         worker_state.notify_control();
                         // Uncertain native ownership stays on this worker.
                         loop {
-                            thread::park_timeout(Duration::from_secs(60));
+                            thread::park();
                         }
                     }
                 }
@@ -277,7 +277,7 @@ pub(super) fn finish_worker(mut custody: Custody, lease: Option<Lease>, shared: 
         shared.fail(WORKER_FAILED);
         shared.notify_control();
         loop {
-            thread::park_timeout(Duration::from_secs(60));
+            thread::park();
         }
     }
     while !custody.ready() {
@@ -400,8 +400,9 @@ fn run_worker(
                 shared.phase.store(CAPTURING, Release);
                 shared.notify_control();
             }
+            continue;
         }
-        thread::park_timeout(Duration::from_millis(5));
+        thread::park();
     }
     Ok(())
 }

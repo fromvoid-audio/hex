@@ -582,7 +582,14 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
             }
         }
 
-        match receiver.recv_timeout(Duration::from_millis(5)) {
+        let next = if active.is_none() && cleanup.is_none() {
+            receiver
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            receiver.recv_timeout(Duration::from_millis(5))
+        };
+        match next {
             Ok(LifecycleMessage::Retire(value, root)) => {
                 queue_signal.notify();
                 if let Some(root) = root {

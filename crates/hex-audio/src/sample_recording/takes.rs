@@ -12,7 +12,7 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub(crate) const HEADER: u64 = 44;
@@ -75,7 +75,7 @@ impl TakeWriteJob {
     pub fn try_recv(&mut self) -> Result<Result<Takes, TakeWriteError>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
         }
         received
     }
@@ -83,7 +83,7 @@ impl TakeWriteJob {
     /// Wait up to `timeout` for the writer thread to finish and join cleanly.
     /// Callers should stop the paired sample-recording control before calling this.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, &self.exited, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
@@ -134,35 +134,6 @@ pub fn spawn_take_writer(
         exited,
         handle: Some(handle),
     })
-}
-
-fn join_bounded(
-    handle: &mut Option<JoinHandle<()>>,
-    exited: &(Mutex<bool>, Condvar),
-    timeout: Duration,
-) -> bool {
-    let Some(thread) = handle.as_ref() else {
-        return true;
-    };
-    let deadline = Instant::now().checked_add(timeout);
-    while !thread.is_finished() {
-        let (lock, cvar) = exited;
-        let Ok(done) = lock.lock() else {
-            break;
-        };
-        if *done || thread.is_finished() {
-            break;
-        }
-        let Some(remaining) = deadline.and_then(|d| d.checked_duration_since(Instant::now()))
-        else {
-            return false;
-        };
-        let _ = cvar.wait_timeout(done, remaining.min(Duration::from_millis(2)));
-    }
-    if let Some(thread) = handle.take() {
-        let _ = thread.join();
-    }
-    true
 }
 
 /// Run on a recording worker, with a dedicated directory that must not exist.
@@ -400,6 +371,7 @@ pub(crate) fn write_header(file: &mut impl Write, rate: u32, frames: u64) -> io:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn write_header_checks_wav_size_and_byte_rate_overflow() {
