@@ -18,11 +18,9 @@ pub(in crate::editor) fn render_track(
         .and_then(|source| state.project.native_source(source))
         .map_or(&[][..], hex_project::NativeSource::post_instrument_effects);
     let is_source_effect = |id| source_effects.iter().any(|effect| effect.id() == id);
-    let out_ids: HashSet<DeviceId> = track
-        .out_devices()
-        .iter()
-        .map(hex_project::Device::id)
-        .collect();
+    let out_devices = track.out_devices();
+    let out_ids: Option<HashSet<DeviceId>> = (!out_devices.is_empty())
+        .then(|| out_devices.iter().map(hex_project::Device::id).collect());
     let all_nodes: Vec<_> = track
         .ordered_device_chain()
         .flat_map(|node| {
@@ -46,14 +44,18 @@ pub(in crate::editor) fn render_track(
             )
         })
         .collect();
-    let nodes: Vec<_> = all_nodes
-        .iter()
-        .copied()
-        .filter(|node| match node {
-            hex_project::TrackDeviceRef::Effect(device) => !out_ids.contains(&device.id()),
-            _ => true,
-        })
-        .collect();
+    let nodes: Vec<_> = if let Some(ref out_ids) = out_ids {
+        all_nodes
+            .iter()
+            .copied()
+            .filter(|node| match node {
+                hex_project::TrackDeviceRef::Effect(device) => !out_ids.contains(&device.id()),
+                _ => true,
+            })
+            .collect()
+    } else {
+        all_nodes.clone()
+    };
     let already_reconciled = view
         .device_panel
         .reconciled_track_chain

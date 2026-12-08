@@ -98,6 +98,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) playback_values: automation_playback::Values,
     pub(super) meter_states: HashMap<DeviceId, device_meter::MeterState>,
     pub(super) meter_views: HashMap<DeviceId, Entity<device_meter::DeviceMeterView>>,
+    pub(super) meter_tick_scratch: Vec<(DeviceId, Entity<device_meter::DeviceMeterView>)>,
     pub(super) send_controls: HashMap<SendControlKey, SendControl>,
     pub(super) views: HashMap<
         DeviceId,
