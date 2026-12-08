@@ -100,7 +100,7 @@ pub(super) fn actions(
         device_panel::button_details(
             rail,
             control_id,
-            "click to switch · right-click to copy · , selects a · . selects b · opt-, copies a to b · opt-. copies b to a",
+            "click to switch · right-click to copy · , selects a · . selects b · ; copies active · opt-, copies a to b · opt-. copies b to a",
         )
     };
     let control = button
@@ -197,8 +197,27 @@ fn comparison_target_device(
         .and_then(resolve)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComparisonShortcut {
+    Select(Slot),
+    CopyFrom(Slot),
+    CopyActive,
+}
+
+fn comparison_shortcut(event: &gpui::KeyDownEvent) -> Option<ComparisonShortcut> {
+    let modifiers = event.keystroke.modifiers;
+    match event.keystroke.key.as_str() {
+        "," if !modifiers.modified() => Some(ComparisonShortcut::Select(Slot::A)),
+        "." if !modifiers.modified() => Some(ComparisonShortcut::Select(Slot::B)),
+        "," if modifiers == gpui::Modifiers::alt() => Some(ComparisonShortcut::CopyFrom(Slot::A)),
+        "." if modifiers == gpui::Modifiers::alt() => Some(ComparisonShortcut::CopyFrom(Slot::B)),
+        ";" if !modifiers.modified() => Some(ComparisonShortcut::CopyActive),
+        _ => None,
+    }
+}
+
 impl EditorView {
-    /// Handle `,`, `.`, `alt-,`, and `alt-.` A/B comparison shortcuts in
+    /// Handle `,`, `.`, `;`, `alt-,`, and `alt-.` A/B comparison shortcuts in
     /// capture phase so they take precedence over any device parameter
     /// adjustment (including sibling-mounted EQ/EQ8 response graphs, dial
     /// drags, bar editors, and knobs), yielding only to text input fields
@@ -209,17 +228,7 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let slot = match event.keystroke.key.as_str() {
-            "," => Slot::A,
-            "." => Slot::B,
-            _ => return false,
-        };
-        let modifiers = event.keystroke.modifiers;
-        let copy = if modifiers == gpui::Modifiers::alt() {
-            true
-        } else if !modifiers.modified() {
-            false
-        } else {
+        let Some(shortcut) = comparison_shortcut(event) else {
             return false;
         };
         if is_text_input_focused(self, window, cx)
@@ -237,10 +246,10 @@ impl EditorView {
         if live.owner.type_id == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
             return false;
         }
-        let action = if copy {
-            Some(Action::CopyFrom(slot))
-        } else {
-            (slot != live.expected).then_some(Action::Switch)
+        let action = match shortcut {
+            ComparisonShortcut::Select(slot) => (slot != live.expected).then_some(Action::Switch),
+            ComparisonShortcut::CopyFrom(slot) => Some(Action::CopyFrom(slot)),
+            ComparisonShortcut::CopyActive => Some(Action::CopyFrom(live.expected)),
         };
         if !event.is_held
             && let Some(action) = action
@@ -384,5 +393,51 @@ impl EditorView {
                 .collect(),
         });
         cx.notify();
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests {
+    use super::{ComparisonShortcut, comparison_shortcut};
+    use hex_project::DeviceVariant as Slot;
+
+    fn key_down(stroke: &str) -> gpui::KeyDownEvent {
+        gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(stroke).expect("valid keystroke"),
+            is_held: false,
+        }
+    }
+
+    #[test]
+    fn comparison_shortcut_maps_select_copy_and_active_copy_keys() {
+        assert_eq!(
+            comparison_shortcut(&key_down(",")),
+            Some(ComparisonShortcut::Select(Slot::A))
+        );
+        assert_eq!(
+            comparison_shortcut(&key_down(".")),
+            Some(ComparisonShortcut::Select(Slot::B))
+        );
+        assert_eq!(
+            comparison_shortcut(&key_down(";")),
+            Some(ComparisonShortcut::CopyActive)
+        );
+        assert_eq!(
+            comparison_shortcut(&key_down("alt-,")),
+            Some(ComparisonShortcut::CopyFrom(Slot::A))
+        );
+        assert_eq!(
+            comparison_shortcut(&key_down("alt-.")),
+            Some(ComparisonShortcut::CopyFrom(Slot::B))
+        );
+        for ignored in [
+            "shift-;", "alt-;", "cmd-;", "ctrl-;", "cmd-,", "cmd-.", "p", ":",
+        ] {
+            assert_eq!(
+                comparison_shortcut(&key_down(ignored)),
+                None,
+                "{ignored} must not trigger a device comparison shortcut"
+            );
+        }
     }
 }

@@ -488,7 +488,7 @@ select any track to inspect its device chain in the lower detail strip.
 every native device and hosted vst3 card supports instant two-slot a/b comparison:
 
 - press **`,`** to listen to **slot a** and **`.`** to listen to **slot b**.
-- press **`option+,`** to copy a → b and **`option+.`** to copy b → a (keeps the current slot active and is undoable with `command+z`).
+- press **`;`** to copy the active slot to the inactive slot (a → b when a is active, b → a when b is active), or **`option+,`** to copy a → b and **`option+.`** to copy b → a (keeps the current slot active and is undoable with `command+z`).
 - a/b shortcuts stay active even while focusing or dragging non-text controls and graph handles on the device card.
 
 ## user presets and `.hexdevice` packages
@@ -767,7 +767,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | drag-drop bounce at destination | hold `b` while releasing clip drag |
 | previous / next device / select all devices in chain | `left` / `right` / `command+a` |
 | bypass device / collapse or expand device | `/` / `-` or `+` |
-| device a/b compare (`a` / `b` / copy `a→b` / copy `b→a`) | `,` / `.` / `option+,` / `option+.` |
+| device a/b compare (`a` / `b` / copy active / copy `a→b` / copy `b→a`) | `,` / `.` / `;` / `option+,` / `option+.` |
 | browser navigate / preview / collapse / random / activate | `up` & `down` / `right` / `left` / `r` / `return` |
 | midi editor: toggle draw mode / select all / octave up & down | `b` / `command+a` / `shift+up` & `shift+down` |
 
