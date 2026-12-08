@@ -8,6 +8,10 @@ struct PreparedMixerKnot {
     frame: u64,
     value: f64,
     outgoing: AutomationInterpolation,
+    seg_start_value: f64,
+    seg_end_value: f64,
+    t_start: f64,
+    t_end: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -39,12 +43,23 @@ impl PreparedMixerLane {
         knots
             .try_reserve_exact(capacity)
             .map_err(|_| Invalid("could not reserve prepared mixer lane"))?;
-        let mut push = |beat, value, outgoing| -> Result<(), Invalid> {
+        let mut push = |beat,
+                        value,
+                        outgoing,
+                        seg_start_value,
+                        seg_end_value,
+                        t_start,
+                        t_end|
+         -> Result<(), Invalid> {
             let frame = tempo.beat_to_frame(beat).map_err(|e| Invalid(e.0))?;
             let knot = PreparedMixerKnot {
                 frame,
                 value,
                 outgoing,
+                seg_start_value,
+                seg_end_value,
+                t_start,
+                t_end,
             };
             if let Some(last) = knots.last_mut().filter(|k| k.frame == frame) {
                 *last = knot;
@@ -55,6 +70,8 @@ impl PreparedMixerLane {
         };
         for (index, point) in points.iter().enumerate() {
             let next = points.get(index + 1);
+            let start_value = f64::from(point.value);
+            let end_value = next.map_or(start_value, |n| f64::from(n.value));
             let markers = if point.outgoing != AutomationInterpolation::Step
                 && let Some(next) = next
             {
@@ -64,23 +81,47 @@ impl PreparedMixerLane {
             } else {
                 &[]
             };
-            let outgoing = if markers.is_empty() {
-                point.outgoing
-            } else {
-                AutomationInterpolation::Linear
-            };
-            push(point.beat, f64::from(point.value), outgoing)?;
-            if let Some(next) = next {
-                for marker in markers {
-                    let fraction = (marker.beat().raw() - point.beat.raw()) as f64
-                        / (next.beat.raw() - point.beat.raw()) as f64;
-                    let value = point.outgoing.interpolate(
-                        f64::from(point.value),
-                        f64::from(next.value),
-                        fraction,
-                    );
-                    push(marker.beat(), value, AutomationInterpolation::Linear)?;
+            if let Some(next) = next
+                && !markers.is_empty()
+            {
+                let span_beats = (next.beat.raw() - point.beat.raw()) as f64;
+                let first_fraction =
+                    (markers[0].beat().raw() - point.beat.raw()) as f64 / span_beats;
+                push(
+                    point.beat,
+                    start_value,
+                    point.outgoing,
+                    start_value,
+                    end_value,
+                    0.0,
+                    first_fraction,
+                )?;
+                for (m_idx, marker) in markers.iter().enumerate() {
+                    let t_start = (marker.beat().raw() - point.beat.raw()) as f64 / span_beats;
+                    let t_end = markers.get(m_idx + 1).map_or(1.0, |next_marker| {
+                        (next_marker.beat().raw() - point.beat.raw()) as f64 / span_beats
+                    });
+                    let value = point.outgoing.interpolate(start_value, end_value, t_start);
+                    push(
+                        marker.beat(),
+                        value,
+                        point.outgoing,
+                        start_value,
+                        end_value,
+                        t_start,
+                        t_end,
+                    )?;
                 }
+            } else {
+                push(
+                    point.beat,
+                    start_value,
+                    point.outgoing,
+                    start_value,
+                    end_value,
+                    0.0,
+                    1.0,
+                )?;
             }
         }
         Ok(Some(Self { knots }))
@@ -106,8 +147,10 @@ impl PreparedMixerLane {
         if span == 0 {
             return left.value as f32;
         }
-        let fraction = (frame - left.frame) as f64 / span as f64;
-        left.outgoing.interpolate(left.value, right.value, fraction) as f32
+        let local = (frame - left.frame) as f64 / span as f64;
+        let fraction = left.t_start + (left.t_end - left.t_start) * local;
+        left.outgoing
+            .interpolate(left.seg_start_value, left.seg_end_value, fraction) as f32
     }
 }
 
@@ -554,5 +597,80 @@ mod tests {
         assert!(lane.gain_at(frame4) < 1.0 && lane.gain_at(frame4) > 0.0);
         assert_eq!(lane.gain_at(frame6), 0.0);
         assert_eq!(lane.gain_at(frame9), 1.0);
+    }
+
+    #[test]
+    fn prepared_mixer_lane_preserves_curve_interpolation_across_tempo_markers() {
+        use hex_project::{
+            AutomationInterpolation, BeatTime, CurveTension, MixerAutomationLane,
+            MixerAutomationPoint, MixerLaneTarget, Tempo, TempoMap, TempoPoint,
+        };
+
+        let sr = 48_000_u32;
+        let b0 = BeatTime::from_quarters(0).unwrap();
+        let b2 = BeatTime::from_quarters(2).unwrap();
+        let b4 = BeatTime::from_quarters(4).unwrap();
+        let b8 = BeatTime::from_quarters(8).unwrap();
+        let tempo = TempoMap::new(
+            sr,
+            vec![
+                TempoPoint::new(b0, Tempo::new(120_000_000).unwrap()),
+                TempoPoint::new(b2, Tempo::new(180_000_000).unwrap()),
+                TempoPoint::new(b4, Tempo::new(90_000_000).unwrap()),
+            ],
+        )
+        .unwrap();
+        let tension = CurveTension::from_f32(0.75).unwrap();
+        let lane = MixerAutomationLane::new(
+            MixerLaneTarget::Balance,
+            vec![
+                MixerAutomationPoint {
+                    beat: b0,
+                    value: -1.0,
+                    outgoing: AutomationInterpolation::Curve(tension),
+                },
+                MixerAutomationPoint {
+                    beat: b8,
+                    value: 1.0,
+                    outgoing: AutomationInterpolation::Linear,
+                },
+            ],
+        )
+        .unwrap();
+
+        let prepared = super::PreparedMixerLane::prepare(&lane, &tempo)
+            .unwrap()
+            .unwrap();
+        for quarter in [1_u64, 3, 5, 6, 7] {
+            let beat = BeatTime::from_quarters(quarter).unwrap();
+            let frame = tempo.beat_to_frame(beat).unwrap();
+            let expected = lane.value_at(beat).unwrap();
+            let actual = prepared.value_at(frame);
+            assert!(
+                (actual - expected).abs() < 1e-4,
+                "quarter {quarter}: expected curved value {expected}, got {actual}"
+            );
+        }
+        // Verify the midpoint at quarter 1 is genuinely curved (not linearly flattened to -0.75).
+        let q1_frame = tempo
+            .beat_to_frame(BeatTime::from_quarters(1).unwrap())
+            .unwrap();
+        let q1_val = prepared.value_at(q1_frame);
+        let linear_between_b0_and_b2 = -1.0
+            + 0.5 * (AutomationInterpolation::Curve(tension).interpolate(-1.0, 1.0, 0.25) - (-1.0));
+        assert!(
+            (f64::from(q1_val) - linear_between_b0_and_b2).abs() > 0.005,
+            "tempo-split segment must preserve curve shape rather than linearizing ({q1_val} vs {linear_between_b0_and_b2})"
+        );
+        let q6_frame = tempo
+            .beat_to_frame(BeatTime::from_quarters(6).unwrap())
+            .unwrap();
+        let q6_val = prepared.value_at(q6_frame);
+        let at_b4 = AutomationInterpolation::Curve(tension).interpolate(-1.0, 1.0, 0.5);
+        let linear_between_b4_and_b8 = at_b4 + 0.5 * (1.0 - at_b4);
+        assert!(
+            (f64::from(q6_val) - linear_between_b4_and_b8).abs() > 0.05,
+            "steep tempo-split sub-segment must preserve curve shape ({q6_val} vs {linear_between_b4_and_b8})"
+        );
     }
 }

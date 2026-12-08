@@ -43,7 +43,9 @@ impl SessionPlayback {
         eligible: &mut [bool; MAX_TRACKS],
         instruments: &mut [bool; MAX_TRACKS],
     ) -> Result<(), SessionPlaybackError> {
+        let revision = Arc::clone(&self.revision);
         self.prepare_resident_sources::<dyn MediaPages>(
+            &revision,
             compensated::ResidentSourceWindow {
                 performance_frame: 0,
                 arrangement_frame: 0,

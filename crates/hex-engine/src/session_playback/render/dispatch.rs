@@ -191,10 +191,10 @@ impl SessionPlayback {
         host: RenderHost<'_, '_, '_, '_, '_>,
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
-        // The runtime keeps this revision throughout rendering. Its cloned
-        // handle cannot become the final owner on the callback.
-        let revision =
-            (!self.revision.foreign_automation.is_empty()).then(|| Arc::clone(&self.revision));
+        // The runtime keeps this revision throughout rendering. Acquire one
+        // handle at block entry and borrow `&PreparedRevision` down the entire
+        // render pipeline instead of cloning/dropping `Arc` at every stage.
+        let revision = Arc::clone(&self.revision);
         let mut authored;
         let RenderHost {
             observer,
@@ -202,7 +202,7 @@ impl SessionPlayback {
             foreign,
             wave,
         } = host;
-        let foreign = if let Some(revision) = revision.as_ref() {
+        let foreign = if !revision.foreign_automation.is_empty() {
             authored = crate::foreign_automation::WithPrograms {
                 programs: &revision.foreign_automation,
                 inner: foreign,
@@ -226,16 +226,18 @@ impl SessionPlayback {
                     pages,
                     fades: &mut fades,
                 };
-                let result = self.render_internal_metered(output, Some(&mut faded), host, inputs);
+                let result =
+                    self.render_internal_metered(&revision, output, Some(&mut faded), host, inputs);
                 self.aux_routers.stream_miss_fades = fades;
                 result
             }
-            None => self.render_internal_metered::<P>(output, None, host, inputs),
+            None => self.render_internal_metered::<P>(&revision, output, None, host, inputs),
         }
     }
 
     pub(super) fn render_internal_metered<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         pages: Option<&mut P>,
         host: RenderHost<'_, '_, '_, '_, '_>,
@@ -249,15 +251,13 @@ impl SessionPlayback {
         } = host;
         self.telemetry
             .render_work
-            .begin(&self.revision, self.telemetry.device_metering);
+            .begin(revision, self.telemetry.device_metering);
         let result = if self.telemetry.device_metering {
-            // Keep bounded scratch outside the mutable playback borrow; the
-            // revision remains owned by playback until scratch is restored.
-            let revision = Arc::clone(&self.revision);
             let mut cells = std::mem::take(&mut self.telemetry.meter_cells);
             let mut meter =
-                super::super::meter_capture::MeterCapture::new(&revision, &mut cells, capture);
+                super::super::meter_capture::MeterCapture::new(revision, &mut cells, capture);
             let result = self.render_on_active_route(
+                revision,
                 output,
                 pages,
                 RenderHost {
@@ -275,6 +275,7 @@ impl SessionPlayback {
             result
         } else {
             self.render_on_active_route(
+                revision,
                 output,
                 pages,
                 RenderHost {
@@ -310,7 +311,9 @@ impl SessionPlayback {
             .compensation
             .as_ref()
             .is_some_and(|runtime| !runtime.delays.pcm_history_is_silent());
-        self.render_internal_borrowed::<dyn MediaPages>(
+        let revision = Arc::clone(&self.revision);
+        self.render_internal_borrowed_with_revision::<dyn MediaPages>(
+            &revision,
             output,
             None,
             RenderHost {
@@ -351,6 +354,7 @@ impl SessionPlayback {
 
     pub(super) fn render_on_active_route<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         pages: Option<&mut P>,
         host: RenderHost<'_, '_, '_, '_, '_>,
@@ -387,7 +391,8 @@ impl SessionPlayback {
             monitor.end_resident_interval();
             self.live_input.paused_source_monitor = Some(monitor);
         }
-        self.render_internal_borrowed(
+        self.render_internal_borrowed_with_revision(
+            revision,
             output,
             pages,
             RenderHost {

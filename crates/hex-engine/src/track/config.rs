@@ -483,6 +483,13 @@ impl Track {
     }
 
     #[inline]
+    pub(crate) fn has_send_automation_for(&self, send_index: usize) -> bool {
+        self.send_envelopes
+            .get(send_index)
+            .is_some_and(Option::is_some)
+    }
+
+    #[inline]
     pub(crate) fn send_gain_at(&self, send_index: usize, frame: u64) -> f32 {
         if let Some(Some(env)) = self.send_envelopes.get(send_index) {
             return env.value_at(frame).clamp(0.0, 2.0);

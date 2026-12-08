@@ -3,8 +3,21 @@
 use super::*;
 
 impl SessionPlayback {
+    #[cfg(test)]
     pub(super) fn render_internal_borrowed<P: MediaPages + ?Sized>(
         &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        host: super::dispatch::RenderHost<'_, '_, '_, '_, '_>,
+        inputs: RenderBlockInputs<'_>,
+    ) -> Result<(), SessionPlaybackError> {
+        let revision = Arc::clone(&self.revision);
+        self.render_internal_borrowed_with_revision(&revision, output, pages, host, inputs)
+    }
+
+    pub(super) fn render_internal_borrowed_with_revision<P: MediaPages + ?Sized>(
+        &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         pages: Option<&mut P>,
         host: super::dispatch::RenderHost<'_, '_, '_, '_, '_>,
@@ -241,7 +254,7 @@ impl SessionPlayback {
                 capture: &mut capture,
                 wave: &mut wave,
             };
-            self.render_playing(output, pages, &mut sinks, foreign, inputs)
+            self.render_playing(revision, output, pages, &mut sinks, foreign, inputs)
         } else if main_tails_only {
             // No admitted source monitoring can still feed the current chain.
             // Its flag survives input removal until an explicit discontinuity.
@@ -251,6 +264,7 @@ impl SessionPlayback {
             self.render_stopped_main_tails(output, foreign)
         } else {
             self.render_keyboard_monitor(
+                revision,
                 output,
                 &mut RenderSinks {
                     observer: &mut observer,

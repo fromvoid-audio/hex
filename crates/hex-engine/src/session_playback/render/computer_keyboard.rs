@@ -112,6 +112,7 @@ impl SessionPlayback {
 
     pub(super) fn render_keyboard_monitor(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
@@ -175,7 +176,6 @@ impl SessionPlayback {
         self.scratch
             .routes
             .copy_from_slice(&self.route_state.routes);
-        let revision = Arc::clone(&self.revision);
         let mut offset = 0usize;
         while offset < output.len() {
             if self.compensation.is_some() {
@@ -194,7 +194,7 @@ impl SessionPlayback {
                         playback.render_compensated_monitor_block(
                             chunk,
                             compensated::CompensatedBlockCall {
-                                revision: &revision,
+                                revision,
                                 timing: RouteChunkTiming {
                                     performance_frame: playback.clocks.performance_frame,
                                     arrangement_frame: playback.clocks.arrangement_frame,
@@ -239,7 +239,7 @@ impl SessionPlayback {
                 self.render_compensated_route_frame::<dyn MediaPages>(
                     chunk,
                     compensated::CompensatedFrameCall {
-                        revision: &revision,
+                        revision,
                         timing: RouteChunkTiming {
                             performance_frame: self.clocks.performance_frame,
                             arrangement_frame: self.clocks.arrangement_frame,

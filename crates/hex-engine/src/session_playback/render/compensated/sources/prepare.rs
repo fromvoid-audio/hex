@@ -78,6 +78,7 @@ impl SessionPlayback {
     /// Downstream DSP still advances through the scalar route.
     pub(in crate::session_playback::render) fn prepare_resident_sources<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         window: ResidentSourceWindow,
         mut pages: Option<&mut P>,
         eligible: &mut [bool; MAX_TRACKS],
@@ -119,7 +120,6 @@ impl SessionPlayback {
                 .analytic_continuations
                 .iter()
                 .all(Option::is_none);
-        let revision = Arc::clone(&self.revision);
         let timing = timing_view_for(
             revision.session(),
             self.periodic_tempo(),
