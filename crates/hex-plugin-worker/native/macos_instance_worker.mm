@@ -222,6 +222,7 @@ int main(int argc, char** argv) {
                             state.startup_changed.notify_all();
                         }
                         state.wake_pipe.signal();
+                        if (state.channel >= 0) ::shutdown(state.channel, SHUT_RDWR);
                         if (control_channel >= 0) ::shutdown(control_channel, SHUT_RDWR);
                     }
                     if (worker.joinable()) worker.join();
