@@ -96,47 +96,42 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
             );
             return;
         }
-        let chunk_frames = callback_quantum_frames(callback, bridge_quantum, block.len());
-        let mut faulted = false;
-        for (index, chunk) in data[..complete]
-            .chunks_mut(channels * chunk_frames)
-            .enumerate()
-        {
-            if faulted {
-                chunk.fill(T::from_sample(0.0));
-                continue;
-            }
-            if index > 0 {
+        let total_frames = complete / channels;
+        let mut offset_frames = 0;
+        while offset_frames < total_frames {
+            if offset_frames > 0 {
                 callback.begin_block();
                 if status.device_fault.load(Acquire) {
                     callback.fence_device_fault();
-                    chunk.fill(T::from_sample(0.0));
-                    faulted = true;
-                    continue;
+                    data[offset_frames * channels..complete].fill(T::from_sample(0.0));
+                    break;
                 }
             }
-            let frames = chunk.len() / channels;
+            let chunk_frames = callback_quantum_frames(callback, bridge_quantum, block.len())
+                .min(total_frames - offset_frames);
+            let start_sample = offset_frames * channels;
+            let end_sample = (offset_frames + chunk_frames) * channels;
+            let chunk = &mut data[start_sample..end_sample];
+            let frames = chunk_frames;
             if !valid_transport_buffer(callback, chunk.len(), channels) {
                 callback.revoke_output_transport();
-                chunk.fill(T::from_sample(0.0));
+                data[start_sample..complete].fill(T::from_sample(0.0));
                 callback.report_render_fault(
                     Some(&hex_engine::Invalid(
                         "plugin callback sub-slice exceeds its fixed quantum",
                     )),
                     status.position.load(Relaxed),
                 );
-                faulted = true;
-                continue;
+                break;
             }
             if let Err(error) = callback.begin_native_effect_callback(frames) {
-                chunk.fill(T::from_sample(0.0));
+                data[start_sample..complete].fill(T::from_sample(0.0));
                 callback.report_render_fault(Some(&error), status.position.load(Relaxed));
-                faulted = true;
-                continue;
+                break;
             }
             let block_start_frame = status.position.load(Relaxed);
             let rendered = callback.render(&mut block[..frames]);
-            let clock = sample_output_clock(info, index, chunk_frames);
+            let clock = sample_output_clock(info, offset_frames);
             callback.set_sample_recording_output_clock(clock);
             if !finish_host_chunk(
                 callback,
@@ -147,14 +142,15 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                 block_start_frame,
                 start,
             ) {
-                faulted = true;
-                continue;
+                data[end_sample..complete].fill(T::from_sample(0.0));
+                break;
             }
             for stereo in &block[..frames] {
                 for channel in 0..2 {
                     peaks[channel] = peaks[channel].max(stereo[channel].abs());
                 }
             }
+            offset_frames += frames;
         }
         status.record_output_peaks(peaks);
         let frames = data.len() / channels;
@@ -250,12 +246,11 @@ pub(super) fn callback_start_interval(
 
 fn sample_output_clock(
     info: &cpal::OutputCallbackInfo,
-    chunk: usize,
-    chunk_frames: usize,
+    offset_frames: usize,
 ) -> Option<crate::sample_recording::OutputClock> {
     Some(crate::sample_recording::OutputClock {
         playback: info.timestamp().playback,
-        offset_frames: u32::try_from(chunk.checked_mul(chunk_frames)?).ok()?,
+        offset_frames: u32::try_from(offset_frames).ok()?,
         graph_latency_frames: None,
         origin: if cfg!(target_os = "macos") {
             crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
@@ -276,9 +271,11 @@ mod output_clock_tests {
             callback: cpal::StreamInstant::new(25, 100),
             playback,
         });
-        assert_eq!(sample_output_clock(&info, 0, 256).unwrap().offset_frames, 0);
-        let second = sample_output_clock(&info, 1, 256).unwrap();
+        assert_eq!(sample_output_clock(&info, 0).unwrap().offset_frames, 0);
+        let second = sample_output_clock(&info, 256).unwrap();
         assert_eq!((second.playback, second.offset_frames), (playback, 256));
+        let narrowed = sample_output_clock(&info, 384).unwrap();
+        assert_eq!((narrowed.playback, narrowed.offset_frames), (playback, 384));
         #[cfg(target_os = "macos")]
         assert_eq!(
             second.origin,
@@ -289,12 +286,12 @@ mod output_clock_tests {
             second.origin,
             crate::sample_recording::OutputClockOrigin::Unknown
         );
-        assert!(sample_output_clock(&info, usize::MAX, 256).is_none());
-        assert!(sample_output_clock(&info, u32::MAX as usize, 2).is_none());
+        assert!(sample_output_clock(&info, usize::MAX).is_none());
+        assert!(sample_output_clock(&info, (u32::MAX as usize) + 1).is_none());
         #[cfg(feature = "allocation-probe")]
         {
             let measured = allocation_counter::measure(|| {
-                assert!(sample_output_clock(&info, 1, 256).is_some());
+                assert!(sample_output_clock(&info, 256).is_some());
             });
             assert_eq!(
                 (

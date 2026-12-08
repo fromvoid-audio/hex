@@ -87,9 +87,7 @@ impl RollingWorker {
         let handle = thread::Builder::new()
             .name("hex-rolling-audio".into())
             .spawn(move || {
-                const MAX_IDLE_POLL: Duration = Duration::from_millis(50);
-                let base_poll = reader.poll_interval();
-                let mut idle_poll = base_poll;
+                let mut idle_poll = reader.poll_interval();
                 while !thread_stop.load(Ordering::Acquire) {
                     let mut drained_frames = 0;
                     if let Ok(mut guard) = thread_history.lock() {
@@ -101,16 +99,9 @@ impl RollingWorker {
                     if reader.is_disconnected() || thread_stop.load(Ordering::Acquire) {
                         break;
                     }
-                    let wait_for = if drained_frames > 0 {
-                        idle_poll = base_poll;
-                        base_poll
-                    } else {
-                        let current = idle_poll;
-                        idle_poll = idle_poll
-                            .saturating_mul(2)
-                            .min(MAX_IDLE_POLL.max(base_poll));
-                        current
-                    };
+                    let base_poll = reader.poll_interval();
+                    let wait_for =
+                        next_rolling_poll_wait(base_poll, &mut idle_poll, drained_frames);
                     let (lock, cvar) = &*thread_wake;
                     if let Ok(stopped) = lock.lock()
                         && !*stopped
@@ -331,6 +322,26 @@ impl Drop for RollingKeepJob {
     }
 }
 
+const MAX_IDLE_POLL: Duration = Duration::from_millis(50);
+
+fn next_rolling_poll_wait(
+    base_poll: Duration,
+    idle_poll: &mut Duration,
+    drained_frames: usize,
+) -> Duration {
+    let max_idle_poll = MAX_IDLE_POLL
+        .min(base_poll.saturating_mul(3) / 2)
+        .max(base_poll);
+    if drained_frames > 0 {
+        *idle_poll = base_poll;
+        base_poll
+    } else {
+        let current = (*idle_poll).min(max_idle_poll);
+        *idle_poll = current.saturating_mul(2).min(max_idle_poll);
+        current
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +392,26 @@ mod tests {
         assert!(worker.shutdown(Duration::from_millis(10)));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rolling_poll_wait_adapts_to_live_base_poll_and_caps_idle_below_ring_budget() {
+        // 192 kHz / 64-frame callback: 64-packet ring holds 21.33 ms, half-pool base_poll ~ 10.67 ms.
+        let base_64 = Duration::from_micros(10_666);
+        let mut idle = base_64;
+        assert_eq!(next_rolling_poll_wait(base_64, &mut idle, 0), base_64);
+        let capped = next_rolling_poll_wait(base_64, &mut idle, 0);
+        assert_eq!(capped, Duration::from_micros(15_999));
+        assert!(
+            capped < Duration::from_micros(21_333),
+            "idle cap {capped:?} must stay strictly below the 64-packet 192 kHz ring budget"
+        );
+
+        // Adapting from startup 16-frame seed (2.67 ms) to live 256-frame packets (15 ms).
+        let startup_base = Duration::from_micros(2_666);
+        let live_base = Duration::from_millis(15);
+        let mut idle = startup_base;
+        assert_eq!(next_rolling_poll_wait(live_base, &mut idle, 256), live_base);
+        assert_eq!(idle, live_base);
     }
 }
