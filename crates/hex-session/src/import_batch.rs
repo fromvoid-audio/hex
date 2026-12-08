@@ -59,9 +59,8 @@ impl AudioImportOptions {
             && self.sequence_on_new_track
             && count > 1
         {
-            let mut projected = hex_project::Editor::new(project.clone(), 1)?;
-            let Created::Track(track) =
-                projected.execute(Command::from(hex_project::TrackCommand::InsertTrack {
+            let (_, Created::Track(track)) =
+                project.preview_command(Command::from(hex_project::TrackCommand::InsertTrack {
                     name: project.next_default_track_name(0),
                     before_track,
                 }))?

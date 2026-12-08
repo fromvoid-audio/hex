@@ -163,7 +163,6 @@ pub(crate) fn metadata_pair(
     }
     // Prove a real typed Switch/Copy edge, not arbitrary metadata equivalence.
     for (from, to) in [(source, target), (target, source)] {
-        let mut trial: Option<hex_project::Editor> = None;
         for device in from.devices() {
             if to
                 .device(device.id())
@@ -171,22 +170,18 @@ pub(crate) fn metadata_pair(
             {
                 continue;
             }
-            let editor = match &mut trial {
-                Some(editor) => editor,
-                None => trial.insert(hex_project::Editor::new(from.clone(), 1)?),
-            };
             for action in [
                 hex_project::DeviceComparisonAction::Switch,
                 hex_project::DeviceComparisonAction::CopyFrom(device.active_variant()),
             ] {
-                let candidate = editor.stage_preview(hex_project::Command::from(
+                let (candidate, _) = from.preview_command(hex_project::Command::from(
                     hex_project::DeviceCommand::CompareDevice {
                         device: device.id(),
                         expected: device.active_variant(),
                         action,
                     },
                 ))?;
-                if candidate.as_ref() == to {
+                if &candidate == to {
                     return Ok(true);
                 }
             }

@@ -68,9 +68,11 @@ impl CacheWarmer {
     /// Cancel any in-flight warming work and discard queued tasks so an active
     /// `Request::Open*` does not compete for disk I/O with stale background tasks.
     pub(in crate::service) fn cancel_active(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut guard) = self.shared.0.lock() {
+            self.generation.fetch_add(1, Ordering::AcqRel);
             guard.pending.clear();
+        } else {
+            self.generation.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -105,12 +107,14 @@ impl CacheWarmer {
 
 impl Drop for CacheWarmer {
     fn drop(&mut self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
         let (lock, cvar) = &*self.shared;
         if let Ok(mut guard) = lock.lock() {
+            self.generation.fetch_add(1, Ordering::AcqRel);
             guard.pending.clear();
             guard.stop = true;
             cvar.notify_all();
+        } else {
+            self.generation.fetch_add(1, Ordering::AcqRel);
         }
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();

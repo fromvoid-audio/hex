@@ -21,11 +21,9 @@ pub(super) fn stage(
     };
     // An apparent membership change can share a history edge with other edits.
     // Removing the exact leaf must reproduce the complete normalized target.
-    let mut stripped = Editor::new(with.clone(), 1)?;
-    let exact = stripped
-        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
-        .is_ok()
-        && stripped.project() == without;
+    let exact = with
+        .preview_command(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+        .is_ok_and(|(stripped, _)| stripped == *without);
     Ok(exact.then_some((history, operation)))
 }
 
@@ -60,7 +58,7 @@ pub(super) fn restores_one_track_or_return(before: &Project, after: &Project) ->
     };
     after.device(device).is_some_and(|leaf| !leaf.bypassed())
         && super::hosted_replacement_history::without_effect(after, device)
-            .is_some_and(|without| without.project() == before)
+            .is_some_and(|without| without == *before)
 }
 
 fn added_track_effect<'a>(before: &Project, after: &'a Project) -> Option<(&'a Track, DeviceId)> {

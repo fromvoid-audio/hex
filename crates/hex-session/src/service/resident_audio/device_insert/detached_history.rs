@@ -41,18 +41,12 @@ pub(super) fn stage(
             } else {
                 (edge.project(), editor.project())
             };
-            let mut stripped = Editor::new(with.clone(), 2)?;
-            let exact = stripped
-                .execute(Command::from(
-                    hex_project::DeviceCommand::RemoveInstrument { track },
-                ))
-                .is_ok()
-                && stripped
-                    .execute(Command::from(
-                        hex_project::DeviceCommand::RemoveNativeSource(source),
-                    ))
-                    .is_ok()
-                && stripped.project() == without;
+            let exact = with
+                .preview_commands([
+                    Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
+                    Command::from(hex_project::DeviceCommand::RemoveNativeSource(source)),
+                ])
+                .is_ok_and(|(stripped, _)| stripped == *without);
             Ok(exact.then_some((edge, operation)))
         }
     }

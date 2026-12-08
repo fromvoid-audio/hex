@@ -1,7 +1,7 @@
 //! Console placement is resolved on control-side candidate metadata, never by ID guesses.
 use crate::{SessionError, import_batch::AudioBatchDestination};
 use hex_project::{
-    Command, Created, Editor, Project, SceneId, SessionCellContent, SessionSceneTarget, TrackId,
+    Command, Created, Project, SceneId, SessionCellContent, SessionSceneTarget, TrackId,
 };
 
 /// One source targets a stable cell/row, or creates one normal track and an explicit scene target.
@@ -105,11 +105,10 @@ pub(crate) fn prefix(
                 name: format!("scene {}", project.scenes().len() + 1),
                 before,
             });
-            // The existing projected-Editor law allocates the actual ID on the
-            // captured clone. The unchanged canonical batch repeats that command;
-            // it never scans for a latest ID or commits this projected history.
-            let mut projected = Editor::new(project.clone(), 1)?;
-            let Created::Scene(scene) = projected.execute(command.clone())? else {
+            // Preview allocates the actual ID on a single cloned candidate.
+            // The unchanged canonical batch repeats that command; it never scans
+            // for a latest ID or commits throwaway history.
+            let (_, Created::Scene(scene)) = project.preview_command(command.clone())? else {
                 return Err(SessionError::Invalid(
                     "console insertion did not create a scene",
                 ));
@@ -121,12 +120,13 @@ pub(crate) fn prefix(
             before_track,
             scene,
         } => {
-            let mut projected = Editor::new(project.clone(), 1)?;
             let command = Command::from(hex_project::TrackCommand::InsertTrack {
                 name: track_name.into(),
                 before_track,
             });
-            let Created::Track(track) = projected.execute(command.clone())? else {
+            let (mut projected, Created::Track(track)) =
+                project.preview_command(command.clone())?
+            else {
                 return Err(SessionError::Invalid(
                     "console insertion did not create a track",
                 ));
@@ -134,7 +134,7 @@ pub(crate) fn prefix(
             commands.push(command);
             if let Some(gain) = new_track_gain {
                 let gain_command = Command::from(hex_project::TrackCommand::Gain { track, gain });
-                projected.execute(gain_command.clone())?;
+                projected = projected.preview_command(gain_command.clone())?.0;
                 commands.push(gain_command);
             }
             let scene = match scene {
@@ -144,7 +144,8 @@ pub(crate) fn prefix(
                         name: format!("scene {}", project.scenes().len() + 1),
                         before,
                     });
-                    let Created::Scene(scene) = projected.execute(command.clone())? else {
+                    let (_, Created::Scene(scene)) = projected.preview_command(command.clone())?
+                    else {
                         return Err(SessionError::Invalid(
                             "console insertion did not create a scene",
                         ));
