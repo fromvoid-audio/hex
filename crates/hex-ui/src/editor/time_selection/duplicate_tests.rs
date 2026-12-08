@@ -295,10 +295,12 @@ fn pointer_time_range_move_uses_receipt_across_earlier_ack_repaints_and_refusal(
         view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
             receipt,
             source: source.clone(),
-            range: destination.clone(),
+            destination: PendingTimeRangeDestination::Existing {
+                range: destination.clone(),
+                first_index: 0,
+                last_index: 0,
+            },
             project_scope: false,
-            destination_first_index: 0,
-            destination_last_index: 0,
             source_revision,
             selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
             copy_modifier: false,
@@ -366,10 +368,12 @@ fn pointer_time_range_move_uses_receipt_across_earlier_ack_repaints_and_refusal(
             view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
                 receipt: crate::editor::pending_edit::Receipt::new(view.project_generation),
                 source: source.clone(),
-                range: destination.clone(),
+                destination: PendingTimeRangeDestination::Existing {
+                    range: destination.clone(),
+                    first_index: 0,
+                    last_index: 0,
+                },
                 project_scope: false,
-                destination_first_index: 0,
-                destination_last_index: 0,
                 source_revision,
                 selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
                 copy_modifier,
@@ -383,4 +387,275 @@ fn pointer_time_range_move_uses_receipt_across_earlier_ack_repaints_and_refusal(
             );
         });
     }
+}
+
+fn audio_and_midi_drag_fixture(
+    cx: &mut TestAppContext,
+    wav_name: &str,
+    selection: impl FnOnce(TrackId, TrackId) -> TimeSelection,
+) -> (
+    crate::editor::external_audio_drop_ui_test::BatchFiles,
+    Entity<EditorView>,
+    VisualTestContext,
+    TrackId,
+    TrackId,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let files = crate::editor::external_audio_drop_ui_test::BatchFiles::new();
+    let wav = files.wav(wav_name, 48_000, 96_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(wav)).unwrap();
+    let audio = next(&service).state.project.tracks()[0].id();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            },
+        )))
+        .unwrap();
+    let midi = next(&service).state.project.tracks()[1].id();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: midi,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_raw(4 << 32),
+            },
+        )))
+        .unwrap();
+    let event = next(&service);
+    let initial_selection = selection(audio, midi);
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline drag test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(event.state);
+                view.interaction.time_selection = Some(initial_selection);
+                view.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor {
+                    track: initial_selection.anchor_track,
+                    frame: initial_selection.anchor_frame,
+                    generation: view.project_generation,
+                    pulse_color: 0,
+                    pulse_started: Instant::now(),
+                });
+                view.focus.focus(window);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    (files, editor, visual, audio, midi)
+}
+
+#[gpui::test]
+fn time_selection_drag_between_tracks_renders_insert_line_retains_delayed_ack_and_commits_new_track(
+    cx: &mut TestAppContext,
+) {
+    let (_files, editor, mut visual, audio, midi) =
+        audio_and_midi_drag_fixture(cx, "slice-between.wav", |audio, _| TimeSelection {
+            anchor_track: Some(audio),
+            end_track: Some(audio),
+            anchor_frame: 24_000,
+            end_frame: 72_000,
+        });
+
+    let (grab_x, grab_y, seam_y) = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let viewport = view.visible_viewport(state.timeline_frames);
+        let t0 = *view.timeline_caches.drag_lanes.get(&audio).unwrap();
+        let t0_full = view.painted_track_drop_lane(audio).unwrap();
+        let t1_full = view.painted_track_drop_lane(midi).unwrap();
+        let grab_x = t0.left + (36_000 - viewport.start) as f32 / viewport.length as f32 * t0.width;
+        let grab_y = t0.top + header_hit_height(t0.height) * 0.5;
+        let seam_y = (t0_full.top + t0_full.height + t1_full.top) * 0.5;
+        (grab_x, grab_y, seam_y)
+    });
+
+    // Drag onto the seam between t0 and t1: track-insert-preview must appear.
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.begin_time_range_move_gesture(grab_x, grab_y));
+        assert!(view.update_time_range_move_gesture(grab_x + 40.0, seam_y, true));
+        assert!(
+            view.time_range_move_display().is_none(),
+            "new-track seam drop must not show an existing-track overlay"
+        );
+        assert!(view.time_range_move_insertion_line_y().is_some());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("track-insert-preview").is_some(),
+        "dragging a time selection onto the seam between tracks must paint track-insert-preview"
+    );
+
+    // Release and repaint BEFORE draining worker completion: delayed ACK must keep the insert line.
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.finish_time_range_move_gesture());
+        assert!(matches!(
+            view.interaction
+                .pending_time_range_move
+                .as_ref()
+                .map(|pending| &pending.destination),
+            Some(PendingTimeRangeDestination::NewTracks {
+                before_track: Some(before),
+                ..
+            }) if *before == midi
+        ));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("track-insert-preview").is_some(),
+        "track-insert-preview must persist across repaints during delayed ACK without flicker"
+    );
+
+    // Drain worker completion: new track is inserted between audio and midi with the moved slice.
+    pump(&editor, &mut visual);
+    let created = editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(view.interaction.pending_time_range_move.is_none());
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.tracks().len(), 3);
+        let created = project.tracks()[1].id();
+        assert_eq!(project.tracks()[0].id(), audio);
+        assert_eq!(project.tracks()[2].id(), midi);
+        assert_eq!(project.track(created).unwrap().clips().len(), 1);
+        assert_eq!(
+            project.track(created).unwrap().clips()[0].duration(),
+            48_000
+        );
+        // Source audio clip was split around [24_000, 72_000).
+        assert_eq!(project.track(audio).unwrap().clips().len(), 2);
+        let selection = view
+            .normalized_time_selection()
+            .expect("selection on new track");
+        assert_eq!(selection.tracks(), &[created]);
+        assert_eq!(selection.duration(), 48_000);
+        created
+    });
+    assert!(visual.debug_bounds("track-insert-preview").is_none());
+
+    // Single undo removes the created track and restores the unsplit source clip.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.tracks().len(), 2);
+        assert!(project.track(created).is_none());
+        assert_eq!(project.track(audio).unwrap().clips().len(), 1);
+        assert_eq!(project.track(audio).unwrap().clips()[0].duration(), 96_000);
+    });
+}
+
+#[gpui::test]
+fn multitrack_time_selection_option_drag_to_tail_copies_into_new_tracks_and_handles_refusal(
+    cx: &mut TestAppContext,
+) {
+    let (_files, editor, mut visual, audio, midi) =
+        audio_and_midi_drag_fixture(cx, "multi-tail.wav", |audio, midi| TimeSelection {
+            anchor_track: Some(audio),
+            end_track: Some(midi),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+
+    let (grab_x, grab_y, tail_y, source, source_revision) = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let viewport = view.visible_viewport(state.timeline_frames);
+        let t0 = *view.timeline_caches.drag_lanes.get(&audio).unwrap();
+        let t1_full = view.painted_track_drop_lane(midi).unwrap();
+        let grab_x = t0.left + (12_000 - viewport.start) as f32 / viewport.length as f32 * t0.width;
+        let grab_y = t0.top + header_hit_height(t0.height) * 0.5;
+        let tail_y = t1_full.top + t1_full.height + 12.0;
+        (
+            grab_x,
+            grab_y,
+            tail_y,
+            view.normalized_time_selection().unwrap(),
+            state.revision,
+        )
+    });
+
+    // Submission refusal retires queued NewTracks custodies for both move and copy.
+    for copy_modifier in [false, true] {
+        editor.update(&mut visual, |view, _| {
+            let cmd = if copy_modifier {
+                Command::from(hex_project::ClipCommand::CopyTimeRangeToNewTracks {
+                    range: source.clone(),
+                    before_track: None,
+                    frame: 24_000,
+                    initial_gain: None,
+                })
+            } else {
+                Command::from(hex_project::ClipCommand::MoveTimeRangeToNewTracks {
+                    range: source.clone(),
+                    before_track: None,
+                    frame: 24_000,
+                    initial_gain: None,
+                })
+            };
+            let request = Request::Edit(cmd);
+            view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+                receipt: crate::editor::pending_edit::Receipt::new(view.project_generation),
+                source: source.clone(),
+                destination: PendingTimeRangeDestination::NewTracks {
+                    before_track: None,
+                    insertion_line_y: tail_y,
+                    start_frame: 24_000,
+                    end_frame: 72_000,
+                },
+                project_scope: false,
+                source_revision,
+                selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
+                copy_modifier,
+                keyboard: None,
+            });
+            assert!(view.pending_time_range_move_matches(&request));
+            assert!(view.retire_unsubmitted_request(&request, Some("refused")));
+            assert!(view.interaction.pending_time_range_move.is_none());
+        });
+    }
+
+    // Option-drag [audio, midi] into the tail below the last track: appends 2 new tracks.
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.begin_time_range_move_gesture(grab_x, grab_y));
+        assert!(view.update_time_range_copy_modifier(true));
+        assert!(view.update_time_range_move_gesture(grab_x + 24.0, tail_y, true));
+        assert!(view.time_range_move_insertion_line_y().is_some());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("track-insert-preview").is_some());
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.finish_time_range_move_gesture());
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.tracks().len(), 4);
+        let first = project.tracks()[2].id();
+        let last = project.tracks()[3].id();
+        // Original audio and midi tracks remain intact under Option-copy.
+        assert_eq!(project.track(audio).unwrap().clips().len(), 1);
+        assert_eq!(project.track(midi).unwrap().midi_clips().len(), 1);
+        // Appended tracks receive the copied audio and MIDI slices in row order.
+        assert_eq!(project.track(first).unwrap().clips().len(), 1);
+        assert_eq!(project.track(last).unwrap().midi_clips().len(), 1);
+        let selection = view
+            .normalized_time_selection()
+            .expect("selection on appended tracks");
+        assert_eq!(selection.tracks(), &[first, last]);
+    });
 }

@@ -130,6 +130,30 @@ impl Project {
                 track,
                 frame,
             } => crate::time_range::copy_range(self, &range, track, frame),
+            ClipCommand::MoveTimeRangeToNewTracks {
+                range,
+                before_track,
+                frame,
+                initial_gain,
+            } => crate::time_range::move_range_to_new_tracks(
+                self,
+                &range,
+                before_track,
+                frame,
+                initial_gain,
+            ),
+            ClipCommand::CopyTimeRangeToNewTracks {
+                range,
+                before_track,
+                frame,
+                initial_gain,
+            } => crate::time_range::copy_range_to_new_tracks(
+                self,
+                &range,
+                before_track,
+                frame,
+                initial_gain,
+            ),
             ClipCommand::DuplicateClips(clips) => crate::clip_duplicate::apply(self, clips),
             ClipCommand::GroupClips(clips) => crate::clip_consolidate::apply(self, clips),
             ClipCommand::GroupTimeRange(range) => {

@@ -206,6 +206,35 @@ impl EditorView {
         gesture.pointer_x = x;
         gesture.pointer_y = y;
         gesture.free_modifier = free;
+        if !self.interaction.time_selection_project_scope
+            && let Some((before_track, timeline, insertion_line_y)) =
+                self.painted_track_insertion_target(x, y)
+        {
+            if !can_insert_range_tracks(&state.project, &gesture.range) {
+                gesture.preview = None;
+                self.interaction.time_range_move_gesture = Some(gesture);
+                return true;
+            }
+            if let Some((start_frame, end_frame)) = self.time_range_move_frame_bounds(
+                state,
+                &gesture,
+                x,
+                timeline.left,
+                timeline.width,
+                free,
+            ) {
+                gesture.preview = Some(TimeRangeMovePreview {
+                    destination: TimeRangeMoveDestination::NewTracks {
+                        before_track,
+                        insertion_line_y,
+                    },
+                    start_frame,
+                    end_frame,
+                });
+            }
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        }
         let Some((Some(pointer_track), lane)) = self.time_gesture_lane_near_y(y) else {
             self.interaction.time_range_move_gesture = Some(gesture);
             return true;
@@ -253,24 +282,9 @@ impl EditorView {
             self.interaction.time_range_move_gesture = Some(gesture);
             return true;
         }
-        let viewport = self.visible_viewport(state.timeline_frames);
-        let Some(pointer_frame) =
-            super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        let Some((start_frame, end_frame)) =
+            self.time_range_move_frame_bounds(state, &gesture, x, lane.left, lane.width, free)
         else {
-            self.interaction.time_range_move_gesture = Some(gesture);
-            return true;
-        };
-        let candidate_frame = pointer_frame.saturating_sub(gesture.grab_frame_offset);
-        let Some(candidate_frame) = self
-            .timeline_nav
-            .snap_grid
-            .with_platform_modifier(free)
-            .snap_frame(&state.project, candidate_frame, viewport, lane.width)
-        else {
-            self.interaction.time_range_move_gesture = Some(gesture);
-            return true;
-        };
-        let Some(end_frame) = candidate_frame.checked_add(gesture.range.duration()) else {
             self.interaction.time_range_move_gesture = Some(gesture);
             return true;
         };
@@ -279,15 +293,39 @@ impl EditorView {
             return true;
         };
         gesture.preview = Some(TimeRangeMovePreview {
-            first_track: first_track.id(),
-            last_track: last_track.id(),
-            first_index,
-            last_index,
-            start_frame: candidate_frame,
+            destination: TimeRangeMoveDestination::ExistingTracks {
+                first_track: first_track.id(),
+                last_track: last_track.id(),
+                first_index,
+                last_index,
+            },
+            start_frame,
             end_frame,
         });
         self.interaction.time_range_move_gesture = Some(gesture);
         true
+    }
+
+    fn time_range_move_frame_bounds(
+        &self,
+        state: &hex_session::service::ViewState,
+        gesture: &TimeRangeMoveGesture,
+        x: f32,
+        lane_left: f32,
+        lane_width: f32,
+        free: bool,
+    ) -> Option<(u64, u64)> {
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let pointer_frame =
+            super::super::seek::pointer_to_frame(x, lane_left, lane_width, viewport)?;
+        let candidate_frame = pointer_frame.saturating_sub(gesture.grab_frame_offset);
+        let candidate_frame = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, candidate_frame, viewport, lane_width)?;
+        let end_frame = candidate_frame.checked_add(gesture.range.duration())?;
+        Some((candidate_frame, end_frame))
     }
 
     pub(in super::super) fn finish_time_range_move_gesture(&mut self) -> bool {
@@ -316,85 +354,144 @@ impl EditorView {
         let Some(preview) = gesture.preview else {
             return true;
         };
-        if preview.first_track == gesture.range.tracks()[0]
-            && gesture.range.tracks().last().copied() == Some(preview.last_track)
-            && preview.start_frame == gesture.range.start()
-        {
-            return true;
-        }
         if self.edit_pending() {
             return true;
         }
         let Some(state) = self.state.as_ref() else {
             return true;
         };
-        let Some(first) = state
-            .project
-            .tracks()
-            .iter()
-            .position(|track| track.id() == preview.first_track)
-        else {
-            return true;
-        };
-        let Some(last) = state
-            .project
-            .tracks()
-            .iter()
-            .position(|track| track.id() == preview.last_track)
-        else {
-            return true;
-        };
-        let Some((_, _, source_contiguous)) = time_range_track_span(&state.project, &gesture.range)
-        else {
-            return true;
-        };
-        let destination_tracks = if source_contiguous {
-            let Some(rows) = state.project.tracks().get(first..=last) else {
-                return true;
-            };
-            if !self.interaction.time_selection_project_scope
-                && !rows
-                    .iter()
-                    .all(|track| self.arrangement_track_visible(track.id()))
-            {
-                return true;
-            }
-            rows.iter().map(|track| track.id()).collect()
-        } else {
-            if !self.interaction.time_selection_project_scope
-                && !gesture
-                    .range
-                    .tracks()
-                    .iter()
-                    .all(|id| self.arrangement_track_visible(*id))
-            {
-                return true;
-            }
-            gesture.range.tracks().to_vec()
-        };
-        let Ok(destination) =
-            hex_project::TimeRange::new(destination_tracks, preview.start_frame, preview.end_frame)
-        else {
-            return true;
-        };
-        let target = preview.first_track;
         let source_revision = gesture.revision;
         let source = gesture.range.clone();
         let project_scope = self.interaction.time_selection_project_scope;
-        let command = if gesture.copy_modifier {
-            Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
-                range: gesture.range,
-                track: target,
-                frame: destination.start(),
-            })
-        } else {
-            Command::from(hex_project::ClipCommand::MoveTimeRange {
-                range: gesture.range,
-                track: target,
-                frame: destination.start(),
-            })
-        }
-        .with_locked_automation(self.tracks.automation_view.locked);
+        let (command, destination) = match preview.destination {
+            TimeRangeMoveDestination::NewTracks {
+                before_track,
+                insertion_line_y,
+            } => {
+                if !can_insert_range_tracks(&state.project, &gesture.range) {
+                    self.error = Some("track limit reached".into());
+                    return true;
+                }
+                let initial_gain = match self.settings.track_defaults.captured_gain() {
+                    Ok(gain) => Some(gain),
+                    Err(error) => {
+                        self.error = Some(error.into());
+                        return true;
+                    }
+                };
+                let command = if gesture.copy_modifier {
+                    Command::from(hex_project::ClipCommand::CopyTimeRangeToNewTracks {
+                        range: gesture.range,
+                        before_track,
+                        frame: preview.start_frame,
+                        initial_gain,
+                    })
+                } else {
+                    Command::from(hex_project::ClipCommand::MoveTimeRangeToNewTracks {
+                        range: gesture.range,
+                        before_track,
+                        frame: preview.start_frame,
+                        initial_gain,
+                    })
+                }
+                .with_locked_automation(self.tracks.automation_view.locked);
+                (
+                    command,
+                    PendingTimeRangeDestination::NewTracks {
+                        before_track,
+                        insertion_line_y,
+                        start_frame: preview.start_frame,
+                        end_frame: preview.end_frame,
+                    },
+                )
+            }
+            TimeRangeMoveDestination::ExistingTracks {
+                first_track,
+                last_track,
+                ..
+            } => {
+                if first_track == gesture.range.tracks()[0]
+                    && gesture.range.tracks().last().copied() == Some(last_track)
+                    && preview.start_frame == gesture.range.start()
+                {
+                    return true;
+                }
+                let Some(first) = state
+                    .project
+                    .tracks()
+                    .iter()
+                    .position(|track| track.id() == first_track)
+                else {
+                    return true;
+                };
+                let Some(last) = state
+                    .project
+                    .tracks()
+                    .iter()
+                    .position(|track| track.id() == last_track)
+                else {
+                    return true;
+                };
+                let Some((_, _, source_contiguous)) =
+                    time_range_track_span(&state.project, &gesture.range)
+                else {
+                    return true;
+                };
+                let destination_tracks = if source_contiguous {
+                    let Some(rows) = state.project.tracks().get(first..=last) else {
+                        return true;
+                    };
+                    if !self.interaction.time_selection_project_scope
+                        && !rows
+                            .iter()
+                            .all(|track| self.arrangement_track_visible(track.id()))
+                    {
+                        return true;
+                    }
+                    rows.iter().map(|track| track.id()).collect()
+                } else {
+                    if !self.interaction.time_selection_project_scope
+                        && !gesture
+                            .range
+                            .tracks()
+                            .iter()
+                            .all(|id| self.arrangement_track_visible(*id))
+                    {
+                        return true;
+                    }
+                    gesture.range.tracks().to_vec()
+                };
+                let Ok(range) = hex_project::TimeRange::new(
+                    destination_tracks,
+                    preview.start_frame,
+                    preview.end_frame,
+                ) else {
+                    return true;
+                };
+                let command = if gesture.copy_modifier {
+                    Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+                        range: gesture.range,
+                        track: first_track,
+                        frame: range.start(),
+                    })
+                } else {
+                    Command::from(hex_project::ClipCommand::MoveTimeRange {
+                        range: gesture.range,
+                        track: first_track,
+                        frame: range.start(),
+                    })
+                }
+                .with_locked_automation(self.tracks.automation_view.locked);
+                (
+                    command,
+                    PendingTimeRangeDestination::Existing {
+                        range,
+                        first_index: first,
+                        last_index: last,
+                    },
+                )
+            }
+        };
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
                 "selection intent exhausted · reopen the editor before moving or copying time"
@@ -406,10 +503,8 @@ impl EditorView {
             receipt: Receipt::new(self.project_generation),
             selection_intent_epoch,
             source,
-            range: destination,
+            destination,
             project_scope,
-            destination_first_index: first,
-            destination_last_index: last,
             source_revision,
             copy_modifier: gesture.copy_modifier,
             keyboard: None,
@@ -459,10 +554,14 @@ impl EditorView {
             {
                 keyboard.recovery_attempted = true;
                 pending.receipt = Receipt::new(self.project_generation);
+                let PendingTimeRangeDestination::Existing { range, .. } = &pending.destination
+                else {
+                    return 0;
+                };
                 let request = Request::Edit(
                     Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
                         track: pending.source.tracks()[0],
-                        frame: pending.range.start(),
+                        frame: range.start(),
                         range: pending.source.clone(),
                     })
                     .with_locked_automation(self.tracks.automation_view.locked),
@@ -502,32 +601,55 @@ impl EditorView {
         {
             return 0;
         }
-        let (first_track, last_track) = if pending.project_scope {
-            let Some(first) = event.state.project.tracks().first().map(|track| track.id()) else {
-                self.interaction.time_selection = None;
-                self.interaction.time_selection_project_scope = false;
-                self.interaction.edit_cursor = None;
-                return 0;
-            };
-            let Some(last) = event.state.project.tracks().last().map(|track| track.id()) else {
-                self.interaction.time_selection = None;
-                self.interaction.time_selection_project_scope = false;
-                self.interaction.edit_cursor = None;
-                return 0;
-            };
-            (first, last)
-        } else {
-            let Some((&first, rest)) = pending.range.tracks().split_first() else {
-                return 0;
-            };
-            (first, rest.last().copied().unwrap_or(first))
+        let (first_track, last_track, start_frame, end_frame) = match pending.destination {
+            PendingTimeRangeDestination::Existing { range, .. } => {
+                let (first_track, last_track) = if pending.project_scope {
+                    let Some(first) = event.state.project.tracks().first().map(|track| track.id())
+                    else {
+                        self.interaction.time_selection = None;
+                        self.interaction.time_selection_project_scope = false;
+                        self.interaction.edit_cursor = None;
+                        return 0;
+                    };
+                    let Some(last) = event.state.project.tracks().last().map(|track| track.id())
+                    else {
+                        self.interaction.time_selection = None;
+                        self.interaction.time_selection_project_scope = false;
+                        self.interaction.edit_cursor = None;
+                        return 0;
+                    };
+                    (first, last)
+                } else {
+                    let Some((&first, rest)) = range.tracks().split_first() else {
+                        return 0;
+                    };
+                    (first, rest.last().copied().unwrap_or(first))
+                };
+                (first_track, last_track, range.start(), range.end())
+            }
+            PendingTimeRangeDestination::NewTracks {
+                start_frame,
+                end_frame,
+                ..
+            } => {
+                let (first_track, last_track) = match event.created {
+                    Some(hex_project::Created::Track(track)) => (track, track),
+                    Some(hex_project::Created::Tracks { first, last }) => (first, last),
+                    _ => return 0,
+                };
+                if event.state.project.track(first_track).is_none()
+                    || event.state.project.track(last_track).is_none()
+                {
+                    return 0;
+                }
+                (first_track, last_track, start_frame, end_frame)
+            }
         };
-        let start_frame = pending.range.start();
         self.interaction.time_selection = Some(TimeSelection {
             anchor_track: Some(first_track),
             end_track: Some(last_track),
             anchor_frame: start_frame,
-            end_frame: pending.range.end(),
+            end_frame,
         });
         if let Some(cursor) = &mut self.interaction.edit_cursor {
             cursor.track = Some(last_track);
@@ -555,6 +677,14 @@ impl EditorView {
         gesture.copy_modifier = held;
         true
     }
+}
+
+fn can_insert_range_tracks(project: &hex_project::Project, range: &hex_project::TimeRange) -> bool {
+    project
+        .tracks()
+        .len()
+        .checked_add(range.tracks().len())
+        .is_some_and(|total| total <= hex_project::MAX_TRACKS)
 }
 
 fn time_range_track_span(

@@ -141,6 +141,8 @@ impl Command {
                 | ClipCommand::InsertTimeRangeOnSourceTracks { .. }
                 | ClipCommand::MoveTimeRange { .. }
                 | ClipCommand::CopyTimeRangeTo { .. }
+                | ClipCommand::MoveTimeRangeToNewTracks { .. }
+                | ClipCommand::CopyTimeRangeToNewTracks { .. }
                 | ClipCommand::SplitTracksAtFrame { .. }
                 | ClipCommand::SplitTimeRange { .. }
                 | ClipCommand::CreateArrangementFades { .. }

@@ -118,6 +118,32 @@ impl Project {
                     track,
                     frame,
                 } => crate::time_range::copy_range_with_policy(self, &range, track, frame, locked),
+                ClipCommand::MoveTimeRangeToNewTracks {
+                    range,
+                    before_track,
+                    frame,
+                    initial_gain,
+                } => crate::time_range::move_range_to_new_tracks_with_policy(
+                    self,
+                    &range,
+                    before_track,
+                    frame,
+                    initial_gain,
+                    locked,
+                ),
+                ClipCommand::CopyTimeRangeToNewTracks {
+                    range,
+                    before_track,
+                    frame,
+                    initial_gain,
+                } => crate::time_range::copy_range_to_new_tracks_with_policy(
+                    self,
+                    &range,
+                    before_track,
+                    frame,
+                    initial_gain,
+                    locked,
+                ),
                 ClipCommand::PasteClips {
                     clipboard,
                     track,

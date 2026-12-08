@@ -70,12 +70,23 @@ pub(super) struct TimeRangeMoveGesture {
     preview: Option<TimeRangeMovePreview>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TimeRangeMoveDestination {
+    ExistingTracks {
+        first_track: TrackId,
+        last_track: TrackId,
+        first_index: usize,
+        last_index: usize,
+    },
+    NewTracks {
+        before_track: Option<TrackId>,
+        insertion_line_y: f32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct TimeRangeMovePreview {
-    first_track: TrackId,
-    last_track: TrackId,
-    first_index: usize,
-    last_index: usize,
+    destination: TimeRangeMoveDestination,
     start_frame: u64,
     end_frame: u64,
 }
@@ -91,13 +102,26 @@ pub(super) struct TimeRangeMoveDisplay<'a> {
 }
 
 #[derive(Debug)]
+pub(super) enum PendingTimeRangeDestination {
+    Existing {
+        range: hex_project::TimeRange,
+        first_index: usize,
+        last_index: usize,
+    },
+    NewTracks {
+        before_track: Option<TrackId>,
+        insertion_line_y: f32,
+        start_frame: u64,
+        end_frame: u64,
+    },
+}
+
+#[derive(Debug)]
 pub(super) struct PendingTimeRangeMove {
     pub(super) receipt: Receipt,
     pub source: hex_project::TimeRange,
-    pub range: hex_project::TimeRange,
+    pub destination: PendingTimeRangeDestination,
     pub project_scope: bool,
-    pub destination_first_index: usize,
-    pub destination_last_index: usize,
     pub source_revision: u64,
     pub selection_intent_epoch: u64,
     pub copy_modifier: bool,

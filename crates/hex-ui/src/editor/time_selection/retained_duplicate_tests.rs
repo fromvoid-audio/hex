@@ -1283,15 +1283,17 @@ fn refused_worker_copy_preserves_source_selection(cx: &mut TestAppContext) {
         view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
             receipt,
             source: source.clone(),
-            range: hex_project::TimeRange::new(
-                tracks[..1].to_vec(),
-                source.end(),
-                source.end() + source.duration(),
-            )
-            .unwrap(),
+            destination: PendingTimeRangeDestination::Existing {
+                range: hex_project::TimeRange::new(
+                    tracks[..1].to_vec(),
+                    source.end(),
+                    source.end() + source.duration(),
+                )
+                .unwrap(),
+                first_index: 0,
+                last_index: 0,
+            },
             project_scope: false,
-            destination_first_index: 0,
-            destination_last_index: 0,
             source_revision: before.revision,
             selection_intent_epoch: view.interaction.selection_intent_epoch.unwrap(),
             copy_modifier: true,
