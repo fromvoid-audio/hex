@@ -299,7 +299,7 @@ pub(super) fn button(
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "insert device here".into(),
+                description: theme::text("insert device here"),
             })
             .into()
         })
@@ -462,7 +462,7 @@ pub(super) fn empty_chain_section(
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "insert device here".into(),
+                description: theme::text("insert device here"),
             })
             .into()
         })

@@ -115,6 +115,7 @@ pub(in crate::editor) fn close(
     cx: &mut Context<EditorView>,
 ) {
     view.device_panel.add_menu_open = false;
+    view.device_panel.add_menu_target = None;
     view.focus.focus(window);
     cx.notify();
 }

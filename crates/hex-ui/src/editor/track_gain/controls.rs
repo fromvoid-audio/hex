@@ -132,10 +132,8 @@ impl EditorView {
                         // Gesture pumping bypasses ordinary edit admission while recording.
                         let reason = if live_auto {
                             None
-                        } else if view.recording.gain.blocks_edits()
-                            || view.midi_editor.recorder.blocks_edits()
-                        {
-                            Some("finish gain recording before changing track volume")
+                        } else if view.any_recording_blocks_edits() {
+                            Some("finish recording before changing track volume")
                         } else if view
                             .state
                             .as_ref()
@@ -237,10 +235,7 @@ impl EditorView {
             });
         let live_auto =
             self.can_record_unarmed_mixer_control(id, GestureTarget::TrackGain { track: id });
-        let enabled = (live_auto
-            || (!automated(track)
-                && !self.recording.gain.blocks_edits()
-                && !self.midi_editor.recorder.blocks_edits()))
+        let enabled = (live_auto || (!automated(track) && !self.any_recording_blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
         let binding = &self.tracks.gain_controls.bindings[&id];
@@ -521,8 +516,7 @@ impl EditorView {
                         && !live_auto
                         && view.audio_pub.document_audio_mode
                             == hex_session::DocumentAudioMode::Resident
-                        && !view.recording.gain.blocks_edits()
-                        && !view.midi_editor.recorder.blocks_edits()
+                        && !view.any_recording_blocks_edits()
                         && let Some(reason) = gain_recovery_blocker(view)
                     {
                         view.error = Some(reason.into());
@@ -535,8 +529,7 @@ impl EditorView {
                         && ((view.audio_pub.document_audio_mode
                             != hex_session::DocumentAudioMode::Resident
                             && !explicit_gain)
-                            || view.recording.gain.blocks_edits()
-                            || view.midi_editor.recorder.blocks_edits()
+                            || view.any_recording_blocks_edits()
                             || view.mixer_edit_blocked()
                             || view.audio_pub.pending_restart_request.is_some()
                             || view.tracks.gain_controls.pending_recovery.is_some())
@@ -594,8 +587,7 @@ impl EditorView {
                                     return;
                                 };
                                 if view.edit_pending()
-                                    || view.recording.gain.blocks_edits()
-                                    || view.midi_editor.recorder.blocks_edits()
+                                    || view.any_recording_blocks_edits()
                                     || !view.enqueue_device_barrier(
                                         hex_session::service::Request::Edit(command),
                                     )
@@ -660,8 +652,7 @@ impl EditorView {
         let enabled = (live_auto
             || ((self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 || key.supports_atomic_gain())
-                && !self.recording.gain.blocks_edits()
-                && !self.midi_editor.recorder.blocks_edits()))
+                && !self.any_recording_blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
         let binding = &self.tracks.gain_controls.mixer[&key];

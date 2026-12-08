@@ -399,8 +399,7 @@ impl EditorView {
                     || self.persistence.save_dialog_open
                     || self.device_panel.gesture.snapshot().is_some()
                     || self.settings.tuning.client.snapshot().is_some()
-                    || self.midi_editor.recorder.blocks_edits()
-                    || self.recording.gain.blocks_edits()
+                    || self.any_recording_blocks_edits()
                     || self.recording.computer_keyboard.input.is_some()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.session_grid.pending_session_ticket.is_some()

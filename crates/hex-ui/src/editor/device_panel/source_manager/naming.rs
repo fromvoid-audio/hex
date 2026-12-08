@@ -242,7 +242,7 @@ pub(in super::super) fn button(
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "browse sources · shift-tab from workspace".into(),
+                description: theme::text("browse sources · shift-tab from workspace"),
             })
             .into()
         })

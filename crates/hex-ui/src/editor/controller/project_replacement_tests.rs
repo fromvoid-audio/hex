@@ -200,6 +200,61 @@ fn audio_track_arm_clears_when_the_track_is_removed_or_project_replaced(cx: &mut
 }
 
 #[gpui::test]
+fn focused_return_and_track_io_menu_clear_on_removal_and_project_replace(cx: &mut TestAppContext) {
+    let window = cx.add_window(|window, cx| {
+        let service = Service::new(48_000, 8, 8_000_000).expect("test service");
+        EditorView::new(window, cx, service, Err("offline test".into()))
+    });
+    let (base_project, track, _, _) = eq8_project();
+    let mut with_return = Editor::new((*base_project).clone(), 8).unwrap();
+    with_return
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap();
+    let return_id = with_return.project().return_tracks()[0].id();
+    let project_with_return = Arc::new(with_return.project().clone());
+    with_return
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            return_id,
+        )))
+        .unwrap();
+    with_return
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
+    let project_after_removals = Arc::new(with_return.project().clone());
+
+    window
+        .update(cx, |view, _, _| {
+            view.receive(event(Arc::clone(&project_with_return), 1, true));
+            view.session_grid.focused_return = Some(return_id);
+            view.tracks.io.menu = Some(crate::editor::track_io::TrackIoMenu {
+                generation: view.project_generation,
+                track,
+                kind: crate::editor::track_io::TrackIoMenuKind::Input,
+            });
+
+            // Removing the return track and track prunes both pointers.
+            view.receive(event(project_after_removals, 2, false));
+            assert!(view.session_grid.focused_return.is_none());
+            assert!(view.tracks.io.menu.is_none());
+
+            // Replacing the project clears both pointers unconditionally.
+            view.receive(event(Arc::clone(&project_with_return), 3, false));
+            view.session_grid.focused_return = Some(return_id);
+            view.tracks.io.menu = Some(crate::editor::track_io::TrackIoMenu {
+                generation: view.project_generation,
+                track,
+                kind: crate::editor::track_io::TrackIoMenuKind::Output,
+            });
+            view.receive(event(project_with_return, 4, true));
+            assert!(view.session_grid.focused_return.is_none());
+            assert!(view.tracks.io.menu.is_none());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut TestAppContext) {
     let window = cx.add_window(|window, cx| {
         let service = Service::new(48_000, 8, 8_000_000).expect("test service");

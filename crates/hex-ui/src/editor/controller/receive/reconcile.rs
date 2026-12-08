@@ -39,6 +39,8 @@ impl EditorView {
             self.settings.project_target_gain.clear_all();
             self.pending_edits.pending_project_tempo = None;
             self.session_grid.send_menu_track = None;
+            self.session_grid.focused_return = None;
+            self.tracks.io.menu = None;
             self.recording.capture_midi.reset();
             self.recording.capture_automation.reset();
             self.settings.playback.pending = None;
@@ -199,6 +201,21 @@ impl EditorView {
                 self.session_grid.copy_source = None;
             }
             self.tracks.selection.reconcile(&state.project);
+            if self.session_grid.focused_return.is_some_and(|id| {
+                state
+                    .project
+                    .return_tracks()
+                    .iter()
+                    .all(|ret| ret.id() != id)
+            }) {
+                self.session_grid.focused_return = None;
+            }
+            if self.tracks.io.menu.is_some_and(|menu| {
+                menu.generation != self.project_generation
+                    || state.project.track(menu.track).is_none()
+            }) {
+                self.tracks.io.menu = None;
+            }
             if self.selected_track.is_some() || self.session_grid.focused_return.is_some() {
                 self.device_panel.main_selected = None;
             }
