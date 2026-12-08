@@ -43,6 +43,7 @@ impl PreparedFilter {
         let sample_rate = f64::from(rate);
         let frame = build_frame(settings, rate)?;
         let modulation_smoother = OnePoleSmoother::new(0.0, rate, 0.002)
+            .and_then(|s| s.with_snap_epsilon(1.0e-6))
             .map_err(|_| DeviceContractError::InvalidParameterValue)?;
         let env_attack_coeff = envelope_pole(rate, settings.float(ENV_ATTACK))?;
         let env_release_coeff = envelope_pole(rate, settings.float(ENV_RELEASE))?;

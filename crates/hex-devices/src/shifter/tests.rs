@@ -822,3 +822,22 @@ fn tone_filter_tracks_signal_across_21990_hz_threshold_at_192khz() {
         "tone_state must track signal at >=21990 Hz to prevent step clicks, got {tone_mag}"
     );
 }
+
+#[test]
+fn shifter_dry_wet_zero_sanitizes_active_nan_and_bypassed_preserves_buffer() {
+    let base = SHIFTER_DEFINITION.default_state().unwrap();
+    let dry_state = patch(&base, parameter::DRY_WET, ParameterValue::Float(0.0));
+    let mut rt = prepare_runtime(&dry_state, 48_000, &[]);
+    let mut block = [[0.5_f32, -0.5], [f32::NAN, 0.25]];
+    rt.begin_block();
+    rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert_eq!(block[1], [0.0, 0.25]);
+
+    let mut bypassed_rt = prepare_runtime(&dry_state, 48_000, &[]);
+    let mut bypassed_buf = [[f32::INFINITY, f32::NEG_INFINITY]];
+    bypassed_rt.begin_block();
+    bypassed_rt.process_bypassed_block_with_clock(&mut bypassed_buf, None, &EMPTY_DEVICE_RESOURCES);
+    bypassed_rt.commit_block();
+    assert!(bypassed_buf[0][0].is_infinite() && bypassed_buf[0][1].is_infinite());
+}

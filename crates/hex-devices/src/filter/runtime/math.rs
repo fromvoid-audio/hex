@@ -5,8 +5,9 @@ use super::*;
 
 /// Worst-case resonant filter/comb tail ceiling in seconds.
 pub(super) const MAX_TAIL_SECONDS: u32 = 6;
-/// Fixed inline comb delay line capacity per channel (zero heap allocation).
-pub(in crate::filter) const MAX_COMB_DELAY: usize = 512;
+/// Fixed inline comb delay line capacity per channel (zero heap allocation;
+/// covers the 96 Hz comb floor at 192 kHz: 192_000 / 96 = 2_000 <= 2_046).
+pub(in crate::filter) const MAX_COMB_DELAY: usize = 2_048;
 pub(super) const MAX_COMB_MASK: usize = MAX_COMB_DELAY - 1;
 /// Explicit fallback tempo (120 BPM) when `NativeInstrumentClock` is unavailable.
 pub(super) const DEFAULT_BPM: f64 = 120.0;

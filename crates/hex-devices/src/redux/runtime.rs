@@ -115,10 +115,10 @@ impl ReduxRuntime {
     ) {
         let bypassed = params.bypassed;
         let wet_mix = params.wet_mix;
-        let mut sample = *frame;
-        if !sample.iter().all(|s| s.is_finite()) {
-            sample = [0.0; 2];
-        }
+        let sample = [
+            if frame[0].is_finite() { frame[0] } else { 0.0 },
+            if frame[1].is_finite() { frame[1] } else { 0.0 },
+        ];
         if sample == [0.0; 2] {
             let limit = self.base.silence_frames;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);

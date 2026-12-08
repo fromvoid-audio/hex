@@ -176,7 +176,7 @@ impl FilterRuntime {
                     );
                     let envelope = f64::from(env_level as f32) * envelope_depth;
                     let m = mod0.advance_toward(envelope + 0.0);
-                    let (vg, vnorm) = if m == 0.0 {
+                    let (vg, vnorm) = if m.abs() < 1.0e-6 {
                         (static_vg, static_vnorm)
                     } else {
                         let mod_cut = (cache.base_cutoff * (m * std::f64::consts::LN_2).exp())

@@ -459,3 +459,20 @@ fn delay_mode_sub_two_frame_delay_does_not_read_unwritten_ring_slot() {
         "delay_frames in [1.0, 2.0) must not read unwritten ring[write_pos]"
     );
 }
+
+#[test]
+fn delay_ring_covers_max_37ms_flanger_sweep_at_192khz_without_clipping() {
+    let mut ch = super::channel::ChannelState::new(0x1234_5678);
+    let target_delay = 7_104usize; // 37.0 ms * 192 kHz
+    assert!(target_delay <= super::DELAY_RING_LEN - 4);
+    let _ = ch.process_delay_mode(1.0, target_delay as f64, 0.0);
+    for _ in 1..target_delay {
+        let out = ch.process_delay_mode(0.0, target_delay as f64, 0.0);
+        assert_eq!(out, 0.0);
+    }
+    let impulse = ch.process_delay_mode(0.0, target_delay as f64, 0.0);
+    assert!(
+        (impulse - 1.0).abs() < 1e-5,
+        "expected unclipped 37 ms delay impulse at 192 kHz, got {impulse}"
+    );
+}

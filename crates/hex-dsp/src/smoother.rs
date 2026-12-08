@@ -237,7 +237,7 @@ impl LinearRampF32 {
 
     pub fn retarget(&mut self, target: f32, frames: u32) {
         self.target = target;
-        if frames == 0 {
+        if frames == 0 || self.current == target {
             self.current = target;
             self.step = 0.0;
             self.remaining = 0;
@@ -353,7 +353,9 @@ impl OnePoleSmoother {
             return self.current;
         }
         let next = self.current + (self.target - self.current) * self.coefficient;
-        self.current = if self.snap_epsilon > 0.0 && (next - self.target).abs() < self.snap_epsilon
+        self.current = if next == self.current
+            || (self.target == 0.0 && next.abs() < crate::QUIET_FLOOR)
+            || (self.snap_epsilon > 0.0 && (next - self.target).abs() < self.snap_epsilon)
         {
             self.target
         } else {
@@ -513,5 +515,29 @@ mod tests {
         assert_eq!(ramp_frames_for_ms(48_000, -1.0), Err(InvalidSmoother));
         assert_eq!(ramp_frames_for_ms(48_000, 5.0), Ok(240));
         assert_eq!(frequency_pole(-1.0, 48_000.0), Err(InvalidSmoother));
+    }
+
+    #[test]
+    fn one_pole_default_snaps_on_zero_subnormal_and_ulp_stall_and_f32_ramp_short_circuits() {
+        let mut s = OnePoleSmoother::new(1.0, 48_000, 0.002).unwrap();
+        s.set_target(0.0);
+        for _ in 0..8_000 {
+            s.advance();
+        }
+        assert_eq!(s.value(), 0.0);
+        assert!(s.is_settled());
+
+        let mut s_up = OnePoleSmoother::new(1.0, 48_000, 0.005).unwrap();
+        s_up.set_target(2.0);
+        for _ in 0..20_000 {
+            s_up.advance();
+        }
+        assert_eq!(s_up.value(), 2.0);
+        assert!(s_up.is_settled());
+
+        let mut ramp = LinearRampF32::new(0.5).unwrap();
+        ramp.retarget(0.5, 240);
+        assert!(!ramp.is_active());
+        assert_eq!(ramp.remaining(), 0);
     }
 }
