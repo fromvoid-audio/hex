@@ -15,11 +15,13 @@ namespace Controlled {
   struct Writer {
     std::vector<uint8_t> b;
     void u(uint64_t v, unsigned n) {
-      check(b.size() + n <= 1024 * 1024, "writer capacity");
+      constexpr size_t kMaxBytes = 1024 * 1024;
+      check(b.size() <= kMaxBytes && size_t(n) <= kMaxBytes - b.size(), "writer capacity");
       for (unsigned i = 0; i < n; ++i) b.push_back(uint8_t(v >> (8 * i)));
     }
     void raw(const void* p, size_t n) {
-      check(b.size() + n <= 1024 * 1024, "writer capacity");
+      constexpr size_t kMaxBytes = 1024 * 1024;
+      check(b.size() <= kMaxBytes && n <= kMaxBytes - b.size(), "writer capacity");
       auto q = static_cast<const uint8_t*>(p);
       if (n) b.insert(b.end(), q, q + n);
     }

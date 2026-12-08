@@ -6,6 +6,7 @@
 #include "persistent/dsp_ops.hpp"
 #include "persistent/gui_ops.hpp"
 #include "persistent/lifecycle_ops.hpp"
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
 #endif
   rlimit core{0, 0};
   setrlimit(RLIMIT_CORE, &core);
+  std::signal(SIGPIPE, SIG_IGN);
 
   if (argc != 2) {
     std::fputs("usage: hex-clap-persistent-helper <instance_gen>\n", stderr);

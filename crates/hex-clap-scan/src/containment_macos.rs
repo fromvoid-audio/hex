@@ -223,13 +223,19 @@ pub fn run_contained(
     let profile_sha256 = hash(profile.as_bytes());
 
     let mut cmd = Command::new(&policy.sandbox_exec);
-    cmd.arg("-p")
+    cmd.env_clear()
+        .arg("-p")
         .arg(&profile)
         .arg(&canonical_exec)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -256,6 +262,51 @@ pub fn run_contained(
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn retry_eintr<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match op() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct PipeCapture<R> {
+    pipe: Option<R>,
+    buf: Vec<u8>,
+    overflow: bool,
+    eof: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl<R: Read> PipeCapture<R> {
+    fn new(pipe: Option<R>) -> Self {
+        let eof = pipe.is_none();
+        Self {
+            pipe,
+            buf: Vec::new(),
+            overflow: false,
+            eof,
+        }
+    }
+
+    fn drain_event(&mut self, revents: rustix::event::PollFlags, chunk: &mut [u8], limit: usize) {
+        if let Some(pipe) = self.pipe.as_mut() {
+            drain_one_poll_event(
+                pipe,
+                revents,
+                chunk,
+                &mut self.buf,
+                limit,
+                &mut self.overflow,
+                &mut self.eof,
+            );
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn run_child_with_poll(
     mut child: std::process::Child,
     cap: usize,
@@ -263,44 +314,38 @@ fn run_child_with_poll(
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>, bool), ContainmentError> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
-    let mut stdout_buf = Vec::new();
-    let mut stderr_buf = Vec::new();
-    let mut stdout_overflow = false;
-    let mut stderr_overflow = false;
-    let mut stdout_eof = stdout_pipe.is_none();
-    let mut stderr_eof = stderr_pipe.is_none();
+    let mut stdout = PipeCapture::new(child.stdout.take());
+    let mut stderr = PipeCapture::new(child.stderr.take());
     let mut post_eof_yielded = false;
     let mut chunk = [0u8; 16 * 1024];
 
     let deadline = Instant::now() + timeout;
     let status = loop {
-        match child.try_wait() {
+        match retry_eintr(|| child.try_wait()) {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(e) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = retry_eintr(|| child.wait());
                 return Err(ContainmentError::SpawnFailed(e.to_string()));
             }
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             let _ = child.kill();
-            let reaped = child.wait().is_ok();
+            let reaped = retry_eintr(|| child.wait()).is_ok();
             return Err(ContainmentError::TimedOut {
                 direct_reaped: reaped,
             });
         };
         if remaining.is_zero() {
             let _ = child.kill();
-            let reaped = child.wait().is_ok();
+            let reaped = retry_eintr(|| child.wait()).is_ok();
             return Err(ContainmentError::TimedOut {
                 direct_reaped: reaped,
             });
         }
 
-        if stdout_eof && stderr_eof {
+        if stdout.eof && stderr.eof {
             // Both pipes have closed; yield once to catch an immediately
             // completing exit, then wait in bounded poll slices without
             // busy-spinning on stale closed descriptors.
@@ -319,14 +364,18 @@ fn run_child_with_poll(
         }
 
         let mut poll_fds = Vec::with_capacity(2);
-        let out_idx = if !stdout_eof && let Some(ref pipe) = stdout_pipe {
+        let out_idx = if !stdout.eof
+            && let Some(ref pipe) = stdout.pipe
+        {
             let idx = poll_fds.len();
             poll_fds.push(PollFd::new(pipe, PollFlags::IN));
             Some(idx)
         } else {
             None
         };
-        let err_idx = if !stderr_eof && let Some(ref pipe) = stderr_pipe {
+        let err_idx = if !stderr.eof
+            && let Some(ref pipe) = stderr.pipe
+        {
             let idx = poll_fds.len();
             poll_fds.push(PollFd::new(pipe, PollFlags::IN));
             Some(idx)
@@ -334,9 +383,10 @@ fn run_child_with_poll(
             None
         };
 
+        let slice = remaining.min(Duration::from_millis(25));
         let ts = Timespec {
-            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(i64::MAX),
-            tv_nsec: i64::from(remaining.subsec_nanos()),
+            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(slice.subsec_nanos()),
         };
         let poll_res = poll(&mut poll_fds, Some(&ts));
         let (out_revents, err_revents) = match poll_res {
@@ -346,59 +396,48 @@ fn run_child_with_poll(
                 err_idx.map(|i| poll_fds[i].revents()),
             ),
             Err(_) => {
-                stdout_eof = true;
-                stderr_eof = true;
+                stdout.eof = true;
+                stderr.eof = true;
                 continue;
             }
         };
         drop(poll_fds);
 
-        if let (Some(revents), Some(pipe)) = (out_revents, stdout_pipe.as_mut()) {
-            drain_one_poll_event(
-                pipe,
-                revents,
-                &mut chunk,
-                &mut stdout_buf,
-                cap,
-                &mut stdout_overflow,
-                &mut stdout_eof,
-            );
+        if let Some(revents) = out_revents {
+            stdout.drain_event(revents, &mut chunk, cap);
         }
-        if let (Some(revents), Some(pipe)) = (err_revents, stderr_pipe.as_mut()) {
-            drain_one_poll_event(
-                pipe,
-                revents,
-                &mut chunk,
-                &mut stderr_buf,
-                cap,
-                &mut stderr_overflow,
-                &mut stderr_eof,
-            );
+        if let Some(revents) = err_revents {
+            stderr.drain_event(revents, &mut chunk, cap);
+        }
+        if stdout.overflow || stderr.overflow {
+            let _ = child.kill();
+            let reaped = retry_eintr(|| child.wait()).is_ok();
+            return Err(ContainmentError::OutputLimitExceeded {
+                direct_reaped: reaped,
+            });
         }
     };
 
-    if !stdout_eof {
-        read_bounded_into(
-            stdout_pipe.as_mut(),
-            cap,
-            &mut stdout_buf,
-            &mut stdout_overflow,
-        );
-    }
-    if !stderr_eof {
-        read_bounded_into(
-            stderr_pipe.as_mut(),
-            cap,
-            &mut stderr_buf,
-            &mut stderr_overflow,
-        );
-    }
+    // Bounded nonblocking post-exit pipe drain: avoids blocking forever if a
+    // descendant inherited the pipe write end while still collecting buffered
+    // output written just before exit.
+    let post_exit_deadline = Instant::now()
+        + deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(50));
+    drain_pipes_bounded(
+        &mut stdout,
+        &mut stderr,
+        &mut chunk,
+        cap,
+        post_exit_deadline,
+    );
 
     Ok((
         status,
-        stdout_buf,
-        stderr_buf,
-        stdout_overflow || stderr_overflow,
+        stdout.buf,
+        stderr.buf,
+        stdout.overflow || stderr.overflow,
     ))
 }
 
@@ -448,22 +487,58 @@ fn append_bounded(buf: &mut Vec<u8>, data: &[u8], limit: usize, overflow: &mut b
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn read_bounded_into(
-    pipe: Option<&mut impl Read>,
-    limit: usize,
-    buf: &mut Vec<u8>,
-    overflow: &mut bool,
+fn drain_pipes_bounded(
+    stdout: &mut PipeCapture<std::process::ChildStdout>,
+    stderr: &mut PipeCapture<std::process::ChildStderr>,
+    chunk: &mut [u8],
+    cap: usize,
+    deadline: Instant,
 ) {
-    let Some(reader) = pipe else {
-        return;
-    };
-    let mut chunk = [0u8; 4096];
-    loop {
-        match reader.read(&mut chunk) {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    while (!stdout.eof || !stderr.eof) && !stdout.overflow && !stderr.overflow {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let mut poll_fds = Vec::with_capacity(2);
+        let out_idx = if !stdout.eof
+            && let Some(ref pipe) = stdout.pipe
+        {
+            let idx = poll_fds.len();
+            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
+            Some(idx)
+        } else {
+            None
+        };
+        let err_idx = if !stderr.eof
+            && let Some(ref pipe) = stderr.pipe
+        {
+            let idx = poll_fds.len();
+            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
+            Some(idx)
+        } else {
+            None
+        };
+        if poll_fds.is_empty() {
+            break;
+        }
+        let ts = Timespec {
+            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
+        let (out_revents, err_revents) = match poll(&mut poll_fds, Some(&ts)) {
             Ok(0) => break,
-            Ok(n) => append_bounded(buf, &chunk[..n], limit, overflow),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(rustix::io::Errno::INTR) => continue,
+            Ok(_) => (
+                out_idx.map(|i| poll_fds[i].revents()),
+                err_idx.map(|i| poll_fds[i].revents()),
+            ),
             Err(_) => break,
+        };
+        drop(poll_fds);
+        if let Some(revents) = out_revents {
+            stdout.drain_event(revents, chunk, cap);
+        }
+        if let Some(revents) = err_revents {
+            stderr.drain_event(revents, chunk, cap);
         }
     }
 }
@@ -568,6 +643,16 @@ mod tests {
                 for _ in 0..32 {
                     let _ = stdout.write_all(&chunk);
                 }
+                let _ = stdout.flush();
+                // Sleep after flooding so the parent must kill immediately on
+                // overflow instead of waiting for normal exit or timeout.
+                std::thread::sleep(Duration::from_secs(10));
+            }
+            "check_env_cleared" => {
+                // `run_contained` calls `env_clear()`, so parent variables like
+                // PATH/HOME must not leak into the contained child.
+                let leaked = std::env::var("HOME").is_ok() || std::env::var("PATH").is_ok();
+                print!("{}", if leaked { "leaked" } else { "clean" });
             }
             "hang" => {
                 std::thread::sleep(Duration::from_secs(10));
@@ -686,15 +771,26 @@ mod tests {
         assert!(r.success && r.direct_reaped, "{r:?}");
         assert!(String::from_utf8_lossy(&r.stdout).contains("denied"));
 
-        // 7. Resource ceiling: bounded output cap enforces overflow refusal + direct reap.
+        // 7. Resource ceiling: bounded output cap enforces immediate overflow kill + direct reap.
         let mut capped = policy.clone();
         capped.max_output_bytes = 8 * 1024;
+        capped.timeout = Duration::from_secs(5);
+        let overflow_started = Instant::now();
         assert!(matches!(
             run_contained(&capped, &exe, &args, &[(CANARY_ENV, "flood_output")]),
             Err(ContainmentError::OutputLimitExceeded {
                 direct_reaped: true
             })
         ));
+        assert!(
+            overflow_started.elapsed() < Duration::from_secs(2),
+            "output overflow must terminate and reap child immediately, not wait for exit/timeout"
+        );
+
+        // 7b. Environment hygiene: parent environment does not leak into contained child.
+        let r = run_contained(&policy, &exe, &args, &[(CANARY_ENV, "check_env_cleared")]).unwrap();
+        assert!(r.success && r.direct_reaped, "{r:?}");
+        assert!(String::from_utf8_lossy(&r.stdout).contains("clean"));
 
         // 8. Resource ceiling: bounded timeout kills and directly reaps hanging child.
         let mut short = policy.clone();
@@ -727,6 +823,29 @@ mod tests {
         assert!(
             elapsed < Duration::from_millis(250),
             "event-driven poll should wake immediately on child exit (took {elapsed:?})"
+        );
+    }
+
+    #[test]
+    fn post_exit_pipe_drain_is_bounded_when_descendant_holds_pipe_open() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", "printf 'hi'; (sleep 2 &)"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn child with lingering pipe holder");
+        let started = Instant::now();
+        let (status, stdout, _stderr, overflow) =
+            run_child_with_poll(child, 4096, Duration::from_secs(5))
+                .expect("bounded post-exit drain");
+        let elapsed = started.elapsed();
+        assert!(status.success());
+        assert_eq!(stdout, b"hi");
+        assert!(!overflow);
+        assert!(
+            elapsed < Duration::from_millis(750),
+            "post-exit pipe drain must not hang for descendant lifetime (took {elapsed:?})"
         );
     }
 }
