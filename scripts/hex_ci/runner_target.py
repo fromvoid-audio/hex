@@ -599,7 +599,8 @@ class _RunnerTargetMixin(_RunnerReleaseProvenanceMixin, _RunnerReleaseGuardMixin
                     raise TargetCacheError("runner policy source changed before target cleanup: " + error)
                 result = self._run_target_cleanup(cleanup_argv)
                 target_cache = self.summary["target_cache"]
-                assert isinstance(target_cache, dict)
+                if not isinstance(target_cache, dict):
+                    raise RuntimeError("summary['target_cache'] must be a dict")
                 target_cache["cleanup_status"] = "passed" if result else "failed"
                 if not result:
                     self.summary["target_cache_error"] = "workspace dev-artifact cleanup failed; previous owner was preserved"

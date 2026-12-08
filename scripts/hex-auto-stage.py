@@ -367,7 +367,8 @@ def stage_update(
 
     resolved_ci_report = ci_report
     if not skip_ci:
-        assert ci_cmd is not None
+        if ci_cmd is None:
+            raise RuntimeError("ci_cmd must be configured when skip_ci is False")
         _run_cmd(ci_cmd, worktree_dir)
         if resolved_ci_report is None:
             resolved_ci_report = (

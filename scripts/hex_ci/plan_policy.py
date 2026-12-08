@@ -77,6 +77,15 @@ EXCLUDED_FFI_CRATES: dict[str, dict[str, object]] = {
         "check_crate": "gpui",
         "trigger_on_owner": False,
     },
+    "xattr": {
+        "prefix": "third_party/xattr/",
+        "manifest": "third_party/xattr/Cargo.toml",
+        "owner": "hex-ui-kit",
+        "owners": ("hex-ui-kit", "hex-widgets", "hex-ui", "hex-sandbox", "hex-desktop"),
+        "step_id": "third-party-xattr-checks",
+        "check_crate": "xattr",
+        "trigger_on_owner": False,
+    },
 }
 
 

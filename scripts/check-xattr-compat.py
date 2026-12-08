@@ -49,8 +49,13 @@ def verify():
         f"unexpected files in third_party/xattr: {sorted(extras)}",
     )
     for name, digest in expected.items():
+        path = VENDOR / name
         require(
-            hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest,
+            not path.is_symlink() and path.is_file(),
+            f"xattr tracked file must be a regular non-symlink file: {name}",
+        )
+        require(
+            hashlib.sha256(path.read_bytes()).hexdigest() == digest,
             f"xattr file hash mismatch: {name}",
         )
     verify_cumulative_patch(provenance)
