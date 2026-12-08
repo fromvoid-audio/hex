@@ -2,6 +2,8 @@
 //! preparation state-machine helpers for `Plugins`.
 use super::*;
 mod compile;
+#[cfg(all(test, feature = "allocation-probe"))]
+pub(super) use compile::fixture_presentation_plan;
 #[cfg(test)]
 pub(super) use compile::off_document_preparation;
 pub(super) use compile::{

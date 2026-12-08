@@ -156,6 +156,7 @@ pub(crate) struct FactsGate {
 }
 #[cfg(all(test, feature = "allocation-probe"))]
 impl FactsGate {
+    #[allow(dead_code)]
     pub(crate) fn new(reached: mpsc::SyncSender<()>, resume: mpsc::Receiver<()>) -> Self {
         Self {
             reached,
@@ -185,6 +186,7 @@ impl FactsGate {
     }
 }
 #[cfg(all(test, feature = "allocation-probe"))]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PreparationObservation {
     pub(crate) output: Option<u64>,

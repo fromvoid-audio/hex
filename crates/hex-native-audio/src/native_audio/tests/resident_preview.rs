@@ -3922,7 +3922,7 @@ impl ResidentHarness {
                 output_identity,
                 state: EditorPublicationState::ResidentSubmitted {
                     audio_revision,
-                    metadata,
+                    metadata: Box::new(metadata),
                     observation: self.submitted_observation.take().unwrap(),
                 },
             })
@@ -3963,7 +3963,7 @@ impl ResidentHarness {
                         },
                     ..
                 } => {
-                    self.submitted = Some((audio_revision, metadata));
+                    self.submitted = Some((audio_revision, *metadata));
                     self.submitted_observation = Some(observation);
                 }
                 EditorAudioEvent::Unavailable { error, .. } => {
