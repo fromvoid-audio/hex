@@ -106,6 +106,22 @@ pub(super) struct PendingPausedNotes {
     deadline: Instant,
     pub(super) effects: Option<plugins::PausedEffects>,
 }
+
+#[cfg(all(
+    test,
+    feature = "allocation-probe",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
+impl PendingPausedNotes {
+    pub(super) fn test_stub(source: hex_audio::prepared::AppliedAudioSource) -> Self {
+        Self {
+            scope: (source, 1),
+            deadline: Instant::now() + std::time::Duration::from_secs(1),
+            effects: None,
+        }
+    }
+}
 impl Resident {
     #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
     pub(super) fn powered_off_main(
