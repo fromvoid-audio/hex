@@ -595,3 +595,120 @@ fn escape_cancels_active_drag_without_backspace_removal_and_propagates_when_idle
         "idle Escape on ResponseGraph must propagate to host action"
     );
 }
+
+#[gpui::test]
+fn replacing_pointer_capture_inside_callback_preserves_new_listener(cx: &mut TestAppContext) {
+    struct ReCaptureHost {
+        first_moves: Rc<Cell<usize>>,
+        second_moves: Rc<Cell<usize>>,
+        second_armed: Rc<Cell<bool>>,
+    }
+
+    impl Render for ReCaptureHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let owner = cx.entity_id();
+            let first_moves = self.first_moves.clone();
+            let second_moves = self.second_moves.clone();
+            let second_armed = self.second_armed.clone();
+            div()
+                .id("recapture-host")
+                .size_full()
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            window.renew_pointer_capture(owner, CursorStyle::Arrow);
+                        },
+                    )
+                    .size_full(),
+                )
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if second_armed.get() {
+                        let second_moves = second_moves.clone();
+                        assert!(window.capture_pointer(
+                            owner,
+                            MouseButton::Left,
+                            CursorStyle::Arrow,
+                            move |event, _, _| {
+                                if event.is::<gpui::MouseMoveEvent>() {
+                                    second_moves.set(second_moves.get() + 1);
+                                }
+                            },
+                            |_, _| {},
+                            cx,
+                        ));
+                        return;
+                    }
+                    let first_moves = first_moves.clone();
+                    let second_armed = second_armed.clone();
+                    assert!(window.capture_pointer(
+                        owner,
+                        MouseButton::Left,
+                        CursorStyle::Arrow,
+                        move |event, window, cx| {
+                            if event.is::<gpui::MouseMoveEvent>() {
+                                first_moves.set(first_moves.get() + 1);
+                                second_armed.set(true);
+                                assert!(window.cancel_pointer_capture_for(owner, cx));
+                                window.dispatch_input(
+                                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                        button: MouseButton::Left,
+                                        position: point(px(60.0), px(40.0)),
+                                        modifiers: Modifiers::default(),
+                                        click_count: 1,
+                                        first_mouse: false,
+                                    }),
+                                    cx,
+                                );
+                            }
+                        },
+                        |_, _| {},
+                        cx,
+                    ));
+                })
+        }
+    }
+
+    let first_moves = Rc::new(Cell::new(0));
+    let second_moves = Rc::new(Cell::new(0));
+    let second_armed = Rc::new(Cell::new(false));
+    let handle: gpui::AnyWindowHandle = cx
+        .add_window(|_, _| ReCaptureHost {
+            first_moves: first_moves.clone(),
+            second_moves: second_moves.clone(),
+            second_armed: second_armed.clone(),
+        })
+        .into();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(200.0), px(120.0)));
+    visual.run_until_parked();
+
+    visual.simulate_mouse_down(
+        point(px(40.0), px(40.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(
+        point(px(60.0), px(40.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(
+        point(px(80.0), px(40.0)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        point(px(80.0), px(40.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    assert_eq!(first_moves.get(), 1);
+    assert_eq!(
+        second_moves.get(),
+        1,
+        "replacement pointer capture listener must not be clobbered by prior capture"
+    );
+}
