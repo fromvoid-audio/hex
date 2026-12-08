@@ -149,6 +149,20 @@ impl Target {
             parent,
         }
     }
+
+    pub(super) fn is_valid(&self, generation: u64, state: &ViewState) -> bool {
+        let (target_generation, owner) = match *self {
+            Self::First { generation, owner }
+            | Self::OutEnd { generation, owner }
+            | Self::After {
+                generation, owner, ..
+            }
+            | Self::Nested {
+                generation, owner, ..
+            } => (generation, owner),
+        };
+        target_generation == generation && owner_exists(state, owner)
+    }
 }
 
 /// Resolved catalog destination at activation time.

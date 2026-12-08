@@ -26,6 +26,10 @@ fn wait_for_locator_checkpoint(path: &std::path::Path, project: &hex_project::Pr
             Ok(_) => {}
             Err(hex_storage::StorageError::Io(error))
                 if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(
+                hex_storage::StorageError::Conflict { .. }
+                | hex_storage::StorageError::JournalConflict { .. },
+            ) => {}
             Err(error) => panic!("invalid locator recovery journal: {error}"),
         }
         assert!(
@@ -44,6 +48,21 @@ fn next_terminal(view: &EditorView) -> Event {
             return event;
         }
         assert!(std::time::Instant::now() < deadline, "locator terminal");
+        std::thread::yield_now();
+    }
+}
+
+fn next_seek_event(view: &EditorView) -> Event {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        if let Ok(event) = view.service.try_event() {
+            assert!(
+                !event.request_complete,
+                "resident arrangement seek event must not mark a held request complete"
+            );
+            return event;
+        }
+        assert!(std::time::Instant::now() < deadline, "locator seek event");
         std::thread::yield_now();
     }
 }
@@ -517,7 +536,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
         );
     });
     // Keep ordered worker completions in delivery order while polling the separate audio receipt.
-    let seek_terminal = editor.read_with(&visual, |view, _| next_terminal(view));
+    let seek_terminal = editor.read_with(&visual, |view, _| next_seek_event(view));
     // Hold editor polling while the real callback installs the worker's
     // candidate. Its scalar result has not yet been consumed by the UI.
     let seek_deadline = Instant::now() + Duration::from_secs(5);
@@ -731,7 +750,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
         view.session_grid.quantization = LaunchQuantization::OneBar;
     });
     // Keep ordered worker completions in delivery order while polling the separate audio receipt.
-    let seek_terminal = editor.read_with(&visual, |view, _| next_terminal(view));
+    let seek_terminal = editor.read_with(&visual, |view, _| next_seek_event(view));
     let published = loop {
         let revision = editor.update(&mut visual, |view, cx| {
             view.tick(cx);

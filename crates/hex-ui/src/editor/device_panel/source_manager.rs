@@ -52,6 +52,24 @@ pub(super) struct State {
     pub(super) close_focus: Option<FocusHandle>,
 }
 
+impl State {
+    pub(in crate::editor) fn clear_name(&mut self) {
+        self.name = None;
+    }
+
+    pub(in crate::editor) fn reconcile_name(&mut self, generation: u64, state: &ViewState) {
+        if self.name.as_ref().is_some_and(|edit| {
+            edit.generation != generation
+                || state
+                    .project
+                    .native_source(edit.source)
+                    .is_none_or(|source| source.name() != edit.original)
+        }) {
+            self.name = None;
+        }
+    }
+}
+
 pub(super) fn close_button(
     view: &mut EditorView,
     window: Option<&Window>,

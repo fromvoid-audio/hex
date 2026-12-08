@@ -80,15 +80,14 @@ pub(super) fn finish_name(
                         .native_source(edit.source)
                         .is_some_and(|source| source.name() == edit.original)
             });
-        if !valid || !current || view.edit_pending() {
-            view.error = Some(
-                if !valid {
-                    "source name is invalid"
-                } else {
-                    "source name canceled · project or edit changed"
-                }
-                .into(),
-            );
+        if !current || view.edit_pending() {
+            view.error = Some("source name canceled · project or edit changed".into());
+            view.focus.focus(window);
+            cx.notify();
+            return;
+        }
+        if !valid {
+            view.error = Some("source name is invalid".into());
             view.device_panel.source_manager.name = Some(edit);
             cx.notify();
             return;
