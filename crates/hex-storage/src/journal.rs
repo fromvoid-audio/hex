@@ -277,7 +277,15 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
     let Some(metadata) = slot_metadata(path)? else {
         return Ok(None);
     };
-    let bytes = crate::files::read_document(path)?;
+    let bytes = match crate::files::read_document_nofollow(path) {
+        Ok(bytes) => bytes,
+        Err(StorageError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Err(StorageError::Invalid(
+                "journal must be a regular non-symbolic file",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     if !slot_unchanged(path, &metadata)? {
         return Err(StorageError::Conflict {
             path: path.to_owned(),
@@ -305,7 +313,15 @@ fn slot_matches(path: &Path, expected: Option<&[u8]>) -> Result<bool, StorageErr
     match (slot_metadata(path)?, expected) {
         (None, None) => Ok(true),
         (Some(metadata), Some(bytes)) if metadata.len() == bytes.len() as u64 => {
-            let (file, opened) = crate::files::open_document(path)?;
+            let (file, opened) = match crate::files::open_regular_nofollow(path) {
+                Ok(pair) => pair,
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                    return Err(StorageError::Invalid(
+                        "journal must be a regular non-symbolic file",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            };
             use replacement::FileFingerprint;
             Ok(
                 FileFingerprint::from_metadata(&opened)
