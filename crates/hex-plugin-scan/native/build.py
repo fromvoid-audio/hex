@@ -67,7 +67,7 @@ def main():
  receipt={'version':1,'scope':'original-controlled-sdk-fixtures','platform':'linux-x86_64','sdk':PINS['sdk'],'public_sdk':PINS['public.sdk'],'native_source_sha256':native_digest(),'helper_sha256':sha(output/'hex-vst3-probe'),'launcher_sha256':sha(output/'launch-ignored'),'modules':modules,'toolchain_sha256':sha(Path(shutil.which('c++')).resolve()),'runtime_closure':runtime,'runtime_notices':runtime_notices,'compiler':subprocess.check_output(['c++','--version'],text=True).splitlines()[0],'build_closure':closures,'licenses':licenses}
  receipt_path=output/'controlled-fixtures.json';receipt_path.write_text(json.dumps(receipt,indent=2)+'\n')
  h=hashlib.sha256()
- for name in ['offline.cpp','offline_host.hpp','offline_wire.hpp','processing_fixture.cpp']:
+ for name in ['offline.cpp','offline_host.hpp','offline_wire.hpp','../../hex-scan-supervisor/native/offline_wire_base.hpp','processing_fixture.cpp']:
   h.update(name.encode()+b'\0'+(NATIVE/name).read_bytes()+b'\0')
  offline={'version':1,'scope':'original-controlled-offline-fixtures','scanner_receipt_sha256':sha(receipt_path),'source_sha256':h.hexdigest(),'helper_sha256':sha(output/'hex-vst3-offline-helper'),'modules':offline_modules}
  (output/'controlled-offline.json').write_text(json.dumps(offline,indent=2)+'\n')

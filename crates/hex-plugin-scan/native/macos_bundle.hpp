@@ -56,7 +56,7 @@ static std::string digest(NSString* path,std::optional<uint64_t> maximum=std::nu
     if(!raw_path) throw std::runtime_error("scan file path unavailable");
     int fd=-1;
     do {
-        fd=::open(raw_path,O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        fd=::open(raw_path,O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     } while(fd<0 && errno==EINTR);
     if(fd<0) throw std::runtime_error("scan file open failed");
     struct FdGuard {
