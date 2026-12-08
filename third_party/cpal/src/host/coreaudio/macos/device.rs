@@ -407,8 +407,11 @@ mod input_disconnect_regression {
         assert_eq!(observed.load(Ordering::Relaxed), 1);
     }
 
+    static ROUTE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn output_route_listener_does_not_leak_semaphore_tokens() {
+        let _guard = ROUTE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
             let sem = super::super::WorkerSemaphore::new().expect("semaphore");
             let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
@@ -441,6 +444,7 @@ mod input_disconnect_regression {
 
     #[test]
     fn wake_waiters_before_wait_for_change_returns_promptly_without_mutating_seen() {
+        let _guard = ROUTE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
             let sem = super::super::WorkerSemaphore::new().expect("semaphore");
             let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
@@ -465,6 +469,49 @@ mod input_disconnect_regression {
         );
         assert!(!changed);
         assert_eq!(seen, initial_gen);
+    }
+
+    #[test]
+    fn concurrent_waiters_both_wake_on_route_change() {
+        let _guard = ROUTE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if super::ROUTE_CHANGE_SEMAPHORE.get().is_none() {
+            let sem = super::super::WorkerSemaphore::new().expect("semaphore");
+            let _ = super::ROUTE_CHANGE_SEMAPHORE.set(sem);
+        }
+        let initial_gen = super::ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
+        let initial_wake = super::ROUTE_WAKE_GENERATION.load(Ordering::SeqCst);
+        let ready = Arc::new(std::sync::Barrier::new(3));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let barrier = Arc::clone(&ready);
+            handles.push(std::thread::spawn(move || {
+                let listener = super::OutputRouteListener {
+                    token: 0,
+                    system_registered: false,
+                    watched_device: None,
+                    device_props: [false; 2],
+                    seen_wake: AtomicU64::new(initial_wake),
+                };
+                let mut seen = initial_gen;
+                barrier.wait();
+                let started = std::time::Instant::now();
+                let changed = listener.wait_for_change(&mut seen, std::time::Duration::from_secs(5));
+                (changed, seen, started.elapsed())
+            }));
+        }
+        ready.wait();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        super::ROUTE_CHANGE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        super::signal_route_waiters();
+        for handle in handles {
+            let (changed, seen, elapsed) = handle.join().expect("waiter thread");
+            assert!(changed, "concurrent waiter missed route change");
+            assert!(seen > initial_gen);
+            assert!(
+                elapsed < std::time::Duration::from_millis(500),
+                "concurrent waiter stalled for {elapsed:?}"
+            );
+        }
     }
 }
 
@@ -1525,7 +1572,31 @@ static ROUTE_CHANGE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static ROUTE_WAKE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static ROUTE_CHANGE_SEMAPHORE: OnceLock<super::WorkerSemaphore> = OnceLock::new();
 static ROUTE_SEMAPHORE_PENDING: AtomicBool = AtomicBool::new(false);
+static ROUTE_ACTIVE_WAITERS: AtomicUsize = AtomicUsize::new(0);
 static ROUTE_LISTENER_TOKEN: AtomicUsize = AtomicUsize::new(1);
+
+struct RouteWaiterGuard<'a>(&'a super::WorkerSemaphore);
+
+impl<'a> RouteWaiterGuard<'a> {
+    fn enter(sem: &'a super::WorkerSemaphore) -> Self {
+        // Only drain stale idle tokens when no sibling waiter is active so
+        // concurrent callers cannot steal each other's coalesced wakeup token.
+        if ROUTE_ACTIVE_WAITERS.fetch_add(1, Ordering::SeqCst) == 0 {
+            drain_route_semaphore_tokens(sem);
+        }
+        Self(sem)
+    }
+}
+
+impl Drop for RouteWaiterGuard<'_> {
+    fn drop(&mut self) {
+        if ROUTE_ACTIVE_WAITERS.fetch_sub(1, Ordering::SeqCst) == 1 {
+            drain_route_semaphore_tokens(self.0);
+        } else {
+            self.0.signal_all();
+        }
+    }
+}
 
 fn signal_route_waiters() {
     if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
@@ -1668,7 +1739,7 @@ impl OutputRouteListener {
             return false;
         }
         if let Some(sem) = ROUTE_CHANGE_SEMAPHORE.get() {
-            drain_route_semaphore_tokens(sem);
+            let _waiter = RouteWaiterGuard::enter(sem);
             let recheck = ROUTE_CHANGE_GENERATION.load(Ordering::SeqCst);
             if recheck != *seen {
                 *seen = recheck;
@@ -1682,7 +1753,6 @@ impl OutputRouteListener {
                 return false;
             }
             let _ = sem.wait_timeout(timeout);
-            drain_route_semaphore_tokens(sem);
             self.seen_wake
                 .store(ROUTE_WAKE_GENERATION.load(Ordering::SeqCst), Ordering::SeqCst);
         }
