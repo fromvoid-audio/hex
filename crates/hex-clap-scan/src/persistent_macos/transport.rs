@@ -294,7 +294,7 @@ pub(super) fn wait_child_with_eof_sentinel<Fd: std::os::fd::AsFd + Read>(
         }
         let slice = remaining.min(Duration::from_millis(1));
         let ts = rustix::event::Timespec {
-            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(slice.subsec_nanos()),
         };
         let _ = rustix::event::poll(&mut [], Some(&ts));

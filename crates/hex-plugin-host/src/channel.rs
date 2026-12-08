@@ -388,7 +388,7 @@ pub(crate) enum FdWaitOutcome {
 #[cfg(unix)]
 fn to_timespec(duration: Duration) -> rustix::event::Timespec {
     rustix::event::Timespec {
-        tv_sec: i64::try_from(duration.as_secs()).unwrap_or(0),
+        tv_sec: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
         tv_nsec: i64::from(duration.subsec_nanos()),
     }
 }
