@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-POLICY_VERSION = 56
+POLICY_VERSION = 57
 UI_PACKAGES = {"hex-ui", "hex-widgets"}
 # Opaque state reaches storage through runtime type IDs, not a Cargo dependency.
 # Changes here must be reviewed with the real registration/codec consumers.
@@ -194,7 +194,6 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/sample_recorder/beat_guides.rs": ("editor::sample_recorder::beat_guides::tests::",),
     "src/editor/gain_lane/tests.rs": ("editor::gain_lane::tests::unit_tests::",),
     "src/editor/close.rs": ("editor::close::tests::",),
-    "src/editor/recovery.rs": ("editor::recovery::cursor_tests::",),
     "src/editor/project_recovery.rs": ("editor::project_recovery::tests::",),
     "src/editor/dialogs.rs": ("editor::dialogs::tests::",),
     "src/editor/console_returns.rs": ("editor::console_returns::tests::",),

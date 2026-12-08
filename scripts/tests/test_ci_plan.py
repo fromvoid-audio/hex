@@ -314,7 +314,6 @@ class ScopeTests(unittest.TestCase):
         targets = set(ci.ci_plan.UI_UNIT_FEATURES)
         health = {"python": False, "workspace_inputs": True, "packages": []}
         for selected in (ci.planned_steps({"scope": "full"}),
-                         ci.planned_steps({"scope": "ui"}),
                          ci.planned_steps({"scope": "rust", "health": health})):
             with self.subTest(scope=selected[0].step_id):
                 unit_steps = [step for step in selected
@@ -330,21 +329,19 @@ class ScopeTests(unittest.TestCase):
 
 
     def test_ui_library_and_standalone_rendered_feature_targets_are_disjoint(self):
-        for scope in ("full", "ui"):
-            with self.subTest(scope=scope):
-                steps = {step.step_id: step for step in ci.planned_steps({"scope": scope})}
-                self.assertIn("--lib", steps["ui-feature-tests"].argv)
-                self.assertNotIn("--test", steps["ui-feature-tests"].argv)
-                for target in ("midi_pressure_boundary", "sample_recorder_layout", "operator_focus"):
-                    step = steps[f"ui-{target.replace('_', '-')}-tests"]
-                    self.assertEqual(step.argv,
-                                     ("cargo", "test", "-p", "hex-ui", "--features",
-                                      "ui-test-support", "--test", target, "--locked"))
-                    self.assertTrue(step.requires_tests)
-                self.assertIn("--doc", steps["ui-feature-doctests"].argv)
-                self.assertIn("hex-sandbox", steps["device-gallery-tests"].argv)
-                self.assertNotIn("--example", steps["device-gallery-tests"].argv)
-                self.assertNotIn("ui-default-standalone-tests", steps)
+        steps = {step.step_id: step for step in ci.planned_steps({"scope": "full"})}
+        self.assertIn("--lib", steps["ui-feature-tests"].argv)
+        self.assertNotIn("--test", steps["ui-feature-tests"].argv)
+        for target in ("midi_pressure_boundary", "sample_recorder_layout", "operator_focus"):
+            step = steps[f"ui-{target.replace('_', '-')}-tests"]
+            self.assertEqual(step.argv,
+                             ("cargo", "test", "-p", "hex-ui", "--features",
+                              "ui-test-support", "--test", target, "--locked"))
+            self.assertTrue(step.requires_tests)
+        self.assertIn("--doc", steps["ui-feature-doctests"].argv)
+        self.assertIn("hex-sandbox", steps["device-gallery-tests"].argv)
+        self.assertNotIn("--example", steps["device-gallery-tests"].argv)
+        self.assertNotIn("ui-default-standalone-tests", steps)
 
         health = {"python": False, "workspace_inputs": False, "packages": ["hex-ui"]}
         steps = {step.step_id: step for step in ci.planned_steps({"scope": "rust", "health": health})}
@@ -829,7 +826,7 @@ class ScopeTests(unittest.TestCase):
     def test_known_scopes_keep_prose_and_direct_dev_reverse_dependencies(self):
         inventory = self.inventory()
         scope, affected, _ = plan.classify(["crates/hex-widgets/src/a.rs", "docs/a.md"], inventory)
-        self.assertEqual(scope, "ui")
+        self.assertEqual(scope, "rust")
         # hex-ui is a direct 1-hop dev-dependency consumer; hex-desktop only
         # depends on hex-ui's library and must not be pulled through a dev edge.
         self.assertEqual(affected, ["hex-ui", "hex-widgets"])
@@ -911,7 +908,7 @@ class ScopeTests(unittest.TestCase):
             self.assertIn("docs/renamed.md", plan.changed_paths(root, "HEAD^", "HEAD"))
 
     def test_cheap_guards_precede_self_tests_once_in_every_qualifying_scope(self):
-        for scope in ("full", "tooling", "ui"):
+        for scope in ("full", "tooling"):
             with self.subTest(scope=scope):
                 steps = ci.planned_steps({"scope": scope})
                 self.assertEqual(steps[:len(ci.QUICK_STEPS)], ci.QUICK_STEPS)
@@ -954,15 +951,14 @@ class ScopeTests(unittest.TestCase):
             self.assertFalse(runner.summary.get("qualifies_merge", False))
 
     def test_profiles_preserve_default_and_feature_configurations(self):
-        selected = ci.planned_steps({"scope": "ui"})
-        argv = [s.argv for s in selected]
+        self.assertTrue(next(s for s in ci.planned_steps({"scope": "tooling"})
+                             if s.step_id == "runner-tests").uses_cargo_target)
+        full = ci.planned_steps({"scope": "full"})
+        argv = [s.argv for s in full]
         self.assertTrue(any(a[:2] == ("cargo", "test") and "--features" not in a for a in argv))
         self.assertTrue(any("ui-test-support" in a for a in argv))
         self.assertTrue(any("hex-sandbox" in a and "ui-test-support" in a for a in argv))
         self.assertTrue(any(a[:2] == ("cargo", "clippy") and "--features" not in a for a in argv))
-        self.assertTrue(next(s for s in ci.planned_steps({"scope": "tooling"})
-                             if s.step_id == "runner-tests").uses_cargo_target)
-        full = ci.planned_steps({"scope": "full"})
         self.assertEqual([s.argv for s in full], [s.argv for s in ci.FULL_STEPS])
 
     def test_runtime_contract_consumers_and_required_configurations(self):

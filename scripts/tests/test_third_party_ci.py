@@ -43,6 +43,16 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
         for crate in ("hex-shm-ring", "hex-device-abi", "mts-esp-master"):
             self.assertEqual(by_crate[crate], {"test", "clippy"}, crate)
         self.assertEqual(by_crate["cpal"], {"provenance", "clippy", "test"})
+        cpal_tests = {cmd.argv[-1] for cmd in macos_plan if cmd.crate == "cpal" and cmd.kind == "test"}
+        self.assertEqual(
+            cpal_tests,
+            {
+                "input_disconnect_regression",
+                "host_timebase_regression",
+                "worker_time_constraint_regression",
+                "stream_configuration_bounds_regression",
+            },
+        )
         self.assertEqual(by_crate["gpui"], {"provenance", "clippy"})
 
         # Non-macOS skips macOS CoreAudio hardware-free regressions cleanly.

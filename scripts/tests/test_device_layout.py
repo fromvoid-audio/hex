@@ -34,6 +34,24 @@ class DeviceLayoutGuardTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("resolve device styles", errors[0])
 
+    def test_strip_cfg_test_items_handles_compound_all_test_and_keeps_not_test(self):
+        source = '''
+        #[cfg(test)]
+        mod plain_tests { fn x() { let _ = rgba(0x112233ff); } }
+
+        #[cfg(all(test, feature = "ui-test-support"))]
+        mod ui_tests { fn y() { let _ = rgba(0x112233ff); } }
+
+        #[cfg(all(feature = "ui-test-support", test))]
+        fn helper_test_only() { let _ = rgba(0x112233ff); }
+
+        #[cfg(not(test))]
+        fn prod_only() { let _ = rgba(0x112233ff); }
+        '''
+        errors = guard.editor_rgba_literal_errors(guard.tokens(source), "fixture")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("prod_only" if "prod_only" in errors[0] else "fixture:12", errors[0])
+
     def production_copy(self, root, *, gallery=False):
         paths = list(guard.ENTRY_POINTS) + list(guard.SPLIT_PANEL_BODIES.values()) + [guard.UI_KIT / "device_composition.rs", guard.PANEL / "operator_panel/preview.rs"]
         paths += [path.relative_to(guard.ROOT) for path in (guard.ROOT / guard.PANEL).glob("*_panel.rs")]

@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import re
@@ -35,6 +36,7 @@ def verify():
     assert extras == {"hex-provenance.json", "hex-patches.diff", "HEX-PATCHES.md"}, extras
     for name, digest in expected.items():
         assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+    verify_cumulative_patch(provenance)
     workspace = (ROOT / "Cargo.toml").read_text()
     assert re.search(r'(?m)^exclude = \[.*"third_party/xattr".*\]$', workspace)
     assert re.search(r'(?m)^xattr = \{ path = "third_party/xattr" \}$', workspace)
@@ -43,6 +45,40 @@ def verify():
     xattr = [p.strip() for p in packages if re.search(r'(?m)^name = "xattr"$', p)]
     assert xattr == ['name = "xattr"\nversion = "0.2.3"\ndependencies = [\n "libc",\n]'], xattr
     print("xattr provenance and dependency boundary passed", flush=True)
+
+
+def verify_cumulative_patch(provenance: dict):
+    """Reverse-apply hex-patches.diff onto private copies and check original_files hashes."""
+    patched = list(provenance["patched_files"])
+    originals = provenance["original_files"]
+    with tempfile.TemporaryDirectory(prefix="hex-xattr-patch-") as directory:
+        restored = Path(directory)
+        for name in patched:
+            relative = Path(name)
+            assert not relative.is_absolute() and ".." not in relative.parts, name
+            destination = restored / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(VENDOR / relative, destination)
+        result = subprocess.run(
+            ["git", "apply", "--reverse", "--unidiff-zero", str((VENDOR / "hex-patches.diff").resolve())],
+            cwd=restored,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"xattr patch reverse-apply failed: {result.stderr.strip()}"
+        for name in patched:
+            path = restored / name
+            assert not path.is_symlink() and path.is_file(), name
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == originals[name], (
+                f"xattr patch does not restore original {name}"
+            )
+        actual = {
+            str(path.relative_to(restored))
+            for path in restored.rglob("*")
+            if path.is_file() or path.is_symlink()
+        }
+        assert actual == set(patched), f"unexpected files after reverse-apply: {sorted(actual ^ set(patched))}"
 
 
 def main():
