@@ -804,6 +804,34 @@ fn records_round_trip_version_one_caches_load_and_corrupt_caches_are_preserved()
 
 #[cfg(unix)]
 #[test]
+fn preserve_corrupt_refuses_symlinks_at_source_and_destination() {
+    use std::os::unix::fs::symlink;
+
+    let root = crate::test_temp::TestTempDir::new("preserve-corrupt-symlink");
+    let target = root.join("external.bin");
+    fs::write(&target, b"keep-me").unwrap();
+
+    // Symlinked source catalog path must be refused without touching target.
+    let linked_db = root.join("linked.db");
+    symlink(&target, &linked_db).unwrap();
+    let err = SampleCatalog::preserve_corrupt(&linked_db).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(fs::symlink_metadata(&linked_db).is_ok());
+    assert_eq!(fs::read(&target).unwrap(), b"keep-me");
+
+    // Regular source with symlinked `.corrupt` destination must also be refused.
+    let real_db = root.join("real.db");
+    fs::write(&real_db, b"corrupt-bytes").unwrap();
+    let linked_dest = root.join("real.db.corrupt");
+    symlink(&target, &linked_dest).unwrap();
+    let err = SampleCatalog::preserve_corrupt(&real_db).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(fs::read(&real_db).unwrap(), b"corrupt-bytes");
+    assert_eq!(fs::read(&target).unwrap(), b"keep-me");
+}
+
+#[cfg(unix)]
+#[test]
 fn native_catalog_paths_do_not_lose_the_only_relink_match() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

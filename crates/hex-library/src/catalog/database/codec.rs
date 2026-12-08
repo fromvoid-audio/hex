@@ -142,14 +142,50 @@ impl CatalogSink for BufferedSink {
 impl SampleCatalog {
     /// Move a refused cache aside to `<name>.corrupt` (replacing an older one)
     /// before it is rebuilt, so its bytes stay available for diagnosis. Returns
-    /// the preserved path, or `None` when there was no file.
+    /// the preserved path, or `None` when there was no file. Refuses symbolic
+    /// links and non-regular files at either the source or preserved path, and
+    /// syncs the parent directory after rename.
     pub fn preserve_corrupt(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
         let name = path.file_name().ok_or_else(invalid)?;
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database path must be a regular file, not a symlink",
+            ));
+        }
         let mut preserved = name.to_owned();
         preserved.push(".corrupt");
         let preserved = path.with_file_name(preserved);
+        match fs::symlink_metadata(&preserved) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "sample database corrupt destination must be a regular file, not a symlink",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        #[cfg(unix)]
+        let parent_dir = {
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            open_parent_dir_no_follow(parent)?
+        };
         match fs::rename(path, &preserved) {
-            Ok(()) => Ok(Some(preserved)),
+            Ok(()) => {
+                #[cfg(unix)]
+                parent_dir.sync_all()?;
+                Ok(Some(preserved))
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
