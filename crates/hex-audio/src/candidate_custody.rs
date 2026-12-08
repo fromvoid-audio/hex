@@ -177,7 +177,38 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Non-owning weak handle used by control endpoints (`ClientEndpoints`) to park
+/// or wake stream workers on transport transitions without altering
+/// `CandidateRoot`'s strong reference count.
+pub(crate) struct StreamIdleHandle(std::sync::Weak<Inner>);
+
+impl StreamIdleHandle {
+    pub(crate) fn set_idle(&self, idle: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.eligible.set_stream_domains_idle(idle);
+        }
+    }
+}
+
 impl CandidateRoot {
+    pub(crate) fn stream_idle_handle(&self) -> StreamIdleHandle {
+        StreamIdleHandle(Arc::downgrade(&self.0))
+    }
+
+    pub(crate) fn set_stream_domains_idle(&self, idle: bool) {
+        self.0.eligible.set_stream_domains_idle(idle);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_all_stream_domains_idle_parked(&self) -> bool {
+        self.0.eligible.test_all_stream_domains_idle_parked()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_any_stream_domain_idle_parked(&self) -> bool {
+        self.0.eligible.test_any_stream_domain_idle_parked()
+    }
+
     pub(crate) fn actual_control_backing_bytes(&self) -> Option<usize> {
         self.0.eligible.actual_control_backing_bytes()
     }

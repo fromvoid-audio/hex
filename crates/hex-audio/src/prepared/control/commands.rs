@@ -156,6 +156,9 @@ impl Control {
             .pending_stop_marker
             .store(self.command_ticket.saturating_add(1), Release);
         self.processor_audition.invalidate_current_immediately();
+        self.publication
+            .candidate_root
+            .set_stream_domains_idle(true);
     }
 
     /// Freeze publication, return active/queued graphs over subsequent callbacks.

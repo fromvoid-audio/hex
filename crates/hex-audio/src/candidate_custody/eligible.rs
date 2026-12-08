@@ -699,6 +699,39 @@ impl Custody {
         let _bank = lock(&self.bank);
         f()
     }
+    pub(in crate::candidate_custody) fn set_stream_domains_idle(&self, idle: bool) {
+        let bank = lock(&self.bank);
+        for slot in &bank.domains {
+            if let Some(owner) = slot.owner.as_ref() {
+                owner.set_idle(idle);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::candidate_custody) fn test_all_stream_domains_idle_parked(&self) -> bool {
+        let bank = lock(&self.bank);
+        let mut saw_domain = false;
+        for slot in &bank.domains {
+            if let Some(owner) = slot.owner.as_ref() {
+                saw_domain = true;
+                if !owner.is_idle_parked() {
+                    return false;
+                }
+            }
+        }
+        saw_domain
+    }
+
+    #[cfg(test)]
+    pub(in crate::candidate_custody) fn test_any_stream_domain_idle_parked(&self) -> bool {
+        let bank = lock(&self.bank);
+        bank.domains
+            .iter()
+            .filter_map(|slot| slot.owner.as_ref())
+            .any(ConstructorStreamDomain::is_idle_parked)
+    }
+
     pub(super) fn usage(&self) -> Option<AudioCandidateDomainUsage> {
         let guard = self.bank.try_lock().ok()?;
         if !self.enabled() {
