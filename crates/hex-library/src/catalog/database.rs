@@ -218,7 +218,7 @@ impl SampleCatalog {
         if count > MAX_SAMPLES {
             return Err(invalid());
         }
-        let mut entries = Vec::with_capacity(count);
+        let mut entries = Vec::with_capacity(bounded_entry_capacity(count, reader.len(), version));
         let mut records = HashMap::new();
         let mut seen = BTreeSet::new();
         for _ in 0..count {
@@ -492,6 +492,18 @@ pub(super) fn validate_taxonomy_map(
     Ok(())
 }
 
+/// Cap speculative `Vec::with_capacity` against remaining encoded bytes so a
+/// truncated catalog claiming `MAX_SAMPLES` entries cannot trigger a multi-MiB
+/// allocation before hitting EOF.
+///
+/// Minimum valid encoded entry size: 4-byte `u32` path length + shortest valid
+/// absolute `.wav` path (`/a.wav` = 6 bytes) = 10 bytes (v1), plus at least a
+/// 1-byte record-presence marker in v2+ = 11 bytes.
+fn bounded_entry_capacity(count: usize, remaining_bytes: usize, version: u8) -> usize {
+    let min_entry_bytes = if version >= 2 { 11 } else { 10 };
+    count.min(remaining_bytes / min_entry_bytes)
+}
+
 fn normalized_parent(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -594,6 +606,23 @@ mod tests {
         catalog.save(&current).unwrap();
         assert_eq!(SampleCatalog::load(&current).unwrap(), catalog);
         assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+
+    #[test]
+    fn load_caps_preallocation_for_truncated_entry_count() {
+        assert_eq!(bounded_entry_capacity(MAX_SAMPLES, 0, 4), 0);
+        assert_eq!(bounded_entry_capacity(MAX_SAMPLES, 22, 4), 2);
+        assert_eq!(bounded_entry_capacity(MAX_SAMPLES, 20, 1), 2);
+        assert_eq!(bounded_entry_capacity(5, 1024, 4), 5);
+
+        let dir = TempDir::new("truncated-count");
+        let db = dir.0.join("truncated.db");
+        let mut bytes = magic(MAGIC_V4).to_vec();
+        bytes.extend_from_slice(&(MAX_SAMPLES as u32).to_le_bytes());
+        fs::write(&db, &bytes).unwrap();
+        let err = SampleCatalog::load(&db)
+            .expect_err("truncated catalog claiming MAX_SAMPLES entries must fail");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

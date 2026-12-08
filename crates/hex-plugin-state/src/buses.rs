@@ -112,7 +112,7 @@ impl std::error::Error for BusLayoutError {}
 /// Validated, immutable snapshot of a VST3 plugin's audio and event bus layout
 /// plus its active typed routes. All mutations return a fresh candidate so
 /// refused changes preserve the prior active graph untouched.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginBusLayout {
     sample_rate: u32,
     buses: Vec<BusDescriptor>,
@@ -356,6 +356,14 @@ mod tests {
             active,
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn new_rejects_zero_sample_rate() {
+        assert_eq!(
+            PluginBusLayout::new(0, Vec::new()),
+            Err(BusLayoutError::RateMismatch)
+        );
     }
 
     #[test]

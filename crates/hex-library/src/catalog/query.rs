@@ -6,8 +6,25 @@ use super::{
 use crate::{DirectoryListing, LibraryEntry, MAX_RETAINED_ENTRIES, sort_entries};
 use std::{
     collections::{BTreeSet, HashMap},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+struct QueryPredicate<'a> {
+    source: Option<&'a Path>,
+    collection_set: Option<&'a BTreeSet<PathBuf>>,
+    required_tag_set: Option<BTreeSet<String>>,
+    required_groups: Vec<BTreeSet<String>>,
+    inline_tag_sets: &'a [BTreeSet<String>],
+    text_terms: &'a [&'a str],
+    required_codec: Option<AudioCodec>,
+    required_rate: Option<u32>,
+    required_channels: Option<u16>,
+    min_duration_ms: Option<u64>,
+    max_duration_ms: Option<u64>,
+    need_tags: bool,
+    need_audio_filter: bool,
+    has_pre_folded: bool,
+}
 
 impl SampleCatalog {
     /// Combine global sample matches with a bounded current-folder snapshot.
@@ -145,6 +162,82 @@ impl SampleCatalog {
             .collect()
     }
 
+    /// Evaluate all query predicates for `self.entries[idx]`.
+    /// Looks up `self.records` at most once (only when `load_record` or
+    /// `predicate.need_audio_filter` requires it).
+    fn matches_entry<'a>(
+        &'a self,
+        idx: usize,
+        entry: &LibraryEntry,
+        predicate: &QueryPredicate<'_>,
+        load_record: bool,
+        folded_scratch: &mut String,
+    ) -> Option<Option<&'a SampleRecord>> {
+        if !predicate
+            .source
+            .is_none_or(|source| entry.path.starts_with(source))
+        {
+            return None;
+        }
+        if let Some(members) = predicate.collection_set
+            && !members.contains(&entry.path)
+        {
+            return None;
+        }
+        let entry_tags = if predicate.need_tags {
+            self.tags.get(&entry.path)
+        } else {
+            None
+        };
+        if let Some(ref allowed) = predicate.required_tag_set
+            && !entry_tags.is_some_and(|set| set.iter().any(|t| allowed.contains(t)))
+        {
+            return None;
+        }
+        if !matches_tag_groups(entry_tags, &predicate.required_groups)
+            || !matches_tag_groups(entry_tags, predicate.inline_tag_sets)
+        {
+            return None;
+        }
+        if !predicate.text_terms.is_empty() {
+            let matched = if predicate.has_pre_folded {
+                matches_folded_path_or_tags(
+                    &self.folded_paths[idx],
+                    entry_tags,
+                    predicate.text_terms,
+                )
+            } else {
+                matches_path_or_tags(
+                    &entry.path,
+                    entry_tags,
+                    predicate.text_terms,
+                    folded_scratch,
+                )
+            };
+            if !matched {
+                return None;
+            }
+        }
+        let record = if load_record || predicate.need_audio_filter {
+            self.records.get(&entry.path)
+        } else {
+            None
+        };
+        if predicate.need_audio_filter
+            && !matches_audio_filters(
+                record.and_then(|r| r.audio),
+                predicate.required_codec,
+                predicate.required_rate,
+                predicate.required_channels,
+                predicate.min_duration_ms,
+                predicate.max_duration_ms,
+            )
+        {
+            return None;
+        }
+        Some(record)
+    }
+
     fn query_parsed(
         &self,
         q: &CatalogQuery<'_>,
@@ -215,66 +308,33 @@ impl SampleCatalog {
         let sort_needs_record = !matches!(q.sort, CatalogSort::NameAsc | CatalogSort::NameDesc);
         let has_pre_folded = self.folded_paths.len() == self.entries.len();
 
+        let predicate = QueryPredicate {
+            source: q.source,
+            collection_set,
+            required_tag_set,
+            required_groups,
+            inline_tag_sets,
+            text_terms: &parsed.text_terms,
+            required_codec,
+            required_rate,
+            required_channels,
+            min_duration_ms: q.min_duration_ms,
+            max_duration_ms: q.max_duration_ms,
+            need_tags,
+            need_audio_filter,
+            has_pre_folded,
+        };
+
         let mut folded_scratch = String::new();
         if !sort_needs_record {
             let mut results = Vec::new();
             for (idx, entry) in self.entries.iter().enumerate() {
-                if !q.source.is_none_or(|source| entry.path.starts_with(source)) {
-                    continue;
-                }
-                if let Some(members) = collection_set
-                    && !members.contains(&entry.path)
+                if self
+                    .matches_entry(idx, entry, &predicate, false, &mut folded_scratch)
+                    .is_some()
                 {
-                    continue;
+                    results.push(entry.clone());
                 }
-                let entry_tags = if need_tags {
-                    self.tags.get(&entry.path)
-                } else {
-                    None
-                };
-                if let Some(ref allowed) = required_tag_set
-                    && !entry_tags.is_some_and(|set| set.iter().any(|t| allowed.contains(t)))
-                {
-                    continue;
-                }
-                if !matches_tag_groups(entry_tags, &required_groups)
-                    || !matches_tag_groups(entry_tags, inline_tag_sets)
-                {
-                    continue;
-                }
-                if !parsed.text_terms.is_empty() {
-                    let matched = if has_pre_folded {
-                        matches_folded_path_or_tags(
-                            &self.folded_paths[idx],
-                            entry_tags,
-                            &parsed.text_terms,
-                        )
-                    } else {
-                        matches_path_or_tags(
-                            &entry.path,
-                            entry_tags,
-                            &parsed.text_terms,
-                            &mut folded_scratch,
-                        )
-                    };
-                    if !matched {
-                        continue;
-                    }
-                }
-                if need_audio_filter {
-                    let audio = self.records.get(&entry.path).and_then(|r| r.audio);
-                    if !matches_audio_filters(
-                        audio,
-                        required_codec,
-                        required_rate,
-                        required_channels,
-                        q.min_duration_ms,
-                        q.max_duration_ms,
-                    ) {
-                        continue;
-                    }
-                }
-                results.push(entry.clone());
             }
             if q.sort == CatalogSort::NameDesc {
                 results.reverse();
@@ -286,63 +346,12 @@ impl SampleCatalog {
         // sorting performs zero `HashMap<PathBuf, _>` lookups inside the comparator.
         let mut keyed: Vec<(u64, usize)> = Vec::new();
         for (idx, entry) in self.entries.iter().enumerate() {
-            if !q.source.is_none_or(|source| entry.path.starts_with(source)) {
-                continue;
-            }
-            if let Some(members) = collection_set
-                && !members.contains(&entry.path)
+            if let Some(record) =
+                self.matches_entry(idx, entry, &predicate, true, &mut folded_scratch)
             {
-                continue;
+                let audio = record.and_then(|r| r.audio);
+                keyed.push((metadata_sort_key(q.sort, record, audio), idx));
             }
-            let entry_tags = if need_tags {
-                self.tags.get(&entry.path)
-            } else {
-                None
-            };
-            if let Some(ref allowed) = required_tag_set
-                && !entry_tags.is_some_and(|set| set.iter().any(|t| allowed.contains(t)))
-            {
-                continue;
-            }
-            if !matches_tag_groups(entry_tags, &required_groups)
-                || !matches_tag_groups(entry_tags, inline_tag_sets)
-            {
-                continue;
-            }
-            if !parsed.text_terms.is_empty() {
-                let matched = if has_pre_folded {
-                    matches_folded_path_or_tags(
-                        &self.folded_paths[idx],
-                        entry_tags,
-                        &parsed.text_terms,
-                    )
-                } else {
-                    matches_path_or_tags(
-                        &entry.path,
-                        entry_tags,
-                        &parsed.text_terms,
-                        &mut folded_scratch,
-                    )
-                };
-                if !matched {
-                    continue;
-                }
-            }
-            let record = self.records.get(&entry.path);
-            let audio = record.and_then(|r| r.audio);
-            if need_audio_filter
-                && !matches_audio_filters(
-                    audio,
-                    required_codec,
-                    required_rate,
-                    required_channels,
-                    q.min_duration_ms,
-                    q.max_duration_ms,
-                )
-            {
-                continue;
-            }
-            keyed.push((metadata_sort_key(q.sort, record, audio), idx));
         }
 
         keyed.sort_by(|&(ka, ia), &(kb, ib)| {
