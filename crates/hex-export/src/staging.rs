@@ -47,7 +47,7 @@ pub(crate) fn publish<R: BlockRenderer>(
     )
 }
 
-/// Encoded export parameters for [`publish_encoded_with_gain`].
+/// Encoded export parameters for [`publish_encoded_preflighted_with_gain`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StagedRenderSpec {
     pub(crate) sample_rate: u32,
@@ -66,7 +66,7 @@ pub(crate) fn publish_encoded<R: BlockRenderer>(
     encoding: ExportFormat,
     prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
 ) -> Result<ExportReport, ExportError> {
-    publish_encoded_with_gain(
+    publish_encoded_inner(
         path,
         StagedRenderSpec {
             sample_rate,
@@ -76,6 +76,7 @@ pub(crate) fn publish_encoded<R: BlockRenderer>(
             applied_gain: AppliedGain::UNITY,
         },
         publication,
+        true,
         prepare_renderer,
     )
 }
@@ -115,10 +116,22 @@ pub(crate) fn preflight_destination(
     Ok(())
 }
 
-pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
+/// Variant for callers that already called [`preflight_destination`] before
+/// rendering, avoiding a redundant overwrite-consent SHA-256 read.
+pub(crate) fn publish_encoded_preflighted_with_gain<R: BlockRenderer>(
     path: &Path,
     spec: StagedRenderSpec,
     publication: &Publication,
+    prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
+) -> Result<ExportReport, ExportError> {
+    publish_encoded_inner(path, spec, publication, false, prepare_renderer)
+}
+
+fn publish_encoded_inner<R: BlockRenderer>(
+    path: &Path,
+    spec: StagedRenderSpec,
+    publication: &Publication,
+    run_preflight: bool,
     prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
 ) -> Result<ExportReport, ExportError> {
     let StagedRenderSpec {
@@ -160,7 +173,9 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
             .ok_or(ExportError::Invalid("sample rate is too large"))?;
         (data_bytes, byte_rate)
     };
-    preflight_destination(path, publication)?;
+    if run_preflight {
+        preflight_destination(path, publication)?;
+    }
     let mut renderer = prepare_renderer()?;
     // A matching name and an available advisory lock do not establish file
     // ownership. Retain unclaimed files, including possible recovery copies.

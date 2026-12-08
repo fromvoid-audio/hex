@@ -214,6 +214,13 @@ impl FileToken {
 
     /// Construct a token from bytes freshly encoded from `project` without re-parsing JSON.
     pub(super) fn from_encoded(bytes: Box<[u8]>, project: &Project) -> Self {
+        let (version, capabilities) = Self::encoded_metadata(project);
+        Self::build(bytes, 0, Some(version), capabilities)
+    }
+
+    /// Capture canonical schema version and capability manifest for `project`
+    /// without re-parsing the encoded JSON document.
+    pub(super) fn encoded_metadata(project: &Project) -> (u32, Option<Vec<String>>) {
         let version = crate::schema_version_for(project);
         let capabilities = (version >= crate::CAPABILITY_MANIFEST_SCHEMA_VERSION).then(|| {
             crate::capabilities_for(project)
@@ -221,7 +228,7 @@ impl FileToken {
                 .map(str::to_owned)
                 .collect()
         });
-        Self::build(bytes, 0, Some(version), capabilities)
+        (version, capabilities)
     }
 
     fn build(
@@ -247,12 +254,14 @@ impl FileToken {
         }))
     }
 
+    #[cfg(test)]
     pub(super) fn from_validated_bytes(bytes: Box<[u8]>) -> Self {
         Self::from_validated_suffix(bytes, 0)
     }
 
     /// Recovery payloads are the complete suffix of a validated sidecar.
     /// Keeping its small header avoids copying the whole project.
+    #[cfg(test)]
     pub(super) fn from_validated_suffix(bytes: Box<[u8]>, payload_start: usize) -> Self {
         let payload = &bytes[payload_start..];
         if let Some((_, version)) = crate::inspect_document_header(payload)

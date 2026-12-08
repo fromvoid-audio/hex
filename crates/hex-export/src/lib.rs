@@ -81,8 +81,8 @@ pub(crate) use staging::is_unsupported_directory_sync;
 #[cfg(test)]
 pub(crate) use staging::publish;
 pub(crate) use staging::{
-    StagedRenderSpec, preflight_destination, publish_encoded, publish_encoded_with_gain,
-    publish_new,
+    StagedRenderSpec, preflight_destination, publish_encoded,
+    publish_encoded_preflighted_with_gain, publish_new,
 };
 #[cfg(unix)]
 pub(crate) use staging::{sync_directory, sync_parent_directory};

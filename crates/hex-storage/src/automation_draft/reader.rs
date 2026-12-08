@@ -157,7 +157,7 @@ impl DraftReader {
         // Keep the source file bytes untouched. Identity uses the owning codec's
         // canonical current representation after any explicitly supported
         // migration, so a later project schema need not strand an older draft.
-        let token = FileToken::from_validated_bytes(encode(&source)?.into());
+        let token = FileToken::from_encoded(encode(&source)?.into(), &source);
         let mut reader = Self {
             records: RecordReader {
                 file,

@@ -325,7 +325,7 @@ pub(super) fn save_document_at(
         });
     Ok(SaveNewOutcome {
         path: final_path.to_path_buf(),
-        token: crate::files::FileToken::from_validated_bytes(bytes.into()),
+        token: crate::files::FileToken::from_encoded(bytes.into(), project),
         warning,
         retained_stage,
     })

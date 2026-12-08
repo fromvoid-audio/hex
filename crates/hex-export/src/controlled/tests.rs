@@ -468,6 +468,52 @@ fn render_prepared_with_options_preflights_collision_before_rendering() {
     assert_eq!(std::fs::read(&existing).unwrap(), b"existing-user-audio");
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn render_prepared_with_options_overwrite_skips_duplicate_preflight_digest() {
+    let dir = crate::test_temp::TempDir::new("hex-export-single-preflight");
+    let target = dir.join("overwrite.wav");
+    std::fs::write(&target, b"existing-user-audio").unwrap();
+    let consent = crate::OverwriteConsent::inspect(&target).unwrap();
+
+    let project = hex_project::Project::new(48_000).unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let control = ExportControl::default();
+    let reads_before = crate::publication::DIGEST_READS.with(|n| n.get());
+    let _report = render_prepared_with_options(
+        ExportJobSpec {
+            path: &target,
+            revision,
+            resources: None,
+            start: 0,
+            frames: 512,
+            signal: ExportSignal::Main,
+            format: ExportFormat::Pcm16,
+            control: &control,
+            publication: &Publication::Replace(consent),
+        },
+        ExportOptions {
+            target_sample_rate: None,
+            normalization: ExportNormalization::Peak { target_dbfs: -1.0 },
+        },
+        None,
+    )
+    .unwrap();
+    let digest_reads = crate::publication::DIGEST_READS.with(|n| n.get()) - reads_before;
+    assert_eq!(
+        digest_reads, 3,
+        "overwrite export with options must run 1 preflight + 2 publication digest checks, not 4"
+    );
+}
+
 #[test]
 fn captured_sum_preserves_addition_order_and_refuses_incomplete_channels() {
     let mut out = [[42.0; 2]; 2];
