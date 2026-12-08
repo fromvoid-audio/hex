@@ -26,6 +26,7 @@ pub struct MultibandDynamicsRuntime {
     channels: [CrossoverChannelState; 2],
     bands: [BandDetectorState; 3],
     band_env_coeffs: [(f64, f64); 3],
+    band_gain_cache: [(f64, f64); 3],
     silent_frames: u64,
     quiescent: bool,
 }
@@ -61,14 +62,30 @@ impl MultibandDynamicsRuntime {
             channels,
             bands,
             band_env_coeffs,
+            band_gain_cache: [(0.0, 1.0); 3],
             silent_frames: 0,
             quiescent: true,
         }
     }
 
     fn apply_targets(&mut self, next: Settings) {
+        let prev = self.current;
         self.current = next;
-        self.band_env_coeffs = Self::compute_band_env_coeffs(&next, self.base.sample_rate);
+        let time_changed = next.time.to_bits() != prev.time.to_bits();
+        let time_scale = f64::from(next.time).clamp(0.1, 10.0);
+        for b in 0..3 {
+            let nb = next.bands[b];
+            let pb = prev.bands[b];
+            if time_changed
+                || nb.attack_ms.to_bits() != pb.attack_ms.to_bits()
+                || nb.release_ms.to_bits() != pb.release_ms.to_bits()
+            {
+                self.band_env_coeffs[b] = (
+                    envelope_coeff(f64::from(nb.attack_ms) * time_scale, self.base.sample_rate),
+                    envelope_coeff(f64::from(nb.release_ms) * time_scale, self.base.sample_rate),
+                );
+            }
+        }
         self.freq_low.set_target(f64::from(next.freq_low_hz));
         self.freq_high.set_target(f64::from(next.freq_high_hz));
         self.amount.set_target(f64::from(next.amount));
@@ -122,6 +139,7 @@ impl MultibandDynamicsRuntime {
         let use_rms = self.current.detector == 1;
         let rms_c = self.base.rms_coeff;
 
+        let amount_active = amount > 0.0;
         let mut sum_l = 0.0;
         let mut sum_r = 0.0;
         for b in 0..3 {
@@ -130,20 +148,39 @@ impl MultibandDynamicsRuntime {
             let linked_sq = 0.5 * (bl * bl + br * br);
             let det = &mut self.bands[b];
             det.rms_sq = rms_c * det.rms_sq + (1.0 - rms_c) * linked_sq;
-            let level = if use_rms {
-                det.rms_sq.max(0.0).sqrt()
+            let target_db = if amount_active {
+                let band_cfg = self.current.bands[b];
+                if band_cfg.above_ratio > 1.0 || band_cfg.below_ratio > 1.0 {
+                    let level = if use_rms {
+                        det.rms_sq.max(0.0).sqrt()
+                    } else {
+                        bl.abs().max(br.abs())
+                    };
+                    let level_db = linear_to_db(level);
+                    band_target_gain_db(level_db, band_cfg, amount)
+                } else {
+                    0.0
+                }
             } else {
-                bl.abs().max(br.abs())
+                0.0
             };
-            let level_db = linear_to_db(level);
-            let band_cfg = self.current.bands[b];
-            let target_db = band_target_gain_db(level_db, band_cfg, amount);
-            let attacking = (target_db < 0.0 && target_db < det.gain_db)
-                || (target_db > 0.0 && target_db > det.gain_db);
-            let (attack_c, release_c) = self.band_env_coeffs[b];
-            let c = if attacking { attack_c } else { release_c };
-            det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
-            let linear = db_to_linear(det.gain_db) * band_out_gains[b];
+            if target_db != 0.0 || det.gain_db != 0.0 {
+                let attacking = (target_db < 0.0 && target_db < det.gain_db)
+                    || (target_db > 0.0 && target_db > det.gain_db);
+                let (attack_c, release_c) = self.band_env_coeffs[b];
+                let c = if attacking { attack_c } else { release_c };
+                det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
+            }
+            let dyn_linear = if det.gain_db == 0.0 {
+                1.0
+            } else if det.gain_db == self.band_gain_cache[b].0 {
+                self.band_gain_cache[b].1
+            } else {
+                let lin = db_to_linear(det.gain_db);
+                self.band_gain_cache[b] = (det.gain_db, lin);
+                lin
+            };
+            let linear = dyn_linear * band_out_gains[b];
             sum_l += bl * linear;
             sum_r += br * linear;
         }

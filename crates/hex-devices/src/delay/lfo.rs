@@ -75,7 +75,7 @@ impl Lfo {
                 } else {
                     0.5 + (p - skew) / one_minus_skew * 0.5
                 };
-                (std::f64::consts::TAU * warped).sin()
+                hex_dsp::fast_sin_half_pi_f64(4.0 * warped)
             }
             1 => {
                 let warped = if morph == 0.5 {
@@ -87,8 +87,14 @@ impl Lfo {
                 };
                 1.0 - 4.0 * (warped - 0.5).abs()
             }
-            2 => 2.0 * p.powf(ramp_exp) - 1.0,
-            3 => 1.0 - 2.0 * p.powf(ramp_exp),
+            2 => {
+                let shaped = if ramp_exp == 1.0 { p } else { p.powf(ramp_exp) };
+                2.0 * shaped - 1.0
+            }
+            3 => {
+                let shaped = if ramp_exp == 1.0 { p } else { p.powf(ramp_exp) };
+                1.0 - 2.0 * shaped
+            }
             4 => {
                 if p < skew {
                     1.0
@@ -116,7 +122,7 @@ impl Lfo {
     #[inline(always)]
     pub(super) fn process(&mut self, wave: u32, morph: f64, increment: f64) -> f64 {
         let skew = 0.01 + 0.98 * morph;
-        let ramp_exp = if matches!(wave, 2 | 3) {
+        let ramp_exp = if matches!(wave, 2 | 3) && morph != 0.5 {
             2.0_f64.powf((morph - 0.5) * 4.0)
         } else {
             1.0
