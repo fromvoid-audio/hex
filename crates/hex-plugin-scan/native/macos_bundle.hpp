@@ -4,13 +4,16 @@
 #import <Foundation/Foundation.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
+#include <fcntl.h>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 namespace hex_bundle {
 constexpr size_t bundle_path_limit=4096;
 static std::string utf8(NSString* value,size_t maximum) {
@@ -49,23 +52,42 @@ static NSString* member(NSString* root,NSString* relative) {
     return current;
 }
 static std::string digest(NSString* path,std::optional<uint64_t> maximum=std::nullopt) {
-    NSDictionary* info=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nullptr];
-    if(!info || ![[info fileType] isEqual:NSFileTypeRegular]) throw std::runtime_error("nonregular scan input");
-    uint64_t remaining=[info fileSize];
+    const char* raw_path=[path fileSystemRepresentation];
+    if(!raw_path) throw std::runtime_error("scan file path unavailable");
+    int fd=-1;
+    do {
+        fd=::open(raw_path,O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    } while(fd<0 && errno==EINTR);
+    if(fd<0) throw std::runtime_error("scan file open failed");
+    struct FdGuard {
+        int fd;
+        ~FdGuard() { if(fd>=0) ::close(fd); }
+    } guard{fd};
+    struct stat st{};
+    if(::fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) throw std::runtime_error("nonregular scan input");
+    if(st.st_size<0) throw std::runtime_error("scan file size refused");
+    uint64_t remaining=static_cast<uint64_t>(st.st_size);
     if(maximum && remaining>*maximum) throw std::runtime_error("scan file bound refused");
-    std::ifstream input([path fileSystemRepresentation],std::ios::binary);
-    if(!input) throw std::runtime_error("scan file open failed");
     CC_SHA256_CTX context{}; CC_SHA256_Init(&context);
     std::array<char,65536> block{};
-    // Bound reads by the observed length, with constant scratch regardless of module size.
+    // Bound reads by the fstat-observed length on the opened descriptor, with constant scratch.
     while(remaining) {
         auto count=remaining<block.size()?static_cast<size_t>(remaining):block.size();
-        if(!input.read(block.data(),count)) throw std::runtime_error("scan file read failed or truncated");
-        CC_SHA256_Update(&context,block.data(),static_cast<CC_LONG>(count));
-        remaining-=count;
+        ssize_t n=0;
+        do {
+            n=::read(fd,block.data(),count);
+        } while(n<0 && errno==EINTR);
+        if(n<=0) throw std::runtime_error("scan file read failed or truncated");
+        CC_SHA256_Update(&context,block.data(),static_cast<CC_LONG>(n));
+        remaining-=static_cast<uint64_t>(n);
     }
-    if(input.peek()!=std::ifstream::traits_type::eof()) throw std::runtime_error("scan file grew during validation");
-    if(!input.eof() || input.bad()) throw std::runtime_error("scan file end read failed");
+    char extra=0;
+    ssize_t tail=0;
+    do {
+        tail=::read(fd,&extra,1);
+    } while(tail<0 && errno==EINTR);
+    if(tail>0) throw std::runtime_error("scan file grew during validation");
+    if(tail<0) throw std::runtime_error("scan file end read failed");
     std::array<unsigned char,CC_SHA256_DIGEST_LENGTH> hash{}; CC_SHA256_Final(hash.data(),&context);
     char result[65]={};
     for(size_t i=0;i<hash.size();++i) std::snprintf(result+2*i,3,"%02x",hash[i]);
