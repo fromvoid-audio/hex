@@ -208,12 +208,19 @@ struct WakePipe {
         return true;
     }
     void signal() const {
+        if (fds[1] < 0) return;
         const uint8_t b = 1;
-        if (fds[1] >= 0) (void)::write(fds[1], &b, 1);
+        while (::write(fds[1], &b, 1) < 0 && errno == EINTR) {}
     }
     void drain() const {
+        if (fds[0] < 0) return;
         uint8_t buf[16];
-        if (fds[0] >= 0) while (::read(fds[0], buf, sizeof buf) > 0) {}
+        for (;;) {
+            const ssize_t n = ::read(fds[0], buf, sizeof buf);
+            if (n > 0) continue;
+            if (n < 0 && errno == EINTR) continue;
+            break;
+        }
     }
     void close() {
         for (int& fd : fds) {

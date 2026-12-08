@@ -358,9 +358,14 @@ pub(crate) fn send_shm_fd(stream: &UnixStream, fd: BorrowedFd<'_>) -> io::Result
         msg.msg_controllen = (*cmsg).cmsg_len;
     }
 
+    #[cfg(target_os = "linux")]
+    const SEND_FLAGS: libc::c_int = libc::MSG_NOSIGNAL;
+    #[cfg(not(target_os = "linux"))]
+    const SEND_FLAGS: libc::c_int = 0;
+
     let sent = loop {
         // SAFETY: `stream` is a live Unix domain socket and `msg` is properly initialized.
-        let rc = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, 0) };
+        let rc = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, SEND_FLAGS) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
@@ -509,13 +514,16 @@ fn extract_single_scm_rights_fd(msg: &libc::msghdr) -> io::Result<OwnedFd> {
         let mut cmsg = libc::CMSG_FIRSTHDR(msg);
         while !cmsg.is_null() {
             let cmsg_addr = cmsg as usize;
-            if cmsg_addr < control_base || cmsg_addr >= control_end {
+            if cmsg_addr < control_base
+                || cmsg_addr >= control_end
+                || control_end - cmsg_addr < std::mem::size_of::<libc::cmsghdr>()
+            {
                 truncated = true;
                 break;
             }
             let remaining = control_end - cmsg_addr;
             let raw_cmsg_len = (*cmsg).cmsg_len as usize;
-            if raw_cmsg_len > remaining {
+            if raw_cmsg_len < std::mem::size_of::<libc::cmsghdr>() || raw_cmsg_len > remaining {
                 truncated = true;
             }
             let clamped_cmsg_len = raw_cmsg_len.min(remaining);
@@ -654,5 +662,26 @@ mod tests {
             -1,
             "fd inside truncated SCM_RIGHTS buffer must be closed"
         );
+    }
+
+    #[test]
+    fn extract_single_scm_rights_rejects_zero_length_header_without_looping() {
+        let one_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+        let mut cmsg_buf = vec![0_u64; one_space.div_ceil(std::mem::size_of::<u64>())];
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_control = cmsg_buf.as_mut_ptr().cast::<libc::c_void>();
+        msg.msg_controllen = one_space as _;
+
+        unsafe {
+            let cmsg = libc::CMSG_FIRSTHDR(&msg);
+            assert!(!cmsg.is_null());
+            (*cmsg).cmsg_level = libc::SOL_SOCKET;
+            (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+            (*cmsg).cmsg_len = 0;
+        }
+
+        let err = extract_single_scm_rights_fd(&msg)
+            .expect_err("zero-length cmsg header must be rejected immediately");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

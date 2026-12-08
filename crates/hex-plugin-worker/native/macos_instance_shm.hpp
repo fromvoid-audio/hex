@@ -183,38 +183,53 @@ public:
 
         int shm_fd = -1;
         size_t total_fds = 0;
+        bool malformed_cmsg = false;
+        const auto* ctrl_base = reinterpret_cast<const uint8_t*>(msg.msg_control);
+        const auto* ctrl_end = ctrl_base + msg.msg_controllen;
         for (cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+            const auto* cmsg_base = reinterpret_cast<const uint8_t*>(cmsg);
+            if (cmsg_base < ctrl_base || static_cast<size_t>(ctrl_end - cmsg_base) < sizeof(cmsghdr)) {
+                malformed_cmsg = true;
+                break;
+            }
+            const size_t remaining = static_cast<size_t>(ctrl_end - cmsg_base);
+            const size_t raw_len = static_cast<size_t>(cmsg->cmsg_len);
+            if (raw_len < sizeof(cmsghdr) || raw_len > remaining) {
+                malformed_cmsg = true;
+            }
+            const size_t clamped_len = raw_len < remaining ? raw_len : remaining;
             if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-                const auto* cmsg_base = reinterpret_cast<const uint8_t*>(cmsg);
                 const auto* data = CMSG_DATA(cmsg);
-                const size_t hdr_len = static_cast<size_t>(data - cmsg_base);
-                if (static_cast<size_t>(cmsg->cmsg_len) < hdr_len) {
-                    continue;
-                }
-                const size_t data_len = static_cast<size_t>(cmsg->cmsg_len) - hdr_len;
-                const size_t fd_count = data_len / sizeof(int);
-                for (size_t i = 0; i < fd_count; ++i) {
-                    int candidate = -1;
-                    std::memcpy(&candidate, data + i * sizeof(int), sizeof(int));
-                    ++total_fds;
-                    if (candidate >= 0) {
-                        if (total_fds == 1) {
-                            shm_fd = candidate;
-                        } else {
-                            ::close(candidate);
-                            if (shm_fd >= 0) {
-                                ::close(shm_fd);
-                                shm_fd = -1;
+                const size_t hdr_len = data >= cmsg_base ? static_cast<size_t>(data - cmsg_base) : clamped_len;
+                if (clamped_len >= hdr_len) {
+                    const size_t data_len = clamped_len - hdr_len;
+                    const size_t fd_count = data_len / sizeof(int);
+                    for (size_t i = 0; i < fd_count; ++i) {
+                        int candidate = -1;
+                        std::memcpy(&candidate, data + i * sizeof(int), sizeof(int));
+                        ++total_fds;
+                        if (candidate >= 0) {
+                            if (!malformed_cmsg && total_fds == 1) {
+                                shm_fd = candidate;
+                            } else {
+                                ::close(candidate);
+                                if (shm_fd >= 0) {
+                                    ::close(shm_fd);
+                                    shm_fd = -1;
+                                }
                             }
+                        } else if (shm_fd >= 0) {
+                            ::close(shm_fd);
+                            shm_fd = -1;
                         }
-                    } else if (shm_fd >= 0) {
-                        ::close(shm_fd);
-                        shm_fd = -1;
                     }
                 }
             }
+            if (malformed_cmsg) {
+                break;
+            }
         }
-        if ((msg.msg_flags & MSG_CTRUNC) || dummy != SCM_HANDSHAKE_BYTE || total_fds != 1 || shm_fd < 0) {
+        if (malformed_cmsg || (msg.msg_flags & MSG_CTRUNC) || dummy != SCM_HANDSHAKE_BYTE || total_fds != 1 || shm_fd < 0) {
             if (shm_fd >= 0) ::close(shm_fd);
             return false;
         }

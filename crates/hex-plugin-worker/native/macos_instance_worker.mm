@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
             }
             state.processing_parameters_storage.reset(new(std::nothrow) hex_instance::ProcessingParameterSnapshot{});
             state.feedback_sequences.reset(new(std::nothrow) FeedbackOrigin[hex_instance::HOST_PARAMETER_COUNT]{});
-            state.parameter_page_storage = std::make_unique<hex_instance::ControllerParameterPage>();
+            state.parameter_page_storage.reset(new(std::nothrow) hex_instance::ControllerParameterPage{});
             if (!state.processing_parameters_storage || !state.feedback_sequences || !state.parameter_page_storage)
                 throw Refusal{};
             instance.processing_parameters_on_control(state.processing_parameters());
