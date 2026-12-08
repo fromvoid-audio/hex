@@ -494,7 +494,6 @@ pub(in crate::editor) fn render_track(
                     modulators::source_effect_card(view, cx, device)
                 } else {
                     let id = device.id();
-                    let selector = format!("source-effect-modulation-{}", id.value());
                     let measured = view
                         .device_panel
                         .chain_window
@@ -512,8 +511,8 @@ pub(in crate::editor) fn render_track(
                                 cx.defer(move |cx| entity.update(cx, |_, cx| cx.notify()));
                             }
                         })
-                        .id(ElementId::Name(selector.clone().into()))
-                        .debug_selector(move || selector.clone())
+                        .id(("source-effect-modulation", id.value()))
+                        .debug_selector(move || format!("source-effect-modulation-{}", id.value()))
                         .min_w(px(default_width))
                         .h(px(DEVICE_FRAME_HEIGHT))
                         .flex()

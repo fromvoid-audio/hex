@@ -221,6 +221,8 @@ pub(in crate::editor) fn tick_hovered(view: &EditorView, cx: &gpui::App) -> bool
 /// meter tooltip without re-executing `EditorView::render`.
 pub(in super::super) struct DeviceMeterView {
     device: DeviceId,
+    hover_id: ElementId,
+    meter_id: gpui::SharedString,
     levels: [f32; 2],
     held: [f32; 2],
     tooltip_key: TooltipKey,
@@ -252,8 +254,11 @@ struct MeterThemeSpec {
 
 impl DeviceMeterView {
     fn new(spec: DeviceMeterSpec) -> Self {
+        let raw = spec.device.value();
         Self {
             device: spec.device,
+            hover_id: ElementId::Name(format!("device-{raw}-output-meter-hover").into()),
+            meter_id: format!("device-{raw}-output-meter").into(),
             levels: spec.levels,
             held: spec.held,
             tooltip_key: spec.tooltip_key,
@@ -315,9 +320,7 @@ impl gpui::Render for DeviceMeterView {
         let id = self.device;
         let editor = self.editor.clone();
         div()
-            .id(ElementId::Name(
-                format!("device-{}-output-meter-hover", id.value()).into(),
-            ))
+            .id(self.hover_id.clone())
             .on_hover(move |hovered: &bool, _, cx| {
                 let hovered = *hovered;
                 let _ = editor.update(cx, |view, cx| {
@@ -344,7 +347,7 @@ impl gpui::Render for DeviceMeterView {
             .h_full()
             .min_h_0()
             .child(hex_widgets::stereo_peak_meter(
-                format!("device-{}-output-meter", id.value()).into(),
+                self.meter_id.clone(),
                 hex_widgets::StereoPeakMeter {
                     levels: self.levels,
                     held: self.held,

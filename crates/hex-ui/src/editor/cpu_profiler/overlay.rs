@@ -391,10 +391,9 @@ impl EditorView {
                 };
                 let bar_frac = (row_item.current_pct / max_track).clamp(0.0, 1.0);
                 let high = row_item.current_pct >= 25.0 || row_item.peak_pct >= 50.0;
-                let row_id = format!("cpu-profiler-track-row-{idx}");
                 let mut row = div()
-                    .id(gpui::SharedString::from(row_id.clone()))
-                    .debug_selector(move || row_id.clone())
+                    .id(("cpu-profiler-track-row", idx))
+                    .debug_selector(move || format!("cpu-profiler-track-row-{idx}"))
                     .px(px(6.0))
                     .py(px(3.0))
                     .bg(rgb(bg))
@@ -540,10 +539,9 @@ impl EditorView {
                 };
                 let bar_frac = (row_item.current_pct / max_device).clamp(0.0, 1.0);
                 let high = degraded || row_item.current_pct >= 15.0 || row_item.peak_pct >= 30.0;
-                let row_id = format!("cpu-profiler-device-row-{idx}");
                 let mut row = div()
-                    .id(gpui::SharedString::from(row_id.clone()))
-                    .debug_selector(move || row_id.clone())
+                    .id(("cpu-profiler-device-row", idx))
+                    .debug_selector(move || format!("cpu-profiler-device-row-{idx}"))
                     .px(px(6.0))
                     .py(px(3.0))
                     .bg(rgb(bg))

@@ -53,12 +53,10 @@ pub(super) fn detail_field(
     width: f32,
     control: Div,
 ) -> Stateful<Div> {
-    let selector = format!("operator-field-{}-{}", device.value(), parameter.value());
-    let caption_selector = format!("{selector}-label");
-    let value_selector = format!("{selector}-value");
+    let id_key = (device.value() << 16) ^ u64::from(parameter.value());
     div()
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
+        .id(("operator-field", id_key))
+        .debug_selector(move || format!("operator-field-{}-{}", device.value(), parameter.value()))
         .w(px(width))
         .h(px(21.0))
         .flex_shrink_0()
@@ -67,14 +65,26 @@ pub(super) fn detail_field(
         .overflow_hidden()
         .child(
             detail_caption(theme, label)
-                .id(ElementId::Name(caption_selector.clone().into()))
-                .debug_selector(move || caption_selector.clone()),
+                .id(("operator-field-label", id_key))
+                .debug_selector(move || {
+                    format!(
+                        "operator-field-{}-{}-label",
+                        device.value(),
+                        parameter.value()
+                    )
+                }),
         )
         // Constrain even long typed drafts to this field's own hit/paint bounds.
         .child(
             div()
-                .id(ElementId::Name(value_selector.clone().into()))
-                .debug_selector(move || value_selector.clone())
+                .id(("operator-field-value", id_key))
+                .debug_selector(move || {
+                    format!(
+                        "operator-field-{}-{}-value",
+                        device.value(),
+                        parameter.value()
+                    )
+                })
                 .w_full()
                 .h(px(14.0))
                 .overflow_hidden()

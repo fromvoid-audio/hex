@@ -171,7 +171,6 @@ fn vst3_degraded_body(
     device_id: DeviceId,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
-    let selector = format!("device-vst3-degraded-{}", device_id.value());
     let reason = view
         .device_panel
         .degraded_plugins
@@ -204,8 +203,8 @@ fn vst3_degraded_body(
     let summary = format!("{reason} · audio passes through");
     let content =
         crate::device_composition::degraded_body(active_theme, theme::text(summary), reload_button)
-            .id(ElementId::Name(selector.clone().into()))
-            .debug_selector(move || selector.clone())
+            .id(("device-vst3-degraded", device_id.value()))
+            .debug_selector(move || format!("device-vst3-degraded-{}", device_id.value()))
             .tooltip(move |_, cx| {
                 let description = theme::text(format!(
                     "{tooltip_reason} · bypassed while other devices keep playing"

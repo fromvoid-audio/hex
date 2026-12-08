@@ -121,8 +121,28 @@ fn option_f32_bits_eq(a: Option<f32>, b: Option<f32>) -> bool {
 /// `EditorView::device_overlay_slot_or_inline` so 60–120 Hz meter, detector-dot,
 /// and scrolling activity updates repaint only this display without re-executing
 /// `EditorView::render`.
+struct MeterIds {
+    meters_selector: gpui::SharedString,
+    in_meter: gpui::SharedString,
+    gr_meter: gpui::SharedString,
+    out_meter: gpui::SharedString,
+}
+
+impl MeterIds {
+    fn new(device: DeviceId) -> Self {
+        let raw = device.value();
+        Self {
+            meters_selector: format!("compressor-meters-{raw}").into(),
+            in_meter: format!("compressor-in-meter-{raw}").into(),
+            gr_meter: format!("compressor-gr-meter-{raw}").into(),
+            out_meter: format!("compressor-out-meter-{raw}").into(),
+        }
+    }
+}
+
 pub(in crate::editor::device_panel) struct CompressorDisplayView {
     device: DeviceId,
+    ids: MeterIds,
     mode: Mode,
     reading: Option<Reading>,
     history: History,
@@ -166,6 +186,7 @@ impl CompressorDisplayView {
         history.update(now, reading);
         Self {
             device,
+            ids: MeterIds::new(device),
             mode,
             reading,
             history,
@@ -279,15 +300,15 @@ impl gpui::Render for CompressorDisplayView {
         let reading = self.reading.unwrap_or_default();
         let content = match self.mode {
             Mode::Meters => {
-                let selector = format!("compressor-meters-{}", self.device.value());
+                let selector = self.ids.meters_selector.clone();
                 div()
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || selector.to_string())
                     .flex()
                     .justify_center()
                     .size_full()
                     .gap(px(14.0))
                     .children(meters(
-                        self.device,
+                        &self.ids,
                         reading,
                         self.threshold_db,
                         self.meter_colors,
@@ -297,7 +318,7 @@ impl gpui::Render for CompressorDisplayView {
             }
             Mode::Curve => {
                 let [input, reduction, output] = meters(
-                    self.device,
+                    &self.ids,
                     reading,
                     self.threshold_db,
                     self.meter_colors,
@@ -439,12 +460,13 @@ pub(super) fn mode_buttons(
             let accent = theme::color_in(active_theme, theme::PaletteRole::Secondary);
             style = style.with_state_colors(accent, theme::readable_text(accent, style.text));
         }
-        let selector = format!("compressor-view-{}-{}", target.label(), device.value());
         let click_focus = focus.clone();
         row = row.child(
             hex_widgets::device_segment(theme::text(target.label()), style)
-                .id(gpui::ElementId::Name(selector.clone().into()))
-                .debug_selector(move || selector.clone())
+                .id((target.label(), device.value()))
+                .debug_selector(move || {
+                    format!("compressor-view-{}-{}", target.label(), device.value())
+                })
                 .w_auto()
                 .h_full()
                 .px(px(6.0))
@@ -539,7 +561,7 @@ pub(super) fn render(
 }
 
 fn meters(
-    device: DeviceId,
+    ids: &MeterIds,
     reading: Reading,
     threshold_db: Option<f32>,
     colors: MeterColors,
@@ -551,10 +573,9 @@ fn meters(
         fill: colors.signal,
         above: colors.clipping,
     };
-    let level = |label, peak, threshold: Option<f32>| {
-        let selector = format!("compressor-{label}-meter-{}", device.value());
+    let level = |label, selector: gpui::SharedString, peak, threshold: Option<f32>| {
         let meter = hex_widgets::signal_meter_with_target(
-            selector.into(),
+            selector,
             MeterLevel::fraction_from_amplitude(peak),
             LevelMeterStyle {
                 fill: colors.color(MeterLevel::from_amplitude(peak, false)),
@@ -563,10 +584,10 @@ fn meters(
             target.and_then(|spec| spec.resolve_60db_amplitude(peak)),
         );
         let amplitude_db = 20.0 * peak.log10();
-        let caption = if amplitude_db.is_finite() {
-            format!("{amplitude_db:.1}")
+        let caption: gpui::SharedString = if amplitude_db.is_finite() {
+            format!("{amplitude_db:.1}").into()
         } else {
-            "−∞".to_owned()
+            gpui::SharedString::new_static("−∞")
         };
         meter_column(
             label,
@@ -584,13 +605,19 @@ fn meters(
             }),
         )
     };
+    let gr_caption: gpui::SharedString =
+        if !reading.reduction.is_finite() || reading.reduction <= 0.05 {
+            gpui::SharedString::new_static("0.0")
+        } else {
+            format!("{:.1}", -reading.reduction).into()
+        };
     [
-        level("in", reading.input, threshold_db),
+        level("in", ids.in_meter.clone(), reading.input, threshold_db),
         meter_column(
             "gr",
-            format!("{:.1}", -reading.reduction),
+            gr_caption,
             hex_widgets::reduction_meter(
-                format!("compressor-gr-meter-{}", device.value()).into(),
+                ids.gr_meter.clone(),
                 reading.reduction / REDUCTION_RANGE_DB,
                 LevelMeterStyle {
                     fill: colors.near_peak,
@@ -598,11 +625,11 @@ fn meters(
                 },
             ),
         ),
-        level("out", reading.output, None),
+        level("out", ids.out_meter.clone(), reading.output, None),
     ]
 }
 
-fn meter_column(label: &str, reading: String, level: Div) -> Div {
+fn meter_column(label: &str, reading: gpui::SharedString, level: Div) -> Div {
     div()
         .w(px(32.0))
         .flex_shrink_0()

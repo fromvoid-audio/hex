@@ -335,7 +335,7 @@ impl OutputMeterView {
         target_db: Option<f32>,
         palette: ThemePreferences,
     ) -> bool {
-        if self.meter_input == meter_input
+        if meter_input_bits_eq(self.meter_input, meter_input)
             && reading_bits_eq(self.reading, reading)
             && self.target_db.map(f32::to_bits) == target_db.map(f32::to_bits)
             && self.palette == palette
@@ -347,6 +347,25 @@ impl OutputMeterView {
         self.target_db = target_db;
         self.palette = palette;
         true
+    }
+}
+
+fn meter_input_bits_eq(a: MeterInput, b: MeterInput) -> bool {
+    match (a, b) {
+        (MeterInput::Offline, MeterInput::Offline)
+        | (MeterInput::Stopped, MeterInput::Stopped)
+        | (MeterInput::Fault, MeterInput::Fault) => true,
+        (
+            MeterInput::Last {
+                left: al,
+                right: ar,
+            },
+            MeterInput::Last {
+                left: bl,
+                right: br,
+            },
+        ) => al.to_bits() == bl.to_bits() && ar.to_bits() == br.to_bits(),
+        _ => false,
     }
 }
 
@@ -472,5 +491,21 @@ mod lazy_sync_tests {
         assert!(headers.sync_entries([(t1, 0x112233)]));
         assert!(headers.clear());
         assert!(!headers.clear());
+    }
+
+    #[test]
+    fn meter_input_bits_eq_treats_identical_nan_payloads_as_equal() {
+        let nan = MeterInput::Last {
+            left: f32::NAN,
+            right: 0.5,
+        };
+        assert!(meter_input_bits_eq(nan, nan));
+        assert!(!meter_input_bits_eq(
+            nan,
+            MeterInput::Last {
+                left: 0.0,
+                right: 0.5
+            }
+        ));
     }
 }
