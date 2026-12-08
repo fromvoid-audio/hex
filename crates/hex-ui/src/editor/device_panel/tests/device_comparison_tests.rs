@@ -204,7 +204,11 @@ fn compressor_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
             DeviceVariant::A => (".", "alt-,", "alt-."),
             DeviceVariant::B => (",", "alt-.", "alt-,"),
         };
-        for (shortcut, expected_mix) in [(copy_active, current), (copy_inactive, inactive)] {
+        for (shortcut, expected_mix) in [
+            (";", current),
+            (copy_active, current),
+            (copy_inactive, inactive),
+        ] {
             visual.simulate_keystrokes(shortcut);
             pump_until(&editor, cx, settled);
             compressor_pair(&editor, cx, device, active, expected_mix, expected_mix);
@@ -488,9 +492,9 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
     visual.update(|window, cx| {
         editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
     });
-    visual.simulate_input("p,. 🎹");
+    visual.simulate_input("p,.; 🎹");
     editor.read_with(cx, |view, cx| {
-        assert_eq!(view.browser.search.read(cx).text(), "p,. 🎹");
+        assert_eq!(view.browser.search.read(cx).text(), "p,.; 🎹");
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
     visual.update(|window, cx| {
@@ -501,41 +505,59 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
             assert!(input.marked_text_range(window, cx).is_some());
         });
     });
-    visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse(".").unwrap(),
-        is_held: false,
-    });
+    for key in [".", ";"] {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: false,
+        });
+    }
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
     visual.update(|window, cx| editor.read(cx).focus.focus(window));
     visual.simulate_keystrokes("m");
-    visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("p").unwrap(),
-        is_held: false,
-    });
-    editor.read_with(cx, |view, _| {
-        assert!(
-            view.recording
-                .computer_keyboard
-                .held()
-                .iter()
-                .any(Option::is_some),
-            "musical p must still sound outside device focus"
-        );
-        assert_eq!(view.state.as_ref().unwrap().project, original);
-    });
-    visual.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("p").unwrap(),
-    });
+    for key in ["p", ";"] {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: false,
+        });
+        editor.read_with(cx, |view, _| {
+            assert!(
+                view.recording
+                    .computer_keyboard
+                    .held()
+                    .iter()
+                    .any(Option::is_some),
+                "musical {key} must still sound outside device focus"
+            );
+            assert_eq!(view.state.as_ref().unwrap().project, original);
+        });
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
+    }
     title(&mut visual, device);
-    visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse(".").unwrap(),
-        is_held: true,
-    });
+    for key in [".", ";"] {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: true,
+        });
+    }
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
+    assert!(
+        editor.read_with(cx, |view, _| view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .comparison()
+            .is_none()),
+        "held semicolon repeat must not capture or copy comparison slots"
+    );
     visual.update(|window, cx| editor.update(cx, |view, cx| view.open_theme_settings(window, cx)));
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes(". ;");
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
@@ -2977,4 +2999,94 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
         };
         assert!(!entity.read(cx).is_open());
     });
+}
+
+#[gpui::test]
+fn device_comparison_semicolon_copies_active_slot_captures_first_bank_and_respects_modifiers(
+    cx: &mut TestAppContext,
+) {
+    let directory = Directory::new();
+    let (service, state, track, _, device) = catalog_fixture(
+        NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+        false,
+    );
+    let (handle, editor) = directory.window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(800.0)));
+    visual.run_until_parked();
+
+    // 1. First-use `;` while Slot A is active captures an independent Slot B snapshot
+    //    before any explicit switch has happened, keeping Slot A active.
+    enter_compressor_mix(&mut visual, &editor, cx, device, "25%");
+    title(&mut visual, device);
+    let before_capture = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().revision);
+    for modified in ["alt-;", "cmd-;", "shift-;"] {
+        visual.simulate_keystrokes(modified);
+        visual.run_until_parked();
+    }
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().revision,
+            before_capture,
+            "modified semicolon must not copy comparison slots"
+        );
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .comparison()
+                .is_none()
+        );
+    });
+
+    let assert_slots = |cx: &TestAppContext, active: DeviceVariant, current: f32, inactive: f32| {
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let entry = view.state.as_ref().unwrap().project.device(device).unwrap();
+            assert_eq!(entry.active_variant(), active);
+            assert_eq!(compressor_mix(entry.state()), current);
+            assert_eq!(
+                compressor_mix(entry.comparison().unwrap().inactive()),
+                inactive
+            );
+        });
+    };
+
+    visual.simulate_keystrokes(";");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_slots(cx, DeviceVariant::A, 0.25, 0.25);
+
+    // Editing A afterwards leaves the captured B snapshot intact.
+    enter_compressor_mix(&mut visual, &editor, cx, device, "75%");
+    title(&mut visual, device);
+    visual.simulate_keystrokes(".");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_slots(cx, DeviceVariant::B, 0.25, 0.75);
+
+    // 2. While Slot B is active, `;` copies B -> A and keeps Slot B active.
+    enter_compressor_mix(&mut visual, &editor, cx, device, "40%");
+    title(&mut visual, device);
+    visual.simulate_keystrokes(";");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_slots(cx, DeviceVariant::B, 0.4, 0.4);
+
+    // Switching back to A confirms A received B's 40% value; editing A and pressing `;`
+    // copies A -> B while keeping Slot A active.
+    visual.simulate_keystrokes(",");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_slots(cx, DeviceVariant::A, 0.4, 0.4);
+    enter_compressor_mix(&mut visual, &editor, cx, device, "80%");
+    title(&mut visual, device);
+    visual.simulate_keystrokes(";");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_slots(cx, DeviceVariant::A, 0.8, 0.8);
 }
