@@ -182,33 +182,13 @@ pub(super) fn render_page(
     if count < page.frames.len() {
         page.frames[count..].fill([0.0; 2]);
     }
-    if !frames_all_finite(&page.frames[..count]) {
+    if !hex_engine::all_finite_frames(&page.frames[..count]) {
         page.frames.fill([0.0; 2]);
         return Err(StreamFailureKind::DecodeFailed);
     }
     page.key = Some(key.into());
     page.valid_frames = count;
     Ok(())
-}
-
-/// Branchless 8-float-wide finiteness check (exact across all 2^32 f32 bit patterns).
-#[inline]
-fn frames_all_finite(frames: &[[f32; 2]]) -> bool {
-    let mut chunks = frames.chunks_exact(4);
-    for chunk in &mut chunks {
-        let mut bad = 0_u32;
-        for frame in chunk {
-            bad |= (frame[0].to_bits() & 0x7fff_ffff).wrapping_add(0x0080_0000);
-            bad |= (frame[1].to_bits() & 0x7fff_ffff).wrapping_add(0x0080_0000);
-        }
-        if (bad & 0x8000_0000) != 0 {
-            return false;
-        }
-    }
-    chunks
-        .remainder()
-        .iter()
-        .all(|frame| frame[0].is_finite() && frame[1].is_finite())
 }
 
 pub(super) fn map_pitch_error(error: hex_warp::Error) -> StreamFailureKind {
