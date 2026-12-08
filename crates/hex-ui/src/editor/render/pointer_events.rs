@@ -3,6 +3,25 @@
 use super::super::EditorView;
 use gpui::{Context, MouseButton, MouseUpEvent, prelude::*};
 
+/// True when a focused context stack owns `\` (free-text entry or blocking modal)
+/// and must not toggle track mute. Numeric parameter controls (including inline
+/// numeric entry, which never accepts `\`) do not block track mute.
+pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyContext]) -> bool {
+    let numeric_control = context_stack
+        .iter()
+        .any(|context| context.contains("hex_numeric_control"));
+    context_stack.iter().any(|context| {
+        context.contains("hex_text_input")
+            || context.contains("hex_browser_search")
+            || context.contains("hex_update_preparing")
+            || context.contains("hex_device_confirmation")
+            || context.contains("hex_missing_media")
+            || context.contains("hex_issue_report")
+            || context.contains("hex_device_picker")
+            || (context.contains("hex_text_editing") && !numeric_control)
+    })
+}
+
 impl EditorView {
     /// Handle unmodified Spacebar transport toggles from `EditorView` or a
     /// sibling device overlay without altering keyboard focus.
@@ -33,6 +52,48 @@ impl EditorView {
             if !event.is_held {
                 let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
                 self.toggle_play_with_clip_cursor(self.focused_clip_editor_play_start(window));
+                cx.notify();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// True when any inline free-text rename draft (track, clip, section,
+    /// locator, or source) is open and owns printable keys.
+    pub(in crate::editor) fn is_free_text_naming(&self) -> bool {
+        super::super::device_panel::source_naming(self)
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
+    }
+
+    /// Handle unmodified `\` track-mute toggles in capture phase from anywhere
+    /// in `EditorView` or a sibling device overlay (including while adjusting
+    /// device parameters) without altering keyboard focus or interrupting an
+    /// active parameter gesture. Yields only to free-text inputs and blocking
+    /// modals.
+    pub(in crate::editor) fn handle_mute_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if super::super::device_panel::picker_is_open(self)
+            || self.has_strict_blocking_modal()
+            || self.settings.issue_report.is_open()
+            || self.is_free_text_naming()
+        {
+            return false;
+        }
+        if event.keystroke.key == "\\"
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && !mute_key_blocked_by_context(&window.context_stack())
+        {
+            if !event.is_held {
+                let _scope = crate::diagnostics::action_scope(cx, "hex_editor::ToggleMute");
+                self.toggle_selected_tracks_mute();
                 cx.notify();
             }
             return true;
@@ -319,6 +380,10 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            if view.handle_mute_key_down(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if view.handle_device_comparison_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
@@ -420,3 +485,7 @@ impl EditorView {
         }))
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[path = "mute_shortcut_ui_tests.rs"]
+mod mute_shortcut_ui_tests;

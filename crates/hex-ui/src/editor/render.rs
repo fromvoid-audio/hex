@@ -7,6 +7,8 @@ mod status_bar;
 mod timeline_actions;
 mod workspace_actions;
 
+pub(super) use pointer_events::mute_key_blocked_by_context;
+
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use status_bar::DISK_OVERLOAD_WIDTH;
 

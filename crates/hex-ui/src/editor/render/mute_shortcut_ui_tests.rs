@@ -1,0 +1,362 @@
+use super::super::super::{
+    EditorView, bind_editor_keys, browser::BrowserSection, playback_subviews::EditorWindowRoot,
+};
+use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use hex_engine::NativeDeviceClass;
+use hex_project::{Command, Created, DeviceCommand, TrackCommand, TrackId};
+use hex_session::service::{Request, Service};
+
+fn recv(service: &Service) -> hex_session::service::Event {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        if let Ok(event) = service.try_event() {
+            assert!(event.error.is_none(), "{:?}", event.error);
+            return event;
+        }
+        assert!(std::time::Instant::now() < deadline, "service timeout");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn flush(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        let done = editor.update(&mut *visual, |view, cx| {
+            if view.tick(cx) {
+                cx.notify();
+            }
+            view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+        });
+        if done {
+            visual.run_until_parked();
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "editor flush timeout");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn wait_for_muted(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    track: TrackId,
+    expected: bool,
+) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        let matched = editor.update(&mut *visual, |view, cx| {
+            if view.tick(cx) {
+                cx.notify();
+            }
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .is_some_and(|t| t.muted() == expected)
+        });
+        if matched {
+            visual.run_until_parked();
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for track muted={expected}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn open_hosted_device_window(
+    cx: &mut TestAppContext,
+    device_type: hex_lattice_contract::DeviceTypeId,
+) -> (
+    gpui::AnyWindowHandle,
+    gpui::Entity<EditorView>,
+    TrackId,
+    hex_project::DeviceId,
+) {
+    cx.update(bind_editor_keys);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    recv(&service);
+    service
+        .submit(Request::Edit(Command::from(TrackCommand::AddTrack {
+            name: "synth".into(),
+        })))
+        .unwrap();
+    let event = recv(&service);
+    let Created::Track(track) = event.created.expect("track created") else {
+        panic!("expected created track");
+    };
+    service
+        .submit(Request::Edit(Command::from(DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state_for_class(
+                NativeDeviceClass::Effect,
+                device_type,
+            )
+            .unwrap(),
+        })))
+        .unwrap();
+    let event = recv(&service);
+    let Created::Device(device) = event.created.expect("device created") else {
+        panic!("expected created device");
+    };
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.activate_window();
+            let editor = cx.new(|cx| EditorView::new(window, cx, service, Err("offline".into())));
+            editor.update(cx, |view, cx| {
+                view.state = Some(event.state);
+                view.selected_track = Some(track);
+                view.audio_detail.clip_view_open = true;
+                view.device_panel.active = true;
+                view.focus.focus(window);
+                cx.notify();
+            });
+            let hosted = editor.clone();
+            window.replace_root(cx, |_, cx| EditorWindowRoot::new(hosted, cx));
+            editor
+        })
+        .unwrap();
+    (handle, editor, track, device)
+}
+
+#[gpui::test]
+fn backslash_mutes_during_knob_focus_mid_drag_and_numeric_entry_without_breaking_edits(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, track, device) =
+        open_hosted_device_window(cx, hex_devices::utility::UTILITY_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(720.0)));
+    visual.run_until_parked();
+
+    let balance_param = hex_lattice_contract::ParameterId::from_static(2);
+    let balance_value = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let state = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            let metadata =
+                hex_engine::native_device_view_for_class(NativeDeviceClass::Effect, state).unwrap();
+            let hex_lattice_contract::ParameterValue::Float(value) = metadata
+                .parameters
+                .iter()
+                .find(|param| param.descriptor.id == balance_param)
+                .unwrap()
+                .value
+            else {
+                panic!("expected float balance parameter");
+            };
+            f64::from(value)
+        })
+    };
+
+    // 1. Focused device knob (idle): `\` toggles mute on and off while keeping knob focus.
+    let knob = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-2-knob", device.value()).into_boxed_str(),
+        ))
+        .expect("balance knob");
+    visual.simulate_click(knob.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.update(|window, _| {
+        assert!(
+            window
+                .context_stack()
+                .iter()
+                .any(|ctx| ctx.contains("hex_numeric_control")),
+            "clicking knob must focus hex_numeric_control"
+        );
+    });
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, true);
+    // Hardware key repeat (`is_held: true`) and modified combos must not toggle mute.
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("\\").unwrap(),
+        is_held: true,
+    });
+    for modified in ["cmd-\\", "alt-\\", "shift-\\"] {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(modified).unwrap(),
+            is_held: false,
+        });
+    }
+    flush(&editor, &mut visual);
+    assert!(editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .muted()
+    }));
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, false);
+
+    // 2. Actively dragging a device knob: `\` mutes and unmutes mid-drag without
+    //    interrupting the live parameter gesture, and releasing commits the drag.
+    let start = knob.center();
+    let mid = gpui::point(start.x, start.y - px(30.0));
+    let end = gpui::point(start.x, start.y - px(60.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(editor.read_with(&visual, |view, _| {
+        view.device_panel.gesture.snapshot().is_some()
+    }));
+
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, true);
+    assert!(
+        editor.read_with(&visual, |view, _| {
+            view.device_panel.gesture.snapshot().is_some()
+        }),
+        "muting with `\\` mid-drag must keep the active parameter gesture alive"
+    );
+
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, false);
+
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    flush(&editor, &mut visual);
+    assert!(
+        balance_value(&visual) > 0.0,
+        "dragged balance parameter must still commit after mid-drag `\\` mute toggles"
+    );
+
+    // 3. Inline numeric text entry on a device parameter: `\` mutes/unmutes without
+    //    inserting `\` into the numeric draft, so pressing Enter still commits cleanly.
+    let field = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-2-value", device.value()).into_boxed_str(),
+        ))
+        .expect("balance value field");
+    visual.simulate_click(field.center(), Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("-25");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, true);
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.device_panel.has_pending_text_edit(cx),
+            "numeric draft must stay active after pressing `\\`"
+        );
+    });
+    // If `\` had been typed into the numeric field ("-25\\"), Enter would fail validation
+    // instead of committing the negative balance.
+    visual.simulate_keystrokes("enter");
+    flush(&editor, &mut visual);
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            !view.device_panel.has_pending_text_edit(cx),
+            "numeric draft must commit cleanly without `\\` corruption"
+        );
+    });
+    assert!(
+        balance_value(&visual) < 0.0,
+        "committed numeric entry must be negative after `\\` mute toggle, got {}",
+        balance_value(&visual)
+    );
+}
+
+#[gpui::test]
+fn backslash_mutes_from_sibling_eq_graph_browser_and_unmounted_focus_and_yields_to_text_and_modals(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, track, device) =
+        open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(720.0)));
+    visual.run_until_parked();
+
+    // 1. Sibling-mounted EQ ResponseGraph inside DeviceOverlaysView: `\` toggles mute.
+    let graph = visual
+        .debug_bounds(Box::leak(
+            format!("eq-response-{}", device.value()).into_boxed_str(),
+        ))
+        .expect("eq response graph bounds");
+    visual.simulate_click(graph.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, true);
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, false);
+
+    // 2. Browser results focus (`hex_browser`): `\` toggles mute.
+    editor.update(&mut visual, |view, cx| {
+        view.browser.open = true;
+        view.browser.section = BrowserSection::Instruments;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| view.browser_next(window, cx));
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert_eq!(
+            editor.read(cx).browser_key_context(window, cx),
+            "hex_browser"
+        );
+    });
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, true);
+
+    // 3. Browser search (`hex_browser_search` / `hex_text_input`): `\` types into search
+    //    and does not toggle mute.
+    let search = visual.debug_bounds("browser-search").unwrap().center();
+    visual.simulate_click(search, Modifiers::default());
+    visual.simulate_keystrokes("\\");
+    flush(&editor, &mut visual);
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(view.browser.search.read(cx).text(), "\\");
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .muted(),
+            "typing `\\` in browser search must not unmute the track"
+        );
+    });
+
+    // 4. Unmounted / cleared focus: `intercept_keystrokes` recovers and toggles mute.
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("\\");
+    wait_for_muted(&editor, &mut visual, track, false);
+
+    // 5. Strict blocking modal (`missing_media`): `\` must not toggle mute.
+    let mute_event = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("\\").unwrap(),
+        is_held: false,
+    };
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let focus = cx.focus_handle();
+            view.settings.missing_media =
+                Some(super::super::super::missing_media::Panel::test_panel(
+                    view.project_generation,
+                    focus,
+                ));
+            assert!(
+                !view.handle_mute_key_down(&mute_event, window, cx),
+                "`\\` must not toggle mute behind missing-media modal"
+            );
+            view.settings.missing_media = None;
+        });
+    });
+}

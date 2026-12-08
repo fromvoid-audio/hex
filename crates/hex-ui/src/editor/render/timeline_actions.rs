@@ -527,11 +527,7 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleMute, window, cx| {
-            if window.context_stack().iter().any(|context| {
-                context.contains("hex_text_editing")
-                    || context.contains("hex_text_input")
-                    || context.contains("hex_numeric_control")
-            }) {
+            if super::mute_key_blocked_by_context(&window.context_stack()) {
                 return;
             }
             view.toggle_selected_tracks_mute();
