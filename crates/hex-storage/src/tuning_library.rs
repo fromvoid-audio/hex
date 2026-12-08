@@ -207,12 +207,6 @@ pub fn rename(directory: &Path, slot: usize, name: &str) -> Result<(), String> {
 }
 pub fn duplicate(directory: &Path, slot: usize) -> Result<usize, String> {
     let old = load(directory, slot)?;
-    let target = (1..=SLOT_COUNT)
-        .find(|number| {
-            matches!(fs::symlink_metadata(directory.join(format!("slot-{number}.freqs"))),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        })
-        .ok_or("all tuning slots are full")?;
     let suffix = " copy";
     let max = 48 - suffix.len();
     let mut end = old.name.len().min(max);
@@ -221,8 +215,29 @@ pub fn duplicate(directory: &Path, slot: usize) -> Result<usize, String> {
     }
     let name = format!("{}{suffix}", &old.name[..end]);
     let text = preset::encode(&name, old.scale).map_err(|e| e.to_string())?;
-    publish(&slot_path(directory, target)?, text.as_bytes())?;
-    Ok(target)
+    for number in 1..=SLOT_COUNT {
+        let target_path = slot_path(directory, number)?;
+        if !matches!(
+            fs::symlink_metadata(&target_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            continue;
+        }
+        let _lock = match lock_slot(&target_path) {
+            Ok(lock) => lock,
+            Err(error) if error == "tuning slot is in use · try again" => continue,
+            Err(error) => return Err(error),
+        };
+        if !matches!(
+            fs::symlink_metadata(&target_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            continue;
+        }
+        publish(&target_path, text.as_bytes())?;
+        return Ok(number);
+    }
+    Err("all tuning slots are full".into())
 }
 /// Export is create-new; an existing file is never silently replaced.
 /// Publication is atomic, including on supported volumes without hard links.
@@ -328,6 +343,7 @@ fn publish_staged_with(
         }
     }
     let (temporary, mut file) = temporary.ok_or("cannot reserve tuning temporary file")?;
+    let mut temporary_consumed = false;
     let result = (|| {
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
@@ -344,6 +360,7 @@ fn publish_staged_with(
             }
             replace(&temporary, destination)
                 .map_err(|e| format!("cannot replace tuning preset atomically · {e}"))?;
+            temporary_consumed = true;
         } else {
             let published = crate::publication::publish_new_atomic(&temporary, destination)
                 .map_err(|e| format!("cannot publish new tuning preset atomically · {e}"))?;
@@ -351,6 +368,7 @@ fn publish_staged_with(
                 fs::remove_file(&temporary)
                     .map_err(|e| format!("tuning saved but temporary cleanup failed · {e}"))?;
             }
+            temporary_consumed = true;
         }
         crate::files::sync_directory(parent)
             .or_else(|error| {
@@ -366,7 +384,7 @@ fn publish_staged_with(
             .map_err(|e| format!("tuning saved but directory sync failed · {e}"))?;
         Ok(())
     })();
-    if result.is_err() {
+    if result.is_err() && !temporary_consumed {
         let _ = fs::remove_file(&temporary);
     }
     result

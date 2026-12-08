@@ -128,7 +128,7 @@ fn try_own(journal: &Path) -> Result<Option<File>, StorageError> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = match options.open(owner) {
+    let file = match options.open(&owner) {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
@@ -138,13 +138,50 @@ fn try_own(journal: &Path) -> Result<Option<File>, StorageError> {
         }
         Err(error) => return Err(error.into()),
     };
-    if !file.metadata()?.is_file() {
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() != 0 {
         return Err(StorageError::Invalid(
             "untitled slot owner must be a regular non-symbolic file",
         ));
     }
     match fs2::FileExt::try_lock_exclusive(&file) {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => {
+            let valid = (|| -> Result<bool, StorageError> {
+                let locked_meta = file.metadata()?;
+                if !locked_meta.is_file() || locked_meta.len() != 0 {
+                    return Ok(false);
+                }
+                let current = match fs::symlink_metadata(&owner) {
+                    Ok(meta) => meta,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                    Err(error) => return Err(error.into()),
+                };
+                if current.file_type().is_symlink() || !current.is_file() || current.len() != 0 {
+                    return Ok(false);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if locked_meta.dev() != current.dev() || locked_meta.ino() != current.ino() {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })();
+            match valid {
+                Ok(true) => Ok(Some(file)),
+                Ok(false) => {
+                    let _ = fs2::FileExt::unlock(&file);
+                    Err(StorageError::Invalid(
+                        "untitled slot owner must be a regular non-symbolic file",
+                    ))
+                }
+                Err(error) => {
+                    let _ = fs2::FileExt::unlock(&file);
+                    Err(error)
+                }
+            }
+        }
         Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
             Ok(None)
         }

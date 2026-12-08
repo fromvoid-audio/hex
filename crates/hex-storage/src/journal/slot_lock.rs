@@ -47,7 +47,7 @@ pub(super) fn acquire_with(
         Err(error) => return Err(error.into()),
     };
     let metadata = file.metadata()?;
-    if !metadata.is_file() || !matches!(metadata.len(), 0 | 16) {
+    if !metadata.is_file() {
         return Err(StorageError::Invalid(
             "journal lock must be a regular non-symbolic file",
         ));
@@ -57,7 +57,28 @@ pub(super) fn acquire_with(
     let mut guard = SlotLock { file, held: true };
     let validation = (|| {
         acquired(&guard.file)?;
-        if guard.file.metadata()?.len() == 16 {
+        let locked_meta = guard.file.metadata()?;
+        if !locked_meta.is_file() || !matches!(locked_meta.len(), 0 | 16) {
+            return Err(StorageError::Invalid(
+                "journal lock must be a regular non-symbolic file",
+            ));
+        }
+        let current = std::fs::symlink_metadata(&lock)?;
+        if current.file_type().is_symlink() || !current.is_file() {
+            return Err(StorageError::Invalid(
+                "journal lock must be a regular non-symbolic file",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if locked_meta.dev() != current.dev() || locked_meta.ino() != current.ino() {
+                return Err(StorageError::Invalid(
+                    "journal lock must be a regular non-symbolic file",
+                ));
+            }
+        }
+        if locked_meta.len() == 16 {
             let mut magic = [0; 8];
             guard.file.read_exact(&mut magic)?;
             if &magic != LOCK_MAGIC {
@@ -133,5 +154,28 @@ mod tests {
         std::fs::remove_file(&lock_path).unwrap();
         std::fs::create_dir(&lock_path).unwrap();
         assert!(lock_slot(&target).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn slot_lock_rejects_replaced_inode_and_invalid_length_post_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("song.hex");
+        let lock_path = journal_lock_path(&target).unwrap();
+
+        // Replace the lock file inode after opening/locking via the test hook.
+        let replaced = acquire_with(
+            &target,
+            |_| {
+                std::fs::remove_file(&lock_path)?;
+                std::fs::write(&lock_path, b"")
+            },
+            SlotLock::unlock,
+        );
+        assert!(matches!(replaced, Err(StorageError::Invalid(_))));
+
+        // Invalid non-0/non-16 length is rejected post-lock.
+        std::fs::write(&lock_path, b"12345").unwrap();
+        assert!(matches!(lock_slot(&target), Err(StorageError::Invalid(_))));
     }
 }
