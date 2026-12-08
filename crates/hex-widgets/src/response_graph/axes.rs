@@ -34,19 +34,50 @@ impl ResponseGraphAxes {
                     })
             })
     }
+    pub(super) fn measure_horizontal_widths(
+        &self,
+        font: gpui::Font,
+        style: ControlStyle,
+        window: &Window,
+    ) -> Vec<f32> {
+        let color: gpui::Hsla = rgb(style.muted).into();
+        self.horizontal
+            .iter()
+            .map(|(_, label)| {
+                if label.is_empty() {
+                    return 0.0;
+                }
+                let run = gpui::TextRun {
+                    len: label.len(),
+                    font: font.clone(),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                f32::from(
+                    window
+                        .text_system()
+                        .shape_line(label.clone(), px(8.0), &[run], None)
+                        .width,
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn labels(
         &self,
         id: &SharedString,
         style: ControlStyle,
         bounds: Option<Bounds<Pixels>>,
-        window: &Window,
+        measured_widths: &[f32],
     ) -> gpui::Div {
         let width = bounds
             .map(|b| f32::from(plot_bounds(b, true).size.width))
             .unwrap_or(400.0);
-        let key = format!("{id}-plot");
+        let plot_id = id.clone();
         let mut labels = div()
-            .debug_selector(move || key.clone())
+            .debug_selector(move || format!("{plot_id}-plot"))
             .absolute()
             .left(px(30.0))
             .right(px(34.0))
@@ -57,26 +88,13 @@ impl ResponseGraphAxes {
             if label.is_empty() {
                 continue;
             }
-            let run = gpui::TextRun {
-                len: label.len(),
-                font: window.text_style().font(),
-                color: rgb(style.muted).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let measured = f32::from(
-                window
-                    .text_system()
-                    .shape_line(label.clone(), px(8.0), &[run], None)
-                    .width,
-            );
+            let measured = measured_widths.get(index).copied().unwrap_or(0.0);
             let left = (x * width - measured / 2.0).clamp(0.0, (width - measured).max(0.0));
             if end.is_some_and(|end| left < end + 5.0) {
                 continue;
             }
             end = Some(left + measured);
-            let key = format!("{id}-axis-x-{index}");
+            let tick_id = id.clone();
             labels = labels.child(
                 div()
                     .absolute()
@@ -87,13 +105,14 @@ impl ResponseGraphAxes {
                     .text_size(px(8.0))
                     .line_height(px(10.0))
                     .text_color(rgb(style.muted))
-                    .debug_selector(move || key.clone())
+                    .debug_selector(move || format!("{tick_id}-axis-x-{index}"))
                     .child(label.clone()),
             );
         }
         for (right, ticks) in [(false, &self.vertical), (true, &self.right)] {
             for (index, (y, label)) in ticks.iter().enumerate() {
-                let key = format!("{id}-axis-{}-{index}", if right { "right" } else { "y" });
+                let tick_id = id.clone();
+                let axis = if right { "right" } else { "y" };
                 let text = div()
                     .absolute()
                     .bottom(gpui::relative(*y))
@@ -103,7 +122,7 @@ impl ResponseGraphAxes {
                     .text_size(px(8.0))
                     .line_height(px(10.0))
                     .text_color(rgb(style.muted))
-                    .debug_selector(move || key.clone())
+                    .debug_selector(move || format!("{tick_id}-axis-{axis}-{index}"))
                     .child(label.clone());
                 labels = labels.child(if right {
                     text.right(px(-34.0))

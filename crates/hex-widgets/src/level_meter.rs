@@ -207,6 +207,45 @@ pub fn signal_meter(id: SharedString, fraction: f32, style: LevelMeterStyle) -> 
     signal_meter_with_target(id, fraction, style, None)
 }
 
+#[derive(Clone)]
+pub(crate) enum MeterSelector {
+    Plain(SharedString),
+    Channel(SharedString, usize),
+}
+
+impl MeterSelector {
+    fn base(&self) -> String {
+        match self {
+            Self::Plain(id) => id.to_string(),
+            Self::Channel(id, index) => format!("{id}-channel-{index}"),
+        }
+    }
+
+    fn with_suffix(&self, suffix: &str) -> String {
+        match self {
+            Self::Plain(id) => format!("{id}{suffix}"),
+            Self::Channel(id, index) => format!("{id}-channel-{index}{suffix}"),
+        }
+    }
+}
+
+/// [`signal_meter`] for an indexed channel without eagerly formatting a `String`
+/// for debug selectors on release builds.
+pub(crate) fn signal_meter_channel(
+    id: SharedString,
+    channel: usize,
+    fraction: f32,
+    style: LevelMeterStyle,
+) -> Div {
+    meter_body_direction(
+        MeterSelector::Channel(id, channel),
+        fraction,
+        style,
+        false,
+        None,
+    )
+}
+
 /// [`signal_meter`] with an optional target-gain headroom zone and intersection pop-out.
 pub fn signal_meter_with_target(
     id: SharedString,
@@ -214,19 +253,19 @@ pub fn signal_meter_with_target(
     style: LevelMeterStyle,
     target: Option<MeterTarget>,
 ) -> Div {
-    meter_body_direction(id, fraction, style, false, target)
+    meter_body_direction(MeterSelector::Plain(id), fraction, style, false, target)
 }
 
 /// Read-only attenuation gauge, growing down from zero at the top. No clipping
 /// cap is inferred from gain reduction; caller supplies a normalized dB extent.
 pub fn reduction_meter(id: SharedString, fraction: f32, style: LevelMeterStyle) -> Div {
-    meter_body_direction(id, fraction, style, true, None)
+    meter_body_direction(MeterSelector::Plain(id), fraction, style, true, None)
 }
 
 pub(crate) fn append_fill_and_target(
     mut well: Div,
-    fill_id: String,
-    target_prefix: &str,
+    selector: MeterSelector,
+    fill_suffix: &'static str,
     fraction: f32,
     fill_color: u32,
     clipping_color: u32,
@@ -243,10 +282,10 @@ pub(crate) fn append_fill_and_target(
         let thresh = target.threshold_fraction;
         let zone_height = (1.0 - thresh).clamp(0.0, 1.0);
         if zone_height > 0.0 {
-            let zone_id = format!("{target_prefix}-target-zone");
+            let zone_selector = selector.clone();
             well = well.child(
                 div()
-                    .debug_selector(move || zone_id.clone())
+                    .debug_selector(move || zone_selector.with_suffix("-target-zone"))
                     .absolute()
                     .top_0()
                     .w_full()
@@ -263,9 +302,10 @@ pub(crate) fn append_fill_and_target(
         } else {
             frac
         };
+        let fill_selector = selector.clone();
         well = well.child(
             div()
-                .debug_selector(move || fill_id.clone())
+                .debug_selector(move || fill_selector.with_suffix(fill_suffix))
                 .absolute()
                 .bottom_0()
                 .w_full()
@@ -273,7 +313,7 @@ pub(crate) fn append_fill_and_target(
                 .bg(rgb(fill_color)),
         );
         if frac > thresh {
-            let hit_id = format!("{target_prefix}-target-hit");
+            let hit_selector = selector.clone();
             let hit_color = if fill_color == clipping_color {
                 clipping_color
             } else {
@@ -281,7 +321,7 @@ pub(crate) fn append_fill_and_target(
             };
             well = well.child(
                 div()
-                    .debug_selector(move || hit_id.clone())
+                    .debug_selector(move || hit_selector.with_suffix("-target-hit"))
                     .absolute()
                     .bottom(relative(thresh))
                     .w_full()
@@ -291,10 +331,9 @@ pub(crate) fn append_fill_and_target(
         }
         let top = 1.0 - thresh;
         if target.intersecting {
-            let pop_id = format!("{target_prefix}-target-intersection");
             well = well.child(
                 div()
-                    .debug_selector(move || pop_id.clone())
+                    .debug_selector(move || selector.with_suffix("-target-intersection"))
                     .absolute()
                     .top(relative(top))
                     .mt(gpui::px(-top * 2.0))
@@ -303,10 +342,9 @@ pub(crate) fn append_fill_and_target(
                     .bg(rgb(target.colors.intersection)),
             );
         } else {
-            let line_id = format!("{target_prefix}-target-line");
             well = well.child(
                 div()
-                    .debug_selector(move || line_id.clone())
+                    .debug_selector(move || selector.with_suffix("-target-line"))
                     .absolute()
                     .top(relative(top))
                     .mt(gpui::px(-top))
@@ -319,7 +357,7 @@ pub(crate) fn append_fill_and_target(
     } else {
         well.child(
             div()
-                .debug_selector(move || fill_id.clone())
+                .debug_selector(move || selector.with_suffix(fill_suffix))
                 .absolute()
                 .bottom_0()
                 .w_full()
@@ -330,17 +368,16 @@ pub(crate) fn append_fill_and_target(
 }
 
 fn meter_body_direction(
-    id: SharedString,
+    selector: MeterSelector,
     fraction: f32,
     style: LevelMeterStyle,
     downward: bool,
     target: Option<MeterTarget>,
 ) -> Div {
-    let fill_id = format!("{id}-fill");
     let well = div()
         .debug_selector({
-            let id = id.clone();
-            move || id.to_string()
+            let selector = selector.clone();
+            move || selector.base()
         })
         .relative()
         .size_full()
@@ -350,7 +387,7 @@ fn meter_body_direction(
     if downward {
         well.child(
             div()
-                .debug_selector(move || fill_id.clone())
+                .debug_selector(move || selector.with_suffix("-fill"))
                 .absolute()
                 .top_0()
                 .w_full()
@@ -360,8 +397,8 @@ fn meter_body_direction(
     } else {
         append_fill_and_target(
             well,
-            fill_id,
-            &id,
+            selector,
+            "-fill",
             fraction,
             style.fill,
             style.above,

@@ -150,11 +150,12 @@ impl ResponseGraph {
             .clamp(px(0.0), bounds.size.width - px(width));
         let top = (hover.pointer.y - bounds.top() + px(10.0))
             .clamp(px(0.0), bounds.size.height - px(height));
-        let selector = format!("{}-creation-hint-{}", self.id, hover.hint.id);
+        let id = self.id.clone();
+        let hint_id = hover.hint.id;
         let style = self.style;
         Some(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(move || format!("{id}-creation-hint-{hint_id}"))
                 .absolute()
                 .left(left)
                 .top(top)

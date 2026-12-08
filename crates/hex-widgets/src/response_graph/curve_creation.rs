@@ -203,10 +203,10 @@ impl ResponseGraph {
         let radius = px(CURVE_PREVIEW_RADIUS);
         let center_x = plot.left() + plot.size.width * position[0];
         let center_y = plot.top() + plot.size.height * (1.0 - position[1]);
-        let selector = format!("{}-curve-preview", self.id);
+        let id = self.id.clone();
         Some(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(move || format!("{id}-curve-preview"))
                 .absolute()
                 .left(center_x - radius - bounds.left())
                 .top(center_y - radius - bounds.top())

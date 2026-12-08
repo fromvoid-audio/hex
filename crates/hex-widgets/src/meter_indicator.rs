@@ -74,12 +74,12 @@ pub fn meter_indicator(
         .h_full()
         .py(px(controls.font_size * 0.5));
     for (index, channel) in channels.iter().enumerate() {
-        let well_id = format!("{id}-channel-{index}");
-        let peak_id = format!("{well_id}-peak");
+        let peak_base = id.clone();
         let peak = channel.held_peak_dbfs.and_then(fraction);
         wells = wells.child(
-            crate::level_meter::signal_meter(
-                well_id.clone().into(),
+            crate::level_meter::signal_meter_channel(
+                id.clone(),
+                index,
                 fraction(channel.level_dbfs).unwrap_or(0.0),
                 LevelMeterStyle {
                     background: controls.rail,
@@ -97,7 +97,7 @@ pub fn meter_indicator(
                 let top = 1.0 - peak;
                 well.child(
                     div()
-                        .debug_selector(move || peak_id.clone())
+                        .debug_selector(move || format!("{peak_base}-channel-{index}-peak"))
                         .absolute()
                         .top(relative(top))
                         .mt(px(-top))
@@ -116,7 +116,7 @@ pub fn meter_indicator(
                 )
             })
             .child(crate::meter_clip::ClipIndicator {
-                id: format!("{well_id}-above").into(),
+                id: format!("{id}-channel-{index}-above").into(),
                 clipping: channel.clipping
                     || (channel.level_dbfs.is_finite() && channel.level_dbfs > 0.0),
                 held_clipping: channel
@@ -133,10 +133,10 @@ pub fn meter_indicator(
         .enumerate()
     {
         let top = 1.0 - fraction(dbfs).unwrap_or(0.0);
-        let tick_id = format!("{id}-tick-{index}");
+        let tick_base = id.clone();
         scale = scale.child(
             div()
-                .debug_selector(move || tick_id.clone())
+                .debug_selector(move || format!("{tick_base}-tick-{index}"))
                 .absolute()
                 .top(relative(top))
                 .mt(px(-controls.font_size * top))

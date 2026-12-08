@@ -67,6 +67,9 @@ pub struct ResponseGraph {
     style: ControlStyle,
     analyzer_style: Option<ResponseGraphAnalyzerStyle>,
     axes: Option<ResponseGraphAxes>,
+    axis_label_widths: Option<(gpui::Font, Vec<f32>)>,
+    #[cfg(test)]
+    axis_label_shapes: usize,
     curve_epoch: u64,
     static_paths: Option<std::rc::Rc<CachedStaticPaths>>,
     #[cfg(test)]

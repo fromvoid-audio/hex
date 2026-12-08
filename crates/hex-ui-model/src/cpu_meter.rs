@@ -72,7 +72,7 @@ impl CpuMeter {
                 || (self.shown && self.count != previous_count);
         }
         self.last_update = Some(now);
-        let previous_label = self.label();
+        let previous_percent = self.percent();
         let previous_sample = self.sample;
         let elapsed = sample.elapsed.wrapping_sub(previous_sample.elapsed);
         let budget = sample.budget.wrapping_sub(previous_sample.budget);
@@ -105,7 +105,7 @@ impl CpuMeter {
             }
         };
         source_changed
-            || previous_label != self.label()
+            || previous_percent != self.percent()
             || previous_sample.peak != sample.peak
             || previous_sample.frames != sample.frames
             || previous_sample.rate != sample.rate
@@ -178,11 +178,15 @@ impl CpuMeter {
         &self.history
     }
 
+    /// Displayed whole-percentage readout rounded identically to [`Self::label`].
+    pub fn percent(&self) -> Option<u32> {
+        self.average
+            .map(|value| value.clamp(0.0, 9999.0).round_ties_even() as u32)
+    }
+
     pub fn label(&self) -> String {
-        self.average.map_or_else(
-            || "cpu —".to_owned(),
-            |value| format!("cpu {:.0}%", value.min(9999.0)),
-        )
+        self.percent()
+            .map_or_else(|| "cpu —".to_owned(), |pct| format!("cpu {pct}%"))
     }
 
     pub fn warning(&self) -> bool {

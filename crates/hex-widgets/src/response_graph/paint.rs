@@ -13,23 +13,40 @@ impl gpui::Render for ResponseGraph {
         }
         self.creation_hint_was_focused = focused;
         self.cancel_unfocused_creation(window, cx);
-        let analyzer = self.model.analyzer.clone();
-        let input_analyzer = self.model.input_analyzer.clone();
-        let analyzer_peak = self.model.analyzer_peak.clone();
         let analyzer_style = self.analyzer_style.unwrap_or(ResponseGraphAnalyzerStyle {
             input: self.style.muted,
             output: self.style.muted,
         });
-        let nodes = self.model.nodes.clone();
         let circular_nodes = self.circular_nodes;
         let hovered_node = self.hovered_node;
         let curve_preview = self.curve_preview_paint_state();
         let style = self.style;
         let has_axes = self.axes.is_some();
-        let labels = self
-            .axes
-            .as_ref()
-            .map(|axes| axes.labels(&self.id, style, self.bounds, window));
+        let labels = if let Some(axes) = self.axes.as_ref() {
+            let font = window.text_style().font();
+            let cache_hit = self
+                .axis_label_widths
+                .as_ref()
+                .is_some_and(|(cached_font, widths)| {
+                    *cached_font == font && widths.len() == axes.horizontal.len()
+                });
+            if !cache_hit {
+                let measured = axes.measure_horizontal_widths(font.clone(), style, window);
+                #[cfg(test)]
+                {
+                    self.axis_label_shapes = self.axis_label_shapes.saturating_add(1);
+                }
+                self.axis_label_widths = Some((font, measured));
+            }
+            let measured = self
+                .axis_label_widths
+                .as_ref()
+                .map(|(_, widths)| widths.as_slice())
+                .unwrap_or(&[]);
+            Some(axes.labels(&self.id, style, self.bounds, measured))
+        } else {
+            None
+        };
         let band = self
             .marquee
             .as_ref()
@@ -105,16 +122,17 @@ impl gpui::Render for ResponseGraph {
                             graph.ensure_static_paths(bounds)
                         });
                         if let Some(static_paths) = static_paths {
+                            let graph = bounds_entity.read(app);
                             paint_graph(
                                 PaintGraphSpec {
                                     bounds,
                                     has_axes,
                                     static_paths: &static_paths,
-                                    analyzer: analyzer.as_deref(),
-                                    input_analyzer: input_analyzer.as_deref(),
-                                    analyzer_peak: analyzer_peak.as_deref(),
+                                    analyzer: graph.model.analyzer.as_deref(),
+                                    input_analyzer: graph.model.input_analyzer.as_deref(),
+                                    analyzer_peak: graph.model.analyzer_peak.as_deref(),
                                     analyzer_style,
-                                    nodes: &nodes,
+                                    nodes: &graph.model.nodes,
                                     circular_nodes,
                                     hovered_node,
                                     curve_preview,
