@@ -841,3 +841,38 @@ fn shifter_dry_wet_zero_sanitizes_active_nan_and_bypassed_preserves_buffer() {
     bypassed_rt.commit_block();
     assert!(bypassed_buf[0][0].is_infinite() && bypassed_buf[0][1].is_infinite());
 }
+
+#[test]
+fn removing_automation_with_unchanged_base_retargets_to_canonical_settings() {
+    let base = patch(
+        &SHIFTER_DEFINITION.default_state().unwrap(),
+        parameter::DRY_WET,
+        ParameterValue::Float(0.5),
+    );
+    let mut old_rt = prepare_runtime(&base, 48_000, &[parameter::DRY_WET]);
+    let mut buf = [[0.25_f32, -0.25]; 512];
+    let auto = SingleLaneAutomation {
+        ids: [parameter::DRY_WET],
+        value: ParameterValue::Float(1.0),
+    };
+    old_rt.begin_block();
+    old_rt
+        .process_block_with_automation(&mut buf, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    old_rt.commit_block();
+
+    // Delete automation while keeping canonical base settings identical.
+    let mut new_rt = prepare_runtime(&base, 48_000, &[]);
+    assert!(new_rt.can_inherit_from(&*old_rt));
+    new_rt.inherit_from(&*old_rt);
+
+    let shifter = new_rt
+        .as_any()
+        .downcast_ref::<super::ShifterRuntime>()
+        .unwrap();
+    assert!(
+        (shifter.primary.dry_wet.target() - 0.5).abs() < 1e-6,
+        "removing automation with unchanged base must retarget dry_wet to 0.5, got {}",
+        shifter.primary.dry_wet.target()
+    );
+}

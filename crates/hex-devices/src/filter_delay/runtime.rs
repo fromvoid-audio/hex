@@ -332,8 +332,7 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
     }
     fn reset(&mut self) {
         let admitted = std::array::from_fn(|i| self.primary.controls.admitted(i));
-        if let Ok(mut fresh) = FilterDelayScalar::new(self.settings, self.rate, admitted) {
-            fresh.stale_slots = true;
+        if let Ok(fresh) = FilterDelayScalar::new(self.settings, self.rate, admitted) {
             self.primary = fresh;
             self.speculative = fresh;
         }
@@ -367,7 +366,6 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
             self.primary.next = old.primary.next;
             self.primary.valid = old.primary.valid;
             self.primary.silent_frames = old.primary.silent_frames;
-            self.primary.stale_slots = true;
             self.primary.dry_gain.inherit_value(&old.primary.dry_gain);
             for (dst, src) in self.primary.taps.iter_mut().zip(&old.primary.taps) {
                 dst.filter = src.filter;
@@ -381,6 +379,26 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
                 dst.pan_l = pl;
                 dst.pan_r = pr;
                 dst.bp = tap_bandpass(dst.freq_hz.value(), dst.width.value(), self.rate);
+            }
+            let self_automated = BINDINGS
+                .iter()
+                .any(|b| self.primary.controls.supports(&BINDINGS, b.descriptor.id));
+            let old_automated = BINDINGS
+                .iter()
+                .any(|b| old.primary.controls.supports(&BINDINGS, b.descriptor.id));
+            if self_automated && old_automated {
+                self.primary.controls.inherit(&old.primary.controls);
+                self.primary
+                    .dry_gain
+                    .set_target(old.primary.dry_gain.target());
+                for (dst, src) in self.primary.taps.iter_mut().zip(&old.primary.taps) {
+                    dst.time_ms.set_target(src.time_ms.target());
+                    dst.feedback.set_target(src.feedback.target());
+                    dst.freq_hz.set_target(src.freq_hz.target());
+                    dst.width.set_target(src.width.target());
+                    dst.volume.set_target(src.volume.target());
+                    dst.pan.set_target(src.pan.target());
+                }
             }
             self.speculative = self.primary;
             self.ring.reset_tracking(self.primary.next);

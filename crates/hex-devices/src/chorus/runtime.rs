@@ -406,11 +406,19 @@ impl ChorusRuntime {
     pub(super) fn inherit_scalars(&mut self, old: ChorusScalar, old_settings: ChorusSettings) {
         self.pristine = false;
         let ramp_frames = self.ramp_frames();
+        let self_automated = BINDINGS
+            .iter()
+            .any(|b| self.primary.controls.supports(&BINDINGS, b.descriptor.id));
+        let old_automated = BINDINGS
+            .iter()
+            .any(|b| old.controls.supports(&BINDINGS, b.descriptor.id));
         let mut inherited = old;
         let mut controls = self.primary.controls;
-        controls.inherit(&old.controls);
+        if self_automated && old_automated {
+            controls.inherit(&old.controls);
+        }
         inherited.controls = controls;
-        if self.settings != old_settings {
+        if !(self_automated && old_automated) || self.settings != old_settings {
             inherited.retarget(self.settings, ramp_frames);
         }
         self.primary = inherited;

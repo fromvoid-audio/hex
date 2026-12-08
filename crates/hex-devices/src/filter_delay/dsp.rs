@@ -121,7 +121,6 @@ pub(super) struct FilterDelayScalar {
     pub(super) next: usize,
     pub(super) valid: usize,
     pub(super) silent_frames: u32,
-    pub(super) stale_slots: bool,
 }
 
 impl FilterDelayScalar {
@@ -147,7 +146,6 @@ impl FilterDelayScalar {
             next: 0,
             valid: 0,
             silent_frames: 0,
-            stale_slots: false,
         })
     }
 
