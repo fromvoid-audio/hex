@@ -137,7 +137,7 @@ impl ChorusRuntime {
 
         let silent = in_l == 0.0 && in_r == 0.0;
         if silent && s.is_quiescent() {
-            if non_finite {
+            if !bypassed && non_finite {
                 *frame = [0.0, 0.0];
             }
             return;
@@ -212,7 +212,14 @@ impl ChorusRuntime {
             s.stale_slots = true;
         }
 
-        if bypassed || params.dry_wet == 0.0 {
+        if bypassed {
+            return;
+        }
+        if params.dry_wet == 0.0 {
+            if non_finite {
+                frame[0] = in_l as f32;
+                frame[1] = in_r as f32;
+            }
             return;
         }
         if params.dry_wet == 1.0 {

@@ -586,4 +586,22 @@ fn chorus_sanitizes_non_finite_inputs_to_finite_output() {
             "non-finite output: {frame:?}"
         );
     }
+
+    // Active dry_wet == 0.0 must still sanitize non-finite dry samples per-channel,
+    // while bypassed quiescent silence must leave the buffer untouched.
+    let dry_state = patch(&state, parameter::DRY_WET, 0.0);
+    let dry_factory = ChorusDefinition::prepare_owned(&dry_state, 48_000, &[]).unwrap();
+    let mut dry_rt = dry_factory.create_runtime().unwrap();
+    let mut dry_bad = [[0.5_f32, -0.5], [f32::NAN, 0.25]];
+    dry_rt.begin_block();
+    dry_rt.process_block(&mut dry_bad, &EMPTY_DEVICE_RESOURCES);
+    dry_rt.commit_block();
+    assert_eq!(dry_bad[1], [0.0, 0.25]);
+
+    let mut bypassed_rt = dry_factory.create_runtime().unwrap();
+    let mut bypassed_buf = [[f32::INFINITY, f32::NEG_INFINITY]];
+    bypassed_rt.begin_block();
+    bypassed_rt.process_bypassed_block_with_clock(&mut bypassed_buf, None, &EMPTY_DEVICE_RESOURCES);
+    bypassed_rt.commit_block();
+    assert!(bypassed_buf[0][0].is_infinite() && bypassed_buf[0][1].is_infinite());
 }

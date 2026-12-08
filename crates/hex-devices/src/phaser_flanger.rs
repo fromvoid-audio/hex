@@ -40,7 +40,8 @@ use hex_lattice_contract::{
 };
 const SMOOTHING_MS: f64 = 5.0;
 const MAX_ALLPASS_STAGES: usize = 12;
-const DELAY_RING_LEN: usize = 4_096;
+// Covers the 37 ms max flanger/doubler sweep at 192 kHz (7_104 frames <= 8_188).
+const DELAY_RING_LEN: usize = 8_192;
 const DELAY_RING_MASK: usize = DELAY_RING_LEN - 1;
 const SH_SEEDS: [u32; 2] = [0x3c6e_f372, 0xa54f_f53a];
 

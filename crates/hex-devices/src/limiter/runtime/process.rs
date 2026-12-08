@@ -418,8 +418,10 @@ impl Runtime {
         let parameters = &history.parameters;
         // Compatible edits ramp input/output gain over 5 ms. A falling ceiling
         // is immediate, preserving its safety invariant on the first sample.
-        history.gain += (parameters.gain - history.gain) * config.gain_ramp_inv;
-        history.output += (parameters.output - history.output) * config.gain_ramp_inv;
+        // Snap within 1e-12 relative tolerance (or on ULP stall) so settled fast
+        // paths deterministically re-engage after gain/ceiling edits.
+        history.gain = step_gain_ramp(history.gain, parameters.gain, config.gain_ramp_inv);
+        history.output = step_gain_ramp(history.output, parameters.output, config.gain_ramp_inv);
         // Output gain is never above the authored target after a downward edit.
         history.output = history.output.min(parameters.output);
         let signal = frame.map(|v| {
@@ -668,5 +670,33 @@ impl OwnedProcessorRuntime for Runtime {
         let result = *meter;
         *meter = DynamicsMeter::default();
         Some(result)
+    }
+}
+
+#[inline(always)]
+fn step_gain_ramp(current: f64, target: f64, coeff: f64) -> f64 {
+    if current == target {
+        return target;
+    }
+    let next = current + (target - current) * coeff;
+    if next == current || (target - next).abs() <= 1.0e-12 * target.abs().max(1.0) {
+        target
+    } else {
+        next
+    }
+}
+
+#[cfg(test)]
+mod gain_ramp_tests {
+    use super::step_gain_ramp;
+
+    #[test]
+    fn gain_ramp_snaps_to_exact_target_without_ulp_stall() {
+        let coeff = 1.0 - (-1.0_f64 / (0.005 * 48_000.0)).exp();
+        let mut gain = 1.0_f64;
+        for _ in 0..10_000 {
+            gain = step_gain_ramp(gain, 2.0, coeff);
+        }
+        assert_eq!(gain, 2.0);
     }
 }
