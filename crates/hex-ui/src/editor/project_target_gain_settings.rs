@@ -188,6 +188,10 @@ impl EditorView {
         target_db: Option<f32>,
         cx: &mut Context<Self>,
     ) {
+        if self.state.is_none() {
+            self.cancel_project_target_gain_preview(cx);
+            return;
+        }
         let validated = match target_db.map(validate_target_gain_db).transpose() {
             Ok(value) => value,
             Err(_) => {
@@ -229,10 +233,19 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.state.is_none() || self.has_strict_blocking_modal() {
+            return;
+        }
+        let previous_focus = self
+            .interaction
+            .context_menu
+            .take()
+            .and_then(|menu| menu.previous_focus);
+        self.close_non_strict_overlays(window, cx);
+        let previous_focus = previous_focus.or_else(|| window.focused(cx));
         let active = self.active_target_gain_db();
         let generation = self.project_generation;
         let focus = cx.focus_handle();
-        let previous_focus = window.focused(cx);
         focus.focus(window);
         let mut items: Vec<_> = MENU_PRESETS
             .into_iter()
@@ -668,6 +681,53 @@ mod tests {
             assert!(view.settings.project_target_gain.preview.is_none());
             assert!(view.settings.project_target_gain.pending.is_none());
             assert_eq!(view.active_target_gain_db(), Some(-6.0));
+        });
+    }
+
+    #[gpui::test]
+    fn target_gain_menu_guards_loading_and_strict_modals_and_preserves_previous_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, _, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+
+        // 1. Opening a second target-gain menu preserves the original `previous_focus`.
+        let original_focus = visual.update(|window, cx| {
+            let focus = editor.read(cx).focus.clone();
+            window.focus(&focus);
+            focus
+        });
+        visual.run_until_parked();
+        editor.update_in(&mut visual, |view, window, cx| {
+            view.open_target_gain_menu(gpui::point(px(120.0), px(120.0)), window, cx);
+            assert!(view.interaction.context_menu.is_some());
+            // Re-open over the open context menu; previous_focus must stay `original_focus`.
+            view.open_target_gain_menu(gpui::point(px(140.0), px(140.0)), window, cx);
+            let saved = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .and_then(|menu| menu.previous_focus.as_ref());
+            assert_eq!(
+                saved,
+                Some(&original_focus),
+                "re-opening target gain menu must preserve the original previous_focus"
+            );
+            view.dismiss_context_menu(window, cx);
+        });
+        visual.run_until_parked();
+
+        // 2. While loading (`state.is_none()`), opening the menu is refused cleanly.
+        editor.update_in(&mut visual, |view, window, cx| {
+            let saved_state = view.state.take();
+            view.open_target_gain_menu(gpui::point(px(120.0), px(120.0)), window, cx);
+            assert!(
+                view.interaction.context_menu.is_none(),
+                "target gain menu must not open while state is loading"
+            );
+            view.state = saved_state;
         });
     }
 }

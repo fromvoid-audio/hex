@@ -128,7 +128,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.mode != EditorMode::Arrangement
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open

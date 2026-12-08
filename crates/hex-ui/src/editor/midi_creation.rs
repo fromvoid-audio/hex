@@ -183,7 +183,7 @@ impl EditorView {
                     }
                     if !view.audio_detail.clip_view_open
                         || view.device_panel.active
-                        || view.interaction.context_menu.is_some()
+                        || view.has_blocking_overlay()
                         || !view.midi_editor.focus.is_focused(window)
                         || !f32::from(position.x).is_finite()
                         || !f32::from(position.y).is_finite()

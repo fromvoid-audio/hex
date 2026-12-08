@@ -472,9 +472,7 @@ impl EditorView {
                                     let is_remove =
                                         event.button == MouseButton::Right || event.modifiers.alt;
                                     down.update(cx, |view, cx| {
-                                        if view.edit_pending()
-                                            || view.interaction.context_menu.is_some()
-                                        {
+                                        if view.edit_pending() || view.has_blocking_overlay() {
                                             return;
                                         }
                                         view.midi_editor.focus.focus(window);

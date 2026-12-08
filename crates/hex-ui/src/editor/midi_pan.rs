@@ -94,7 +94,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.interaction.context_menu.is_some()
+        if self.has_blocking_overlay()
             || !bounds.is_valid()
             || !pointer.iter().all(|value| value.is_finite())
             || !(button == MouseButton::Middle

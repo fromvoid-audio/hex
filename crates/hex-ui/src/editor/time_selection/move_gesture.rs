@@ -192,8 +192,10 @@ impl EditorView {
             || gesture.revision != state.revision
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
             || self.tracks.name.is_editing()
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
+            || self.any_recording_blocks_edits()
             || self.persistence.close_prompt_open
             || self.persistence.opening_project
             || self.persistence.save_dialog_open
@@ -300,8 +302,10 @@ impl EditorView {
                 .is_none_or(|state| state.revision != gesture.revision)
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
             || self.tracks.name.is_editing()
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
+            || self.any_recording_blocks_edits()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
