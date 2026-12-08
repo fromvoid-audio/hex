@@ -12,6 +12,9 @@
 //! Exiting focus and returning on the same section selection seeds any newly selected
 //! previously-hidden tracks into retention (peek-and-grab). Smart Q sweeps unmatched
 //! retained tracks when any are visible, and turns focus off once the view is clean.
+//! While Arrangement section focus is active, entering another section during playback
+//! promotes that section to the selected focused section without clearing track/clip
+//! selection or overriding manual clicks inside the current playing section.
 //!
 //! Fold state is view-only: collapsed groups retain their row while hiding all
 //! descendants. Nested folds persist when an outer group is opened; document
@@ -35,6 +38,10 @@ pub(super) struct State {
     restore_scroll: Option<(TrackId, gpui::Pixels)>,
     pub(super) pending_restore: Option<(TrackId, gpui::Pixels)>,
     peek: Option<PeekContext>,
+    /// Last `(project_generation, section_at_playhead)` observed while playing
+    /// with Arrangement section focus active, so manual section clicks are not
+    /// overridden until playback enters a different section or restarts.
+    last_playing_section: Option<(u64, Option<SectionId>)>,
     toggle: Option<Entity<Toggle>>,
     toggle_subscription: Option<Subscription>,
 }
@@ -50,6 +57,7 @@ impl State {
         self.restore_scroll = None;
         self.pending_restore = None;
         self.peek = None;
+        self.last_playing_section = None;
     }
     pub(super) fn reveal_created_track(&mut self, track: TrackId) {
         self.projection.reveal_created_track(track);
@@ -69,6 +77,7 @@ impl State {
             self.restore_scroll = None;
             self.pending_restore = None;
             self.peek = None;
+            self.last_playing_section = None;
         }
         if !self.projection.enabled
             && self.peek.as_ref().is_some_and(|peek| {
@@ -261,6 +270,64 @@ impl EditorView {
             self.timeline_nav.arrangement_focus.reset();
         }
     }
+
+    /// When Arrangement section focus is active and playback enters a section
+    /// outside the current selection, promote that section to the selected
+    /// focused section without disturbing track/clip/time selections.
+    pub(super) fn follow_section_focus_to_playback(
+        &mut self,
+        frame: Option<super::refresh::AudioFrame>,
+    ) -> bool {
+        let Some(frame) = frame.filter(|f| f.playing && !f.shutdown_complete && !f.device_fault)
+        else {
+            self.timeline_nav.arrangement_focus.last_playing_section = None;
+            return false;
+        };
+        if self.mode != super::EditorMode::Arrangement
+            || !self.timeline_nav.arrangement_focus.projection.enabled
+        {
+            self.timeline_nav.arrangement_focus.last_playing_section = None;
+            return false;
+        }
+        if self.timeline_nav.sections.held()
+            || self.timeline_nav.sections.naming()
+            || self.section_install_pending()
+        {
+            return false;
+        }
+        let position = if self.audio_status().is_some() {
+            self.audible_cursor_position()
+        } else {
+            frame.position
+        };
+        let Some(section) = self
+            .state
+            .as_ref()
+            .map(|state| arrangement_section_at_frame(&state.project, position))
+        else {
+            self.timeline_nav.arrangement_focus.last_playing_section = None;
+            return false;
+        };
+        let current = Some((self.project_generation, section));
+        if self.timeline_nav.arrangement_focus.last_playing_section == current {
+            return false;
+        }
+        self.timeline_nav.arrangement_focus.last_playing_section = current;
+        let Some(section_id) = section else {
+            return false;
+        };
+        if self
+            .timeline_nav
+            .sections
+            .selected_ids()
+            .contains(&section_id)
+        {
+            return false;
+        }
+        self.timeline_nav.sections.select_single(section_id);
+        self.reconcile_arrangement_focus();
+        true
+    }
     /// Enable section focus strictly from loop auto-focus without peek-and-grab.
     pub(super) fn enable_arrangement_focus_strict(&mut self) {
         self.timeline_nav.arrangement_focus.peek = None;
@@ -311,6 +378,7 @@ impl EditorView {
                     .clone(),
             });
             self.timeline_nav.arrangement_focus.projection.enabled = false;
+            self.timeline_nav.arrangement_focus.last_playing_section = None;
             self.timeline_nav.arrangement_focus.pending_restore =
                 self.timeline_nav.arrangement_focus.restore_scroll.take();
             self.status = "section focus off · q focuses selected sections".into();
@@ -343,13 +411,16 @@ impl EditorView {
                 })
                 .unwrap_or_default();
             self.timeline_nav.arrangement_focus.projection.enabled = true;
+            self.timeline_nav.arrangement_focus.last_playing_section = None;
             if !grabbed.is_empty() {
                 self.timeline_nav
                     .arrangement_focus
                     .projection
                     .seed_retained_tracks(&grabbed);
             }
-            self.reconcile_arrangement_focus();
+            if !self.follow_section_focus_to_playback(self.diagnostics.output_meter_frame) {
+                self.reconcile_arrangement_focus();
+            }
             let retained = self.arrangement_focus_sweepable_count();
             self.status = if retained == 1 {
                 "section focus on · kept 1 selected track · q refreshes".into()
@@ -461,5 +532,23 @@ impl EditorView {
             .on_click(|_, _, cx| cx.stop_propagation())
     }
 }
+/// Return the arrangement section covering `frame` (`start <= frame < end`).
+fn arrangement_section_at_frame(project: &Project, frame: u64) -> Option<SectionId> {
+    let sections = project.arrangement_sections();
+    if sections.is_empty() {
+        return None;
+    }
+    let tempo = project.tempo_map();
+    let index = sections.partition_point(|section| {
+        tempo
+            .beat_to_frame(section.end())
+            .is_ok_and(|end| end <= frame)
+    });
+    let section = sections.get(index)?;
+    let start = tempo.beat_to_frame(section.start()).ok()?;
+    let end = tempo.beat_to_frame(section.end()).ok()?;
+    (start <= frame && frame < end).then_some(section.id())
+}
+
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
