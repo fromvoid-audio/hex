@@ -19,11 +19,22 @@ VENDOR = ROOT / "third_party/xattr"
 ARCHIVE_SHA256 = "6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc"
 
 
+def require(condition: bool, message: str = "xattr provenance check failed") -> None:
+    if not condition:
+        raise SystemExit(message)
+
+
 def verify():
     provenance = json.loads((VENDOR / "hex-provenance.json").read_text())
-    assert (provenance["package"], provenance["version"], provenance["archive_sha256"]) == (
-        "xattr", "0.2.3", ARCHIVE_SHA256)
-    assert set(provenance["patched_files"]) == {"src/sys/mod.rs", "src/sys/linux_macos/macos.rs"}
+    require(
+        (provenance["package"], provenance["version"], provenance["archive_sha256"]) == (
+            "xattr", "0.2.3", ARCHIVE_SHA256),
+        "xattr package/version/archive_sha256 mismatch",
+    )
+    require(
+        set(provenance["patched_files"]) == {"src/sys/mod.rs", "src/sys/linux_macos/macos.rs"},
+        f"unexpected xattr patched_files: {provenance['patched_files']}",
+    )
     expected = provenance["original_files"] | provenance["patched_files"]
     # Finder metadata is ignored by Git and is not a dependency build input.
     # Keep symlinks and every other unexpected file visible to this check.
@@ -33,17 +44,35 @@ def verify():
         if "target" not in p.relative_to(VENDOR).parts
         and (p.is_symlink() or (p.is_file() and p.name != ".DS_Store"))
     } - set(expected)
-    assert extras == {"hex-provenance.json", "hex-patches.diff", "HEX-PATCHES.md"}, extras
+    require(
+        extras == {"hex-provenance.json", "hex-patches.diff", "HEX-PATCHES.md"},
+        f"unexpected files in third_party/xattr: {sorted(extras)}",
+    )
     for name, digest in expected.items():
-        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+        require(
+            hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest,
+            f"xattr file hash mismatch: {name}",
+        )
     verify_cumulative_patch(provenance)
     workspace = (ROOT / "Cargo.toml").read_text()
-    assert re.search(r'(?m)^exclude = \[.*"third_party/xattr".*\]$', workspace)
-    assert re.search(r'(?m)^xattr = \{ path = "third_party/xattr" \}$', workspace)
-    assert '[workspace.lints.rust]\nunsafe_code = "forbid"' in workspace
+    require(
+        bool(re.search(r'(?m)^exclude = \[.*"third_party/xattr".*\]$', workspace)),
+        "third_party/xattr must be excluded from Cargo.toml workspace",
+    )
+    require(
+        bool(re.search(r'(?m)^xattr = \{ path = "third_party/xattr" \}$', workspace)),
+        "Cargo.toml must patch xattr to third_party/xattr",
+    )
+    require(
+        '[workspace.lints.rust]\nunsafe_code = "forbid"' in workspace,
+        'Cargo.toml must enforce [workspace.lints.rust] unsafe_code = "forbid"',
+    )
     packages = re.split(r"(?m)^\[\[package\]\]\s*\n", (ROOT / "Cargo.lock").read_text())
     xattr = [p.strip() for p in packages if re.search(r'(?m)^name = "xattr"$', p)]
-    assert xattr == ['name = "xattr"\nversion = "0.2.3"\ndependencies = [\n "libc",\n]'], xattr
+    require(
+        xattr == ['name = "xattr"\nversion = "0.2.3"\ndependencies = [\n "libc",\n]'],
+        f"unexpected xattr entry in Cargo.lock: {xattr}",
+    )
     print("xattr provenance and dependency boundary passed", flush=True)
 
 
@@ -55,7 +84,10 @@ def verify_cumulative_patch(provenance: dict):
         restored = Path(directory)
         for name in patched:
             relative = Path(name)
-            assert not relative.is_absolute() and ".." not in relative.parts, name
+            require(
+                not relative.is_absolute() and ".." not in relative.parts,
+                f"unsafe xattr patched path: {name}",
+            )
             destination = restored / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(VENDOR / relative, destination)
@@ -66,19 +98,26 @@ def verify_cumulative_patch(provenance: dict):
             text=True,
             timeout=30,
         )
-        assert result.returncode == 0, f"xattr patch reverse-apply failed: {result.stderr.strip()}"
+        require(
+            result.returncode == 0,
+            f"xattr patch reverse-apply failed: {result.stderr.strip()}",
+        )
         for name in patched:
             path = restored / name
-            assert not path.is_symlink() and path.is_file(), name
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == originals[name], (
-                f"xattr patch does not restore original {name}"
+            require(not path.is_symlink() and path.is_file(), f"invalid restored path: {name}")
+            require(
+                hashlib.sha256(path.read_bytes()).hexdigest() == originals[name],
+                f"xattr patch does not restore original {name}",
             )
         actual = {
             str(path.relative_to(restored))
             for path in restored.rglob("*")
             if path.is_file() or path.is_symlink()
         }
-        assert actual == set(patched), f"unexpected files after reverse-apply: {sorted(actual ^ set(patched))}"
+        require(
+            actual == set(patched),
+            f"unexpected files after reverse-apply: {sorted(actual ^ set(patched))}",
+        )
 
 
 def main():

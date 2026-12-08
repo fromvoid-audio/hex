@@ -3,13 +3,14 @@
 
 Workspace-level `cargo test --workspace` and `cargo clippy --workspace` skip all
 members listed in root `Cargo.toml`'s `[workspace] exclude = [...]`. This script
-provides explicit clippy, unit-test, and provenance verification for the five
+provides explicit clippy, unit-test, and provenance verification for the six
 excluded crates that carry Hex-authored code or runtime patches:
   - third_party/hex-shm-ring
   - third_party/hex-device-abi
   - third_party/mts-esp-master
   - third_party/cpal
   - third_party/gpui
+  - third_party/xattr
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ EXCLUDED_CRATES: tuple[str, ...] = (
     "mts-esp-master",
     "cpal",
     "gpui",
+    "xattr",
 )
 
 
@@ -107,7 +109,7 @@ def commands_for_crates(
                 "test",
                 (
                     "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
-                    "--lib", "--offline", "input_disconnect_regression",
+                    "--locked", "--lib", "--offline", "input_disconnect_regression",
                 ),
                 macos_only=True,
             ),
@@ -116,7 +118,7 @@ def commands_for_crates(
                 "test",
                 (
                     "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
-                    "--lib", "--offline", "host_timebase_regression",
+                    "--locked", "--lib", "--offline", "host_timebase_regression",
                 ),
                 macos_only=True,
             ),
@@ -125,7 +127,7 @@ def commands_for_crates(
                 "test",
                 (
                     "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
-                    "--lib", "--offline", "worker_time_constraint_regression",
+                    "--locked", "--lib", "--offline", "worker_time_constraint_regression",
                 ),
                 macos_only=True,
             ),
@@ -134,7 +136,7 @@ def commands_for_crates(
                 "test",
                 (
                     "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
-                    "--lib", "--offline", "stream_configuration_bounds_regression",
+                    "--locked", "--lib", "--offline", "stream_configuration_bounds_regression",
                 ),
                 macos_only=True,
             ),
@@ -149,6 +151,24 @@ def commands_for_crates(
                 "gpui",
                 "clippy",
                 ("cargo", "clippy", "--locked", "-p", "gpui", "--lib"),
+            ),
+        ),
+        "xattr": (
+            CheckCommand(
+                "xattr",
+                "provenance",
+                (sys.executable, "scripts/check-xattr-compat.py", "--provenance-only"),
+            ),
+            CheckCommand(
+                "xattr",
+                "clippy",
+                ("cargo", "clippy", "--locked", "-p", "xattr", "--lib"),
+            ),
+            CheckCommand(
+                "xattr",
+                "test",
+                (sys.executable, "scripts/check-xattr-compat.py"),
+                macos_only=True,
             ),
         ),
     }
@@ -169,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         "--crate",
         action="append",
         choices=EXCLUDED_CRATES,
-        help="verify only the named excluded third_party crate(s) (default: all 5)",
+        help="verify only the named excluded third_party crate(s) (default: all 6)",
     )
     parser.add_argument(
         "--dry-run",

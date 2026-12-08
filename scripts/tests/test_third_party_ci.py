@@ -31,10 +31,10 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
         ))
         cls.inventory = ci_plan.cargo_inventory(metadata, ROOT)
 
-    def test_all_five_excluded_crates_have_clippy_and_test_or_provenance_checks(self):
+    def test_all_six_excluded_crates_have_clippy_and_test_or_provenance_checks(self):
         self.assertEqual(
             set(mod.EXCLUDED_CRATES),
-            {"hex-shm-ring", "hex-device-abi", "mts-esp-master", "cpal", "gpui"},
+            {"hex-shm-ring", "hex-device-abi", "mts-esp-master", "cpal", "gpui", "xattr"},
         )
         macos_plan = mod.commands_for_crates(platform="darwin")
         by_crate: dict[str, set[str]] = {}
@@ -43,7 +43,10 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
         for crate in ("hex-shm-ring", "hex-device-abi", "mts-esp-master"):
             self.assertEqual(by_crate[crate], {"test", "clippy"}, crate)
         self.assertEqual(by_crate["cpal"], {"provenance", "clippy", "test"})
-        cpal_tests = {cmd.argv[-1] for cmd in macos_plan if cmd.crate == "cpal" and cmd.kind == "test"}
+        cpal_test_cmds = [cmd for cmd in macos_plan if cmd.crate == "cpal" and cmd.kind == "test"]
+        for cmd in cpal_test_cmds:
+            self.assertIn("--locked", cmd.argv, cmd.argv)
+        cpal_tests = {cmd.argv[-1] for cmd in cpal_test_cmds}
         self.assertEqual(
             cpal_tests,
             {
@@ -54,6 +57,7 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
             },
         )
         self.assertEqual(by_crate["gpui"], {"provenance", "clippy"})
+        self.assertEqual(by_crate["xattr"], {"provenance", "clippy", "test"})
 
         # Non-macOS skips macOS CoreAudio hardware-free regressions cleanly.
         linux_plan = mod.commands_for_crates(platform="linux")

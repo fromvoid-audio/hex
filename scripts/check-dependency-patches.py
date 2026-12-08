@@ -37,29 +37,58 @@ def string_value(source, key):
     return match.group(1) if match else None
 
 
+def require(condition: bool, message: str = "check failed") -> None:
+    if not condition:
+        raise ValueError(message)
+
+
 def check():
     workspace = (ROOT / "Cargo.toml").read_text()
     lock = re.split(r"(?m)^\[\[package\]\]\s*\n", (ROOT / "Cargo.lock").read_text())
-    assert string_value(section(workspace, "workspace.lints.rust"), "unsafe_code") == "forbid"
+    require(
+        string_value(section(workspace, "workspace.lints.rust"), "unsafe_code") == "forbid",
+        'Cargo.toml must enforce unsafe_code = "forbid"',
+    )
     for name, (version, checksum, old, new) in PATCHES.items():
         relative = f"third_party/{name}"
         vendor = ROOT / relative
         manifest = json.loads((vendor / "hex-provenance.json").read_text())
-        assert manifest["package"] == name and manifest["version"] == version
-        assert manifest["archive_sha256"] == checksum
-        assert manifest["archive_url"] == f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
-        assert re.search(
-            r'(?m)^' + re.escape(name) + r'\s*=\s*\{\s*path\s*=\s*"'
-            + re.escape(relative) + r'"\s*\}\s*$', section(workspace, "patch.crates-io"),
+        require(
+            manifest["package"] == name and manifest["version"] == version,
+            f"manifest package/version mismatch for {name}",
+        )
+        require(manifest["archive_sha256"] == checksum, f"archive_sha256 mismatch for {name}")
+        require(
+            manifest["archive_url"] == f"https://static.crates.io/crates/{name}/{name}-{version}.crate",
+            f"archive_url mismatch for {name}",
+        )
+        require(
+            bool(re.search(
+                r'(?m)^' + re.escape(name) + r'\s*=\s*\{\s*path\s*=\s*"'
+                + re.escape(relative) + r'"\s*\}\s*$', section(workspace, "patch.crates-io"),
+            )),
+            f"Cargo.toml missing [patch.crates-io] entry for {name}",
         )
         excluded = re.search(r"(?s)exclude\s*=\s*(\[.*?\])", section(workspace, "workspace"))
-        assert excluded and relative in json.loads(excluded.group(1))
+        require(
+            bool(excluded and relative in json.loads(excluded.group(1))),
+            f"Cargo.toml workspace must exclude {relative}",
+        )
         package = section((vendor / "Cargo.toml").read_text(), "package")
-        assert string_value(package, "name") == name and string_value(package, "version") == version
+        require(
+            string_value(package, "name") == name and string_value(package, "version") == version,
+            f"{relative}/Cargo.toml package/version mismatch",
+        )
         entries = [entry for entry in lock if string_value(entry, "name") == name]
-        assert len(entries) == 1 and string_value(entries[0], "version") == version
-        assert string_value(entries[0], "source") is None and string_value(entries[0], "checksum") is None
-        assert set(manifest["patched_files"]) == {"src/lib.rs"}
+        require(
+            len(entries) == 1 and string_value(entries[0], "version") == version,
+            f"Cargo.lock entry mismatch for {name}",
+        )
+        require(
+            string_value(entries[0], "source") is None and string_value(entries[0], "checksum") is None,
+            f"Cargo.lock entry for {name} must be path-patched",
+        )
+        require(set(manifest["patched_files"]) == {"src/lib.rs"}, f"unexpected patched_files for {name}")
         metadata = {"HEX-PATCHES.md", "hex-provenance.json", "hex-patches.diff"}
         # Finder metadata is ignored by Git and is not a dependency build input.
         # Keep symlinks and every other unexpected file visible to this check.
@@ -67,28 +96,41 @@ def check():
             str(path.relative_to(vendor)) for path in vendor.rglob("*")
             if path.is_symlink() or (path.is_file() and path.name != ".DS_Store")
         }
-        assert actual == set(manifest["original_files"]) | metadata, (
-            f"unexpected files in {relative}: {sorted(actual - set(manifest['original_files']) - metadata)}"
+        require(
+            actual == set(manifest["original_files"]) | metadata,
+            f"unexpected files in {relative}: {sorted(actual - set(manifest['original_files']) - metadata)}",
         )
         for path, original in manifest["original_files"].items():
-            assert sha((vendor / path).read_bytes()) == manifest["patched_files"].get(path, original), path
+            require(
+                sha((vendor / path).read_bytes()) == manifest["patched_files"].get(path, original),
+                f"hash mismatch for {relative}/{path}",
+            )
         patched = (vendor / "src/lib.rs").read_text()
-        assert patched.count(new) == 1
+        require(patched.count(new) == 1, f"expected single patch replacement in {relative}/src/lib.rs")
         # Explicit C is the previous implicit ABI, including macro-expanded callbacks.
         # Reverse this exact finite delta before checking the published archive hash.
         if name == "block":
-            assert patched.count('extern "C" ') == 10
-            assert not re.search(r'extern\s+(?:fn|\{)', patched)
+            require(patched.count('extern "C" ') == 10, "expected 10 explicit extern \"C\" markers in block")
+            require(
+                not re.search(r'extern\s+(?:fn|\{)', patched),
+                "implicit extern ABI remains in block/src/lib.rs",
+            )
             original = patched.replace('extern "C" ', 'extern ')
         else:
             original = patched
         original = original.replace(new, old, 1)
-        assert sha(original.encode()) == manifest["original_files"]["src/lib.rs"]
+        require(
+            sha(original.encode()) == manifest["original_files"]["src/lib.rs"],
+            f"reversed {relative}/src/lib.rs does not match original hash",
+        )
         diff = "".join(difflib.unified_diff(
             original.splitlines(keepends=True), patched.splitlines(keepends=True),
             fromfile="a/src/lib.rs", tofile="b/src/lib.rs", n=0 if name == "block" else 3,
         ))
-        assert (vendor / "hex-patches.diff").read_text() == diff
+        require(
+            (vendor / "hex-patches.diff").read_text() == diff,
+            f"{relative}/hex-patches.diff does not match generated diff",
+        )
     print("dependency patches passed: pinned baselines, exact opaque-marker/C-ABI/visibility deltas, excluded native dependencies")
 
 

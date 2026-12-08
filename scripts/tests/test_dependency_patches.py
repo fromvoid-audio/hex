@@ -58,6 +58,12 @@ class DependencyPatchTests(unittest.TestCase):
             result = check()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unexpected files", result.stderr)
+            opt_result = subprocess.run(
+                [sys.executable, "-O", str(root / "scripts/check-dependency-patches.py")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(opt_result.returncode, 0)
+            self.assertIn("unexpected files", opt_result.stderr)
 
     def test_cpal_and_xattr_ignore_finder_metadata_but_reject_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,8 +107,15 @@ class DependencyPatchTests(unittest.TestCase):
 
             (xattr_vendor / ".DS_Store").unlink()
             (xattr_vendor / ".DS_Store").symlink_to("Cargo.toml")
-            with self.assertRaises(AssertionError):
+            with self.assertRaises(SystemExit):
                 xattr_mod.verify()
+            # Optimized mode (-O) must not strip provenance or boundary checks.
+            xattr_opt = subprocess.run(
+                [sys.executable, "-O", str(root / "scripts/check-xattr-compat.py"), "--provenance-only"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(xattr_opt.returncode, 0)
+            self.assertIn(".DS_Store", xattr_opt.stderr)
 
     def test_cpal_reverse_patch_verification_and_xattr_provenance_only_flag(self):
         import hashlib
