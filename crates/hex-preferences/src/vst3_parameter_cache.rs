@@ -4,8 +4,9 @@
 //! current controller query. Saved values, editability, automation eligibility,
 //! and revisions never cross this boundary.
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -22,13 +23,38 @@ const MAX_KEY_BYTES: usize = 256;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Display-only metadata for one cached VST3 parameter row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CachedParameterRow {
     pub id: u32,
     pub name: String,
     pub default_normalized: f64,
     pub steps: u32,
     pub page_first: u16,
+}
+
+#[derive(Deserialize)]
+struct CacheHeader<'a> {
+    version: u64,
+    #[serde(default)]
+    key: Option<Cow<'a, str>>,
+}
+
+#[derive(Serialize)]
+struct CacheEnvelopeRef<'a> {
+    version: u64,
+    key: &'a str,
+    descriptor_signature: &'a [u8; 32],
+    rows: &'a [CachedParameterRow],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheEnvelope {
+    version: u64,
+    key: String,
+    descriptor_signature: [u8; 32],
+    rows: Vec<CachedParameterRow>,
 }
 
 /// Decoded VST3 parameter metadata cache payload.
@@ -76,50 +102,28 @@ pub fn load(
     if bytes.len() > MAX_BYTES {
         return Err("vst3 parameter cache exceeds its byte limit".into());
     }
-    let value: Value = serde_json::from_slice(&bytes)
+    let header: CacheHeader<'_> = serde_json::from_slice(&bytes)
         .map_err(|_| "vst3 parameter cache is malformed".to_owned())?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "vst3 parameter cache is malformed".to_owned())?;
-    let version = object
-        .get("version")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "vst3 parameter cache version is malformed".to_owned())?;
-    if version != VERSION {
+    if header.version != VERSION {
         return Ok(None);
     }
-    let stored_key = object
-        .get("key")
-        .and_then(Value::as_str)
+    let stored_key = header
+        .key
+        .as_deref()
         .ok_or_else(|| "vst3 parameter cache key is malformed".to_owned())?;
     if stored_key != key {
         return Ok(None);
     }
-    if object.len() != 4 {
-        return Err("vst3 parameter cache fields are malformed".into());
+    let envelope: CacheEnvelope = serde_json::from_slice(&bytes)
+        .map_err(|_| "vst3 parameter cache fields are malformed".to_owned())?;
+    if envelope.version != VERSION || envelope.key != key {
+        return Ok(None);
     }
-    let digest = object
-        .get("descriptor_signature")
-        .and_then(Value::as_array)
-        .filter(|digest| digest.len() == 32)
-        .and_then(|digest| {
-            let mut bytes = [0_u8; 32];
-            for (index, byte) in digest.iter().enumerate() {
-                bytes[index] = u8::try_from(byte.as_u64()?).ok()?;
-            }
-            Some(bytes)
-        })
-        .ok_or_else(|| "vst3 parameter cache signature is malformed".to_owned())?;
-    let entries = object
-        .get("rows")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "vst3 parameter cache rows are malformed".to_owned())?;
-    decode_rows(entries, page_size).map(|rows| {
-        Some(CachedParameterInventory {
-            descriptor_signature: digest,
-            rows,
-        })
-    })
+    validate_rows(&envelope.rows, page_size)?;
+    Ok(Some(CachedParameterInventory {
+        descriptor_signature: envelope.descriptor_signature,
+        rows: envelope.rows,
+    }))
 }
 
 /// Atomically replace the bounded cache with stable display metadata only.
@@ -134,13 +138,13 @@ pub fn save(
         return Err("vst3 parameter cache page size is invalid".into());
     }
     validate_key(key)?;
-    let entries = encode_rows(rows, page_size)?;
-    let bytes = serde_json::to_vec(&json!({
-        "version": VERSION,
-        "key": key,
-        "descriptor_signature": descriptor_signature,
-        "rows": entries,
-    }))
+    validate_rows(rows, page_size)?;
+    let bytes = serde_json::to_vec(&CacheEnvelopeRef {
+        version: VERSION,
+        key,
+        descriptor_signature,
+        rows,
+    })
     .map_err(|_| "vst3 parameter cache encoding failed".to_owned())?;
     if bytes.len() > MAX_BYTES {
         return Err("vst3 parameter cache exceeds its byte limit".into());
@@ -192,7 +196,8 @@ pub fn save(
     fs::rename(pending_path, path)
         .map_err(|error| format!("vst3 parameter cache publication failed: {error}"))?;
     pending.disarm();
-    let _ = crate::storage::sync_directory(parent);
+    crate::storage::sync_directory(parent)
+        .map_err(|error| format!("vst3 parameter cache directory sync failed: {error}"))?;
     Ok(())
 }
 
@@ -254,73 +259,15 @@ fn plain_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn encode_rows(rows: &[CachedParameterRow], page_size: usize) -> Result<Vec<Value>, String> {
+fn validate_rows(rows: &[CachedParameterRow], page_size: usize) -> Result<(), String> {
     if rows.len() > MAX_ROWS {
         return Err("vst3 parameter cache row limit exceeded".into());
     }
     let mut ids = HashSet::with_capacity(rows.len());
-    let mut encoded = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
         validate_row(index, row, page_size, &mut ids)?;
-        encoded.push(json!({
-            "id": row.id,
-            "name": row.name,
-            "default_normalized": row.default_normalized,
-            "steps": row.steps,
-            "page_first": row.page_first,
-        }));
     }
-    Ok(encoded)
-}
-
-fn decode_rows(entries: &[Value], page_size: usize) -> Result<Vec<CachedParameterRow>, String> {
-    if entries.len() > MAX_ROWS {
-        return Err("vst3 parameter cache row limit exceeded".into());
-    }
-    let mut ids = HashSet::with_capacity(entries.len());
-    let mut rows = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.iter().enumerate() {
-        let object = entry
-            .as_object()
-            .ok_or_else(|| "vst3 parameter cache row is malformed".to_owned())?;
-        if object.len() != 5 {
-            return Err("vst3 parameter cache row fields are malformed".into());
-        }
-        let id = object
-            .get("id")
-            .and_then(Value::as_u64)
-            .and_then(|id| u32::try_from(id).ok())
-            .ok_or_else(|| "vst3 parameter cache ID is malformed".to_owned())?;
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "vst3 parameter cache name is malformed".to_owned())?
-            .to_owned();
-        let default_normalized = object
-            .get("default_normalized")
-            .and_then(Value::as_f64)
-            .ok_or_else(|| "vst3 parameter cache default is malformed".to_owned())?;
-        let steps = object
-            .get("steps")
-            .and_then(Value::as_u64)
-            .and_then(|steps| u32::try_from(steps).ok())
-            .ok_or_else(|| "vst3 parameter cache steps are malformed".to_owned())?;
-        let page_first = object
-            .get("page_first")
-            .and_then(Value::as_u64)
-            .and_then(|first| u16::try_from(first).ok())
-            .ok_or_else(|| "vst3 parameter cache page is malformed".to_owned())?;
-        let row = CachedParameterRow {
-            id,
-            name,
-            default_normalized,
-            steps,
-            page_first,
-        };
-        validate_row(index, &row, page_size, &mut ids)?;
-        rows.push(row);
-    }
-    Ok(rows)
+    Ok(())
 }
 
 fn validate_row(
