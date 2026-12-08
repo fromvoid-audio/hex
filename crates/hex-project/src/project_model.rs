@@ -50,7 +50,7 @@ pub struct Project {
     /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
     pub(crate) main_out_device_count: usize,
     pub(crate) tempo_map: Arc<TempoMap>,
-    pub(crate) meter_map: MeterMap,
+    pub(crate) meter_map: Arc<MeterMap>,
     /// Assets whose media was missing when the project opened. This is runtime
     /// availability, never saved: snapshots exclude it and reopening re-detects
     /// missing files. History clones carry it, so an edit that relinks an asset
@@ -89,7 +89,7 @@ impl Project {
             main_devices: CowContent::default(),
             main_out_device_count: 0,
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
-            meter_map: MeterMap::common_time(),
+            meter_map: Arc::new(MeterMap::common_time()),
             offline_assets: Default::default(),
         })
     }

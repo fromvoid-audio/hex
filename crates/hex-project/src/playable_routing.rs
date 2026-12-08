@@ -1,7 +1,31 @@
 //! Typed, bounded canonical audio inputs, exclusive track outputs, input monitoring,
 //! and authored MIDI source selection.
-use crate::{Created, Invalid, Project, ReturnId, RouteId, RoutingOwner, Snapshot, TrackId};
+use crate::{
+    Created, Invalid, Project, ReturnFeedSnapshot, ReturnId, RouteId, RoutingOwner, Snapshot,
+    TrackId,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Borrowed routing snapshot slices used during snapshot restoration and
+/// validation without cloning unrelated project tracks, clips, or devices.
+#[derive(Clone, Copy)]
+pub(crate) struct RoutingSnapshotSlices<'a> {
+    pub(crate) next_id: u64,
+    pub(crate) return_feeds: &'a [ReturnFeedSnapshot],
+    pub(crate) audio_feeds: &'a [AudioFeedSnapshot],
+    pub(crate) midi_routes: &'a [MidiRouteSnapshot],
+}
+
+impl<'a> RoutingSnapshotSlices<'a> {
+    pub(crate) fn from_snapshot(snapshot: &'a Snapshot) -> Self {
+        Self {
+            next_id: snapshot.next_id,
+            return_feeds: &snapshot.return_feeds,
+            audio_feeds: &snapshot.audio_feeds,
+            midi_routes: &snapshot.midi_routes,
+        }
+    }
+}
 
 pub const MAX_AUDIO_FEEDS: usize = crate::MAX_AUTHORED_ROUTES;
 pub const MAX_MIDI_ROUTES: usize = crate::MAX_TRACKS;
@@ -221,19 +245,19 @@ impl Project {
     }
     pub(crate) fn adopt_playable_snapshot_with_ids(
         &mut self,
-        snapshot: &Snapshot,
+        routing: &RoutingSnapshotSlices<'_>,
         existing: &BTreeSet<u64>,
     ) -> Result<(), Invalid> {
-        if snapshot.audio_feeds.len() > MAX_AUDIO_FEEDS {
+        if routing.audio_feeds.len() > MAX_AUDIO_FEEDS {
             return Err(Invalid("audio feed limit reached"));
         }
-        if snapshot.midi_routes.len() > MAX_MIDI_ROUTES {
+        if routing.midi_routes.len() > MAX_MIDI_ROUTES {
             return Err(Invalid("midi route limit reached"));
         }
         let mut ids = existing.clone();
-        ids.extend(snapshot.return_feeds.iter().map(|feed| feed.id));
+        ids.extend(routing.return_feeds.iter().map(|feed| feed.id));
         let mut claim = |id| {
-            if id == 0 || id >= snapshot.next_id || !ids.insert(id) {
+            if id == 0 || id >= routing.next_id || !ids.insert(id) {
                 Err(Invalid(
                     "route id must be globally unique below allocator high-water",
                 ))
@@ -241,8 +265,8 @@ impl Project {
                 Ok(())
             }
         };
-        let mut audio = Vec::with_capacity(snapshot.audio_feeds.len());
-        for feed in &snapshot.audio_feeds {
+        let mut audio = Vec::with_capacity(routing.audio_feeds.len());
+        for feed in routing.audio_feeds {
             claim(feed.id)?;
             audio.push(AudioFeed {
                 id: RouteId(feed.id),
@@ -251,8 +275,8 @@ impl Project {
                 gain: feed.gain,
             });
         }
-        let mut midi = Vec::with_capacity(snapshot.midi_routes.len());
-        for route in &snapshot.midi_routes {
+        let mut midi = Vec::with_capacity(routing.midi_routes.len());
+        for route in routing.midi_routes {
             claim(route.id)?;
             midi.push(MidiRoute {
                 id: RouteId(route.id),
@@ -290,27 +314,35 @@ impl Project {
     ) -> Result<Vec<RoutingOwner>, Invalid> {
         self.track(destination)
             .ok_or(Invalid("track no longer exists"))?;
-        let mut eligible = Vec::new();
+        let mut outgoing = BTreeMap::<RoutingOwner, Vec<RoutingOwner>>::new();
+        for (from, to) in self.playable_audio_edges(None)? {
+            outgoing.entry(from).or_default().push(to);
+        }
+        // Removing incoming audio_feeds to `destination` never alters the set of
+        // nodes reachable forward from `destination`, so adding `(owner -> destination)`
+        // closes a cycle iff `owner` is reachable from `destination`.
+        let descendants = reachable_from(RoutingOwner::Track(destination), &outgoing);
+        let remaining_feeds = self
+            .audio_feeds
+            .iter()
+            .filter(|feed| feed.destination != destination)
+            .count();
+        let can_add_feed = remaining_feeds < MAX_AUDIO_FEEDS && self.next_id < u64::MAX;
+        let mut eligible = Vec::with_capacity(self.tracks.len() + self.returns.len());
         for track in &self.tracks {
             if track.id() == destination {
                 continue;
             }
             let owner = RoutingOwner::Track(track.id());
-            let mut candidate = self.clone();
-            if candidate
-                .assign_track_audio_input(destination, Some(owner))
-                .is_ok()
-            {
+            let already_exclusive =
+                track.output_destination() == TrackOutputDestination::Track(destination);
+            if !descendants.contains(&owner) && (already_exclusive || can_add_feed) {
                 eligible.push(owner);
             }
         }
         for bus in self.returns.iter() {
             let owner = RoutingOwner::Return(bus.id());
-            let mut candidate = self.clone();
-            if candidate
-                .assign_track_audio_input(destination, Some(owner))
-                .is_ok()
-            {
+            if !descendants.contains(&owner) && can_add_feed {
                 eligible.push(owner);
             }
         }
@@ -328,18 +360,29 @@ impl Project {
         if target.instrument().is_none() {
             return Ok(Vec::new());
         }
-        let mut eligible = Vec::new();
+        let has_existing_route = self
+            .midi_routes
+            .iter()
+            .any(|route| route.destination == destination);
+        if !has_existing_route
+            && (self.midi_routes.len() >= MAX_MIDI_ROUTES || self.next_id == u64::MAX)
+        {
+            return Ok(Vec::new());
+        }
+        let mut outgoing = BTreeMap::<TrackId, Vec<TrackId>>::new();
+        for route in &self.midi_routes {
+            outgoing
+                .entry(route.source)
+                .or_default()
+                .push(route.destination);
+        }
+        let descendants = reachable_from(destination, &outgoing);
+        let mut eligible = Vec::with_capacity(self.tracks.len());
         for track in &self.tracks {
-            if track.id() == destination || track.is_group() {
+            if track.id() == destination || track.is_group() || descendants.contains(&track.id()) {
                 continue;
             }
-            let mut candidate = self.clone();
-            if candidate
-                .set_midi_source(destination, Some(track.id()))
-                .is_ok()
-            {
-                eligible.push(track.id());
-            }
+            eligible.push(track.id());
         }
         Ok(eligible)
     }
@@ -349,26 +392,37 @@ impl Project {
         &self,
         source: TrackId,
     ) -> Result<Vec<TrackOutputDestination>, Invalid> {
-        self.track(source)
+        let src_track = self
+            .track(source)
             .ok_or(Invalid("track no longer exists"))?;
-        let mut candidates = vec![
-            TrackOutputDestination::Default,
-            TrackOutputDestination::Main,
-            TrackOutputDestination::SendsOnly,
-        ];
+        let mut incoming = BTreeMap::<RoutingOwner, Vec<RoutingOwner>>::new();
+        for (from, to) in self.playable_audio_edges(None)? {
+            incoming.entry(to).or_default().push(from);
+        }
+        // Replacing `source`'s outgoing dry edge (and dropping any parallel
+        // `source -> target` feed) never changes which nodes can reach `source`,
+        // so `(source -> target)` closes a cycle iff `target` is an ancestor of `source`.
+        let ancestors = reachable_from(RoutingOwner::Track(source), &incoming);
+        let mut eligible = Vec::with_capacity(3 + self.tracks.len() + self.returns.len());
+        let default_target = src_track
+            .parent_group()
+            .map(RoutingOwner::Track)
+            .unwrap_or(RoutingOwner::Main);
+        if !ancestors.contains(&default_target) {
+            eligible.push(TrackOutputDestination::Default);
+        }
+        if !ancestors.contains(&RoutingOwner::Main) {
+            eligible.push(TrackOutputDestination::Main);
+        }
+        eligible.push(TrackOutputDestination::SendsOnly);
         for track in &self.tracks {
-            if track.id() != source {
-                candidates.push(TrackOutputDestination::Track(track.id()));
+            if track.id() != source && !ancestors.contains(&RoutingOwner::Track(track.id())) {
+                eligible.push(TrackOutputDestination::Track(track.id()));
             }
         }
         for bus in self.returns.iter() {
-            candidates.push(TrackOutputDestination::Return(bus.id()));
-        }
-        let mut eligible = Vec::new();
-        for destination in candidates {
-            let mut probe = self.clone();
-            if probe.set_track_output(source, destination).is_ok() {
-                eligible.push(destination);
+            if !ancestors.contains(&RoutingOwner::Return(bus.id())) {
+                eligible.push(TrackOutputDestination::Return(bus.id()));
             }
         }
         Ok(eligible)
@@ -515,6 +569,18 @@ impl Project {
     }
 
     pub(crate) fn prune_invalid_midi_routes(&mut self) {
+        let is_valid = |route: &MidiRoute| {
+            self.tracks
+                .iter()
+                .any(|t| t.id == route.source && !t.is_group())
+                && self
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == route.destination && t.instrument().is_some())
+        };
+        if self.midi_routes.iter().all(is_valid) {
+            return;
+        }
         self.midi_routes.retain(|route| {
             self.tracks
                 .iter()
@@ -651,6 +717,20 @@ impl Project {
         }
         Ok(audio)
     }
+}
+
+fn reachable_from<T: Copy + Ord>(start: T, adjacency: &BTreeMap<T, Vec<T>>) -> BTreeSet<T> {
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![start];
+    while let Some(node) = pending.pop() {
+        if !visited.insert(node) {
+            continue;
+        }
+        if let Some(neighbors) = adjacency.get(&node) {
+            pending.extend(neighbors.iter().copied());
+        }
+    }
+    visited
 }
 
 fn dag(
@@ -882,5 +962,184 @@ mod tests {
             editor.project().track(a).unwrap().output_destination(),
             TrackOutputDestination::Default
         );
+    }
+
+    #[test]
+    fn routing_eligibility_queries_match_cloning_oracle_across_complex_graph() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+        let add_instrument = |editor: &mut Editor, name: &str| {
+            let Created::Track(id) = editor
+                .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
+                    name: name.into(),
+                    before_track: None,
+                    slot: crate::TrackDeviceSlot::Instrument,
+                    state: crate::default_instrument_state().unwrap(),
+                }))
+                .unwrap()
+            else {
+                panic!("instrument track");
+            };
+            id
+        };
+        let t1 = add_instrument(&mut editor, "t1");
+        let t2 = add_instrument(&mut editor, "t2");
+        let t3 = add_instrument(&mut editor, "t3");
+        let Created::Track(t4) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "t4".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("audio track");
+        };
+        let Created::Track(group) = editor
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[t1]).unwrap(),
+                name: "grp".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group track");
+        };
+        let Created::ReturnTrack(r1) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "r1".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("r1");
+        };
+        let Created::ReturnTrack(r2) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "r2".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("r2");
+        };
+
+        // Build multi-hop audio + return + send + exclusive output + MIDI topology.
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
+                source: r1,
+                destination: r2,
+                gain: 0.5,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+                track: t2,
+                destination: TrackOutputDestination::Return(r1),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                crate::RoutingCommand::AssignTrackAudioInput {
+                    destination: t3,
+                    source: Some(RoutingOwner::Return(r2)),
+                },
+            ))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+                track: t3,
+                destination: TrackOutputDestination::Track(t4),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+                destination: t2,
+                source: Some(t1),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+                destination: t3,
+                source: Some(t2),
+            }))
+            .unwrap();
+
+        // Also verify routed snapshot restore preserves exact topology without deep-cloning.
+        let snapshot = editor.project().snapshot();
+        let project = Project::from_snapshot(snapshot).unwrap();
+        assert_eq!(&project, editor.project());
+        assert!(std::sync::Arc::ptr_eq(
+            &project.meter_map,
+            &project.clone().meter_map
+        ));
+
+        for track in project.tracks() {
+            let tid = track.id();
+            // Oracle for audio inputs
+            let mut oracle_audio = Vec::new();
+            for other in project.tracks() {
+                if other.id() == tid {
+                    continue;
+                }
+                let owner = RoutingOwner::Track(other.id());
+                let mut probe = project.clone();
+                if probe.assign_track_audio_input(tid, Some(owner)).is_ok() {
+                    oracle_audio.push(owner);
+                }
+            }
+            for bus in project.return_tracks() {
+                let owner = RoutingOwner::Return(bus.id());
+                let mut probe = project.clone();
+                if probe.assign_track_audio_input(tid, Some(owner)).is_ok() {
+                    oracle_audio.push(owner);
+                }
+            }
+            assert_eq!(
+                project.eligible_audio_input_sources(tid).unwrap(),
+                oracle_audio,
+                "audio input eligibility mismatch for {tid:?}"
+            );
+
+            // Oracle for MIDI inputs
+            let mut oracle_midi = Vec::new();
+            if track.instrument().is_some() {
+                for other in project.tracks() {
+                    if other.id() == tid || other.is_group() {
+                        continue;
+                    }
+                    let mut probe = project.clone();
+                    if probe.set_midi_source(tid, Some(other.id())).is_ok() {
+                        oracle_midi.push(other.id());
+                    }
+                }
+            }
+            assert_eq!(
+                project.eligible_midi_input_sources(tid).unwrap(),
+                oracle_midi,
+                "midi input eligibility mismatch for {tid:?}"
+            );
+
+            // Oracle for output destinations
+            let mut candidates = vec![
+                TrackOutputDestination::Default,
+                TrackOutputDestination::Main,
+                TrackOutputDestination::SendsOnly,
+            ];
+            for other in project.tracks() {
+                if other.id() != tid {
+                    candidates.push(TrackOutputDestination::Track(other.id()));
+                }
+            }
+            for bus in project.return_tracks() {
+                candidates.push(TrackOutputDestination::Return(bus.id()));
+            }
+            let mut oracle_outputs = Vec::new();
+            for dest in candidates {
+                let mut probe = project.clone();
+                if probe.set_track_output(tid, dest).is_ok() {
+                    oracle_outputs.push(dest);
+                }
+            }
+            assert_eq!(
+                project.eligible_output_destinations(tid).unwrap(),
+                oracle_outputs,
+                "output destination eligibility mismatch for {tid:?} (group={group:?})"
+            );
+        }
     }
 }

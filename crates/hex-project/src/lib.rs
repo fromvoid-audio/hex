@@ -237,6 +237,7 @@ pub use midi_volume::{
     MidiClipVolumePoint,
 };
 mod playable_routing;
+pub(crate) use playable_routing::RoutingSnapshotSlices;
 mod return_feeds;
 mod returns;
 mod routing;

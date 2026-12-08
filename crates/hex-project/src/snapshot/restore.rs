@@ -176,7 +176,7 @@ impl Project {
         project.import_provenance = snapshot.import_provenance;
         project.tempo_map =
             crate::TempoMap::new(snapshot.sample_rate, snapshot.tempo_points)?.into();
-        project.meter_map = crate::MeterMap::new(snapshot.meter_points)?;
+        project.meter_map = std::sync::Arc::new(crate::MeterMap::new(snapshot.meter_points)?);
         if snapshot.next_id == 0 {
             return Err(Invalid("next project id must be nonzero"));
         }
@@ -482,12 +482,14 @@ impl Project {
         project.validate_source_bindings()?;
         project.validate_track_hierarchy()?;
         if !return_feeds.is_empty() || !audio_feeds.is_empty() || !midi_routes.is_empty() {
-            let mut candidate = project.snapshot();
-            candidate.return_feeds = return_feeds;
-            candidate.audio_feeds = audio_feeds;
-            candidate.midi_routes = midi_routes;
-            project.routing = project.validate_return_feeds_only(&candidate, &ids)?.into();
-            project.adopt_playable_snapshot_with_ids(&candidate, &ids)?;
+            let routing = crate::RoutingSnapshotSlices {
+                next_id: project.next_id,
+                return_feeds: &return_feeds,
+                audio_feeds: &audio_feeds,
+                midi_routes: &midi_routes,
+            };
+            project.routing = project.validate_return_feeds_only(&routing, &ids)?.into();
+            project.adopt_playable_snapshot_with_ids(&routing, &ids)?;
         } else if project.has_custom_track_io() {
             project.validate_playable_routes()?;
         }

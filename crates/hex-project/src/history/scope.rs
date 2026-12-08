@@ -232,11 +232,24 @@ pub(super) fn arrangement_audio_clips_changed(before: &Project, after: &Project)
 }
 
 pub(super) fn needs_history_normalization(target: &Project, current: &Project) -> bool {
-    target.next_id < current.next_id
-        || target.tracks.iter().any(|track| {
-            current.track(track.id).is_some_and(|old| {
-                !track.ptr_eq(old)
-                    && track.gain_lane.recording_epoch < old.gain_lane.recording_epoch
-            })
-        })
+    if target.next_id < current.next_id {
+        return true;
+    }
+    let mut current_by_id: Option<std::collections::HashMap<crate::TrackId, &crate::Track>> = None;
+    for (index, track) in target.tracks.iter().enumerate() {
+        let old = match current.tracks.get(index) {
+            Some(candidate) if candidate.id == track.id => Some(candidate),
+            _ => {
+                let map = current_by_id
+                    .get_or_insert_with(|| current.tracks.iter().map(|t| (t.id, t)).collect());
+                map.get(&track.id).copied()
+            }
+        };
+        if old.is_some_and(|old| {
+            !track.ptr_eq(old) && track.gain_lane.recording_epoch < old.gain_lane.recording_epoch
+        }) {
+            return true;
+        }
+    }
+    false
 }
