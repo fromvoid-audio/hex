@@ -618,13 +618,18 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
             source: Some(outside),
         }))
         .unwrap();
+    let ext_plan = session
+        .project()
+        .plan_arrangement_bounce(&target, false)
+        .expect("group bounce with external sidechain key must plan cleanly");
+    let ext_isolated = isolated(session.project(), &target, &ext_plan[0], false).unwrap();
+    assert_eq!(ext_isolated.sidechains(), session.project().sidechains());
     assert_eq!(
-        session
-            .project()
-            .plan_arrangement_bounce(&target, false)
-            .unwrap_err()
-            .0,
-        "cannot bounce a group with an external sidechain key"
+        ext_isolated
+            .track(outside)
+            .expect("external key track retained")
+            .output_destination(),
+        hex_project::TrackOutputDestination::SendsOnly
     );
     session
         .command(Command::from(hex_project::RoutingCommand::SetSidechain {
@@ -1661,4 +1666,221 @@ fn grouped_child_whole_track_in_place_preserves_parent_group_mix_and_undo() {
         session.project().track(midi).unwrap().parent_group(),
         Some(bus)
     );
+}
+
+#[test]
+fn group_bounce_with_external_sidechain_prints_ducking_without_key_bleed() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 400_000).unwrap();
+    let add_audio = |session: &mut Session, name: &str, frame: [f32; 2]| -> TrackId {
+        let Created::Track(track) = session
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("audio track")
+        };
+        let path = folder.0.join(format!("{name}.wav"));
+        grouping::write_fixture(&path, 8_000, &[frame; 512]);
+        let decoded =
+            hex_media::decode_wav_file(&path, hex_media::Limits::new(32_000, 2_000)).unwrap();
+        let (Created::Imported { .. }, _) = session
+            .import_prepared_audio_clip_revision(
+                PreparedImport::new(decoded).unwrap(),
+                track,
+                0,
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("audio clip")
+        };
+        track
+    };
+    let kick = add_audio(&mut session, "kick", [0.75, 0.75]);
+    let pad = add_audio(&mut session, "pad", [0.0625, 0.0625]);
+    let silent = add_audio(&mut session, "silent", [0.0, 0.0]);
+
+    let Created::Track(silent_group) = session
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[silent]).unwrap(),
+            name: "silent-bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("silent group")
+    };
+    let Created::Track(synths) = session
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[pad]).unwrap(),
+            name: "synths".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("synths group")
+    };
+
+    let comp = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        DeviceTypeId::from_static("hex.compressor"),
+    )
+    .unwrap();
+
+    let insert_keyed_comp =
+        |session: &mut Session, target: TrackId, source: TrackId| -> hex_project::DeviceId {
+            let Created::Device(id) = session
+                .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track: target,
+                    before: None,
+                    state: comp.clone(),
+                }))
+                .unwrap()
+            else {
+                panic!("comp")
+            };
+            session
+                .command(Command::from(hex_project::RoutingCommand::SetSidechain {
+                    device: id,
+                    source: Some(source),
+                }))
+                .unwrap();
+            id
+        };
+    let _silent_comp = insert_keyed_comp(&mut session, silent_group, kick);
+    let synths_comp = insert_keyed_comp(&mut session, synths, kick);
+
+    let sample_at = |session: &Session, track: TrackId, index: usize| -> f32 {
+        let asset = session.project().track(track).unwrap().clips()[0].asset();
+        session.media_bank().resident.get(&asset).unwrap().frames()[index][0]
+    };
+
+    // 1. Silent group with loud external sidechain prints digital silence (zero dry key bleed).
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(silent_group),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("in-place bounce of silent group with external sidechain must succeed");
+    let silent_asset = session.project().track(silent_group).unwrap().clips()[0].asset();
+    assert!(
+        session
+            .media_bank()
+            .resident
+            .get(&silent_asset)
+            .unwrap()
+            .frames()
+            .iter()
+            .flatten()
+            .all(|&s| s == 0.0),
+        "silent group bounce must not leak external sidechain key into offline Main"
+    );
+    assert!(session.undo());
+
+    // 2. Whole-group in-place collapse prints ducking, prunes the retired sidechain, and undoes cleanly.
+    let before_sidechains = session.project().sidechains().to_vec();
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(synths),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("in-place group bounce with external sidechain must succeed");
+    assert!(!session.project().track(synths).unwrap().is_group());
+    let ducked = sample_at(&session, synths, 400);
+    assert!(
+        ducked > 0.001 && ducked < 0.04,
+        "in-place group bounce must print sidechain ducking below unkeyed 0.125, got {ducked}"
+    );
+    assert!(
+        !session
+            .project()
+            .sidechains()
+            .iter()
+            .any(|route| route.device == synths_comp),
+        "collapsed group compressor sidechain must be pruned"
+    );
+    assert!(session.undo());
+    assert_eq!(session.project().sidechains(), before_sidechains.as_slice());
+
+    // 3. Range bounce of a group whose child has an external sidechain prints ducking even when key is soloed.
+    session
+        .command(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            synths_comp,
+        )))
+        .unwrap();
+    let _pad_comp = insert_keyed_comp(&mut session, pad, kick);
+    session
+        .command(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: kick,
+            exclusive: false,
+        }))
+        .unwrap();
+    let range = TimeRange::new(vec![synths], 0, 512).unwrap();
+    session
+        .bounce_arrangement(
+            BounceTarget::Range(range),
+            false,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("group range bounce with child external sidechain must succeed");
+    let bounced_track = session
+        .project()
+        .tracks()
+        .iter()
+        .find(|track| ![kick, pad, silent, silent_group, synths].contains(&track.id()))
+        .expect("bounced range track")
+        .id();
+    let range_ducked = sample_at(&session, bounced_track, 400);
+    assert!(
+        range_ducked > 0.001 && range_ducked < 0.04,
+        "group range bounce must print child sidechain ducking below unkeyed 0.0625, got {range_ducked}"
+    );
+    assert!(session.undo());
+    session
+        .command(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: kick,
+            exclusive: false,
+        }))
+        .unwrap();
+
+    // 4. External group as sidechain key retains the external group subtree as SendsOnly and prints ducking.
+    let Created::Track(drums) = session
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[kick]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("drums group")
+    };
+    let pad_comp = session.project().track(pad).unwrap().devices()[0].id();
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: pad_comp,
+            source: Some(drums),
+        }))
+        .unwrap();
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(synths),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("group bounce keyed by external group must succeed");
+    let group_key_ducked = sample_at(&session, synths, 400);
+    assert!(
+        group_key_ducked > 0.001 && group_key_ducked < 0.04,
+        "group bounce keyed by external group must print ducking below 0.125, got {group_key_ducked}"
+    );
+    assert!(session.undo());
 }

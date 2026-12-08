@@ -4,11 +4,11 @@ use crate::Project;
 use hex_project::{BounceTarget, BounceTrack, TrackContentSnapshot};
 
 /// Upstream tracks required solely as silent (`SendsOnly`) sidechain-key
-/// sources when isolating an ordinary track bounce, paired with their live
-/// output destination.
+/// sources when isolating an ordinary track or group bounce, paired with their
+/// live output destination.
 fn sidechain_key_dependencies(
     project: &Project,
-    target: hex_project::TrackId,
+    targets: &std::collections::BTreeSet<hex_project::TrackId>,
 ) -> std::collections::BTreeMap<u64, hex_project::TrackOutputDestination> {
     let mut key_tracks = std::collections::BTreeSet::new();
     let mut frontier = std::collections::BTreeSet::new();
@@ -16,7 +16,7 @@ fn sidechain_key_dependencies(
         |id: hex_project::TrackId,
          key_tracks: &mut std::collections::BTreeSet<hex_project::TrackId>,
          frontier: &mut std::collections::BTreeSet<hex_project::TrackId>| {
-            if id != target && key_tracks.insert(id) {
+            if !targets.contains(&id) && key_tracks.insert(id) {
                 frontier.insert(id);
             }
         };
@@ -31,7 +31,7 @@ fn sidechain_key_dependencies(
         })
     };
     for route in project.sidechains() {
-        if device_owner(route.device) == Some(target) {
+        if device_owner(route.device).is_some_and(|owner| targets.contains(&owner)) {
             enqueue(route.source, &mut key_tracks, &mut frontier);
         }
     }
@@ -66,11 +66,7 @@ fn sidechain_key_dependencies(
             }
         }
         for route in project.sidechains() {
-            if track
-                .devices()
-                .iter()
-                .any(|device| device.id() == route.device)
-            {
+            if device_owner(route.device) == Some(track_id) {
                 enqueue(route.source, &mut key_tracks, &mut frontier);
             }
         }
@@ -122,19 +118,34 @@ pub(crate) fn isolated(
     item: &BounceTrack,
     in_place: bool,
 ) -> Result<Project, String> {
-    let group_bus = matches!(
+    let group_members = if matches!(
         target,
         BounceTarget::Range(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_)
     ) && project
         .track(item.track)
-        .is_some_and(hex_project::Track::is_group);
-    let key_only = if !group_bus
-        && !target.is_audio_group()
-        && !matches!(target, BounceTarget::MergedRange { .. })
+        .is_some_and(hex_project::Track::is_group)
     {
-        sidechain_key_dependencies(project, item.track)
+        Some(
+            project
+                .group_bounce_tracks(item.track)
+                .map_err(|e| e.to_string())?,
+        )
     } else {
+        None
+    };
+    let group_bus = group_members.is_some();
+    let key_only = if project.sidechains().is_empty()
+        || target.is_audio_group()
+        || matches!(target, BounceTarget::MergedRange { .. })
+    {
         std::collections::BTreeMap::new()
+    } else if let Some(members) = group_members {
+        let targets: std::collections::BTreeSet<_> =
+            members.iter().map(hex_project::Track::id).collect();
+        sidechain_key_dependencies(project, &targets)
+    } else {
+        let targets = std::collections::BTreeSet::from([item.track]);
+        sidechain_key_dependencies(project, &targets)
     };
     // Single-track prints isolate the selected contributor. Group, merged,
     // sidechain-keyed, and peer-dependent in-place renders retain the wider graph.
@@ -188,16 +199,17 @@ pub(crate) fn isolated(
             track.sends.clear();
             track.soloed = false;
         }
-    } else if group_bus {
-        let members = project
-            .group_bounce_tracks(item.track)
-            .map_err(|e| e.to_string())?;
+    } else if let Some(members) = group_members {
         let ids: std::collections::BTreeSet<_> =
             members.iter().map(|track| track.id().value()).collect();
-        snapshot.tracks.retain(|track| ids.contains(&track.id));
+        snapshot
+            .tracks
+            .retain(|track| ids.contains(&track.id) || key_only.contains_key(&track.id));
         for track in &mut snapshot.tracks {
             track.sends.clear();
-            if track.id == selected_track_id {
+            if key_only.contains_key(&track.id) {
+                track.soloed = false;
+            } else if track.id == selected_track_id {
                 // The descendants mix through their ordinary routes. Only
                 // the selected post-device bus is connected to offline Main.
                 track.parent_group = None;
@@ -452,10 +464,11 @@ pub(crate) fn isolated(
     });
     let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
     // Only retained processors can own a sidechain or auxiliary output.
-    // Ordinary track bounces retain upstream sidechain keys as `SendsOnly`
-    // dependencies above; group/merged bounces reject external keys during
-    // planning. Auxiliary device outputs drop routes to excluded tracks/returns
-    // and never route key-only devices to Main or the bounced target.
+    // Ordinary track and group bounces retain upstream sidechain keys as
+    // `SendsOnly` dependencies above; merged bounces reject external keys
+    // during planning. Auxiliary device outputs drop routes to excluded
+    // tracks/returns and never route key-only devices to Main or the bounced
+    // target.
     if !snapshot.sidechains.is_empty() || !snapshot.device_output_routes.is_empty() {
         let processors: std::collections::BTreeSet<_> = snapshot
             .tracks

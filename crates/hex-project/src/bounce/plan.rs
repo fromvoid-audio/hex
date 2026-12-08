@@ -95,19 +95,6 @@ impl Project {
                 "cannot bounce a group with a shared source crossing its boundary",
             ));
         }
-        for route in self.sidechains() {
-            if members.iter().any(|track| {
-                track
-                    .devices()
-                    .iter()
-                    .any(|device| device.id() == route.device)
-            }) && !members.iter().any(|track| track.id() == route.source)
-            {
-                return Err(Invalid(
-                    "cannot bounce a group with an external sidechain key",
-                ));
-            }
-        }
         self.validate_bounce_incoming_routing(|id| members.iter().any(|track| track.id() == id))?;
         if members
             .get(1..)
