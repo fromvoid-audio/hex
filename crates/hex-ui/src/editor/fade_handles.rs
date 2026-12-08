@@ -349,6 +349,7 @@ impl EditorView {
                     [y, lane.top, lane.height, body_top, bottom]
                         .into_iter()
                         .all(f32::is_finite)
+                        && self.arrangement_body_contains_y(y)
                         && lane.height > super::clip_name::CLIP_NAME_HEIGHT
                         && y >= body_top
                         && y < bottom

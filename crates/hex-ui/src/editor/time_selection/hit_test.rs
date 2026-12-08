@@ -8,6 +8,9 @@ impl EditorView {
         x: f32,
         y: f32,
     ) -> Option<(TrackId, super::super::drag::LaneBounds)> {
+        if !self.arrangement_body_contains_y(y) {
+            return None;
+        }
         let state = self.state.as_ref()?;
         let (track, lane) = self
             .timeline_caches

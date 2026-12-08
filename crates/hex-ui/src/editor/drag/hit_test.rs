@@ -19,6 +19,33 @@ fn lane_or_leading_buffer_contains_pointer(
 }
 
 impl crate::editor::EditorView {
+    /// True when `y` falls inside the visible painted Arrangement track-list
+    /// viewport. Scrollable track rows store unclipped `drag_lanes` /
+    /// `track_drop_lanes` geometry so sub-row hit math (headers, fades,
+    /// automation lanes) keeps exact fractions; pointer hit-tests must also
+    /// reject coordinates clipped outside `arrangement_bounds` (for example,
+    /// over the pinned Main row or bottom device chain panel).
+    pub(in crate::editor) fn arrangement_body_contains_y(&self, y: f32) -> bool {
+        if !y.is_finite() {
+            return false;
+        }
+        if self.timeline_caches.arrangement_bounds_epoch
+            != self.timeline_caches.drag_layout_generation
+        {
+            // Non-rendering unit tests that seed `drag_lanes` directly without
+            // painting `arrangement_body` leave `arrangement_bounds` unset.
+            return self.timeline_caches.arrangement_bounds.is_none();
+        }
+        let Some(bounds) = self.timeline_caches.arrangement_bounds else {
+            return true;
+        };
+        bounds.top.is_finite()
+            && bounds.height.is_finite()
+            && bounds.height > 0.0
+            && y >= bounds.top
+            && y < bounds.top + bounds.height
+    }
+
     /// Track destinations include attached automation rows, while clip editing
     /// continues to use the separately measured body bounds in `drag_lanes`.
     /// Both bounds publish together under the current painted body's epoch.
@@ -37,6 +64,9 @@ impl crate::editor::EditorView {
         x: f32,
         y: f32,
     ) -> Option<(TrackId, LaneBounds)> {
+        if !self.arrangement_body_contains_y(y) {
+            return None;
+        }
         self.timeline_caches.drag_lanes.keys().find_map(|track| {
             let lane = self.painted_track_drop_lane(*track)?;
             lane_or_leading_buffer_contains_pointer(x, y, lane).then_some((*track, lane))
@@ -48,6 +78,9 @@ impl crate::editor::EditorView {
         pointer_x: f32,
         pointer_y: f32,
     ) -> Option<(TrackId, LaneBounds)> {
+        if !self.arrangement_body_contains_y(pointer_y) {
+            return None;
+        }
         self.timeline_caches
             .drag_lanes
             .iter()

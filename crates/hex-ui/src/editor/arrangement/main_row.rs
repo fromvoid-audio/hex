@@ -113,15 +113,18 @@ impl EditorView {
                             }
                         }
                     },
-                    move |bounds, _, _, cx| {
+                    move |bounds, _, window, cx| {
+                        let visible =
+                            super::clip_bounds_to_mask(bounds, window.content_mask().bounds);
                         lane_entity.update(cx, |view, _| {
                             view.timeline_caches.main_track_lane_bounds =
-                                Some(crate::editor::drag::LaneBounds {
-                                    left: f32::from(bounds.origin.x),
-                                    width: f32::from(bounds.size.width),
-                                    top: f32::from(bounds.origin.y),
-                                    height: f32::from(bounds.size.height),
-                                });
+                                (visible.size.width > px(0.0) && visible.size.height > px(0.0))
+                                    .then_some(crate::editor::drag::LaneBounds {
+                                        left: f32::from(visible.origin.x),
+                                        width: f32::from(visible.size.width),
+                                        top: f32::from(visible.origin.y),
+                                        height: f32::from(visible.size.height),
+                                    });
                             view.timeline_caches.main_track_lane_epoch =
                                 view.timeline_caches.drag_layout_generation;
                         });
