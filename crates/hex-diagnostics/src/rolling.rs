@@ -55,7 +55,7 @@ impl SessionWriter {
             #[cfg(test)]
             fail_staged_publish: false,
         };
-        let header = value.header();
+        let header = value.header(value.segment);
         if header.len() > MAX_HEADER_BYTES {
             return Err(io::Error::other("diagnostic session header exceeds budget"));
         }
@@ -70,14 +70,14 @@ impl SessionWriter {
     fn archive(&self, index: usize) -> PathBuf {
         self.path.with_extension(format!("{index}.log"))
     }
-    fn header(&self) -> String {
+    fn header(&self, segment: u64) -> String {
         let mut line = format!(
             "session_started log_schema=3 unix_nanos={} session={} pid={} hex_version={} segment={} max_segment_bytes={} retained_segments={} context_original_bytes={} context_truncated={} context=",
             self.started_unix,
             self.path.file_stem().unwrap_or_default().to_string_lossy(),
             std::process::id(),
             env!("CARGO_PKG_VERSION"),
-            self.segment,
+            segment,
             self.limit,
             RETAINED_SEGMENTS,
             self.context.original_bytes,
@@ -105,8 +105,7 @@ impl SessionWriter {
             .create_new(true)
             .open(&staging)?;
         let mut next_writer = BufWriter::new(file);
-        self.segment = next_segment;
-        let header = self.header();
+        let header = self.header(next_segment);
         let result = (|| -> io::Result<()> {
             next_writer.write_all(header.as_bytes())?;
             next_writer.flush()?;
@@ -151,6 +150,7 @@ impl SessionWriter {
             return Err(error);
         }
         self.writer = next_writer;
+        self.segment = next_segment;
         self.bytes = header.len() as u64;
         Ok(())
     }
@@ -456,6 +456,27 @@ mod tests {
         assert_eq!(keys.len(), RETAINED_SESSIONS);
         assert!(!directory.join("session-2-7.log").exists());
         assert!(!directory.join("session-2-7.next").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn failed_rotation_preserves_segment_counter() {
+        let directory = fixture();
+        let shared = Shared::new();
+        let mut writer = SessionWriter::with_limit(
+            &directory,
+            event::Context::new("segment-guard"),
+            &shared,
+            MIN_SEGMENT_BYTES,
+        )
+        .unwrap();
+        assert_eq!(writer.segment, 0);
+        writer.fail_staged_publish = true;
+        while writer.bytes + 4096 <= writer.limit {
+            writer.line(&"x".repeat(4096)).unwrap();
+        }
+        assert!(writer.line(&"x".repeat(4096)).is_err());
+        assert_eq!(writer.segment, 0);
+        drop(writer);
         fs::remove_dir_all(directory).unwrap();
     }
     #[test]
