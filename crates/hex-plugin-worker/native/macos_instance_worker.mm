@@ -78,6 +78,28 @@ int main(int argc, char** argv) {
     // SDK startup and teardown may autorelease objects with methods in the
     // bundle. Drain those objects before module close can unmap their code.
     @autoreleasepool {
+        // Prevent macOS App Nap and timer coalescing on live LSUIElement
+        // audio helpers that have no visible editor window.
+        struct LiveActivityGuard {
+            id activity = nil;
+            explicit LiveActivityGuard(bool enable) {
+                if (enable) {
+                    activity = [[[NSProcessInfo processInfo]
+                        beginActivityWithOptions:(NSActivityUserInitiatedAllowingIdleSystemSleep |
+                                                  NSActivityLatencyCritical)
+                                          reason:@"hex live vst3 audio processing"] retain];
+                }
+            }
+            LiveActivityGuard(const LiveActivityGuard&) = delete;
+            LiveActivityGuard& operator=(const LiveActivityGuard&) = delete;
+            ~LiveActivityGuard() {
+                if (activity) {
+                    [[NSProcessInfo processInfo] endActivity:activity];
+                    [activity release];
+                    activity = nil;
+                }
+            }
+        } live_activity(supervised && !offline);
         try {
             auto request = wire::configuration(channel);
             config.emplace(request);

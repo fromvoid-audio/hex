@@ -28,14 +28,21 @@ fn excess_live_children_keep_processing_and_reaped_child_returns_scheduling_slot
         .unwrap()
     };
 
-    let cap = hex_plugin_host::native::MAX_DEADLINE_PAIRS as u64;
-    let mut admitted = (1..=cap).map(launch).collect::<Vec<_>>();
+    let cap = crate::native::MAX_DEADLINE_PAIRS;
+    assert!(cap >= 2);
+    // Fill the leading slots without spawning 120+ child processes (which would
+    // exceed macOS's default RLIMIT_NOFILE = 256), then verify real live child
+    // admission up to the exact cap, overflow fallback, and slot return on reap.
+    let _reserved = (0..cap - 2)
+        .map(|_| crate::native::deadline::Permit::reserve_for_test().expect("test permit within cap"))
+        .collect::<Vec<_>>();
+    let mut admitted = (1..=2_u64).map(launch).collect::<Vec<_>>();
     assert!(
         admitted
             .iter()
             .all(|prepared| prepared.deadline_period_on_worker().is_some())
     );
-    let mut ordinary = launch(cap + 1);
+    let mut ordinary = launch(3);
     assert_eq!(ordinary.deadline_period_on_worker(), None);
     let block = request(ordinary.configuration(), 0);
     let reply = ordinary.exchange_on_worker(block).unwrap();
@@ -45,7 +52,7 @@ fn excess_live_children_keep_processing_and_reaped_child_returns_scheduling_slot
     let retired = admitted[0].stop_and_reap_on_control().unwrap();
     assert!(retired.status.success());
     assert_eq!(admitted[0].deadline_period_on_worker(), None);
-    let mut replacement = launch(cap + 2);
+    let mut replacement = launch(4);
     assert!(replacement.deadline_period_on_worker().is_some());
     assert!(
         replacement

@@ -118,7 +118,7 @@ public:
         }
         // Best-effort QoS restore so non-deadline standby and resume wakeups
         // stay off background/efficiency throttling when the OS permits it.
-        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     }
 };
 
