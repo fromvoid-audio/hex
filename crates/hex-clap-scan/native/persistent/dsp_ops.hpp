@@ -217,10 +217,11 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
 
           std::string bound_err;
           bool host_ok = session.host.is_bounded(bound_err);
-          uint32_t lat_now = (session.latency && session.latency->get)
-                                 ? session.latency->get(session.plugin)
-                                 : session.fixed_latency;
-          bool lat_ok = (lat_now == session.fixed_latency);
+          bool lat_ok = true;
+          if (job.ok && host_ok && session.latency && session.latency->get) {
+            uint32_t lat_now = session.latency->get(session.plugin);
+            lat_ok = (lat_now == session.fixed_latency);
+          }
 
           if (!job.ok || !host_ok || !lat_ok) {
             if (job.entered_sleep) {

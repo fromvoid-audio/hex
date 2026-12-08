@@ -37,13 +37,28 @@ impl PersistentClapSession {
             }
             let mut params = Vec::with_capacity(pcount);
             for _ in 0..pcount {
+                let id = r.u32()?;
+                let flags = r.u32()?;
+                let min_value = r.f64()?;
+                let max_value = r.f64()?;
+                let default_value = r.f64()?;
+                let name = r.text(256)?;
+                if !min_value.is_finite()
+                    || !max_value.is_finite()
+                    || !default_value.is_finite()
+                    || min_value > max_value
+                {
+                    return Err(PersistentError::Protocol(
+                        "non-finite or inverted parameter descriptor bounds".into(),
+                    ));
+                }
                 params.push(ParamDescriptor {
-                    id: r.u32()?,
-                    flags: r.u32()?,
-                    min_value: r.f64()?,
-                    max_value: r.f64()?,
-                    default_value: r.f64()?,
-                    name: r.text(256)?,
+                    id,
+                    flags,
+                    min_value,
+                    max_value,
+                    default_value,
+                    name,
                 });
             }
             let latency_known = r.u8()? != 0;
@@ -91,6 +106,11 @@ impl PersistentClapSession {
             let latency_frames = r.u32()?;
             let tail_frames = r.u32()?;
             let admitted_gain = r.f64()?;
+            if !admitted_gain.is_finite() {
+                return Err(PersistentError::Protocol(
+                    "non-finite activate admitted_gain".into(),
+                ));
+            }
             Ok(ActivateResult {
                 latency_frames,
                 tail_frames,
@@ -210,7 +230,12 @@ impl PersistentClapSession {
             let max_tail_frames = r.u32()?;
             let drained_frames = r.u32()?;
             let out_frames = r.u32()?;
-            if out_frames != frames || end_frame != start_frame.saturating_add(u64::from(frames)) {
+            let Some(expected_end) = start_frame.checked_add(u64::from(frames)) else {
+                return Err(PersistentError::Protocol(
+                    "process_block frame clock overflow".into(),
+                ));
+            };
+            if out_frames != frames || end_frame != expected_end {
                 return Err(PersistentError::Protocol(
                     "process_block output frame count or clock mismatch".into(),
                 ));
@@ -243,13 +268,29 @@ impl PersistentClapSession {
                 ));
             }
             let mut out_events = Vec::with_capacity(out_ev_count);
-            for _ in 0..out_ev_count {
+            let mut prev_offset = 0_u32;
+            for idx in 0..out_ev_count {
+                let offset = r.u32()?;
+                let flags = r.u32()?;
+                let param_id = r.u32()?;
+                let frame = r.u64()?;
+                let value = r.f64()?;
+                if offset >= frames
+                    || (idx > 0 && offset < prev_offset)
+                    || !value.is_finite()
+                    || start_frame.checked_add(u64::from(offset)) != Some(frame)
+                {
+                    return Err(PersistentError::Protocol(
+                        "invalid output parameter event timing or value".into(),
+                    ));
+                }
+                prev_offset = offset;
                 out_events.push(OutputParamEvent {
-                    offset: r.u32()?,
-                    flags: r.u32()?,
-                    param_id: r.u32()?,
-                    frame: r.u64()?,
-                    value: r.f64()?,
+                    offset,
+                    flags,
+                    param_id,
+                    frame,
+                    value,
                 });
             }
             Ok(ProcessBlockOutput {
@@ -331,7 +372,15 @@ impl PersistentClapSession {
             w.push_u32(pid);
             w.push_f64(val);
         }
-        self.rpc_call(op_gen, OP_FLUSH_PARAMS, w.into_framed()?, |r| r.f64())
+        self.rpc_call(op_gen, OP_FLUSH_PARAMS, w.into_framed()?, |r| {
+            let gain = r.f64()?;
+            if !gain.is_finite() {
+                return Err(PersistentError::Protocol(
+                    "non-finite flush_params gain".into(),
+                ));
+            }
+            Ok(gain)
+        })
     }
 
     pub fn save_state(&mut self, token: SessionToken) -> Result<SavedState, PersistentError> {
@@ -378,6 +427,11 @@ impl PersistentClapSession {
         self.rpc_call(op_gen, OP_LOAD_STATE, w.into_framed()?, |r| {
             let frame_clock = r.u64()?;
             let admitted_gain = r.f64()?;
+            if !admitted_gain.is_finite() {
+                return Err(PersistentError::Protocol(
+                    "non-finite load_state admitted_gain".into(),
+                ));
+            }
             Ok(LoadedState {
                 frame_clock,
                 admitted_gain,

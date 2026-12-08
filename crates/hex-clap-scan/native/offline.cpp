@@ -12,7 +12,10 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 using namespace Controlled;
 struct Block  {
@@ -90,8 +93,17 @@ static void check_stdin_eof(const char* reason) {
   } while (got < 0 && errno == EINTR);
   check(got == 0, reason);
 }
+static uint64_t parse_nonzero_u64(const char* s, const char* err) {
+  check(s && s[0] >= '0' && s[0] <= '9', err);
+  errno = 0;
+  char* end = nullptr;
+  unsigned long long v = std::strtoull(s, &end, 10);
+  check(errno == 0 && end && *end == '\0' && v != 0, err);
+  return static_cast<uint64_t>(v);
+}
 #include "delay_attempt.hpp"
 int main(int argc,char** argv)  {
+  std::signal(SIGPIPE, SIG_IGN);
 #if defined(__APPLE__) && defined(__aarch64__)
   if(argc==2&&!std::strcmp(argv[1],"--runtime-identity")) {
     try {std::puts(HexMacRuntime::snapshot().c_str());return 0;}catch(const std::exception& e){std::fprintf(stderr,"runtime identity: %s\n",e.what());return 2;}
@@ -106,10 +118,7 @@ int main(int argc,char** argv)  {
 #if defined(__APPLE__) && defined(__aarch64__)
     const auto runtime_before=HexMacRuntime::snapshot();
 #endif
-    size_t expected_idx = 0;
-    std::string expected_arg(argv[2]);
-    uint64_t expected = std::stoull(expected_arg, &expected_idx, 10);
-    check(expected_idx == expected_arg.size() && expected != 0, "request identity argument");
+    uint64_t expected = parse_nonzero_u64(argv[2], "request identity argument");
     uint8_t header[12];
     io(header,12,false);
 #if defined(__APPLE__) && defined(__aarch64__)

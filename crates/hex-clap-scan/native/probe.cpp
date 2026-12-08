@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,7 +87,16 @@ static void write_all(const std::vector<uint8_t>& bytes) {
     at+=size_t(n);
   }
 }
+static uint64_t parse_nonzero_u64(const char* s, const char* err) {
+  check(s && s[0] >= '0' && s[0] <= '9', err);
+  errno = 0;
+  char* end = nullptr;
+  unsigned long long v = std::strtoull(s, &end, 10);
+  check(errno == 0 && end && *end == '\0' && v != 0, err);
+  return static_cast<uint64_t>(v);
+}
 int main(int argc,char** argv) {
+  std::signal(SIGPIPE, SIG_IGN);
 #if defined(__APPLE__) && defined(__aarch64__)
   if(argc==2&&!std::strcmp(argv[1],"--runtime-identity")) {
     try {std::puts(HexMacRuntime::snapshot().c_str());return 0;}catch(const std::exception& e){std::fprintf(stderr,"runtime identity: %s\n",e.what());return 2;}
@@ -96,9 +106,7 @@ int main(int argc,char** argv) {
   rlimit core {};
   if(setrlimit(RLIMIT_CORE,&core)!=0)return 2;
   try  {
-    char* end=nullptr;
-    auto request=std::strtoull(argv[2],&end,10);
-    check(request&&end&&!*end,"request identity");
+    auto request=parse_nonzero_u64(argv[2],"request identity");
 #if defined(__APPLE__) && defined(__aarch64__)
     const auto runtime_before=HexMacRuntime::snapshot();
 #endif
