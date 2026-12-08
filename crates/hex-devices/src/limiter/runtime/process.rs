@@ -344,14 +344,7 @@ impl Runtime {
                 let mut clipped = history.meter.clipped;
                 for k in 0..n {
                     let sig = stage_out[k].signal;
-                    let ratios = sig.map(|v| {
-                        if v == 0.0 {
-                            1.0
-                        } else {
-                            let normalized = v.abs() / parameters.output_ceiling;
-                            (normalized * normalized).tanh().sqrt() / normalized
-                        }
-                    });
+                    let ratios = sig.map(|v| soft_clip_ratio(v, parameters.output_ceiling));
                     let ratios = if mid_side {
                         [ratios[0].min(ratios[1]); 2]
                     } else {
@@ -500,14 +493,9 @@ impl Runtime {
             attenuation = guarded_attenuation;
         }
         if config.soft_clip {
-            let ratios = sample.signal.map(|v| {
-                if v == 0.0 {
-                    1.0
-                } else {
-                    let normalized = v.abs() / parameters.output_ceiling;
-                    (normalized * normalized).tanh().sqrt() / normalized
-                }
-            });
+            let ratios = sample
+                .signal
+                .map(|v| soft_clip_ratio(v, parameters.output_ceiling));
             // A shared output shaper in m/s preserves encoded lane balance;
             // its common attenuation can be reported truthfully in both lanes.
             let ratios = if config.mid_side {
@@ -674,6 +662,25 @@ impl OwnedProcessorRuntime for Runtime {
 }
 
 #[inline(always)]
+fn soft_clip_ratio(sample: f64, output_ceiling: f64) -> f64 {
+    let abs = sample.abs();
+    if abs == 0.0 {
+        return 1.0;
+    }
+    let normalized = abs / output_ceiling;
+    // For `normalized <= 1e-4`, `sqrt(tanh(x^2)) / x = 1 - x^4 / 6 + ...`
+    // rounds to exact `1.0` in IEEE-754 `f64`. Short-circuiting here prevents
+    // `normalized * normalized` from underflowing to `0.0` for ultra-small
+    // residuals (`<= 1e-154`, which would otherwise report a spurious 600 dB
+    // gain-reduction spike) and skips `tanh`/`sqrt` on quiet signals.
+    if normalized <= 1.0e-4 {
+        1.0
+    } else {
+        (normalized * normalized).tanh().sqrt() / normalized
+    }
+}
+
+#[inline(always)]
 fn step_gain_ramp(current: f64, target: f64, coeff: f64) -> f64 {
     if current == target {
         return target;
@@ -688,7 +695,7 @@ fn step_gain_ramp(current: f64, target: f64, coeff: f64) -> f64 {
 
 #[cfg(test)]
 mod gain_ramp_tests {
-    use super::step_gain_ramp;
+    use super::{meter_factor, soft_clip_ratio, step_gain_ramp};
 
     #[test]
     fn gain_ramp_snaps_to_exact_target_without_ulp_stall() {
@@ -698,5 +705,21 @@ mod gain_ramp_tests {
             gain = step_gain_ramp(gain, 2.0, coeff);
         }
         assert_eq!(gain, 2.0);
+    }
+
+    #[test]
+    fn soft_clip_ratio_never_underflows_on_ultra_small_residuals() {
+        // Without the small-argument guard, `(1e-160)^2` underflows to `0.0`,
+        // yielding ratio `0.0` and a spurious 600 dB gain-reduction spike.
+        for residual in [0.0, 1.0e-300, 1.0e-160, 1.0e-154, 1.0e-5, 1.0e-4] {
+            let ratio = soft_clip_ratio(residual, 1.0);
+            assert_eq!(ratio, 1.0, "residual={residual:e}");
+            let mf = meter_factor(ratio);
+            assert_eq!(mf, 1.0, "residual={residual:e}");
+            assert_eq!(-20.0 * mf.log10(), 0.0, "residual={residual:e}");
+        }
+        // Continuity right above the threshold.
+        let just_above = soft_clip_ratio(1.0001e-4, 1.0);
+        assert!((just_above - 1.0).abs() < 1.0e-15);
     }
 }
