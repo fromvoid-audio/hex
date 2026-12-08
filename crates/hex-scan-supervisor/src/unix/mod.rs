@@ -220,36 +220,38 @@ fn wait_for_helper_activity(
     stdin: Option<&std::io::Stdin>,
     timeout: &rustix::event::Timespec,
 ) {
-    let mut wait_fds = Vec::with_capacity(4);
-    let mut proto_flags = rustix::event::PollFlags::empty();
+    use rustix::event::{PollFd, PollFlags};
+    let mut wait_fds = [
+        PollFd::new(&protocol.stream, PollFlags::empty()),
+        PollFd::new(&protocol.stream, PollFlags::empty()),
+        PollFd::new(&protocol.stream, PollFlags::empty()),
+        PollFd::new(&protocol.stream, PollFlags::empty()),
+    ];
+    let mut count = 0_usize;
+    let mut proto_flags = PollFlags::empty();
     if !protocol.eof {
-        proto_flags |= rustix::event::PollFlags::IN;
+        proto_flags |= PollFlags::IN;
     }
     if need_write {
-        proto_flags |= rustix::event::PollFlags::OUT;
+        proto_flags |= PollFlags::OUT;
     }
     if !proto_flags.is_empty() {
-        wait_fds.push(rustix::event::PollFd::new(&protocol.stream, proto_flags));
+        wait_fds[count] = PollFd::new(&protocol.stream, proto_flags);
+        count += 1;
     }
     if !stdout.eof {
-        wait_fds.push(rustix::event::PollFd::new(
-            &stdout.stream,
-            rustix::event::PollFlags::IN,
-        ));
+        wait_fds[count] = PollFd::new(&stdout.stream, PollFlags::IN);
+        count += 1;
     }
     if !stderr.eof {
-        wait_fds.push(rustix::event::PollFd::new(
-            &stderr.stream,
-            rustix::event::PollFlags::IN,
-        ));
+        wait_fds[count] = PollFd::new(&stderr.stream, PollFlags::IN);
+        count += 1;
     }
     if let Some(stdin) = stdin {
-        wait_fds.push(rustix::event::PollFd::new(
-            stdin,
-            rustix::event::PollFlags::IN,
-        ));
+        wait_fds[count] = PollFd::new(stdin, PollFlags::IN);
+        count += 1;
     }
-    let _ = rustix::event::poll(&mut wait_fds, Some(timeout));
+    let _ = rustix::event::poll(&mut wait_fds[..count], Some(timeout));
 }
 
 /// Platform-specific reaping and output strategy for the unified Unix

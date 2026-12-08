@@ -6,11 +6,14 @@
 #include "macos_scan_wire.hpp"
 #include "macos_bundle.hpp"
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
+#include <fcntl.h>
 #include <memory>
 #include <sys/event.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/time.h>
 #include <thread>
 #include <unistd.h>
@@ -88,12 +91,42 @@ static Bytes discover(Module& module,const Attempt& attempt) {
 // (`hex-vst3-scan-macos`) dies (including via outer SIGKILL from `vst3_worker`).
 // Because the helper runs in its own process group, an outer SIGKILL against
 // the scanner would otherwise orphan a blocked helper process.
+static int isolate_protocol_channel() {
+    std::signal(SIGPIPE, SIG_IGN);
+    rlimit core{};
+    if (::setrlimit(RLIMIT_CORE, &core) != 0) return -1;
+    const int channel = ::dup(STDIN_FILENO);
+    if (channel < 0) return -1;
+    if (::fcntl(channel, F_SETFD, FD_CLOEXEC) < 0) {
+        ::close(channel);
+        return -1;
+    }
+    int kind = 0;
+    socklen_t size = sizeof kind;
+    if (::getsockopt(channel, SOL_SOCKET, SO_TYPE, &kind, &size) == 0) {
+        const int enabled = 1;
+        if (::setsockopt(channel, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof enabled) != 0) {
+            ::close(channel);
+            return -1;
+        }
+    }
+    const int quiet = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (quiet < 0 || ::dup2(quiet, STDIN_FILENO) < 0) {
+        if (quiet >= 0) ::close(quiet);
+        ::close(channel);
+        return -1;
+    }
+    ::close(quiet);
+    return channel;
+}
+
 static void start_parent_death_watchdog() {
     const pid_t parent_pid = ::getppid();
     if (parent_pid <= 1) std::_Exit(1);
     std::thread([parent_pid] {
         const int kq = ::kqueue();
         if (kq >= 0) {
+            (void)::fcntl(kq, F_SETFD, FD_CLOEXEC);
             struct kevent kev{};
             EV_SET(&kev, static_cast<uintptr_t>(parent_pid), EVFILT_PROC,
                    EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
@@ -116,6 +149,9 @@ static void start_parent_death_watchdog() {
 int main(int argc,char**) {
     @autoreleasepool {
         if(argc!=1) { std::fprintf(stderr,"factory scan requires its owned protocol channel\n"); return 2; }
+        const int channel = isolate_protocol_channel();
+        if (channel < 0) { std::fprintf(stderr,"factory scan channel isolation failed\n"); return 2; }
+        MacScan::protocol_fd() = channel;
         start_parent_death_watchdog();
         try {
             Reader request=receive("HXMACRQ1"); Attempt attempt(request);

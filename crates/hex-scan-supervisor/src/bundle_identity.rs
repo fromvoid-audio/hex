@@ -118,6 +118,41 @@ pub struct SourceRevalidationStorageBound {
 pub fn read_file(path: &Path, maximum: u64) -> Result<Vec<u8>, ValidationError> {
     read_file_between(path, maximum, || {})
 }
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn open_readonly_nofollow(path: &Path) -> std::io::Result<fs::File> {
+    use rustix::fs::{Mode, OFlags, open};
+    loop {
+        match open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => return Ok(fs::File::from(fd)),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open_readonly_nofollow(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
+}
+
+#[cfg(unix)]
+fn same_file_identity(before: &fs::Metadata, opened: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    opened.is_file()
+        && opened.len() == before.len()
+        && opened.dev() == before.dev()
+        && opened.ino() == before.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file_identity(before: &fs::Metadata, opened: &fs::Metadata) -> bool {
+    opened.is_file() && opened.len() == before.len()
+}
+
 fn read_file_between(
     path: &Path,
     maximum: u64,
@@ -131,7 +166,7 @@ fn read_file_between(
         return Err("nonregular or oversized discovery input".into());
     }
     after_metadata();
-    let file = fs::File::open(path).map_err(|source| ValidationError::Io {
+    let file = open_readonly_nofollow(path).map_err(|source| ValidationError::Io {
         context: "discovery input open failed",
         source,
     })?;
@@ -139,7 +174,7 @@ fn read_file_between(
         context: "opened discovery metadata failed",
         source,
     })?;
-    if !opened.is_file() || opened.len() != metadata.len() {
+    if !same_file_identity(&metadata, &opened) {
         return Err("discovery input changed while opening".into());
     }
     read_snapshot(file, opened.len(), maximum)
@@ -296,7 +331,7 @@ fn module_identity(path: &Path) -> Result<(Image, [u8; 32]), ValidationError> {
     if !before.is_file() {
         return Err("nonregular or linked executable".into());
     }
-    let mut file = fs::File::open(path).map_err(|source| ValidationError::Io {
+    let mut file = open_readonly_nofollow(path).map_err(|source| ValidationError::Io {
         context: "executable open failed",
         source,
     })?;

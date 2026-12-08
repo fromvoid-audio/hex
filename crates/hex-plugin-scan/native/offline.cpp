@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -398,15 +399,22 @@ struct Owner  {
     step(controller->getState(&controller_out),"save-controller");
   }
 };
+static uint64_t parse_nonzero_u64(const char* s,const char* err) {
+  check(s&&s[0]>='0'&&s[0]<='9',err);
+  errno=0;
+  char* end=nullptr;
+  auto v=std::strtoull(s,&end,10);
+  check(errno==0&&end&&!*end&&v!=0,err);
+  return static_cast<uint64_t>(v);
+}
 int main(int argc,char** argv) {
+  std::signal(SIGPIPE,SIG_IGN);
   if(argc!=3)return 2;
   rlimit core {};
   if(setrlimit(RLIMIT_CORE,&core)!=0)return 2;
   Owner owner;
   try {
-    char* end=nullptr;
-    auto id=std::strtoull(argv[2],&end,10);
-    check(id&&end&&!*end,"request ID");
+    auto id=parse_nonzero_u64(argv[2],"request ID");
     auto q=read_request(id);
     owner.load(argv[1]);
     owner.prepare(q);

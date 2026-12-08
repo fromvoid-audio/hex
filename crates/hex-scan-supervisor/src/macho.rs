@@ -441,9 +441,11 @@ pub fn inspect_file_and_stream_sha256(path: &Path) -> Result<(String, bool), Str
     let mut buf = [0_u8; HASH_CHUNK_BYTES];
     let mut total_read = 0_u64;
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("mach-o executable read failed: {e}"))?;
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("mach-o executable read failed: {e}")),
+        };
         if n == 0 {
             break;
         }

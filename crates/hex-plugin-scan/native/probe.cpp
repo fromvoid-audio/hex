@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,13 +39,20 @@ struct NativeModule {
   factory=get();if(!factory)throw std::runtime_error("factory missing");
  }
 };
+static uint64_t parse_nonzero_u64(const char* s) {
+ if(!s||s[0]<'0'||s[0]>'9')return 0;
+ errno=0;char* end=nullptr;auto v=std::strtoull(s,&end,10);
+ if(errno!=0||!end||*end||!v)return 0;
+ return static_cast<uint64_t>(v);
+}
 int main(int argc,char** argv) {
+ std::signal(SIGPIPE,SIG_IGN);
  // All stdout/stderr belong to plugin diagnostics. Dedicated protocol descriptor
  // is inherited from stdin, which is deliberately a writable pipe in this child.
  if(argc!=3)return 2;
  struct rlimit core_limit{};if(setrlimit(RLIMIT_CORE,&core_limit)!=0)return 2;
  try {
-  char* end=nullptr;auto request=std::strtoull(argv[2],&end,10);if(!request||!end||*end)return 2;
+  auto request=parse_nonzero_u64(argv[2]);if(!request)return 2;
   NativeModule module;module.load(argv[1]);
   PFactoryInfo info{};if(module.factory->getFactoryInfo(&info)!=kResultOk)throw std::runtime_error("factory info failed");
   auto count=module.factory->countClasses();if(count<0||count>1024)throw std::runtime_error("factory class bound");

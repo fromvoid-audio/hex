@@ -19,172 +19,173 @@ const HELPER: &str = "hex-vst3-host.app/Contents/MacOS/hex-vst3-factory-scan";
 mod inventory;
 use inventory::{MAX_MEMBERS, inventory};
 
+const NATIVE_SOURCE_INPUTS: &[(&str, &[u8])] = &[
+    (
+        "macos_bootstrap.py",
+        include_bytes!("../../native/macos_bootstrap.py"),
+    ),
+    (
+        "macos_helper.mm",
+        include_bytes!("../../native/macos_helper.mm"),
+    ),
+    (
+        "macos_fixture.cpp",
+        include_bytes!("../../native/macos_fixture.cpp"),
+    ),
+    ("build.py", include_bytes!("../../native/build.py")),
+    (
+        "macos_scan.mm",
+        include_bytes!("../../native/macos_scan.mm"),
+    ),
+    (
+        "macos_scan_wire.hpp",
+        include_bytes!("../../native/macos_scan_wire.hpp"),
+    ),
+    (
+        "macos_factory_fixture.cpp",
+        include_bytes!("../../native/macos_factory_fixture.cpp"),
+    ),
+    (
+        "launch_ignored.cpp",
+        include_bytes!("../../native/launch_ignored.cpp"),
+    ),
+    (
+        "macos_instance.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance.hpp"),
+    ),
+    (
+        "macos_lifecycle_fixture.cpp",
+        include_bytes!("../../native/macos_lifecycle_fixture.cpp"),
+    ),
+    (
+        "macos_lifecycle_case.hpp",
+        include_bytes!("../../native/macos_lifecycle_case.hpp"),
+    ),
+    (
+        "macos_host_messages.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_host_messages.hpp"),
+    ),
+    (
+        "macos_host.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_host.hpp"),
+    ),
+    (
+        "macos_parameters.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_parameters.hpp"),
+    ),
+    (
+        "macos_editor_touch.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_editor_touch.hpp"),
+    ),
+    (
+        "macos_parameter_page.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_parameter_page.hpp"),
+    ),
+    (
+        "macos_host_case.hpp",
+        include_bytes!("../../native/macos_host_case.hpp"),
+    ),
+    (
+        "macos_stream_case.hpp",
+        include_bytes!("../../native/macos_stream_case.hpp"),
+    ),
+    (
+        "macos_processing.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_processing.hpp"),
+    ),
+    (
+        "macos_processing_fixture.cpp",
+        include_bytes!("../../native/macos_processing_fixture.cpp"),
+    ),
+    (
+        "macos_processing_case.hpp",
+        include_bytes!("../../native/macos_processing_case.hpp"),
+    ),
+    (
+        "macos_bundle.hpp",
+        include_bytes!("../../native/macos_bundle.hpp"),
+    ),
+    (
+        "macos_state_stream.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_state_stream.hpp"),
+    ),
+    (
+        "macos_instance_shm.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance_shm.hpp"),
+    ),
+    (
+        "macos_instance_wire.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire.hpp"),
+    ),
+    (
+        "macos_input_notes.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_input_notes.hpp"),
+    ),
+    (
+        "macos_editor.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_editor.hpp"),
+    ),
+    (
+        "macos_editor_position.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_editor_position.hpp"),
+    ),
+    (
+        "macos_instance_worker.mm",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance_worker.mm"),
+    ),
+    (
+        "macos_slice_clock_observation.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_slice_clock_observation.hpp"),
+    ),
+    (
+        "macos_worker_runtime.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_runtime.hpp"),
+    ),
+    (
+        "macos_worker_state.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_state.hpp"),
+    ),
+    (
+        "macos_worker_edits.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_edits.hpp"),
+    ),
+    (
+        "macos_worker_pcm.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_pcm.hpp"),
+    ),
+    (
+        "macos_worker_audio_lane.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_audio_lane.hpp"),
+    ),
+    (
+        "macos_worker_main_lane.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_worker_main_lane.hpp"),
+    ),
+    (
+        "macos_editor_frame.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_editor_frame.hpp"),
+    ),
+    (
+        "macos_instance_wire_framing.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire_framing.hpp"),
+    ),
+    (
+        "macos_host_types.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_host_types.hpp"),
+    ),
+    (
+        "macos_host_dispatch.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_host_dispatch.hpp"),
+    ),
+    (
+        "macos_instance_lifecycle.hpp",
+        include_bytes!("../../../hex-plugin-worker/native/macos_instance_lifecycle.hpp"),
+    ),
+];
+
 fn native_source() -> String {
-    let inputs: &[(&str, &[u8])] = &[
-        (
-            "macos_bootstrap.py",
-            include_bytes!("../../native/macos_bootstrap.py"),
-        ),
-        (
-            "macos_helper.mm",
-            include_bytes!("../../native/macos_helper.mm"),
-        ),
-        (
-            "macos_fixture.cpp",
-            include_bytes!("../../native/macos_fixture.cpp"),
-        ),
-        ("build.py", include_bytes!("../../native/build.py")),
-        (
-            "macos_scan.mm",
-            include_bytes!("../../native/macos_scan.mm"),
-        ),
-        (
-            "macos_scan_wire.hpp",
-            include_bytes!("../../native/macos_scan_wire.hpp"),
-        ),
-        (
-            "macos_factory_fixture.cpp",
-            include_bytes!("../../native/macos_factory_fixture.cpp"),
-        ),
-        (
-            "launch_ignored.cpp",
-            include_bytes!("../../native/launch_ignored.cpp"),
-        ),
-        (
-            "macos_instance.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance.hpp"),
-        ),
-        (
-            "macos_lifecycle_fixture.cpp",
-            include_bytes!("../../native/macos_lifecycle_fixture.cpp"),
-        ),
-        (
-            "macos_lifecycle_case.hpp",
-            include_bytes!("../../native/macos_lifecycle_case.hpp"),
-        ),
-        (
-            "macos_host_messages.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_host_messages.hpp"),
-        ),
-        (
-            "macos_host.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_host.hpp"),
-        ),
-        (
-            "macos_parameters.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_parameters.hpp"),
-        ),
-        (
-            "macos_editor_touch.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_editor_touch.hpp"),
-        ),
-        (
-            "macos_parameter_page.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_parameter_page.hpp"),
-        ),
-        (
-            "macos_host_case.hpp",
-            include_bytes!("../../native/macos_host_case.hpp"),
-        ),
-        (
-            "macos_stream_case.hpp",
-            include_bytes!("../../native/macos_stream_case.hpp"),
-        ),
-        (
-            "macos_processing.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_processing.hpp"),
-        ),
-        (
-            "macos_processing_fixture.cpp",
-            include_bytes!("../../native/macos_processing_fixture.cpp"),
-        ),
-        (
-            "macos_processing_case.hpp",
-            include_bytes!("../../native/macos_processing_case.hpp"),
-        ),
-        (
-            "macos_bundle.hpp",
-            include_bytes!("../../native/macos_bundle.hpp"),
-        ),
-        (
-            "macos_state_stream.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_state_stream.hpp"),
-        ),
-        (
-            "macos_instance_shm.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance_shm.hpp"),
-        ),
-        (
-            "macos_instance_wire.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire.hpp"),
-        ),
-        (
-            "macos_input_notes.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_input_notes.hpp"),
-        ),
-        (
-            "macos_editor.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_editor.hpp"),
-        ),
-        (
-            "macos_editor_position.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_editor_position.hpp"),
-        ),
-        (
-            "macos_instance_worker.mm",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance_worker.mm"),
-        ),
-        (
-            "macos_slice_clock_observation.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_slice_clock_observation.hpp"),
-        ),
-        (
-            "macos_worker_runtime.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_runtime.hpp"),
-        ),
-        (
-            "macos_worker_state.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_state.hpp"),
-        ),
-        (
-            "macos_worker_edits.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_edits.hpp"),
-        ),
-        (
-            "macos_worker_pcm.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_pcm.hpp"),
-        ),
-        (
-            "macos_worker_audio_lane.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_audio_lane.hpp"),
-        ),
-        (
-            "macos_worker_main_lane.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_worker_main_lane.hpp"),
-        ),
-        (
-            "macos_editor_frame.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_editor_frame.hpp"),
-        ),
-        (
-            "macos_instance_wire_framing.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire_framing.hpp"),
-        ),
-        (
-            "macos_host_types.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_host_types.hpp"),
-        ),
-        (
-            "macos_host_dispatch.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_host_dispatch.hpp"),
-        ),
-        (
-            "macos_instance_lifecycle.hpp",
-            include_bytes!("../../../hex-plugin-worker/native/macos_instance_lifecycle.hpp"),
-        ),
-    ];
     let mut h = Sha256::new();
-    for (name, bytes) in inputs {
+    for (name, bytes) in NATIVE_SOURCE_INPUTS {
         h.update(name.as_bytes());
         h.update([0]);
         h.update(bytes);
@@ -344,5 +345,38 @@ impl Build {
             return Err("helper or build receipt changed during operation".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NATIVE_SOURCE_INPUTS;
+
+    #[test]
+    fn native_source_inputs_match_plugin_worker_inventory_exactly() {
+        let worker_src = include_str!("../../../hex-plugin-worker/src/macos/build_identity.rs");
+        let start = worker_src
+            .find("const NATIVE_SOURCE_INPUTS")
+            .expect("worker NATIVE_SOURCE_INPUTS");
+        let body = &worker_src[start..];
+        let end = body.find("];").expect("worker NATIVE_SOURCE_INPUTS end");
+        let worker_names: Vec<&str> = body[..end]
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                let quoted = trimmed.strip_prefix('"')?;
+                let (name, rest) = quoted.split_once("\",")?;
+                if rest.is_empty() && !name.contains('/') {
+                    Some(name)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let scan_names: Vec<&str> = NATIVE_SOURCE_INPUTS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            scan_names, worker_names,
+            "hex-plugin-scan and hex-plugin-worker NATIVE_SOURCE_INPUTS must stay aligned"
+        );
     }
 }

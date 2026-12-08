@@ -26,10 +26,15 @@ inline std::string field(const char* value,size_t capacity) {
     if(!end) throw std::runtime_error("unterminated factory text");
     return std::string(value,static_cast<const char*>(end));
 }
+inline int& protocol_fd() {
+    static int fd = STDIN_FILENO;
+    return fd;
+}
 inline void transfer(uint8_t* bytes,size_t count,bool writing) {
+    const int fd = protocol_fd();
     size_t offset=0;
     while(offset<count) {
-        auto n=writing ? ::write(STDIN_FILENO,bytes+offset,count-offset) : ::read(STDIN_FILENO,bytes+offset,count-offset);
+        auto n=writing ? ::write(fd,bytes+offset,count-offset) : ::read(fd,bytes+offset,count-offset);
         if(n<0 && errno==EINTR) continue;
         if(n<=0) throw std::runtime_error("scan wire closed");
         offset+=static_cast<size_t>(n);
