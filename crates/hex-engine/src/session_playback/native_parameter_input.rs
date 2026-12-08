@@ -109,35 +109,69 @@ impl crate::SessionPlayback {
             .is_ok_and(|matched| matched)
     }
 
-    fn effect_chain_for_target(
+    fn track_chain_index(&self, id: u64) -> Option<usize> {
+        self.revision
+            .arrangement()
+            .tracks()
+            .iter()
+            .position(|track| {
+                track
+                    .canonical_track_id()
+                    .is_some_and(|track| track.value() == id)
+            })
+    }
+
+    fn return_chain_index(&self, id: u64) -> Option<usize> {
+        self.revision
+            .arrangement()
+            .return_buses()
+            .iter()
+            .position(|bus| bus.id.value() == id)
+    }
+
+    fn effect_chain_for(
         &self,
-        target: crate::NativeParameterInputTarget,
+        owner: hex_lattice::ProcessorChainOwner,
+        source_receiver: Option<std::num::NonZeroU64>,
     ) -> Option<&hex_lattice::NativeRuntimeChain> {
-        match target.identity().owner() {
-            hex_lattice::ProcessorChainOwner::Source(source) => target
-                .source_effect_receiver()
+        match owner {
+            hex_lattice::ProcessorChainOwner::Source(source) => source_receiver
                 .and_then(|receiver| self.source_effect_receiver_index(receiver))
                 .and_then(|index| self.source_effects.chain_for(index, source)),
             hex_lattice::ProcessorChainOwner::Main => Some(&self.main_chain),
             hex_lattice::ProcessorChainOwner::Track(id) => self
-                .revision
-                .arrangement()
-                .tracks()
-                .iter()
-                .position(|track| {
-                    track
-                        .canonical_track_id()
-                        .is_some_and(|track| track.value() == id)
-                })
+                .track_chain_index(id)
                 .and_then(|index| self.device_chains.get(index)),
             hex_lattice::ProcessorChainOwner::Return(id) => self
-                .revision
-                .arrangement()
-                .return_buses()
-                .iter()
-                .position(|bus| bus.id.value() == id)
+                .return_chain_index(id)
                 .and_then(|index| self.return_chains.get(index)),
         }
+    }
+
+    fn effect_chain_for_mut(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+        source_receiver: Option<std::num::NonZeroU64>,
+    ) -> Option<&mut hex_lattice::NativeRuntimeChain> {
+        match owner {
+            hex_lattice::ProcessorChainOwner::Source(source) => source_receiver
+                .and_then(|receiver| self.source_effect_receiver_index(receiver))
+                .and_then(|index| self.source_effects.chain_for_mut(index, source)),
+            hex_lattice::ProcessorChainOwner::Main => Some(&mut self.main_chain),
+            hex_lattice::ProcessorChainOwner::Track(id) => self
+                .track_chain_index(id)
+                .and_then(|index| self.device_chains.get_mut(index)),
+            hex_lattice::ProcessorChainOwner::Return(id) => self
+                .return_chain_index(id)
+                .and_then(|index| self.return_chains.get_mut(index)),
+        }
+    }
+
+    fn effect_chain_for_target(
+        &self,
+        target: crate::NativeParameterInputTarget,
+    ) -> Option<&hex_lattice::NativeRuntimeChain> {
+        self.effect_chain_for(target.identity().owner(), target.source_effect_receiver())
     }
 
     /// Validate and stage one inline transient parameter request for an exact
@@ -228,32 +262,9 @@ impl crate::SessionPlayback {
             state.application = None;
             return Ok(());
         }
-        let chain = match input.identity.owner() {
-            hex_lattice::ProcessorChainOwner::Source(source) => target
-                .source_effect_receiver()
-                .and_then(|receiver| self.source_effect_receiver_index(receiver))
-                .and_then(|index| self.source_effects.chain_for(index, source)),
-            hex_lattice::ProcessorChainOwner::Main => Some(&self.main_chain),
-            hex_lattice::ProcessorChainOwner::Track(id) => self
-                .revision
-                .arrangement()
-                .tracks()
-                .iter()
-                .position(|track| {
-                    track
-                        .canonical_track_id()
-                        .is_some_and(|track| track.value() == id)
-                })
-                .and_then(|index| self.device_chains.get(index)),
-            hex_lattice::ProcessorChainOwner::Return(id) => self
-                .revision
-                .arrangement()
-                .return_buses()
-                .iter()
-                .position(|bus| bus.id.value() == id)
-                .and_then(|index| self.return_chains.get(index)),
-        }
-        .ok_or(Invalid("native parameter input owner no longer exists"))?;
+        let chain = self
+            .effect_chain_for_target(target)
+            .ok_or(Invalid("native parameter input owner no longer exists"))?;
         if !chain
             .validate_transient_input(input)
             .map_err(|_| Invalid("native parameter input is invalid or unsupported"))?
@@ -286,7 +297,6 @@ impl crate::SessionPlayback {
     /// An interrupted source/transport discards the pending input and any
     /// admitted transient output trajectory before the next render.
     pub fn invalidate_native_parameter_input(&mut self) {
-        use hex_lattice::ProcessorChainOwner;
         use hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
         for target in [
             self.native_parameter_input_target(),
@@ -297,30 +307,9 @@ impl crate::SessionPlayback {
         {
             if target.target() == HostOutputGain {
                 let identity = target.identity();
-                let chain = match identity.owner() {
-                    ProcessorChainOwner::Source(source) => target
-                        .source_effect_receiver()
-                        .and_then(|receiver| self.source_effect_receiver_index(receiver))
-                        .and_then(|index| self.source_effects.chain_for_mut(index, source)),
-                    ProcessorChainOwner::Main => Some(&mut self.main_chain),
-                    ProcessorChainOwner::Track(id) => self
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .iter()
-                        .position(|track| {
-                            track.canonical_track_id().is_some_and(|t| t.value() == id)
-                        })
-                        .and_then(|index| self.device_chains.get_mut(index)),
-                    ProcessorChainOwner::Return(id) => self
-                        .revision
-                        .arrangement()
-                        .return_buses()
-                        .iter()
-                        .position(|bus| bus.id.value() == id)
-                        .and_then(|index| self.return_chains.get_mut(index)),
-                };
-                if let Some(chain) = chain {
+                if let Some(chain) =
+                    self.effect_chain_for_mut(identity.owner(), target.source_effect_receiver())
+                {
                     chain.invalidate_transient_output_gain(identity);
                 }
             }
@@ -346,56 +335,14 @@ impl crate::SessionPlayback {
         &self,
         owner: hex_lattice::ProcessorChainOwner,
     ) -> Option<&hex_lattice::NativeRuntimeChain> {
-        match owner {
-            hex_lattice::ProcessorChainOwner::Main => Some(&self.main_chain),
-            hex_lattice::ProcessorChainOwner::Track(id) => self
-                .revision
-                .arrangement()
-                .tracks()
-                .iter()
-                .position(|track| {
-                    track
-                        .canonical_track_id()
-                        .is_some_and(|track| track.value() == id)
-                })
-                .and_then(|index| self.device_chains.get(index)),
-            hex_lattice::ProcessorChainOwner::Return(id) => self
-                .revision
-                .arrangement()
-                .return_buses()
-                .iter()
-                .position(|bus| bus.id.value() == id)
-                .and_then(|index| self.return_chains.get(index)),
-            hex_lattice::ProcessorChainOwner::Source(_) => None,
-        }
+        self.effect_chain_for(owner, None)
     }
 
     fn effect_chain_for_owner_mut(
         &mut self,
         owner: hex_lattice::ProcessorChainOwner,
     ) -> Option<&mut hex_lattice::NativeRuntimeChain> {
-        match owner {
-            hex_lattice::ProcessorChainOwner::Main => Some(&mut self.main_chain),
-            hex_lattice::ProcessorChainOwner::Track(id) => self
-                .revision
-                .arrangement()
-                .tracks()
-                .iter()
-                .position(|track| {
-                    track
-                        .canonical_track_id()
-                        .is_some_and(|track| track.value() == id)
-                })
-                .and_then(|index| self.device_chains.get_mut(index)),
-            hex_lattice::ProcessorChainOwner::Return(id) => self
-                .revision
-                .arrangement()
-                .return_buses()
-                .iter()
-                .position(|bus| bus.id.value() == id)
-                .and_then(|index| self.return_chains.get_mut(index)),
-            hex_lattice::ProcessorChainOwner::Source(_) => None,
-        }
+        self.effect_chain_for_mut(owner, None)
     }
 
     /// True when this active runtime can apply `batch` as a zero-swap live

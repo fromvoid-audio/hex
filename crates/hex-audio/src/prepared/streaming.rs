@@ -1,6 +1,17 @@
 //! Bounded streamed transport intent, separate from dequeued/applied prefixes.
+mod commands;
+
 use super::*;
-use hex_engine::SessionPlaybackCommand;
+
+pub(in crate::prepared) struct PublicationFinalize {
+    pub(in crate::prepared) revision: u64,
+    pub(in crate::prepared) diagnostic_context: Option<hex_engine::AudioSourceContext>,
+    pub(in crate::prepared) frames: usize,
+    pub(in crate::prepared) clear_stream_buffering: bool,
+    pub(in crate::prepared) always_publish_transport: bool,
+    pub(in crate::prepared) set_ordinary_owner_active: bool,
+    pub(in crate::prepared) applied_source: Option<AppliedAudioSource>,
+}
 pub(super) struct RecordedStreamOutcome {
     pub(super) applied_play: Option<u64>,
     pub(super) applied_action: Option<u64>,
@@ -174,34 +185,109 @@ impl Callback {
         self.deferred_eligible_mut()
             .is_some_and(|next| next.retry_stream_capacity_conflict())
     }
+    pub(in crate::prepared) fn reject_stream_action(
+        &mut self,
+        ticket: u64,
+        reason: PlaybackActionRejection,
+    ) {
+        self.transport
+            .status()
+            .publish_rejected_action(ticket, reason);
+        self.stage_stream_outcome(ticket, action_outcomes::Outcome::Rejected(reason));
+    }
+
+    pub(in crate::prepared) fn finalize_installed_publication(
+        &mut self,
+        spec: PublicationFinalize,
+    ) {
+        self.finish_pending_stream_play();
+        if spec.clear_stream_buffering {
+            self.transport
+                .status()
+                .stream_buffering
+                .store(false, Release);
+        }
+        self.publish_active_routes(true);
+        self.transport.set_recovery_seek_pending(None);
+        let no_device_fault = !self.transport.status().device_fault.load(Acquire);
+        if spec.always_publish_transport {
+            if no_device_fault {
+                self.transport.set_recovery_position_frozen(false);
+            }
+            self.publish_transport();
+        } else if (spec.clear_stream_buffering || self.transport.recovery_position_frozen())
+            && no_device_fault
+        {
+            self.transport.set_recovery_position_frozen(false);
+            self.publish_transport();
+        }
+        self.transport.status().render_fault_record.clear();
+        self.transport.status().render_fault.store(false, Release);
+        self.transport
+            .status()
+            .stream_source_changed
+            .store(false, Release);
+        self.transport
+            .status()
+            .stream_read_failed
+            .store(false, Release);
+        self.transport
+            .status()
+            .applied_source
+            .publish(spec.applied_source);
+        if spec.set_ordinary_owner_active {
+            self.transport
+                .status()
+                .ordinary_owner_active
+                .store(true, Release);
+        }
+        self.transport
+            .status()
+            .applied_revision
+            .store(spec.revision, Release);
+        self.trace_audio(
+            AudioDiagnosticKind::PublicationApplied,
+            spec.revision,
+            spec.diagnostic_context,
+            spec.frames,
+        );
+        self.transport
+            .status()
+            .publication_pending
+            .store(false, Release);
+    }
+
+    pub(in crate::prepared) fn reject_deferred_eligible(
+        &mut self,
+        mut next: crate::candidate_custody::QueuedEligibleCandidate,
+        reason: PlaybackHandoffRejection,
+        reject_pending_play: bool,
+    ) {
+        next.cancel_stream_readiness(self.custody.domain_pages_mut());
+        self.reject_publication(next.revision(), reason);
+        self.transport
+            .status()
+            .publication_pending
+            .store(false, Release);
+        self.return_verified_receipt(&mut next, Some(reason));
+        self.return_publication(ReturnedPublication::Eligible(next.reject_before_install()));
+        if reject_pending_play && let Some(ticket) = self.custody.take_stream_pending_play() {
+            self.reject_stream_action(ticket, PlaybackActionRejection::SessionNotPrepared);
+            self.transport
+                .status()
+                .stream_applied_command_prefix
+                .store(self.custody.stream_prefix(), Release);
+        }
+    }
+
     pub(super) fn reject_pending_eligible_successor(&mut self, reason: PlaybackHandoffRejection) {
         if self
             .deferred_eligible()
             .is_some_and(|next| next.streaming_enabled())
-            && let Some(mut next) = self.take_deferred_eligible()
+            && let Some(next) = self.take_deferred_eligible()
         {
-            next.cancel_stream_readiness(self.custody.domain_pages_mut());
-            self.reject_publication(next.revision(), reason);
-            let has_receipt = next.receipt().is_some();
-            self.transport
-                .status()
-                .publication_pending
-                .store(false, Release);
-            self.return_verified_receipt(&mut next, Some(reason));
-            self.return_publication(ReturnedPublication::Eligible(next.reject_before_install()));
-            if !has_receipt && let Some(ticket) = self.custody.take_stream_pending_play() {
-                self.transport
-                    .status()
-                    .publish_rejected_action(ticket, PlaybackActionRejection::SessionNotPrepared);
-                self.stage_stream_outcome(
-                    ticket,
-                    action_outcomes::Outcome::Rejected(PlaybackActionRejection::SessionNotPrepared),
-                );
-                self.transport
-                    .status()
-                    .stream_applied_command_prefix
-                    .store(self.custody.stream_prefix(), Release);
-            }
+            let reject_pending_play = next.receipt().is_none();
+            self.reject_deferred_eligible(next, reason, reject_pending_play);
         }
     }
     pub(super) fn stream_action_pending(&self) -> bool {
@@ -242,13 +328,7 @@ impl Callback {
         if self.transport.status().publication_pending.load(Acquire)
             || self.custody.stream_pending_play().is_some()
         {
-            self.transport
-                .status()
-                .publish_rejected_action(ticket, PlaybackActionRejection::StreamActionBusy);
-            self.stage_stream_outcome(
-                ticket,
-                action_outcomes::Outcome::Rejected(PlaybackActionRejection::StreamActionBusy),
-            );
+            self.reject_stream_action(ticket, PlaybackActionRejection::StreamActionBusy);
             return;
         }
         let Some(mut active) = self
@@ -256,21 +336,12 @@ impl Callback {
             .active_mut()
             .and_then(ActivePublication::stream_view)
         else {
-            self.transport
-                .status()
-                .publish_rejected_action(ticket, PlaybackActionRejection::SessionNotPrepared);
-            self.stage_stream_outcome(
-                ticket,
-                action_outcomes::Outcome::Rejected(PlaybackActionRejection::SessionNotPrepared),
-            );
+            self.reject_stream_action(ticket, PlaybackActionRejection::SessionNotPrepared);
             return;
         };
         match active.stage_stream_action(action, ticket) {
             crate::candidate_custody::StageAction::Refused(reason) => {
-                self.transport
-                    .status()
-                    .publish_rejected_action(ticket, reason);
-                self.stage_stream_outcome(ticket, action_outcomes::Outcome::Rejected(reason));
+                self.reject_stream_action(ticket, reason);
             }
             crate::candidate_custody::StageAction::Scheduled => {
                 self.transport
@@ -356,13 +427,7 @@ impl Callback {
     pub(super) fn cancel_stream_for_fault(&mut self) {
         self.cancel_active_stream_action_with_reason(PlaybackActionRejection::OutputFailed);
         if let Some(ticket) = self.custody.take_stream_pending_play() {
-            self.transport
-                .status()
-                .publish_rejected_action(ticket, PlaybackActionRejection::OutputFailed);
-            self.stage_stream_outcome(
-                ticket,
-                action_outcomes::Outcome::Rejected(PlaybackActionRejection::OutputFailed),
-            );
+            self.reject_stream_action(ticket, PlaybackActionRejection::OutputFailed);
         }
         self.invalidate_stream_readiness();
         self.refresh_stream_schedule();
@@ -391,14 +456,8 @@ impl Callback {
                 self.stage_stream_outcome(ticket, action_outcomes::Outcome::Applied);
             }
             Err(error) => {
-                self.transport
-                    .status()
-                    .publish_rejected_action(ticket, error.telemetry_rejection());
                 self.custody.set_stream_pending_play(None);
-                self.stage_stream_outcome(
-                    ticket,
-                    action_outcomes::Outcome::Rejected(error.telemetry_rejection()),
-                );
+                self.reject_stream_action(ticket, error.telemetry_rejection());
             }
         }
         self.transport
@@ -483,317 +542,6 @@ impl Callback {
                 .status()
                 .stream_invalidated_schedule
                 .store(ticket, Release);
-        }
-    }
-    pub(super) fn consume_stream_commands(&mut self) {
-        let entry = self.transport.status().admitted_ticket.load(Acquire);
-        let marker = self.take_stop_marker();
-        let cut = command_cut(entry, marker);
-        self.consume_stream_commands_through(cut, false);
-        self.finish_stop_marker(marker);
-    }
-    pub(super) fn consume_stream_commands_through(&mut self, cut: CommandCut, fault: bool) {
-        if cut.stop_through.is_some() {
-            // The immediate priority Stop follows an interrupted fade's effects.
-            self.settle_transport_fade();
-        }
-        if let Some(stop) = cut.stop_through {
-            if !fault && !self.transport.status().closing.load(Acquire) {
-                self.transport.set_recovery_position_frozen(false);
-                self.transport.status().recovery_position.store(0, Relaxed);
-            }
-            if !fault {
-                self.trace_audio(
-                    AudioDiagnosticKind::PriorityStop {
-                        through_ticket: stop,
-                    },
-                    self.transport.status().applied_revision.load(Relaxed),
-                    None,
-                    0,
-                );
-                self.finish_midi_before_stop();
-                self.revoke_output_transport_for_stop();
-                self.revoke_current_sampler_keyboard();
-            }
-            if fault {
-                self.cancel_active_stream_action_with_reason(PlaybackActionRejection::OutputFailed);
-            } else {
-                self.cancel_active_stream_action_with_outcome(
-                    PlaybackActionRejection::StreamActionCancelled,
-                    action_outcomes::Outcome::Superseded,
-                );
-            }
-            if let Some(ticket) = self.custody.take_stream_pending_play() {
-                if fault {
-                    self.transport
-                        .status()
-                        .publish_rejected_action(ticket, PlaybackActionRejection::OutputFailed);
-                    self.stage_stream_outcome(
-                        ticket,
-                        action_outcomes::Outcome::Rejected(PlaybackActionRejection::OutputFailed),
-                    );
-                } else {
-                    self.stage_stream_outcome(ticket, action_outcomes::Outcome::Superseded);
-                }
-            }
-            self.invalidate_stream_readiness();
-            if !fault {
-                if let Some(mut active) = self
-                    .custody
-                    .active_mut()
-                    .and_then(ActivePublication::current_mut)
-                    && let Err(error) = active
-                        .playback
-                        .apply_priority_stop(&self.transport.status().keyboard_activation)
-                {
-                    self.transport
-                        .status()
-                        .publish_rejected_action(stop, error.telemetry_rejection());
-                }
-                self.invalidate_gain_recording(
-                    crate::gain_recording::AbortReason::TransportChanged,
-                );
-                self.invalidate_processor_audition_request();
-            }
-            self.custody.advance_stream_prefix(stop);
-            self.refresh_stream_schedule();
-        }
-        let mut consumed = None;
-        for _ in 0..COMMANDS {
-            if !self
-                .transport
-                .commands()
-                .peek()
-                .is_ok_and(|queued| queued.ticket <= cut.process_through)
-            {
-                break;
-            }
-            let Ok(queued) = self.transport.commands_mut().pop() else {
-                break;
-            };
-            consumed = Some(queued.ticket);
-            if !fault {
-                self.trace_command_dequeued(queued, cut);
-            }
-            if fault && sampler_edit::is_stop(queued.action) {
-                self.settle_transport_fade();
-                self.transport.status().recovery_position.store(0, Release);
-                self.stage_stream_outcome(queued.ticket, action_outcomes::Outcome::Applied);
-            } else if fault {
-                self.transport
-                    .status()
-                    .publish_rejected_action(queued.ticket, PlaybackActionRejection::OutputFailed);
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(PlaybackActionRejection::OutputFailed),
-                );
-            }
-            self.custody.advance_stream_prefix(queued.ticket);
-            if fault {
-                continue;
-            }
-            if cut.stop_through.is_some_and(|stop| queued.ticket <= stop) {
-                self.stage_stream_outcome(queued.ticket, action_outcomes::Outcome::Superseded);
-                continue;
-            }
-            if queued.project_generation.is_some_and(|generation| {
-                self.recording_source()
-                    .is_none_or(|source| source.context.project_generation != generation)
-            }) {
-                let reason = PlaybackActionRejection::ProjectChanged;
-                self.transport
-                    .status()
-                    .publish_rejected_action(queued.ticket, reason);
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(reason),
-                );
-                continue;
-            }
-            if queued
-                .expected_source
-                .is_some_and(|expected| self.recording_source() != Some(expected))
-            {
-                let reason = PlaybackActionRejection::AudioSourceChanged;
-                self.transport
-                    .status()
-                    .publish_rejected_action(queued.ticket, reason);
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(reason),
-                );
-                continue;
-            }
-            if stale_output_start(self.transport.status(), queued) {
-                self.transport
-                    .status()
-                    .publish_rejected_action(queued.ticket, PlaybackActionRejection::OutputFailed);
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(PlaybackActionRejection::OutputFailed),
-                );
-                continue;
-            }
-            if self.transport.status().render_fault.load(Acquire) && starts_playback(queued.action)
-            {
-                if let Some(frame) = fault_cursor_intent(queued.action) {
-                    self.transport
-                        .status()
-                        .recovery_position
-                        .store(frame, Release);
-                    // An earlier applied Seek unfroze the cursor; keep this intent
-                    // from being overwritten by the stopped graph's position.
-                    self.transport.set_recovery_position_frozen(true);
-                }
-                self.transport
-                    .status()
-                    .publish_rejected_action(queued.ticket, PlaybackActionRejection::OutputFailed);
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(PlaybackActionRejection::OutputFailed),
-                );
-                continue;
-            }
-            if !self.transport.status().sampler_edit.permits(queued) {
-                self.transport.status().publish_rejected_action(
-                    queued.ticket,
-                    PlaybackActionRejection::SamplerEditBusy,
-                );
-                self.stage_stream_outcome(
-                    queued.ticket,
-                    action_outcomes::Outcome::Rejected(PlaybackActionRejection::SamplerEditBusy),
-                );
-                continue;
-            }
-            // Each admitted command follows the audible end of an earlier fade.
-            self.settle_transport_fade();
-            match queued.action {
-                PlaybackAction::Transport(PlaybackCommand::Play)
-                | PlaybackAction::Session(SessionPlaybackCommand::Play) => {
-                    if self.stream_action_pending() || self.custody.stream_pending_play().is_some()
-                    {
-                        self.transport.status().publish_rejected_action(
-                            queued.ticket,
-                            PlaybackActionRejection::StreamActionBusy,
-                        );
-                        self.stage_stream_outcome(
-                            queued.ticket,
-                            action_outcomes::Outcome::Rejected(
-                                PlaybackActionRejection::StreamActionBusy,
-                            ),
-                        );
-                    } else {
-                        self.custody.set_stream_pending_play(Some(queued.ticket));
-                    }
-                }
-                PlaybackAction::Transport(PlaybackCommand::Pause | PlaybackCommand::Stop)
-                | PlaybackAction::Session(
-                    SessionPlaybackCommand::Pause | SessionPlaybackCommand::Stop,
-                ) => {
-                    self.cancel_active_stream_action();
-                    if let Some(ticket) = self.custody.take_stream_pending_play() {
-                        self.transport.status().publish_rejected_action(
-                            ticket,
-                            PlaybackActionRejection::StreamActionCancelled,
-                        );
-                        self.stage_stream_outcome(
-                            ticket,
-                            action_outcomes::Outcome::Rejected(
-                                PlaybackActionRejection::StreamActionCancelled,
-                            ),
-                        );
-                    }
-                    self.invalidate_stream_readiness_keeping_active_pages();
-                    self.invalidate_midi_recording(
-                        crate::midi_recording::AbortReason::TransportChanged,
-                    );
-                    let outcome =
-                        self.apply_stream_zero_page_action(queued.action, queued.ticket, true);
-                    self.stage_stream_outcome(queued.ticket, outcome);
-                    if self.custody.transport_fade().is_some() {
-                        self.abort_transport_inputs(
-                            crate::gain_recording::AbortReason::TransportChanged,
-                        );
-                    } else {
-                        self.invalidate_for_transport_change(queued.action);
-                    }
-                }
-                PlaybackAction::Session(SessionPlaybackCommand::CancelPending { track }) => {
-                    let (active_slot, domain_pages) = self.custody.active_and_domain_pages_mut();
-                    if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
-                        match active.cancel_pending_routes(
-                            SessionPlaybackCommand::CancelPending { track },
-                            domain_pages,
-                        ) {
-                            Ok(Some(ticket)) => {
-                                if self.transport.recovery_seek_pending() == Some(ticket) {
-                                    self.transport.set_recovery_seek_pending(None);
-                                }
-                                self.transport.status().publish_rejected_action(
-                                    ticket,
-                                    PlaybackActionRejection::StreamActionCancelled,
-                                );
-                                self.stage_stream_outcome(
-                                    ticket,
-                                    action_outcomes::Outcome::Rejected(
-                                        PlaybackActionRejection::StreamActionCancelled,
-                                    ),
-                                );
-                                self.stage_stream_outcome(
-                                    queued.ticket,
-                                    action_outcomes::Outcome::Applied,
-                                );
-                            }
-                            Err(error) => {
-                                let reason = error.telemetry_rejection();
-                                self.transport
-                                    .status()
-                                    .publish_rejected_action(queued.ticket, reason);
-                                self.stage_stream_outcome(
-                                    queued.ticket,
-                                    action_outcomes::Outcome::Rejected(reason),
-                                );
-                            }
-                            _ => self.stage_stream_outcome(
-                                queued.ticket,
-                                action_outcomes::Outcome::Applied,
-                            ),
-                        }
-                    } else {
-                        self.transport.status().publish_rejected_action(
-                            queued.ticket,
-                            PlaybackActionRejection::SessionNotPrepared,
-                        );
-                        self.stage_stream_outcome(
-                            queued.ticket,
-                            action_outcomes::Outcome::Rejected(
-                                PlaybackActionRejection::SessionNotPrepared,
-                            ),
-                        );
-                    }
-                }
-                PlaybackAction::SetMetronome(_) => {
-                    let outcome =
-                        self.apply_stream_zero_page_action(queued.action, queued.ticket, false);
-                    self.stage_stream_outcome(queued.ticket, outcome);
-                }
-                _ => self.stage_stream_action(queued.action, queued.ticket),
-            }
-            self.refresh_stream_schedule();
-        }
-        self.publish_transport();
-        self.publish_active_routes(false);
-        if let Some(ticket) = consumed {
-            self.transport
-                .status()
-                .consumed_command
-                .store(ticket, Release);
-        }
-        if self.custody.stream_pending_play().is_none() && !self.stream_action_pending() {
-            self.transport
-                .status()
-                .stream_applied_command_prefix
-                .store(self.custody.stream_prefix(), Release);
         }
     }
 }

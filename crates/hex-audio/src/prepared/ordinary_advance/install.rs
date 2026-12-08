@@ -234,46 +234,15 @@ impl Callback {
             }
             None => {}
         }
-        self.finish_pending_stream_play();
-        if verified_handoff {
-            self.transport
-                .status()
-                .stream_buffering
-                .store(false, Release);
-        }
-        self.publish_active_routes(true);
-        self.transport.set_recovery_seek_pending(None);
-        if (verified_handoff || self.transport.recovery_position_frozen())
-            && !self.transport.status().device_fault.load(Acquire)
-        {
-            self.transport.set_recovery_position_frozen(false);
-            self.publish_transport();
-        }
-        self.transport.status().render_fault_record.clear();
-        self.transport.status().render_fault.store(false, Release);
-        self.transport
-            .status()
-            .stream_source_changed
-            .store(false, Release);
-        self.transport
-            .status()
-            .stream_read_failed
-            .store(false, Release);
-        self.transport.status().applied_source.publish(None);
-        if verified_handoff {
-            self.transport
-                .status()
-                .ordinary_owner_active
-                .store(true, Release);
-        }
-        self.transport
-            .status()
-            .applied_revision
-            .store(revision, Release);
-        self.transport
-            .status()
-            .publication_pending
-            .store(false, Release);
+        self.finalize_installed_publication(streaming::PublicationFinalize {
+            revision,
+            diagnostic_context,
+            frames: ctx.frames.unwrap_or(0),
+            clear_stream_buffering: verified_handoff,
+            always_publish_transport: false,
+            set_ordinary_owner_active: verified_handoff,
+            applied_source: None,
+        });
         if let Some(receipt) = self
             .custody
             .active()
@@ -282,11 +251,5 @@ impl Callback {
         {
             receipt.installed();
         }
-        self.trace_audio(
-            AudioDiagnosticKind::PublicationApplied,
-            revision,
-            diagnostic_context,
-            ctx.frames.unwrap_or(0),
-        );
     }
 }

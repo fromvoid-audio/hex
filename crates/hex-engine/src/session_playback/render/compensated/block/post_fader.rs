@@ -33,6 +33,224 @@ pub(super) fn apply_return_bus_mix(
     }
 }
 
+struct TrackFaderEnv<'a> {
+    index: usize,
+    track: &'a crate::Track,
+    sample_rate: u32,
+    recording_track: bool,
+    mixer_recording_track: bool,
+    override_gain: Option<f32>,
+    ctx: &'a RouteBlockContext<'a>,
+    compensation: &'a crate::signal_graph::SignalRuntime,
+    fader: &'a mut track_fader::TrackFader,
+    live_gain: &'a mut gain_recording::LiveGain,
+    mixer_recording: &'a mut gain_recording::LiveMixerState,
+}
+
+fn apply_compensated_track_fader(
+    audio: &mut [Frame],
+    env: TrackFaderEnv<'_>,
+) -> Result<(), SessionPlaybackError> {
+    let TrackFaderEnv {
+        index,
+        track,
+        sample_rate,
+        recording_track,
+        mixer_recording_track,
+        override_gain,
+        ctx,
+        compensation,
+        fader,
+        live_gain,
+        mixer_recording,
+    } = env;
+    let ranges = &compensation.graph.tracks[index].group_output_mutes;
+    if !recording_track
+        && !mixer_recording_track
+        && !track.has_gain_automation()
+        && ranges.is_empty()
+    {
+        let base_mix = track.mix();
+        if !fader.active() {
+            base_mix
+                .with_channel_gain(fader.current())
+                .apply_block(audio);
+        } else {
+            for frame in audio.iter_mut() {
+                *frame = base_mix.with_channel_gain(fader.next()).apply_frame(*frame);
+            }
+        }
+        return Ok(());
+    }
+    let fader_arrival = compensation.graph.plan.nodes()[compensation.graph.tracks[index].fader]
+        .output_arrival_frames;
+    let fader_origin = OriginWindow::from_incoming(
+        &compensation.delays,
+        ctx.stamps,
+        fader_arrival,
+        ctx.stamp_summary,
+    );
+    let automated = track.has_gain_automation() || override_gain.is_some();
+    for (i, frame) in audio.iter_mut().enumerate() {
+        let (arrangement_frame, transport_is_running) = fader_origin
+            .arrangement_frame_and_running(i)
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let live_gain_sample = if recording_track {
+            live_gain.next(track, arrangement_frame, override_gain, sample_rate)
+        } else {
+            None
+        };
+        let live_mixer = if mixer_recording_track {
+            mixer_recording.next_mix_for_track(track, arrangement_frame, sample_rate)
+        } else {
+            Default::default()
+        };
+        let mut mix = if let Some(gain) = live_gain_sample {
+            track.recording_mix(gain)
+        } else if live_mixer.has_mix_override() {
+            track.mix_with_live_override(arrangement_frame, live_mixer.gain, live_mixer.balance)
+        } else {
+            track.mix_at(arrangement_frame)
+        };
+        if transport_is_running && !ranges.is_empty() {
+            let next = ranges.partition_point(|range| range.end() <= arrangement_frame);
+            if ranges
+                .get(next)
+                .is_some_and(|range| range.contains(arrangement_frame))
+            {
+                mix.muted = true;
+            }
+        }
+        let mix = if live_gain_sample.is_some() || live_mixer.has_mix_override() {
+            fader.follow(mix.channel_gain());
+            if fader.mute_active() {
+                let scale = fader.next_mute_scale();
+                let gain = mix.channel_gain();
+                mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
+            } else {
+                mix
+            }
+        } else if automated {
+            mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
+        } else {
+            mix.with_channel_gain(fader.next())
+        };
+        *frame = mix.apply_frame(*frame);
+    }
+    Ok(())
+}
+
+enum ReturnAccumTarget<'a> {
+    Flat(&'a mut [Frame]),
+    Scratch(&'a mut [[Frame; 256]]),
+}
+
+impl ReturnAccumTarget<'_> {
+    fn slice_mut(&mut self, target: usize, count: usize) -> &mut [Frame] {
+        match self {
+            Self::Flat(flat) => {
+                let start = target * count;
+                &mut flat[start..start + count]
+            }
+            Self::Scratch(returns) => &mut returns[target][..count],
+        }
+    }
+}
+
+struct TrackSendEnv<'a> {
+    index: usize,
+    track_id: hex_project::TrackId,
+    track: &'a crate::Track,
+    return_buses: &'a [crate::ReturnBus],
+    sample_rate: u32,
+    ctx: &'a RouteBlockContext<'a>,
+    compensation: &'a mut crate::signal_graph::SignalRuntime,
+    mixer_recording: &'a mut gain_recording::LiveMixerState,
+}
+
+fn route_compensated_track_sends(
+    send_audio: &[Frame],
+    send_scratch: &mut [Frame],
+    mut return_target: ReturnAccumTarget<'_>,
+    return_written_mask: &mut u64,
+    env: TrackSendEnv<'_>,
+) -> Result<(), SessionPlaybackError> {
+    let TrackSendEnv {
+        index,
+        track_id,
+        track,
+        return_buses,
+        sample_rate,
+        ctx,
+        compensation,
+        mixer_recording,
+    } = env;
+    let count = ctx.count;
+    let send_count = compensation.graph.tracks[index].sends.len();
+    let fader_arrival_send = compensation.graph.plan.nodes()
+        [compensation.graph.tracks[index].fader]
+        .output_arrival_frames;
+    let send_automated = track.has_send_automation();
+    for send_index in 0..send_count {
+        let send = &compensation.graph.tracks[index].sends[send_index];
+        let (target, static_gain, edge) = (send.target, send.gain, send.edge);
+        let live_send_active =
+            mixer_recording.affects_send(track_id, send_index, return_buses, track);
+        let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
+        let target_buf = return_target.slice_mut(target, count);
+        if !send_automated && !live_send_active {
+            if target_unwritten {
+                compensation
+                    .edge_scaled_write_block(edge, send_audio, static_gain, target_buf)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                *return_written_mask |= 1_u64 << target;
+            } else {
+                compensation
+                    .edge_scaled_add_block(edge, send_audio, static_gain, target_buf)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            }
+            continue;
+        }
+        if target_unwritten {
+            target_buf.fill([0.0; 2]);
+            *return_written_mask |= 1_u64 << target;
+        }
+        let buf = &mut send_scratch[..count];
+        let send_origin = OriginWindow::from_incoming(
+            &compensation.delays,
+            ctx.stamps,
+            fader_arrival_send,
+            ctx.stamp_summary,
+        );
+        for (i, (dst, &src)) in buf.iter_mut().zip(send_audio.iter()).enumerate() {
+            let gain = send_origin.arrangement_frame_and_running(i).map_or(
+                static_gain,
+                |(arr_frame, _)| {
+                    if live_send_active {
+                        mixer_recording
+                            .next_send_for_track(
+                                track,
+                                return_buses,
+                                send_index,
+                                arr_frame,
+                                sample_rate,
+                            )
+                            .unwrap_or_else(|| track.send_gain_at(send_index, arr_frame))
+                    } else {
+                        track.send_gain_at(send_index, arr_frame)
+                    }
+                },
+            );
+            *dst = [src[0] * gain, src[1] * gain];
+        }
+        compensation
+            .edge_block(edge, buf)
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        add_main_track(target_buf, buf);
+    }
+    Ok(())
+}
+
 impl SessionPlayback {
     /// Apply track fader and route sends directly from an in-place post-effect
     /// audio slice (without copying through `self.resident_source_scratch`) for
@@ -43,18 +261,15 @@ impl SessionPlayback {
         audio: &mut [Frame],
         ctx: &RouteBlockContext<'_>,
         send_scratch: &mut [Frame],
-        mut return_accum: Option<&mut [Frame]>,
+        return_accum: Option<&mut [Frame]>,
         return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
-        let count = ctx.count;
         let route = self.scratch.routes[index];
         let compensation = self
             .compensation
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let track = &self.revision.arrangement().tracks()[index];
-        let fader = &mut self.scratch.track_faders[index];
-        let ranges = &compensation.graph.tracks[index].group_output_mutes;
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
         let override_gain = self
@@ -63,167 +278,44 @@ impl SessionPlayback {
             .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
-        if !recording_track
-            && !mixer_recording_track
-            && !track.has_gain_automation()
-            && ranges.is_empty()
-        {
-            let base_mix = track.mix();
-            if !fader.active() {
-                base_mix
-                    .with_channel_gain(fader.current())
-                    .apply_block(audio);
-            } else {
-                for frame in audio.iter_mut() {
-                    *frame = base_mix.with_channel_gain(fader.next()).apply_frame(*frame);
-                }
-            }
-        } else {
-            let fader_arrival = compensation.graph.plan.nodes()
-                [compensation.graph.tracks[index].fader]
-                .output_arrival_frames;
-            let fader_origin = OriginWindow::from_incoming(
-                &compensation.delays,
-                ctx.stamps,
-                fader_arrival,
-                ctx.stamp_summary,
-            );
-            let automated = track.has_gain_automation() || override_gain.is_some();
-            for (i, frame) in audio.iter_mut().enumerate() {
-                let (arrangement_frame, transport_is_running) = fader_origin
-                    .arrangement_frame_and_running(i)
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let live_gain = if recording_track {
-                    self.scratch.live_gain.next(
-                        track,
-                        arrangement_frame,
-                        override_gain,
-                        sample_rate,
-                    )
-                } else {
-                    None
-                };
-                let live_mixer = if mixer_recording_track {
-                    self.scratch.mixer_recording.next_mix_for_track(
-                        track,
-                        arrangement_frame,
-                        sample_rate,
-                    )
-                } else {
-                    Default::default()
-                };
-                let mut mix = if let Some(gain) = live_gain {
-                    track.recording_mix(gain)
-                } else if live_mixer.has_mix_override() {
-                    track.mix_with_live_override(
-                        arrangement_frame,
-                        live_mixer.gain,
-                        live_mixer.balance,
-                    )
-                } else {
-                    track.mix_at(arrangement_frame)
-                };
-                if transport_is_running && !ranges.is_empty() {
-                    let next = ranges.partition_point(|range| range.end() <= arrangement_frame);
-                    if ranges
-                        .get(next)
-                        .is_some_and(|range| range.contains(arrangement_frame))
-                    {
-                        mix.muted = true;
-                    }
-                }
-                let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
-                    fader.follow(mix.channel_gain());
-                    if fader.mute_active() {
-                        let scale = fader.next_mute_scale();
-                        let gain = mix.channel_gain();
-                        mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
-                    } else {
-                        mix
-                    }
-                } else if automated {
-                    mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
-                } else {
-                    mix.with_channel_gain(fader.next())
-                };
-                *frame = mix.apply_frame(*frame);
-            }
-        }
 
-        let sends = &compensation.graph.tracks[index].sends;
-        let fader_arrival_send = compensation.graph.plan.nodes()
-            [compensation.graph.tracks[index].fader]
-            .output_arrival_frames;
-        let send_automated = track.has_send_automation();
-        for send_index in 0..sends.len() {
-            let send = &compensation.graph.tracks[index].sends[send_index];
-            let (target, static_gain, edge) = (send.target, send.gain, send.edge);
-            let live_send_active = self.scratch.mixer_recording.affects_send(
-                route.id,
-                send_index,
-                return_buses,
+        apply_compensated_track_fader(
+            audio,
+            TrackFaderEnv {
+                index,
                 track,
-            );
-            let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
-            let target_buf: &mut [Frame] = match return_accum.as_deref_mut() {
-                Some(flat) => {
-                    let start = target * count;
-                    &mut flat[start..start + count]
-                }
-                None => &mut self.scratch.returns[target][..count],
-            };
-            if !send_automated && !live_send_active {
-                if target_unwritten {
-                    compensation
-                        .edge_scaled_write_block(edge, audio, static_gain, target_buf)
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    *return_written_mask |= 1_u64 << target;
-                } else {
-                    compensation
-                        .edge_scaled_add_block(edge, audio, static_gain, target_buf)
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                }
-                continue;
-            }
-            if target_unwritten {
-                target_buf.fill([0.0; 2]);
-                *return_written_mask |= 1_u64 << target;
-            }
-            let buf = &mut send_scratch[..count];
-            let send_origin = OriginWindow::from_incoming(
-                &compensation.delays,
-                ctx.stamps,
-                fader_arrival_send,
-                ctx.stamp_summary,
-            );
-            for (i, (dst, &src)) in buf.iter_mut().zip(audio.iter()).enumerate() {
-                let gain = send_origin.arrangement_frame_and_running(i).map_or(
-                    static_gain,
-                    |(arr_frame, _)| {
-                        if live_send_active {
-                            self.scratch
-                                .mixer_recording
-                                .next_send_for_track(
-                                    track,
-                                    return_buses,
-                                    send_index,
-                                    arr_frame,
-                                    sample_rate,
-                                )
-                                .unwrap_or_else(|| track.send_gain_at(send_index, arr_frame))
-                        } else {
-                            track.send_gain_at(send_index, arr_frame)
-                        }
-                    },
-                );
-                *dst = [src[0] * gain, src[1] * gain];
-            }
-            compensation
-                .edge_block(edge, buf)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            add_main_track(target_buf, buf);
-        }
-        Ok(())
+                sample_rate,
+                recording_track,
+                mixer_recording_track,
+                override_gain,
+                ctx,
+                compensation,
+                fader: &mut self.scratch.track_faders[index],
+                live_gain: &mut self.scratch.live_gain,
+                mixer_recording: &mut self.scratch.mixer_recording,
+            },
+        )?;
+
+        let return_target = match return_accum {
+            Some(flat) => ReturnAccumTarget::Flat(flat),
+            None => ReturnAccumTarget::Scratch(&mut self.scratch.returns),
+        };
+        route_compensated_track_sends(
+            audio,
+            send_scratch,
+            return_target,
+            return_written_mask,
+            TrackSendEnv {
+                index,
+                track_id: route.id,
+                track,
+                return_buses,
+                sample_rate,
+                ctx,
+                compensation,
+                mixer_recording: &mut self.scratch.mixer_recording,
+            },
+        )
     }
 
     /// Apply track fader, store resident source scratch, route custom track
@@ -251,8 +343,6 @@ impl SessionPlayback {
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let track = &self.revision.arrangement().tracks()[index];
-        let fader = &mut self.scratch.track_faders[index];
-        let ranges = &compensation.graph.tracks[index].group_output_mutes;
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
         let override_gain = self
@@ -261,92 +351,23 @@ impl SessionPlayback {
             .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
-        if !recording_track
-            && !mixer_recording_track
-            && !track.has_gain_automation()
-            && ranges.is_empty()
-        {
-            let base_mix = track.mix();
-            if !fader.active() {
-                base_mix
-                    .with_channel_gain(fader.current())
-                    .apply_block(audio);
-            } else {
-                for frame in audio.iter_mut() {
-                    *frame = base_mix.with_channel_gain(fader.next()).apply_frame(*frame);
-                }
-            }
-        } else {
-            let fader_arrival = compensation.graph.plan.nodes()
-                [compensation.graph.tracks[index].fader]
-                .output_arrival_frames;
-            let fader_origin = OriginWindow::from_incoming(
-                &compensation.delays,
-                ctx.stamps,
-                fader_arrival,
-                ctx.stamp_summary,
-            );
-            let automated = track.has_gain_automation() || override_gain.is_some();
-            for (i, frame) in audio.iter_mut().enumerate() {
-                let (arrangement_frame, transport_is_running) = fader_origin
-                    .arrangement_frame_and_running(i)
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let live_gain = if recording_track {
-                    self.scratch.live_gain.next(
-                        track,
-                        arrangement_frame,
-                        override_gain,
-                        sample_rate,
-                    )
-                } else {
-                    None
-                };
-                let live_mixer = if mixer_recording_track {
-                    self.scratch.mixer_recording.next_mix_for_track(
-                        track,
-                        arrangement_frame,
-                        sample_rate,
-                    )
-                } else {
-                    Default::default()
-                };
-                let mut mix = if let Some(gain) = live_gain {
-                    track.recording_mix(gain)
-                } else if live_mixer.has_mix_override() {
-                    track.mix_with_live_override(
-                        arrangement_frame,
-                        live_mixer.gain,
-                        live_mixer.balance,
-                    )
-                } else {
-                    track.mix_at(arrangement_frame)
-                };
-                if transport_is_running && !ranges.is_empty() {
-                    let next = ranges.partition_point(|range| range.end() <= arrangement_frame);
-                    if ranges
-                        .get(next)
-                        .is_some_and(|range| range.contains(arrangement_frame))
-                    {
-                        mix.muted = true;
-                    }
-                }
-                let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
-                    fader.follow(mix.channel_gain());
-                    if fader.mute_active() {
-                        let scale = fader.next_mute_scale();
-                        let gain = mix.channel_gain();
-                        mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
-                    } else {
-                        mix
-                    }
-                } else if automated {
-                    mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
-                } else {
-                    mix.with_channel_gain(fader.next())
-                };
-                *frame = mix.apply_frame(*frame);
-            }
-        }
+
+        apply_compensated_track_fader(
+            audio,
+            TrackFaderEnv {
+                index,
+                track,
+                sample_rate,
+                recording_track,
+                mixer_recording_track,
+                override_gain,
+                ctx,
+                compensation,
+                fader: &mut self.scratch.track_faders[index],
+                live_gain: &mut self.scratch.live_gain,
+                mixer_recording: &mut self.scratch.mixer_recording,
+            },
+        )?;
         if !in_place_resident {
             self.scratch.resident_sources[index][..count].copy_from_slice(&scratch.audio[..count]);
         }
@@ -451,81 +472,22 @@ impl SessionPlayback {
         } else {
             &self.scratch.resident_sources[index][..count]
         };
-        let fader_arrival_send = compensation.graph.plan.nodes()
-            [compensation.graph.tracks[index].fader]
-            .output_arrival_frames;
-        let send_automated = track.has_send_automation();
-        for send_index in 0..send_count {
-            let send = &compensation.graph.tracks[index].sends[send_index];
-            let (target, static_gain, edge) = (send.target, send.gain, send.edge);
-            let live_send_active = self.scratch.mixer_recording.affects_send(
-                route.id,
-                send_index,
-                return_buses,
+        route_compensated_track_sends(
+            send_audio,
+            &mut scratch.send,
+            ReturnAccumTarget::Scratch(&mut self.scratch.returns),
+            return_written_mask,
+            TrackSendEnv {
+                index,
+                track_id: route.id,
                 track,
-            );
-            let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
-            if !send_automated && !live_send_active {
-                if target_unwritten {
-                    compensation
-                        .edge_scaled_write_block(
-                            edge,
-                            send_audio,
-                            static_gain,
-                            &mut self.scratch.returns[target][..count],
-                        )
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    *return_written_mask |= 1_u64 << target;
-                } else {
-                    compensation
-                        .edge_scaled_add_block(
-                            edge,
-                            send_audio,
-                            static_gain,
-                            &mut self.scratch.returns[target][..count],
-                        )
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                }
-                continue;
-            }
-            if target_unwritten {
-                self.scratch.returns[target][..count].fill([0.0; 2]);
-                *return_written_mask |= 1_u64 << target;
-            }
-            let buf = &mut scratch.send[..count];
-            let send_origin = OriginWindow::from_incoming(
-                &compensation.delays,
-                ctx.stamps,
-                fader_arrival_send,
-                ctx.stamp_summary,
-            );
-            for (i, (dst, &src)) in buf.iter_mut().zip(send_audio).enumerate() {
-                let gain = send_origin.arrangement_frame_and_running(i).map_or(
-                    static_gain,
-                    |(arr_frame, _)| {
-                        if live_send_active {
-                            self.scratch
-                                .mixer_recording
-                                .next_send_for_track(
-                                    track,
-                                    return_buses,
-                                    send_index,
-                                    arr_frame,
-                                    sample_rate,
-                                )
-                                .unwrap_or_else(|| track.send_gain_at(send_index, arr_frame))
-                        } else {
-                            track.send_gain_at(send_index, arr_frame)
-                        }
-                    },
-                );
-                *dst = [src[0] * gain, src[1] * gain];
-            }
-            compensation
-                .edge_block(edge, buf)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            add_main_track(&mut self.scratch.returns[target][..count], buf);
-        }
+                return_buses,
+                sample_rate,
+                ctx,
+                compensation,
+                mixer_recording: &mut self.scratch.mixer_recording,
+            },
+        )?;
         if let Some(target) = extra_return_target {
             if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
                 self.scratch.returns[target][..count].fill([0.0; 2]);
@@ -666,54 +628,17 @@ impl SessionPlayback {
                 })?;
             if has_feeds {
                 scratch.send[..count].copy_from_slice(&self.scratch.returns[index][..count]);
+            }
+            {
                 let compensation = self
                     .compensation
                     .as_mut()
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let device_count = compensation.graph.returns[index].devices.len();
-                let mut stage_window = crate::signal_graph::BlockStageWindow {
-                    offset: ctx.frame_offset,
-                    stamps: ctx.stamps,
-                    stamp_summary: ctx.stamp_summary,
-                    key_taps: &self.scratch.resident_sources,
-                    key_buf: &mut scratch.key,
+                let buf = if has_feeds {
+                    &mut scratch.send[..count]
+                } else {
+                    &mut self.scratch.returns[index][..count]
                 };
-                for stage in 0..device_count {
-                    let node = compensation.graph.returns[index].devices[stage];
-                    compensation
-                        .process_effect_stage_block(
-                            node,
-                            stage,
-                            &mut self.return_chains[index],
-                            &mut scratch.send[..count],
-                            &mut stage_window,
-                            crate::native_parameter_input::StageIo {
-                                input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_input.native_parameter_state,
-                                    &mut self.native_input.live_native_input,
-                                ),
-                                external,
-                                foreign,
-                                key: None,
-                                observer,
-                            },
-                        )
-                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                }
-                self.finish_compensated_return_from_send_buf(
-                    index,
-                    ctx,
-                    scratch,
-                    capture,
-                    return_written_mask,
-                )
-            } else {
-                let compensation = self
-                    .compensation
-                    .as_mut()
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let bus = &self.revision.arrangement().return_buses()[index];
-                let buf = &mut self.scratch.returns[index][..count];
                 let device_count = compensation.graph.returns[index].devices.len();
                 let mut stage_window = crate::signal_graph::BlockStageWindow {
                     offset: ctx.frame_offset,
@@ -744,15 +669,17 @@ impl SessionPlayback {
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
-                apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
-                let main_edge = compensation.graph.returns[index].main;
-                compensation
-                    .edge_block(main_edge, buf)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                if let Some(capture) = capture.as_mut() {
-                    capture.add(OutputCaptureId::Return(bus.id), ctx.frame_offset, buf)?;
-                }
-                Ok(())
+            }
+            if has_feeds {
+                self.finish_compensated_return_from_send_buf(
+                    index,
+                    ctx,
+                    scratch,
+                    capture,
+                    return_written_mask,
+                )
+            } else {
+                self.finish_compensated_return_in_place(index, ctx, capture)
             }
         })();
         self.telemetry.render_work.finish(work_start);
