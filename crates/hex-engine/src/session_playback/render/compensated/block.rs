@@ -80,15 +80,15 @@ impl SessionPlayback {
                     .is_some_and(|entry| entry.location.track_index() >= self.scratch.routes.len()))
     }
 
-    /// Steady-state block execution for compensated graphs (including
-    /// sidechains, return buses, native effects, VST3 effects/instruments,
-    /// Samplers, automation, metering and observers).
+    /// Block execution for compensated graphs (including pre-roll, Play/Pause
+    /// transitions, sidechains, return buses, native effects, VST3
+    /// effects/instruments, Samplers, automation, metering and observers).
     ///
-    /// Requires the transport stamp ring to hold its retained horizon of
-    /// consecutive running frames so every stage's `OriginWindow` is populated
-    /// and running across the entire chunk `[0..count]`. Startup pre-roll
-    /// retains the per-frame kernel. Track-owned MIDI releases
-    /// are summed into their generators before source effects.
+    /// Stage clocks partition any pre-roll or transport-state transition into
+    /// exact uniform sub-runs without falling back to per-sample graph
+    /// traversal. Parallel wave execution remains gated on a warm uniform stamp
+    /// streak (`>= horizon`). Track-owned MIDI releases are summed into their
+    /// generators before source effects.
     pub(in super::super) fn can_block_compensated_route(&self, count: usize) -> bool {
         if count <= 1
             || count > 256
@@ -109,21 +109,17 @@ impl SessionPlayback {
         let Some(compensation) = self.compensation.as_ref() else {
             return false;
         };
-        if !compensation.graph.supports_block_compensated_routing()
-            || self.scratch.returns.len() != compensation.graph.returns.len()
-        {
-            return false;
-        }
-        compensation.delays.running_stamp_streak() >= compensation.horizon()
+        compensation.graph.supports_block_compensated_routing()
+            && self.scratch.returns.len() == compensation.graph.returns.len()
     }
 
-    /// Steady-state block execution for stopped/paused compensated monitoring.
+    /// Block execution for stopped/paused compensated monitoring (including
+    /// Play-to-Pause drain transitions before `stopped_stamp_streak` reaches
+    /// `horizon`).
     ///
-    /// Once the compensation stamp ring holds at least `horizon` consecutive
-    /// non-running (`!transport_is_running`) stamps, every stage origin across
-    /// `[0..count]` is populated and frozen, avoiding per-sample graph
-    /// traversal and per-sample VST3 staging while idle or monitoring live
-    /// input.
+    /// Stage clocks partition any unpopulated or running-to-stopped transition
+    /// into exact uniform sub-runs, avoiding per-sample graph traversal and
+    /// per-sample VST3 staging while pausing, idle, or monitoring live input.
     pub(in super::super) fn can_block_compensated_monitor(&self, count: usize) -> bool {
         if count <= 1
             || count > 256
@@ -140,12 +136,8 @@ impl SessionPlayback {
         let Some(compensation) = self.compensation.as_ref() else {
             return false;
         };
-        if !compensation.graph.supports_block_compensated_routing()
-            || self.scratch.returns.len() != compensation.graph.returns.len()
-        {
-            return false;
-        }
-        compensation.delays.stopped_stamp_streak() >= compensation.horizon()
+        compensation.graph.supports_block_compensated_routing()
+            && self.scratch.returns.len() == compensation.graph.returns.len()
     }
 
     pub(in super::super) fn render_compensated_monitor_block(
@@ -480,10 +472,19 @@ impl SessionPlayback {
             use_pm_waves,
         } = schedule;
         let ForeignRenderStage { foreign, external } = stage;
-        let parallel_wave_allowed = wave_io
-            .wave
-            .as_deref()
-            .is_some_and(|exec| exec.worker_count() > 0);
+        let stamps_uniform_for_wave = self.compensation.as_ref().is_some_and(|c| {
+            let streak = if ctx.playing {
+                c.delays.running_stamp_streak()
+            } else {
+                c.delays.stopped_stamp_streak()
+            };
+            streak >= c.horizon()
+        });
+        let parallel_wave_allowed = stamps_uniform_for_wave
+            && wave_io
+                .wave
+                .as_deref()
+                .is_some_and(|exec| exec.worker_count() > 0);
         for wave_index in 0..wave_count {
             let full_wave = if use_pm_waves {
                 self.aux_routers

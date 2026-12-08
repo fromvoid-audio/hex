@@ -644,6 +644,7 @@ fn vst3_instrument_prepares_exact_generator_and_authored_notes() {
 struct NoteEndpoint {
     notes: Vec<(usize, hex_lattice::foreign::ForeignNote)>,
     next_offset: usize,
+    segments: usize,
     fail_at: Option<usize>,
     rejected: bool,
     instrument_sample: f32,
@@ -675,13 +676,24 @@ impl ForeignProcessors for NoteEndpoint {
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         assert_eq!(offset, self.next_offset);
-        assert_eq!(frames, [[0.0; 2]]);
+        assert!(!frames.is_empty() && frames.iter().all(|frame| *frame == [0.0; 2]));
         assert_eq!(node.prepared.binding().unwrap().instance, node.device_id);
         assert!(clock.unwrap().transport_is_running().is_some());
+        self.segments += 1;
         self.next_offset += frames.len();
         self.last_bypassed = Some(node.bypassed);
-        self.notes.extend(notes.iter().map(|note| (offset, *note)));
-        if self.fail_at == Some(offset) {
+        self.notes.extend(notes.iter().map(|note| {
+            let local = usize::from(note.frame);
+            assert!(local < frames.len(), "note frame offset must fit segment");
+            (
+                offset + local,
+                hex_lattice::foreign::ForeignNote { frame: 0, ..*note },
+            )
+        }));
+        if self
+            .fail_at
+            .is_some_and(|at| at >= offset && at < offset + frames.len())
+        {
             return Err(DeviceContractError::ForeignProcessingFailed);
         }
         frames.fill(
@@ -706,6 +718,7 @@ impl NoteEndpoint {
         frames: &mut [Frame],
     ) -> Result<(), SessionPlaybackError> {
         self.next_offset = 0;
+        self.segments = 0;
         self.notes.clear();
         if let Some(effect) = &mut self.effect {
             effect.next_offset = 0;
@@ -5191,4 +5204,95 @@ fn foreign_arrangement_clock_restart_handoff_preserves_and_releases_held_hardwar
             && note.pitch == 64),
         "clock-restart handoff must preserve held hardware notes and release them on keyboard change"
     );
+}
+
+#[test]
+fn foreign_instrument_block_render_batches_authored_notes_and_matches_scalar() {
+    let (mut editor, identity) = fixture();
+    let clip = editor.project().tracks()[0].midi_clips()[0].id();
+    // Add an intra-block note-on/off pair and a CC event inside a short 64-frame loop.
+    let start = editor.project().tempo_map().frame_to_beat(2).unwrap();
+    let end = editor.project().tempo_map().frame_to_beat(6).unwrap();
+    let cc_beat = editor.project().tempo_map().frame_to_beat(4).unwrap();
+    let duration = BeatTime::from_raw(end.raw() - start.raw());
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start,
+            duration,
+            pitch: 67,
+            channel: 0,
+            velocity: 110,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::ControlChange(74),
+                points: vec![hex_project::MidiLanePoint {
+                    beat: cc_beat,
+                    channel: 0,
+                    value: 96,
+                }],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 64,
+            enabled: true,
+        }))
+        .unwrap();
+    let revision = prepare(&editor, identity, true).unwrap();
+
+    let mut block_rt = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar_rt = SessionPlayback::new(revision).unwrap();
+    let mut block_ep = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+    let mut scalar_ep = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+
+    block_rt.apply(SessionPlaybackCommand::Play).unwrap();
+    scalar_rt.apply(SessionPlaybackCommand::Play).unwrap();
+
+    const QUANTUM: usize = 8;
+    for cb in 0..16 {
+        if cb == 11 {
+            block_rt.apply(SessionPlaybackCommand::Pause).unwrap();
+            scalar_rt.apply(SessionPlaybackCommand::Pause).unwrap();
+        }
+        let mut block_out = [[0.0_f32; 2]; QUANTUM];
+        block_ep.render(&mut block_rt, &mut block_out).unwrap();
+        assert_eq!(
+            block_ep.segments, 1,
+            "cb={cb}: expected 1 batched foreign instrument segment per 8-frame block, got {}",
+            block_ep.segments
+        );
+
+        let mut scalar_out = [[0.0_f32; 2]; QUANTUM];
+        let mut scalar_notes = Vec::new();
+        for (i, sample) in scalar_out.iter_mut().enumerate() {
+            scalar_ep
+                .render(&mut scalar_rt, std::slice::from_mut(sample))
+                .unwrap();
+            scalar_notes.extend(scalar_ep.notes.iter().map(|&(off, note)| (i + off, note)));
+        }
+        assert_eq!(
+            block_ep.notes, scalar_notes,
+            "cb={cb}: batched instrument notes diverged from scalar"
+        );
+        for i in 0..QUANTUM {
+            assert_eq!(
+                [block_out[i][0].to_bits(), block_out[i][1].to_bits()],
+                [scalar_out[i][0].to_bits(), scalar_out[i][1].to_bits()],
+                "cb={cb} frame={i}: batched instrument PCM diverged from scalar"
+            );
+        }
+    }
 }

@@ -346,15 +346,22 @@ fn wave_clock_window_uniform_fast_path_matches_materialized_stamps() {
         loop_pass: 2,
         start_frame: 0,
         beats,
+        start_perf_frame: 0,
+        perf_base_q: beats.base_q,
+        perf_base_r: beats.base_r,
     };
     runtime
         .push_incoming_stamps(IncomingStamps::Uniform(hist_run), Some(hist_run.summary()))
         .unwrap();
 
+    let inc_beats = beats.shifted(129);
     let inc_run = UniformStampRun {
         len: 64,
         start_frame: 129,
-        beats: beats.shifted(129),
+        beats: inc_beats,
+        start_perf_frame: 129,
+        perf_base_q: inc_beats.base_q,
+        perf_base_r: inc_beats.base_r,
         ..hist_run
     };
     let materialized: Vec<Option<TransportStamp>> =
@@ -538,16 +545,23 @@ fn wave_uniform_clock_delta_and_stage_queries_match_full_window() {
         loop_pass: 1,
         start_frame: 0,
         beats,
+        start_perf_frame: 0,
+        perf_base_q: beats.base_q,
+        perf_base_r: beats.base_r,
     };
     runtime
         .push_incoming_stamps(IncomingStamps::Uniform(hist_run), Some(hist_run.summary()))
         .unwrap();
     runtime.commit_transaction().unwrap();
 
+    let inc0_beats = beats.shifted(129);
     let inc0 = UniformStampRun {
         len: 64,
         start_frame: 129,
-        beats: beats.shifted(129),
+        beats: inc0_beats,
+        start_perf_frame: 129,
+        perf_base_q: inc0_beats.base_q,
+        perf_base_r: inc0_beats.base_r,
         ..hist_run
     };
     let mut w0 = WaveClockWindow::default();
@@ -560,10 +574,14 @@ fn wave_uniform_clock_delta_and_stage_queries_match_full_window() {
         .push_incoming_stamps(IncomingStamps::Uniform(inc0), Some(inc0.summary()))
         .unwrap();
     runtime.commit_transaction().unwrap();
+    let inc1_beats = beats.shifted(193);
     let inc1 = UniformStampRun {
         len: 64,
         start_frame: 193,
-        beats: beats.shifted(193),
+        beats: inc1_beats,
+        start_perf_frame: 193,
+        perf_base_q: inc1_beats.base_q,
+        perf_base_r: inc1_beats.base_r,
         ..hist_run
     };
     let mut w1 = WaveClockWindow::default();

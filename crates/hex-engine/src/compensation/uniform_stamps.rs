@@ -63,8 +63,11 @@ impl UniformBeatFormula {
     }
 }
 
-/// A non-empty contiguous run of canonical-aligned (`performance_frame == arrangement_frame`,
-/// `performance_beat_raw == arrangement_beat_raw`) constant-tempo transport stamps.
+/// A non-empty contiguous run of constant-tempo transport stamps.
+///
+/// Supports both canonical-aligned playback (`start_perf_frame == start_frame`)
+/// and seeked or looped constant-tempo playback where performance and arrangement
+/// timelines advance in lockstep (`+1` frame per sample with the same tempo step).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UniformStampRun {
     pub(crate) len: usize,
@@ -76,9 +79,23 @@ pub(crate) struct UniformStampRun {
     pub(crate) loop_pass: u64,
     pub(crate) start_frame: u64,
     pub(crate) beats: UniformBeatFormula,
+    pub(crate) start_perf_frame: u64,
+    pub(crate) perf_base_q: u64,
+    pub(crate) perf_base_r: u64,
 }
 
 impl UniformStampRun {
+    #[inline]
+    pub(crate) const fn perf_beats(&self) -> UniformBeatFormula {
+        UniformBeatFormula {
+            factor_u64: self.beats.factor_u64,
+            step_q: self.beats.step_q,
+            step_r: self.beats.step_r,
+            base_q: self.perf_base_q,
+            base_r: self.perf_base_r,
+        }
+    }
+
     #[inline]
     pub(crate) const fn summary(&self) -> IncomingStampSummary {
         IncomingStampSummary {
@@ -108,6 +125,25 @@ impl UniformStampRun {
     }
 
     #[inline]
+    pub(crate) const fn perf_frame_at_delay(&self, delay: usize) -> Option<u64> {
+        if delay < self.len {
+            Some(self.start_perf_frame + (self.len - 1 - delay) as u64)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn frames_at_delay(&self, delay: usize) -> Option<(u64, u64)> {
+        if delay < self.len {
+            let idx = (self.len - 1 - delay) as u64;
+            Some((self.start_frame + idx, self.start_perf_frame + idx))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     pub(crate) fn beat_raw_at(&self, offset: usize) -> Option<u64> {
         if offset < self.len {
             Some(self.beats.beat_raw_at(offset))
@@ -126,21 +162,41 @@ impl UniformStampRun {
     }
 
     #[inline]
+    pub(crate) fn perf_beat_raw_at(&self, offset: usize) -> Option<u64> {
+        if offset < self.len {
+            Some(self.perf_beats().beat_raw_at(offset))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn perf_beat_raw_at_delay(&self, delay: usize) -> Option<u64> {
+        if delay < self.len {
+            Some(self.perf_beats().beat_raw_at(self.len - 1 - delay))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     pub(crate) fn stamp(&self, offset: usize) -> Option<TransportStamp> {
         if offset >= self.len {
             return None;
         }
-        let frame = self.start_frame + offset as u64;
-        let beat_raw = self.beats.beat_raw_at(offset);
+        let arr_frame = self.start_frame + offset as u64;
+        let perf_frame = self.start_perf_frame + offset as u64;
+        let arr_beat_raw = self.beats.beat_raw_at(offset);
+        let perf_beat_raw = self.perf_beats().beat_raw_at(offset);
         Some(TransportStamp {
             authored_clock_epoch: self.authored_clock_epoch,
             tempo_micro_bpm: Some(self.tempo_micro_bpm),
-            performance_frame: frame,
+            performance_frame: perf_frame,
             transport_is_running: self.transport_is_running,
-            arrangement_frame: frame,
+            arrangement_frame: arr_frame,
             loop_pass: self.loop_pass,
-            performance_beat_raw: beat_raw,
-            arrangement_beat_raw: Some(beat_raw),
+            performance_beat_raw: perf_beat_raw,
+            arrangement_beat_raw: Some(arr_beat_raw),
             meter: Some(self.meter),
             cycle_beats_raw: self.cycle_beats_raw,
         })
@@ -161,10 +217,14 @@ impl UniformStampRun {
         if drop == 0 {
             *self
         } else {
+            let (perf_base_q, perf_base_r) = self.perf_beats().advance_qr(drop);
             Self {
                 len: keep,
                 start_frame: self.start_frame + drop as u64,
                 beats: self.beats.shifted(drop),
+                start_perf_frame: self.start_perf_frame + drop as u64,
+                perf_base_q,
+                perf_base_r,
                 ..*self
             }
         }
@@ -186,6 +246,8 @@ impl UniformStampRun {
             || self.beats.step_r != next.beats.step_r
             || self.start_frame.checked_add(self.len as u64) != Some(next.start_frame)
             || self.beats.advance_qr(self.len) != (next.beats.base_q, next.beats.base_r)
+            || self.start_perf_frame.checked_add(self.len as u64) != Some(next.start_perf_frame)
+            || self.perf_beats().advance_qr(self.len) != (next.perf_base_q, next.perf_base_r)
         {
             return false;
         }
@@ -202,6 +264,10 @@ impl UniformStampRun {
             let drop = total - max_len;
             self.start_frame += drop as u64;
             self.beats = self.beats.shifted(drop);
+            self.start_perf_frame += drop as u64;
+            let (perf_base_q, perf_base_r) = self.perf_beats().advance_qr(drop);
+            self.perf_base_q = perf_base_q;
+            self.perf_base_r = perf_base_r;
             self.len = max_len;
         }
         true
@@ -257,7 +323,7 @@ impl<'a> IncomingStamps<'a> {
     #[inline]
     pub(crate) fn performance_beat_raw(&self, offset: usize) -> Option<u64> {
         match self {
-            Self::Uniform(run) => run.beat_raw_at(offset),
+            Self::Uniform(run) => run.perf_beat_raw_at(offset),
             Self::Slice(slice) => Some(slice.get(offset)?.as_ref()?.performance_beat_raw),
         }
     }
@@ -313,7 +379,7 @@ impl<'a> IncomingStamps<'a> {
     pub(crate) fn running_performance_frame(&self, offset: usize) -> Option<u64> {
         match self {
             Self::Uniform(run) => (run.transport_is_running && offset < run.len)
-                .then_some(run.start_frame + offset as u64),
+                .then_some(run.start_perf_frame + offset as u64),
             Self::Slice(slice) => slice
                 .get(offset)?
                 .as_ref()
@@ -343,8 +409,8 @@ impl<'a> IncomingStamps<'a> {
         match self {
             Self::Uniform(run) => {
                 if run.transport_is_running && offset < run.len {
-                    let frame = run.start_frame + offset as u64;
-                    Some((frame, frame))
+                    let off = offset as u64;
+                    Some((run.start_frame + off, run.start_perf_frame + off))
                 } else {
                     None
                 }
@@ -360,7 +426,10 @@ impl<'a> IncomingStamps<'a> {
     #[inline]
     pub(crate) fn frames_at(&self, offset: usize) -> Option<(u64, u64)> {
         match self {
-            Self::Uniform(run) => run.frame_at(offset).map(|f| (f, f)),
+            Self::Uniform(run) => (offset < run.len).then(|| {
+                let off = offset as u64;
+                (run.start_frame + off, run.start_perf_frame + off)
+            }),
             Self::Slice(slice) => {
                 let s = slice.get(offset)?.as_ref()?;
                 Some((s.arrangement_frame, s.performance_frame))
@@ -435,6 +504,9 @@ mod tests {
             loop_pass,
             start_frame,
             beats,
+            start_perf_frame: start_frame,
+            perf_base_q: beats.base_q,
+            perf_base_r: beats.base_r,
         }
     }
 
@@ -444,9 +516,8 @@ mod tests {
             for &micro_bpm in &[20_000_000_u32, 120_000_000, 127_345_678, 300_000_000] {
                 let map = TempoMap::constant(rate, Tempo::new(micro_bpm).unwrap()).unwrap();
                 let prepared = PreparedTempoMap::prepare(map.clone(), rate).unwrap();
-                assert!(prepared.single_constant_tempo_beat_formula(0, 16).is_none());
                 assert!(prepared.single_constant_tempo_beat_formula(1, 0).is_none());
-                for &start in &[1_u64, 257, 48_001, 5_760_000] {
+                for &start in &[0_u64, 1, 257, 48_001, 5_760_000] {
                     let (got_bpm, formula) = prepared
                         .single_constant_tempo_beat_formula(start, 256)
                         .unwrap();
@@ -682,6 +753,186 @@ mod tests {
                 larger_fast2.stamp_at_delay(d),
                 larger_oracle2.stamp_at_delay(d),
                 "copied PureUniform delay {d}"
+            );
+        }
+    }
+
+    #[test]
+    fn uniform_stamps_and_periodic_formula_match_materialized_when_perf_differs_from_arrangement() {
+        use crate::prepared_tempo::{
+            MidiTiming, PreparedPeriodicSessionTempo, SessionBaseTimingView, SessionTimingView,
+        };
+        use crate::wave_executor::{WaveClockWindow, WaveStageClock};
+        use hex_project::LoopRegion;
+
+        let rate = 44_100_u32;
+        let map = TempoMap::constant(rate, Tempo::new(143_000_000).unwrap()).unwrap();
+        let prepared = PreparedTempoMap::prepare(map, rate).unwrap();
+        let loop_region = LoopRegion::new(1_184_224, 2_368_448, true).unwrap();
+        let periodic = PreparedPeriodicSessionTempo::prepare(&prepared, loop_region).unwrap();
+        let view =
+            SessionTimingView::from_base(SessionBaseTimingView::Periodic(periodic.view(&prepared)));
+
+        // 1. Periodic beat formula matches frame_to_beat across cycle 0, cycle 1, cycle 5,
+        //    loop-start seam, and returns None when crossing a loop seam.
+        for &start in &[
+            0_u64,
+            1_184_000,
+            1_184_224,
+            1_184_352,
+            2_368_448,
+            2_368_576,
+            1_184_224 + 5 * 1_184_224 + 1024,
+        ] {
+            let (bpm, formula) = view
+                .single_constant_tempo_beat_formula(start, 128)
+                .unwrap_or_else(|| panic!("expected periodic formula at start={start}"));
+            assert_eq!(bpm, 143_000_000);
+            for i in [0_usize, 1, 17, 63, 127] {
+                let expected = view.frame_to_beat(start + i as u64).unwrap().raw();
+                assert_eq!(formula.beat_raw_at(i), expected, "start={start} i={i}");
+            }
+        }
+        assert!(
+            view.single_constant_tempo_beat_formula(1_184_200, 64)
+                .is_none(),
+            "crossing loop start must fall back"
+        );
+        assert!(
+            view.single_constant_tempo_beat_formula(2_368_400, 64)
+                .is_none(),
+            "crossing loop wrap must fall back"
+        );
+
+        // 2. UniformStampRun with start_perf_frame != start_frame matches materialized stamps
+        //    across CompensationRuntime, OriginWindow, WaveClockWindow, and WaveUniformClock.
+        let arr_start = 1_184_224_u64;
+        let perf_start = 2_368_448_u64; // 1 full loop cycle ahead of arrangement
+        let (bpm, arr_hist_beats) = prepared
+            .single_constant_tempo_beat_formula(arr_start, 256)
+            .unwrap();
+        let (_, perf_hist_beats) = view
+            .single_constant_tempo_beat_formula(perf_start, 256)
+            .unwrap();
+        let hist_run = UniformStampRun {
+            len: 256,
+            authored_clock_epoch: NonZeroU64::new(4),
+            tempo_micro_bpm: bpm,
+            transport_is_running: true,
+            meter: Meter::new(4, 4).unwrap(),
+            cycle_beats_raw: Some(periodic.beat_range_raw()),
+            loop_pass: 1,
+            start_frame: arr_start,
+            beats: arr_hist_beats,
+            start_perf_frame: perf_start,
+            perf_base_q: perf_hist_beats.base_q,
+            perf_base_r: perf_hist_beats.base_r,
+        };
+        let (_, arr_inc_beats) = prepared
+            .single_constant_tempo_beat_formula(arr_start + 256, 128)
+            .unwrap();
+        let (_, perf_inc_beats) = view
+            .single_constant_tempo_beat_formula(perf_start + 256, 128)
+            .unwrap();
+        let inc_run = UniformStampRun {
+            len: 128,
+            start_frame: arr_start + 256,
+            beats: arr_inc_beats,
+            start_perf_frame: perf_start + 256,
+            perf_base_q: perf_inc_beats.base_q,
+            perf_base_r: perf_inc_beats.base_r,
+            ..hist_run
+        };
+
+        let mut rt_fast = make_runtime(255);
+        let mut rt_oracle = make_runtime(255);
+        rt_fast.begin_transaction().unwrap();
+        rt_fast.push_uniform_transport_stamps(hist_run).unwrap();
+        rt_fast.commit_transaction().unwrap();
+        rt_oracle.begin_transaction().unwrap();
+        for i in 0..hist_run.len {
+            rt_oracle
+                .push_transport_stamp(hist_run.stamp(i).unwrap())
+                .unwrap();
+        }
+        rt_oracle.commit_transaction().unwrap();
+
+        let inc_slice: Vec<Option<TransportStamp>> =
+            (0..inc_run.len).map(|i| inc_run.stamp(i)).collect();
+        let mut w_fast = WaveClockWindow::default();
+        w_fast.fill_from_compensated_delays(
+            &rt_fast,
+            IncomingStamps::Uniform(inc_run),
+            255,
+            &mut [],
+        );
+        let mut w_slow = WaveClockWindow::default();
+        w_slow.fill_from_compensated_delays(
+            &rt_oracle,
+            IncomingStamps::Slice(&inc_slice),
+            255,
+            &mut [],
+        );
+        let u0 = w_fast.uniform_clock().expect("expected WaveUniformClock");
+
+        // Advancing by 128 frames must preserve both arrangement and performance timelines.
+        let (_, arr_inc2) = prepared
+            .single_constant_tempo_beat_formula(arr_start + 384, 128)
+            .unwrap();
+        let (_, perf_inc2) = view
+            .single_constant_tempo_beat_formula(perf_start + 384, 128)
+            .unwrap();
+        let inc2 = UniformStampRun {
+            len: 128,
+            start_frame: arr_start + 384,
+            beats: arr_inc2,
+            start_perf_frame: perf_start + 384,
+            perf_base_q: perf_inc2.base_q,
+            perf_base_r: perf_inc2.base_r,
+            ..hist_run
+        };
+        rt_fast.begin_transaction().unwrap();
+        rt_fast.push_uniform_transport_stamps(inc_run).unwrap();
+        rt_fast.commit_transaction().unwrap();
+        let mut w_fast2 = WaveClockWindow::default();
+        w_fast2.fill_from_compensated_delays(&rt_fast, IncomingStamps::Uniform(inc2), 255, &mut []);
+        let u1 = w_fast2
+            .uniform_clock()
+            .expect("expected advanced WaveUniformClock");
+        assert_eq!(u1.frame_delta_from(&u0), Some(128));
+        assert_eq!(u0.advanced(128), Some(u1));
+
+        // Compare every NativeInstrumentClock query across WaveStageClock (uniform vs slow).
+        for delay in [0_u32, 64, 128, 255] {
+            let cf = WaveStageClock::for_test(&w_fast, delay);
+            let cs = WaveStageClock::for_test(&w_slow, delay);
+            for offset in [0_usize, 1, 63, 127] {
+                assert_eq!(cf.beat_at_offset(offset), cs.beat_at_offset(offset));
+                assert_eq!(
+                    cf.arrangement_beat_at_offset(offset),
+                    cs.arrangement_beat_at_offset(offset)
+                );
+                assert_ne!(
+                    cf.beat_at_offset(offset),
+                    cf.arrangement_beat_at_offset(offset),
+                    "performance and arrangement beats must stay distinct"
+                );
+                assert_eq!(
+                    cf.performance_frame_at_offset(offset),
+                    cs.performance_frame_at_offset(offset)
+                );
+                assert_eq!(
+                    cf.arrangement_frame_at_offset(offset),
+                    cs.arrangement_frame_at_offset(offset)
+                );
+            }
+            assert_eq!(
+                cf.contiguous_running_frames(0, 128),
+                cs.contiguous_running_frames(0, 128)
+            );
+            assert_eq!(
+                cf.arrangement_beat_range(0, 128),
+                cs.arrangement_beat_range(0, 128)
             );
         }
     }

@@ -470,6 +470,13 @@ pub struct WaveStageClock<'a> {
     pub(super) delay: u32,
 }
 
+#[cfg(test)]
+impl<'a> WaveStageClock<'a> {
+    pub(crate) const fn for_test(window: &'a WaveClockWindow, delay: u32) -> Self {
+        Self { window, delay }
+    }
+}
+
 impl NativeInstrumentClock for WaveStageClock<'_> {
     fn arrangement_meter_at_offset(&self, offset: usize) -> Option<(u8, u8)> {
         if self.window.uniform_incoming.is_some() {
@@ -488,7 +495,7 @@ impl NativeInstrumentClock for WaveStageClock<'_> {
     fn beat_at_offset(&self, offset: usize) -> Option<u64> {
         if self.window.uniform_incoming.is_some() {
             let (run, idx) = self.window.uniform_lookup(self.delay, offset)?;
-            return Some(run.beats.beat_raw_at(idx));
+            return Some(run.perf_beats().beat_raw_at(idx));
         }
         self.window
             .stamp_ref(self.delay, offset)?
@@ -552,7 +559,7 @@ impl NativeInstrumentClock for WaveStageClock<'_> {
             let (run, idx) = self.window.uniform_lookup(self.delay, offset)?;
             return run
                 .transport_is_running
-                .then_some(run.start_frame + idx as u64);
+                .then_some(run.start_perf_frame + idx as u64);
         }
         self.window
             .stamp_ref(self.delay, offset)
@@ -584,22 +591,26 @@ impl NativeInstrumentClock for WaveStageClock<'_> {
             if !first_run.transport_is_running || !last_run.transport_is_running {
                 return None;
             }
-            let f0 = first_run.start_frame.checked_add(first_idx as u64)?;
-            let expected_last = f0.checked_add((len - 1) as u64)?;
+            let arr0 = first_run.start_frame.checked_add(first_idx as u64)?;
+            let perf0 = first_run.start_perf_frame.checked_add(first_idx as u64)?;
+            let expected_arr_last = arr0.checked_add((len - 1) as u64)?;
+            let expected_perf_last = perf0.checked_add((len - 1) as u64)?;
             let delay_usize = self.delay as usize;
             if first_offset >= delay_usize || last_offset < delay_usize {
                 // Entire span lies within one uniform run (`inc` or `hist`).
-                return Some((f0, f0));
+                return Some((arr0, perf0));
             }
             // Span crosses the `hist -> inc` boundary: contiguous iff `hist` ends right before `inc`.
             let hist = self.window.uniform_history.as_ref()?;
-            let _ = last_idx;
             if hist.transport_is_running
                 && inc.transport_is_running
                 && hist.start_frame.checked_add(hist.len as u64) == Some(inc.start_frame)
-                && last_run.start_frame.checked_add(last_idx as u64) == Some(expected_last)
+                && hist.start_perf_frame.checked_add(hist.len as u64) == Some(inc.start_perf_frame)
+                && last_run.start_frame.checked_add(last_idx as u64) == Some(expected_arr_last)
+                && last_run.start_perf_frame.checked_add(last_idx as u64)
+                    == Some(expected_perf_last)
             {
-                return Some((f0, f0));
+                return Some((arr0, perf0));
             }
             return None;
         }

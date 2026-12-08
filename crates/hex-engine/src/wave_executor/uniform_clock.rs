@@ -40,9 +40,14 @@ impl WaveUniformClock {
         delta: usize,
     ) -> Option<crate::compensation::UniformStampRun> {
         let start_frame = run.start_frame.checked_add(delta as u64)?;
+        let start_perf_frame = run.start_perf_frame.checked_add(delta as u64)?;
+        let (perf_base_q, perf_base_r) = run.perf_beats().advance_qr(delta);
         Some(crate::compensation::UniformStampRun {
             start_frame,
             beats: run.beats.shifted(delta),
+            start_perf_frame,
+            perf_base_q,
+            perf_base_r,
             ..*run
         })
     }
@@ -65,6 +70,8 @@ impl WaveUniformClock {
             && curr.beats.step_r == base.beats.step_r
             && base.start_frame.checked_add(delta as u64) == Some(curr.start_frame)
             && base.beats.advance_qr(delta) == (curr.beats.base_q, curr.beats.base_r)
+            && base.start_perf_frame.checked_add(delta as u64) == Some(curr.start_perf_frame)
+            && base.perf_beats().advance_qr(delta) == (curr.perf_base_q, curr.perf_base_r)
     }
 
     /// If `self` is bitwise-identical to `base` advanced forward by `delta`
@@ -125,7 +132,7 @@ impl NativeInstrumentClock for WaveUniformStageClock<'_> {
     }
     fn beat_at_offset(&self, offset: usize) -> Option<u64> {
         let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
-        Some(run.beats.beat_raw_at(idx))
+        Some(run.perf_beats().beat_raw_at(idx))
     }
     fn tempo_micro_bpm_at_offset(&self, offset: usize) -> Option<u32> {
         let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
@@ -155,7 +162,7 @@ impl NativeInstrumentClock for WaveUniformStageClock<'_> {
     fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
         let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
         run.transport_is_running
-            .then_some(run.start_frame + idx as u64)
+            .then_some(run.start_perf_frame + idx as u64)
     }
     fn transport_is_running(&self) -> Option<bool> {
         let (run, _) = self.uniform.uniform_lookup(self.delay, 0)?;
@@ -177,19 +184,23 @@ impl NativeInstrumentClock for WaveUniformStageClock<'_> {
         if !first_run.transport_is_running || !last_run.transport_is_running {
             return None;
         }
-        let f0 = first_run.start_frame.checked_add(first_idx as u64)?;
-        let expected_last = f0.checked_add((len - 1) as u64)?;
+        let arr0 = first_run.start_frame.checked_add(first_idx as u64)?;
+        let perf0 = first_run.start_perf_frame.checked_add(first_idx as u64)?;
+        let expected_arr_last = arr0.checked_add((len - 1) as u64)?;
+        let expected_perf_last = perf0.checked_add((len - 1) as u64)?;
         let delay_usize = self.delay as usize;
         if first_offset >= delay_usize || last_offset < delay_usize {
-            return Some((f0, f0));
+            return Some((arr0, perf0));
         }
         let hist = self.uniform.uniform_history.as_ref()?;
         if hist.transport_is_running
             && inc.transport_is_running
             && hist.start_frame.checked_add(hist.len as u64) == Some(inc.start_frame)
-            && last_run.start_frame.checked_add(last_idx as u64) == Some(expected_last)
+            && hist.start_perf_frame.checked_add(hist.len as u64) == Some(inc.start_perf_frame)
+            && last_run.start_frame.checked_add(last_idx as u64) == Some(expected_arr_last)
+            && last_run.start_perf_frame.checked_add(last_idx as u64) == Some(expected_perf_last)
         {
-            return Some((f0, f0));
+            return Some((arr0, perf0));
         }
         None
     }

@@ -137,7 +137,10 @@ impl PreparedTempoMap {
         start_frame: u64,
         count: usize,
     ) -> Option<(u32, crate::compensation::UniformBeatFormula)> {
-        if count == 0 || start_frame == 0 || self.canonical.points().len() != 1 {
+        if count == 0
+            || self.canonical.points().len() != 1
+            || self.canonical.points()[0].beat() != BeatTime::ZERO
+        {
             return None;
         }
         let end_frame = start_frame.checked_add((count - 1) as u64)?;
@@ -151,7 +154,7 @@ impl PreparedTempoMap {
         let step_num = micro_bpm_u64 << 32;
         let step_q = step_num / factor_u64;
         let step_r = step_num % factor_u64;
-        let steps = (count - 1) as u128;
+        let steps = count as u128;
         let fits_u64 = steps
             .checked_mul(u128::from(step_q) + 1)
             .and_then(|delta| u128::from(base_q).checked_add(delta))

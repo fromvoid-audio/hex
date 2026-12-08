@@ -287,15 +287,44 @@ impl ReturnEffectTailBank {
                         process(&in_clock, Some(&out_clock))
                     }
                     MainTailClock::Window(runtime, stamps) => {
-                        let origin = |delay| {
-                            crate::compensation::OriginWindow::from_incoming(
-                                &runtime.delays,
-                                stamps,
-                                delay,
-                                None,
-                            )
-                        };
-                        process(&origin(arrival), Some(&origin(output_arrival)))
+                        let in_origin = crate::compensation::OriginWindow::from_incoming(
+                            &runtime.delays,
+                            stamps,
+                            arrival,
+                            None,
+                        );
+                        let out_origin = crate::compensation::OriginWindow::from_incoming(
+                            &runtime.delays,
+                            stamps,
+                            output_arrival,
+                            None,
+                        );
+                        let count = frames.len();
+                        let mut sub_start = 0usize;
+                        let mut res = Ok(());
+                        while sub_start < count {
+                            let sub_end = crate::compensation::OriginWindow::next_clock_subrun_end(
+                                &in_origin,
+                                &out_origin,
+                                sub_start,
+                                count,
+                            );
+                            let sub_in = in_origin.subwindow(sub_start);
+                            let sub_out = out_origin.subwindow(sub_start);
+                            res = tail.chain.process_range_with_foreign(
+                                entry..entry + 1,
+                                &mut frames[sub_start..sub_end],
+                                frame_offset + sub_start,
+                                Some(&sub_in),
+                                Some(&sub_out),
+                                foreign,
+                            );
+                            if res.is_err() {
+                                break;
+                            }
+                            sub_start = sub_end;
+                        }
+                        res
                     }
                     MainTailClock::Timeline(clock) => {
                         if arrival != 0 {

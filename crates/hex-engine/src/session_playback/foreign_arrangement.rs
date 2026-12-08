@@ -30,7 +30,7 @@ mod render;
 pub(super) use handoff::{Handoff, HeldInstrumentCut, INCOMPATIBLE_HANDOFF};
 pub(super) use handoff_plan::HandoffPlanRequest;
 use live_keys::Input;
-pub(super) use render::{FrameRenderIo, SessionRoute};
+pub(super) use render::{BlockRenderIo, FrameRenderIo, SessionRoute};
 
 const MAX_AUTHORED_EVENTS_AT_CUT: usize = 2 * MAX_FOREIGN_NOTES;
 const MAX_RENDER_EVENTS: usize = MAX_AUTHORED_EVENTS_AT_CUT

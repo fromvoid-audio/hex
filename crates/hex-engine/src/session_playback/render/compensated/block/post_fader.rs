@@ -64,6 +64,18 @@ fn apply_compensated_track_fader(
         live_gain,
         mixer_recording,
     } = env;
+    let fader_arrival = compensation.graph.plan.nodes()[compensation.graph.tracks[index].fader]
+        .output_arrival_frames;
+    let missing = (fader_arrival as usize)
+        .saturating_sub(compensation.delays.valid_stamp_len())
+        .min(audio.len());
+    if missing > 0 {
+        audio[..missing].fill([0.0; 2]);
+        if missing == audio.len() {
+            return Ok(());
+        }
+    }
+    let audio = &mut audio[missing..];
     let ranges = &compensation.graph.tracks[index].group_output_mutes;
     if !recording_track
         && !mixer_recording_track
@@ -82,8 +94,6 @@ fn apply_compensated_track_fader(
         }
         return Ok(());
     }
-    let fader_arrival = compensation.graph.plan.nodes()[compensation.graph.tracks[index].fader]
-        .output_arrival_frames;
     let fader_origin = OriginWindow::from_incoming(
         &compensation.delays,
         ctx.stamps,
@@ -93,7 +103,7 @@ fn apply_compensated_track_fader(
     let automated = track.has_gain_automation() || override_gain.is_some();
     for (i, frame) in audio.iter_mut().enumerate() {
         let (arrangement_frame, transport_is_running) = fader_origin
-            .arrangement_frame_and_running(i)
+            .arrangement_frame_and_running(missing + i)
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let live_gain_sample = if recording_track {
             live_gain.next(track, arrangement_frame, override_gain, sample_rate)

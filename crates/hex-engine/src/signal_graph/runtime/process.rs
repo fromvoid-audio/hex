@@ -261,31 +261,76 @@ impl SignalRuntime {
             false
         };
         let planned = &self.graph.plan.nodes()[node];
+        let input_arrival = planned.input_arrival_frames;
+        let output_arrival = planned.output_arrival_frames;
         let input_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
             window.stamps,
-            planned.input_arrival_frames,
+            input_arrival,
             window.stamp_summary,
         );
         let output_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
             window.stamps,
-            planned.output_arrival_frames,
+            output_arrival,
             window.stamp_summary,
         );
-        crate::native_parameter_input::process_range_with_key(
-            chain,
-            index..index + 1,
-            frames,
-            crate::native_parameter_input::StageTiming {
-                offset: window.offset,
-                clock: Some(&input_clock),
-                output_clock: Some(&output_clock),
-                input_arrival: planned.input_arrival_frames,
-                output_arrival: planned.output_arrival_frames,
-            },
-            io.with_key(has_key.then_some(&window.key_buf[..count])),
-        )
+        let uniform_streak = match window.stamp_summary {
+            Some(summary) if summary.transport_is_running => self.delays.running_stamp_streak(),
+            Some(_) => self.delays.stopped_stamp_streak(),
+            None => 0,
+        };
+        if input_arrival <= uniform_streak && output_arrival <= uniform_streak {
+            return crate::native_parameter_input::process_range_with_key(
+                chain,
+                index..index + 1,
+                frames,
+                crate::native_parameter_input::StageTiming {
+                    offset: window.offset,
+                    clock: Some(&input_clock),
+                    output_clock: Some(&output_clock),
+                    input_arrival,
+                    output_arrival,
+                },
+                io.with_key(has_key.then_some(&window.key_buf[..count])),
+            );
+        }
+        // Pre-roll or Play/Pause transition: partition `[0..count]` into
+        // maximal contiguous runs with constant input/output running state and
+        // authored clock epoch so every stage sees the exact same clock state
+        // as per-frame processing and silences output frames whose content
+        // origin has not yet arrived.
+        let mut sub_start = 0usize;
+        while sub_start < count {
+            let output_missing = output_clock.transport_is_running_at(sub_start).is_none();
+            let sub_end = crate::compensation::OriginWindow::next_clock_subrun_end(
+                &input_clock,
+                &output_clock,
+                sub_start,
+                count,
+            );
+            let sub_in = input_clock.subwindow(sub_start);
+            let sub_out = output_clock.subwindow(sub_start);
+            crate::native_parameter_input::process_range_with_key(
+                chain,
+                index..index + 1,
+                &mut frames[sub_start..sub_end],
+                crate::native_parameter_input::StageTiming {
+                    offset: window.offset + sub_start,
+                    clock: Some(&sub_in),
+                    output_clock: Some(&sub_out),
+                    input_arrival,
+                    output_arrival,
+                },
+                io.reborrow()
+                    .with_key(has_key.then_some(&window.key_buf[sub_start..sub_end])),
+            )?;
+            if output_missing {
+                frames[sub_start..sub_end].fill([0.0; 2]);
+            }
+            sub_start = sub_end;
+        }
+        Ok(())
     }
 
     pub(crate) fn process_main_block(

@@ -82,6 +82,10 @@ const WORKER_CONTROL_CAPACITY: usize = 4;
 /// `WaveClockWindow` `Arc` can never wedge `prepare_clock()` on subsequent waves.
 const CLOCK_POOL_SIZE: usize = WORKER_CONTROL_CAPACITY + 2;
 
+/// Number of cached LPT wave schedules kept warm for multi-pass hybrid waves
+/// and return/group waves without thrashing.
+const LPT_CACHE_SIZE: usize = 4;
+
 mod executor;
 mod sync;
 #[cfg(test)]
@@ -145,7 +149,8 @@ pub struct AudioWorkerPool {
     worker_plan_lens: [usize; MAX_WORKERS],
     worker_plan_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
     lpt_plan_dirty: bool,
-    lpt_cache: [LptCachedPlan; 2],
+    lpt_cache: [LptCachedPlan; LPT_CACHE_SIZE],
+    lpt_cache_next: usize,
     lpt_last_hit: Option<usize>,
     #[cfg(test)]
     waves_executed: usize,
@@ -250,7 +255,8 @@ impl AudioWorkerPool {
             worker_plan_lens: [0; MAX_WORKERS],
             worker_plan_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
             lpt_plan_dirty: true,
-            lpt_cache: [LptCachedPlan::EMPTY; 2],
+            lpt_cache: [LptCachedPlan::EMPTY; LPT_CACHE_SIZE],
+            lpt_cache_next: 0,
             lpt_last_hit: None,
             #[cfg(test)]
             waves_executed: 0,
