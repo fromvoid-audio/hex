@@ -130,6 +130,18 @@ impl MacosContainmentPolicy {
         executable: &Path,
         executable_roots: &[PathBuf],
     ) -> Result<String, ContainmentError> {
+        self.render_profile_for_canonical(executable, executable_roots)
+            .map(|(profile, _)| profile)
+    }
+
+    /// Canonicalize `executable` once and return both the rendered Seatbelt
+    /// profile and that exact canonical path so callers never re-canonicalize
+    /// between profile rendering and `Command::new`.
+    pub(crate) fn render_profile_for_canonical(
+        &self,
+        executable: &Path,
+        executable_roots: &[PathBuf],
+    ) -> Result<(String, PathBuf), ContainmentError> {
         let (canonical_exec, canonical_roots) = self.validate(executable)?;
         if executable_roots.len() > MAX_ALLOWED_ROOTS {
             return Err(ContainmentError::TooManyAllowedRoots);
@@ -195,7 +207,7 @@ impl MacosContainmentPolicy {
             profile.push_str(&root.to_string_lossy());
             profile.push_str("\"))\n");
         }
-        Ok(profile)
+        Ok((profile, canonical_exec))
     }
 }
 
@@ -218,8 +230,7 @@ pub fn run_contained(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<MacosContainmentReceipt, ContainmentError> {
-    let profile = policy.render_profile(executable)?;
-    let (canonical_exec, _) = policy.validate(executable)?;
+    let (profile, canonical_exec) = policy.render_profile_for_canonical(executable, &[])?;
     let profile_sha256 = hash(profile.as_bytes());
 
     let mut cmd = Command::new(&policy.sandbox_exec);
@@ -356,7 +367,7 @@ fn run_child_with_poll(
             }
             let slice = remaining.min(Duration::from_millis(1));
             let ts = Timespec {
-                tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+                tv_sec: i64::try_from(slice.as_secs()).unwrap_or(i64::MAX),
                 tv_nsec: i64::from(slice.subsec_nanos()),
             };
             let _ = poll(&mut [], Some(&ts));
@@ -532,7 +543,7 @@ fn drain_pipes_bounded(
     while (!stdout.eof || !stderr.eof) && !stdout.overflow && !stderr.overflow {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let ts = Timespec {
-            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(0),
+            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(remaining.subsec_nanos()),
         };
         let (out_revents, err_revents) = match poll_pipe_pair(

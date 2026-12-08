@@ -10,6 +10,7 @@
 #include <clap/ext/latency.h>
 #include <clap/ext/tail.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
@@ -61,10 +62,25 @@ struct Owner   {
     }
   }
 };
+static int g_proto_fd=-1;
+static int isolate_protocol_fd() {
+  int fd=fcntl(STDIN_FILENO,F_DUPFD_CLOEXEC,3);
+  if(fd<0)return -1;
+  int devnull=open("/dev/null",O_RDONLY|O_CLOEXEC);
+  if(devnull>=0) {
+    if(devnull!=STDIN_FILENO) {
+      while(dup2(devnull,STDIN_FILENO)<0&&errno==EINTR) {}
+      close(devnull);
+    }
+  } else {
+    close(STDIN_FILENO);
+  }
+  return fd;
+}
 static void io(void* p,size_t n,bool output)  {
   auto b=static_cast<uint8_t*>(p);
   while(n)  {
-    auto got=output?write(0,b,n):read(0,b,n);
+    auto got=output?write(g_proto_fd,b,n):read(g_proto_fd,b,n);
     if(got<0&&errno==EINTR)continue;
     check(got>0,"IPC transfer failed");
     b+=got;
@@ -89,7 +105,7 @@ static void check_stdin_eof(const char* reason) {
   uint8_t extra = 0;
   ssize_t got = 0;
   do {
-    got = read(0, &extra, 1);
+    got = read(g_proto_fd, &extra, 1);
   } while (got < 0 && errno == EINTR);
   check(got == 0, reason);
 }
@@ -116,6 +132,8 @@ int main(int argc,char** argv)  {
     std::fprintf(stderr,"failed to disable core dumps: %s\n",std::strerror(errno));
     return 2;
   }
+  g_proto_fd=isolate_protocol_fd();
+  if(g_proto_fd<0)return 2;
   try  {
     check(argc==3,"arguments");
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -428,11 +446,14 @@ int main(int argc,char** argv)  {
 #else
     io(packet.b.data(),packet.b.size(),true);
 #endif
+    close(g_proto_fd);
     return 0;
   }catch(const std::exception& e)  {
+    close(g_proto_fd);
     std::fprintf(stderr,"controlled offline refusal: %s\n",e.what());
     return 2;
   }catch(...)  {
+    close(g_proto_fd);
     std::fputs("controlled offline refusal: unknown exception\n",stderr);
     return 2;
   }

@@ -50,11 +50,8 @@ impl PersistentClapSession {
         let helper_path = root.helper_path()?;
         let allowed_root = root.root().to_path_buf();
         let policy = MacosContainmentPolicy::new(vec![allowed_root.clone()]);
-        let profile = policy
-            .render_profile_with_executable_roots(&helper_path, &[allowed_root])
-            .map_err(PersistentError::Containment)?;
-        let (canonical_helper, _) = policy
-            .validate(&helper_path)
+        let (profile, canonical_helper) = policy
+            .render_profile_for_canonical(&helper_path, &[allowed_root])
             .map_err(PersistentError::Containment)?;
         let profile_sha256 = hash(profile.as_bytes());
         let instance_gen = NEXT_INSTANCE_GEN.fetch_add(1, Ordering::Relaxed);

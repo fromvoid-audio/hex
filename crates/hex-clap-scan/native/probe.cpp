@@ -2,6 +2,7 @@
 #include <clap/entry.h>
 #include <clap/factory/plugin-factory.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
@@ -78,10 +79,25 @@ struct Module  {
     }
   }
 };
+static int g_proto_fd=-1;
+static int isolate_protocol_fd() {
+  int fd=fcntl(STDIN_FILENO,F_DUPFD_CLOEXEC,3);
+  if(fd<0)return -1;
+  int devnull=open("/dev/null",O_RDONLY|O_CLOEXEC);
+  if(devnull>=0) {
+    if(devnull!=STDIN_FILENO) {
+      while(dup2(devnull,STDIN_FILENO)<0&&errno==EINTR) {}
+      close(devnull);
+    }
+  } else {
+    close(STDIN_FILENO);
+  }
+  return fd;
+}
 static void write_all(const std::vector<uint8_t>& bytes) {
   size_t at=0;
   while(at<bytes.size()) {
-    auto n=write(STDIN_FILENO,bytes.data()+at,bytes.size()-at);
+    auto n=write(g_proto_fd,bytes.data()+at,bytes.size()-at);
     if(n<0 && errno==EINTR)continue;
     check(n>0,"protocol write failed");
     at+=size_t(n);
@@ -105,6 +121,8 @@ int main(int argc,char** argv) {
   if(argc!=3)return 2;
   rlimit core {};
   if(setrlimit(RLIMIT_CORE,&core)!=0)return 2;
+  g_proto_fd=isolate_protocol_fd();
+  if(g_proto_fd<0)return 2;
   try  {
     auto request=parse_nonzero_u64(argv[2],"request identity");
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -160,11 +178,14 @@ int main(int argc,char** argv) {
 #else
     write_all(packet.bytes);
 #endif
+    close(g_proto_fd);
     return 0;
   }catch(const std::exception& e) {
+    close(g_proto_fd);
     std::fprintf(stderr,"clap probe: %s\n",e.what());
     return 2;
   }catch(...) {
+    close(g_proto_fd);
     std::fputs("clap probe: unknown exception\n",stderr);
     return 2;
   }
