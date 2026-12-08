@@ -424,9 +424,32 @@ pub(crate) fn is_unsupported_directory_sync(error: &io::Error) -> bool {
     false
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn open_retry_eintr(
+    path: &Path,
+    flags: rustix::fs::OFlags,
+    mode: rustix::fs::Mode,
+) -> io::Result<File> {
+    loop {
+        match rustix::fs::open(path, flags, mode) {
+            Ok(fd) => return Ok(File::from(fd)),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(io::Error::from(err)),
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn sync_directory(dir: &Path) -> io::Result<()> {
-    match File::open(dir).and_then(|file| file.sync_all()) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let opened = open_retry_eintr(
+        dir,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let opened = File::open(dir);
+    match opened.and_then(|file| file.sync_all()) {
         Ok(()) => Ok(()),
         Err(error) if is_unsupported_directory_sync(&error) => {
             eprintln!(
@@ -450,4 +473,24 @@ pub(crate) fn sync_parent_directory(path: &Path) -> io::Result<()> {
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     sync_directory(parent)
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod directory_sync_tests {
+    use super::*;
+
+    #[test]
+    fn sync_directory_rejects_regular_files() {
+        let dir =
+            std::env::temp_dir().join(format!("hex-export-sync-dir-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("regular.wav");
+        std::fs::write(&file_path, b"data").unwrap();
+        assert!(
+            sync_directory(&file_path).is_err(),
+            "sync_directory must reject non-directory paths via O_DIRECTORY"
+        );
+        assert!(sync_directory(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
