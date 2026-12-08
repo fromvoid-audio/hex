@@ -164,6 +164,7 @@ fn verify_launch_signature(package: &InstancePackage) -> Result<(), String> {
     let status = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict", "--test-requirement", &requirement])
         .arg(bundle)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
