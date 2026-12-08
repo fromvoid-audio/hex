@@ -23,6 +23,15 @@ pub(super) const MAX_WIDTH_FRACTION: f32 = 0.70;
 pub(super) const MIN_OUT_WIDTH: f32 = 180.0;
 pub(super) const MIN_MAIN_WIDTH: f32 = 200.0;
 pub(super) const DIVIDER_WIDTH: f32 = 5.0;
+/// Primary C-shape border framing the `out` pane (top, left resize edge, bottom;
+/// open on the right). `OUT_CONTENT_LEFT_INSET` keeps scrolled cards strictly
+/// inside the curved top-left and bottom-left corners and disjoint from the
+/// resize hit target.
+pub(super) const OUT_BORDER_WIDTH: f32 = 1.5;
+pub(super) const OUT_RESIZE_BORDER_WIDTH: f32 = 2.0;
+pub(super) const OUT_BORDER_RADIUS: f32 = 6.0;
+pub(super) const OUT_CONTENT_LEFT_INSET: f32 = 2.0;
+const DIVIDER_LEFT_OVERHANG: f32 = DIVIDER_WIDTH - OUT_CONTENT_LEFT_INSET;
 
 pub(in crate::editor) struct State {
     pub(in crate::editor) open: bool,
@@ -96,7 +105,7 @@ impl State {
         let fraction = self
             .width_fraction
             .clamp(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION);
-        let max_out = (total - MIN_MAIN_WIDTH - DIVIDER_WIDTH).max(MIN_OUT_WIDTH);
+        let max_out = (total - MIN_MAIN_WIDTH).max(MIN_OUT_WIDTH);
         (total * fraction).clamp(MIN_OUT_WIDTH, max_out)
     }
 
@@ -253,8 +262,7 @@ fn begin_resize(
                     };
                     if panel_width.is_finite() && panel_width > 0.0 {
                         let desired_px = (panel_right - f32::from(position.x)).max(0.0);
-                        let max_out =
-                            (panel_width - MIN_MAIN_WIDTH - DIVIDER_WIDTH).max(MIN_OUT_WIDTH);
+                        let max_out = (panel_width - MIN_MAIN_WIDTH).max(MIN_OUT_WIDTH);
                         let clamped_px = desired_px.clamp(MIN_OUT_WIDTH, max_out);
                         view.device_panel.out_section.width_fraction = (clamped_px / panel_width)
                             .clamp(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION);
@@ -283,40 +291,33 @@ fn begin_resize(
     cx.notify();
 }
 
-fn render_resize_handle(view: &EditorView, cx: &mut Context<EditorView>) -> Stateful<Div> {
+fn render_resize_handle(cx: &mut Context<EditorView>) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
-    let resizing = view.device_panel.out_section.resizing;
     let entity = cx.entity();
-    let line_color = if resizing {
-        theme::color_in(active_theme, theme::PaletteRole::Primary)
-    } else {
-        theme::color_in(active_theme, theme::PaletteRole::Border)
-    };
     div()
         .id("device-out-resize-handle")
         .debug_selector(|| "device-out-resize-handle".into())
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(-DIVIDER_LEFT_OVERHANG))
         .w(px(DIVIDER_WIDTH))
-        .h_full()
-        .flex_shrink_0()
         .cursor_col_resize()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )))
         .group("device-out-resize-handle")
-        .child(div().w(px(1.0)).h_full().bg(rgb(line_color)).group_hover(
-            "device-out-resize-handle",
-            move |style| {
-                style.bg(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Primary,
-                )))
-            },
-        ))
+        .child(
+            div()
+                .absolute()
+                .left(px(DIVIDER_LEFT_OVERHANG))
+                .top(px(OUT_BORDER_RADIUS))
+                .bottom(px(OUT_BORDER_RADIUS))
+                .w(px(OUT_RESIZE_BORDER_WIDTH))
+                .group_hover("device-out-resize-handle", move |style| {
+                    style.bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    )))
+                }),
+        )
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|view, event, window, cx| {
