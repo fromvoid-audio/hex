@@ -2293,6 +2293,14 @@ class SingleRunFeatureTests(unittest.TestCase):
             ("editor::screenshot_showcase::tests::",),
         )
 
+    def test_hex_ci_helper_modules_classify_as_tooling_not_full(self):
+        inventory = [{"name": "hex-ui", "manifest": "crates/hex-ui/Cargo.toml",
+                      "features": {}, "dependencies": [], "targets": [{"kind": ["lib"]}]}]
+        scope, owners, reasons = plan.classify(["scripts/hex_ci/plan_resolve.py"], inventory)
+        self.assertEqual(scope, "tooling")
+        self.assertEqual(owners, [])
+        self.assertEqual(reasons, ["known tooling inputs; prose does not widen executable scope"])
+
 
 class BaseAdvanceCarryTests(unittest.TestCase):
     """Fabricated reports exercise carry policy; no product test counts are claimed."""

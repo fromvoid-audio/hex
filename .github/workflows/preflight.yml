@@ -40,7 +40,24 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_gpui_patch.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_dependency_patches.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_third_party_ci.py' -v
-          PYTHONPATH=scripts/tests python3 -m unittest test_python_test_plan test_ci_plan.SingleRunFeatureTests test_ci_plan.ModuleScopeTests -v
+          PYTHONPATH=scripts/tests python3 -m unittest \
+            test_python_test_plan \
+            test_ci_plan.SingleRunFeatureTests \
+            test_ci_plan.ModuleScopeTests \
+            test_ci_target_storage \
+            test_device_package_builder \
+            test_eq8_response_compare \
+            test_hex_auto_stage \
+            test_hex_release \
+            test_hex_update_entry \
+            test_manual \
+            test_nightly_schedule \
+            test_sync_changelog \
+            test_sync_manual \
+            test_terminal_progress \
+            test_vst3_insertion_timings \
+            test_vst3_instance_worker \
+            test_vst3_macos_bootstrap -v
 
   macos-third-party:
     name: Excluded third_party Checks (macOS)

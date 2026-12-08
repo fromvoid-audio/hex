@@ -602,6 +602,14 @@ def analyze(root: Path = ROOT) -> list[str]:
         if ".font_family(theme::FONT_FAMILY)" not in app:
             errors.append(f"{root_view}: root UI must inherit Ioskeley Mono")
 
+    log_viewer_path = root / "crates/hex-ui/src/log_viewer/render.rs"
+    if log_viewer_path.exists():
+        log_viewer = log_viewer_path.read_text()
+        if ".font_family(theme::FONT_FAMILY)" not in log_viewer:
+            errors.append("log_viewer/render.rs: root UI must inherit Ioskeley Mono")
+        if ".pl(px(theme::TITLEBAR_LEADING_INSET))" not in log_viewer:
+            errors.append("log_viewer/render.rs: reserve the shared native titlebar leading inset")
+
     # The shared top toolbar reserves space for native window controls;
     # one EditorView renders both pending-backend startup and the loaded editor.
     # The generated demo retains its separate toolbar with the same leading inset.
@@ -626,10 +634,18 @@ def analyze(root: Path = ROOT) -> list[str]:
     if ".pl(px(theme::TITLEBAR_LEADING_INSET))" not in demo_toolbar:
         errors.append("layout/transport.rs: reserve the shared native titlebar leading inset")
 
-    build_script = (root / "scripts/hex-test-build.py").read_text()
-    for key in ("CFBundleName", "CFBundleDisplayName"):
-        if f'"{key}": "hex"' not in build_script:
-            errors.append(f"{key} must be lowercase hex")
+    for bundle_script, required in (
+        ("scripts/hex-test-build.py", True),
+        ("scripts/hex-release.py", False),
+        ("scripts/hex_ci/delivery_activation.py", False),
+    ):
+        bundle_path = root / bundle_script
+        if not required and not bundle_path.exists():
+            continue
+        source = bundle_path.read_text()
+        for key in ("CFBundleName", "CFBundleDisplayName"):
+            if f'"{key}": "hex"' not in source:
+                errors.append(f"{bundle_script}: {key} must be lowercase hex")
 
     return errors
 
