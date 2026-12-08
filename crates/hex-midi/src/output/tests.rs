@@ -1662,3 +1662,230 @@ fn transient_send_error_does_not_trigger_quadratic_suffix_retry_storm() {
         "expected linear/single-shot send_batch attempts on Transient, observed {total_calls}"
     );
 }
+
+struct FailOnceBackend {
+    port: OutputPort,
+    fail_next: Arc<std::sync::atomic::AtomicBool>,
+    delivered: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+impl OutputBackend for FailOnceBackend {
+    type Endpoint = ();
+    fn discover(&mut self) -> Result<Vec<OutputPort>, String> {
+        Ok(vec![self.port.clone()])
+    }
+    fn connect(&mut self, _port: &OutputPort) -> Result<Self::Endpoint, String> {
+        Ok(())
+    }
+    fn is_present(&mut self, _endpoint: &Self::Endpoint) -> bool {
+        true
+    }
+    fn send(
+        &mut self,
+        _endpoint: &mut Self::Endpoint,
+        _timestamp_ns: u64,
+        message: EncodedMidiMessage,
+    ) -> Result<(), OutputSendError> {
+        if self
+            .fail_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(OutputSendError::Transient("congested".into()));
+        }
+        self.delivered
+            .lock()
+            .unwrap()
+            .push(message.as_slice().to_vec());
+        Ok(())
+    }
+    fn send_batch(
+        &mut self,
+        _endpoint: &mut Self::Endpoint,
+        messages: &[(u64, EncodedMidiMessage)],
+    ) -> Result<(), (usize, OutputSendError)> {
+        if self
+            .fail_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err((0, OutputSendError::Transient("congested".into())));
+        }
+        let mut guard = self.delivered.lock().unwrap();
+        for &(_, message) in messages {
+            guard.push(message.as_slice().to_vec());
+        }
+        Ok(())
+    }
+    fn close(&mut self, _endpoint: Self::Endpoint) {}
+}
+
+#[test]
+fn transient_send_error_preserves_unsent_note_off_and_sustain_for_bounded_retry() {
+    let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+    let backend = FailOnceBackend {
+        port: port(34, "transient-release"),
+        fail_next: Arc::clone(&fail_next),
+        delivered: Arc::clone(&delivered),
+    };
+    let mut worker = OutputWorker::start_with_backend(backend).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(34, "transient-release"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Deliver NoteOn + SustainOn first.
+    for msg in [
+        OutputMessage::NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 100,
+        },
+        OutputMessage::ControlChange {
+            channel: 0,
+            cc: 64,
+            value: 127,
+        },
+    ] {
+        assert_eq!(
+            producer.try_send(
+                1,
+                TimestampedOutputMessage {
+                    timestamp_ns: 10,
+                    message: msg,
+                },
+            ),
+            OutputEnqueueResult::Queued
+        );
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while delivered.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(delivered.lock().unwrap().len(), 2);
+
+    // Inject one Transient error on the next batch containing CC1 + NoteOff + SustainOff.
+    fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+    for msg in [
+        OutputMessage::ControlChange {
+            channel: 0,
+            cc: 1,
+            value: 55,
+        },
+        OutputMessage::NoteOff {
+            channel: 0,
+            pitch: 60,
+            velocity: 0,
+        },
+        OutputMessage::ControlChange {
+            channel: 0,
+            cc: 64,
+            value: 0,
+        },
+    ] {
+        assert_eq!(
+            producer.try_send(
+                1,
+                TimestampedOutputMessage {
+                    timestamp_ns: 20,
+                    message: msg,
+                },
+            ),
+            OutputEnqueueResult::Queued
+        );
+    }
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while delivered.lock().unwrap().len() < 4 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let after_retry = delivered.lock().unwrap().clone();
+    assert!(
+        after_retry.contains(&vec![0x80, 60, 0]),
+        "unsent NoteOff must be delivered on bounded retry: {after_retry:?}"
+    );
+    assert!(
+        after_retry.contains(&vec![0xb0, 64, 0]),
+        "unsent sustain release must be delivered on bounded retry: {after_retry:?}"
+    );
+    assert!(
+        !after_retry.contains(&vec![0xb0, 1, 55]),
+        "non-release CC1 should not be retried on Transient: {after_retry:?}"
+    );
+    drop(worker);
+}
+
+#[test]
+fn emit_cleanup_transient_preserves_ledger_and_retries_bounded() {
+    let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+    let backend = FailOnceBackend {
+        port: port(35, "transient-cleanup"),
+        fail_next: Arc::clone(&fail_next),
+        delivered: Arc::clone(&delivered),
+    };
+    let mut worker = OutputWorker::start_with_backend(backend).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(35, "transient-cleanup"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 10,
+                message: OutputMessage::NoteOn {
+                    channel: 2,
+                    pitch: 64,
+                    velocity: 100,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while delivered.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Fail the first Stop cleanup transiently even while idle_park is requested.
+    fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.set_idle_park(true);
+    handle.send(OutputCommand::Stop { activation: 1 }).unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while delivered.lock().unwrap().len() < 4 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let cleanup: Vec<Vec<u8>> = delivered.lock().unwrap().iter().skip(1).cloned().collect();
+    assert_eq!(
+        cleanup,
+        vec![vec![0x82, 64, 0], vec![0xb2, 123, 0], vec![0xb2, 120, 0]],
+        "Stop cleanup must preserve ActiveNoteLedger on Transient and retry"
+    );
+    drop(worker);
+}

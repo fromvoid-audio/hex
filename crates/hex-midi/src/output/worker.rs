@@ -1,4 +1,8 @@
 //! Control-side MIDI output worker, active-note ledger, handle, and deterministic cleanup.
+use super::cleanup::{
+    ActiveOutput, CleanupOutcome, OUTPUT_RELEASE_RETRY_INTERVAL, emit_cleanup,
+    flush_pending_retries,
+};
 use super::protocol::{
     EncodedMidiMessage, MAX_OUTPUT_PORT_NAME_BYTES, MAX_OUTPUT_PORTS, OUTPUT_MAX_EVENTS_PER_DRAIN,
     OutputBackend, OutputCommand, OutputConnectionState, OutputEvent, OutputPort, OutputSendError,
@@ -28,105 +32,6 @@ const OUTPUT_IDLE_BACKOFF_SCHEDULE: &[Duration] = &[
 ];
 const OUTPUT_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 const OUTPUT_PRESENCE_FALLBACK_INTERVAL: Duration = Duration::from_secs(1);
-const CHANNEL_COUNT: usize = 16;
-const PITCH_COUNT: usize = 128;
-
-/// Fixed-size active-note and sustain-pedal tracker owned solely by the output
-/// worker thread for deterministic terminal cleanup (zero heap allocation).
-struct ActiveNoteLedger {
-    counts: [u8; CHANNEL_COUNT * PITCH_COUNT],
-    sustain_held: [bool; CHANNEL_COUNT],
-    active_channels: u16,
-}
-
-impl Default for ActiveNoteLedger {
-    fn default() -> Self {
-        Self {
-            counts: [0; CHANNEL_COUNT * PITCH_COUNT],
-            sustain_held: [false; CHANNEL_COUNT],
-            active_channels: 0,
-        }
-    }
-}
-
-impl ActiveNoteLedger {
-    fn observe_sent(&mut self, msg: EncodedMidiMessage) {
-        if msg.len < 3 {
-            return;
-        }
-        let status = msg.bytes[0];
-        let channel = usize::from(status & 0x0f);
-        let d1 = msg.bytes[1];
-        let d2 = msg.bytes[2];
-        if d1 > 127 || d2 > 127 {
-            return;
-        }
-        let row = channel * PITCH_COUNT;
-        match status & 0xf0 {
-            0x90 if d2 != 0 => {
-                let count = &mut self.counts[row + usize::from(d1)];
-                *count = count.saturating_add(1);
-                self.active_channels |= 1_u16 << channel;
-            }
-            0x80 | 0x90 => {
-                let count = &mut self.counts[row + usize::from(d1)];
-                *count = count.saturating_sub(1);
-            }
-            0xb0 if d1 == 64 => {
-                if d2 >= 64 {
-                    self.sustain_held[channel] = true;
-                    self.active_channels |= 1_u16 << channel;
-                } else {
-                    self.sustain_held[channel] = false;
-                }
-            }
-            0xb0 if matches!(d1, 120 | 123..=127) => {
-                self.counts[row..row + PITCH_COUNT].fill(0);
-            }
-            0xb0 if d1 == 121 => {
-                self.sustain_held[channel] = false;
-            }
-            _ => {}
-        }
-    }
-
-    fn drain_cleanup(&mut self, mut emit: impl FnMut(EncodedMidiMessage)) {
-        for channel in 0..CHANNEL_COUNT {
-            let row = channel * PITCH_COUNT;
-            let mut channel_had_notes = false;
-            for pitch in 0..PITCH_COUNT {
-                if self.counts[row + pitch] != 0 {
-                    self.counts[row + pitch] = 0;
-                    channel_had_notes = true;
-                    emit(EncodedMidiMessage {
-                        bytes: [0x80 | (channel as u8), pitch as u8, 0],
-                        len: 3,
-                    });
-                }
-            }
-            let had_sustain = self.sustain_held[channel];
-            if had_sustain {
-                self.sustain_held[channel] = false;
-                emit(EncodedMidiMessage {
-                    bytes: [0xb0 | (channel as u8), 64, 0],
-                    len: 3,
-                });
-            }
-            if channel_had_notes || had_sustain || (self.active_channels & (1_u16 << channel) != 0)
-            {
-                emit(EncodedMidiMessage {
-                    bytes: [0xb0 | (channel as u8), 123, 0],
-                    len: 3,
-                });
-                emit(EncodedMidiMessage {
-                    bytes: [0xb0 | (channel as u8), 120, 0],
-                    len: 3,
-                });
-            }
-        }
-        self.active_channels = 0;
-    }
-}
 
 #[derive(Default)]
 struct OutputOutbox {
@@ -295,12 +200,6 @@ impl OutputHandle {
     }
 }
 
-struct ActiveOutput<E> {
-    activation: u64,
-    endpoint: E,
-    ledger: ActiveNoteLedger,
-}
-
 fn validate_port(port: &OutputPort) -> Result<(), String> {
     if port.name.is_empty() || port.name.len() > MAX_OUTPUT_PORT_NAME_BYTES {
         return Err("midi output port name is invalid".into());
@@ -316,24 +215,6 @@ fn validate_discovered_ports(ports: Vec<OutputPort>) -> Result<Vec<OutputPort>, 
         validate_port(port)?;
     }
     Ok(ports)
-}
-
-fn emit_cleanup<B: OutputBackend>(
-    backend: &mut B,
-    active: &mut ActiveOutput<B::Endpoint>,
-    batch: &mut Vec<(u64, EncodedMidiMessage)>,
-) {
-    batch.clear();
-    active.ledger.drain_cleanup(|msg| {
-        batch.push((0, msg));
-    });
-    if batch.is_empty() {
-        return;
-    }
-    // Single bounded send attempt: retrying suffixes on `Transient` causes an
-    // O(N^2) CoreMIDI IPC storm when a destination is congested or stalled.
-    let _ = backend.send_batch(&mut active.endpoint, batch);
-    batch.clear();
 }
 
 fn pop_next_in_order(handoff: &SharedOutputHandoff) -> Option<QueuedOutputItem> {
@@ -424,7 +305,7 @@ fn run_output_worker<B: OutputBackend>(
                                 handoff.priority.discard_all();
                                 handoff.panic_cleanup_activation.store(0, Ordering::Release);
                                 if let Some(mut old) = active.take() {
-                                    emit_cleanup(&mut backend, &mut old, &mut batch);
+                                    let _ = emit_cleanup(&mut backend, &mut old, &mut batch, false);
                                     backend.close(old.endpoint);
                                 }
                                 highest_activation = activation;
@@ -432,11 +313,7 @@ fn run_output_worker<B: OutputBackend>(
                                 last_presence_check = Instant::now();
                                 let _ = setup_changed.swap(false, Ordering::SeqCst);
                                 backoff.record_activity();
-                                active = Some(ActiveOutput {
-                                    activation,
-                                    endpoint: new_endpoint,
-                                    ledger: ActiveNoteLedger::default(),
-                                });
+                                active = Some(ActiveOutput::new(activation, new_endpoint));
                                 handoff
                                     .active_activation
                                     .store(activation, Ordering::Release);
@@ -457,7 +334,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.priority.discard_all();
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         if let Some(mut old) = active.take() {
-                            emit_cleanup(&mut backend, &mut old, &mut batch);
+                            let _ = emit_cleanup(&mut backend, &mut old, &mut batch, false);
                             backend.close(old.endpoint);
                         }
                     }
@@ -478,7 +355,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.priority.discard_all();
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
-                        emit_cleanup(&mut backend, current, &mut batch);
+                        let _ = emit_cleanup(&mut backend, current, &mut batch, true);
                         backoff.record_activity();
                     }
                 }
@@ -507,37 +384,50 @@ fn run_output_worker<B: OutputBackend>(
             if stop_triggered || panic_cleanup {
                 handoff.normal.discard_all();
                 handoff.priority.discard_all();
-                emit_cleanup(&mut backend, current, &mut batch);
+                if let CleanupOutcome::Disconnected(reason) =
+                    emit_cleanup(&mut backend, current, &mut batch, true)
+                {
+                    lost_endpoint = Some((current.activation, reason));
+                }
                 backoff.record_activity();
             } else {
+                if let Some(reason) = flush_pending_retries(&mut backend, current, &mut batch) {
+                    lost_endpoint = Some((current.activation, reason));
+                }
                 batch.clear();
-                let mut preempted_by_stop = false;
-                for _ in 0..OUTPUT_MAX_EVENTS_PER_DRAIN {
-                    // Re-check Stop before every event so Stop preempts even mid-drain.
-                    let latest_stop = handoff.stop_epoch.load(Ordering::Acquire);
-                    let mid_stop = latest_stop != handled_stop_epoch && {
-                        handled_stop_epoch = latest_stop;
-                        handoff.stop_activation.load(Ordering::Acquire) == current.activation
-                    };
-                    let mid_panic = handoff.panic_cleanup_activation.swap(0, Ordering::AcqRel)
-                        == current.activation;
-                    if mid_stop || mid_panic {
-                        batch.clear();
-                        handoff.normal.discard_all();
-                        handoff.priority.discard_all();
-                        emit_cleanup(&mut backend, current, &mut batch);
-                        backoff.record_activity();
-                        preempted_by_stop = true;
-                        break;
+                let mut preempted_by_stop = lost_endpoint.is_some();
+                if !preempted_by_stop {
+                    for _ in 0..OUTPUT_MAX_EVENTS_PER_DRAIN {
+                        // Re-check Stop before every event so Stop preempts even mid-drain.
+                        let latest_stop = handoff.stop_epoch.load(Ordering::Acquire);
+                        let mid_stop = latest_stop != handled_stop_epoch && {
+                            handled_stop_epoch = latest_stop;
+                            handoff.stop_activation.load(Ordering::Acquire) == current.activation
+                        };
+                        let mid_panic = handoff.panic_cleanup_activation.swap(0, Ordering::AcqRel)
+                            == current.activation;
+                        if mid_stop || mid_panic {
+                            batch.clear();
+                            handoff.normal.discard_all();
+                            handoff.priority.discard_all();
+                            if let CleanupOutcome::Disconnected(reason) =
+                                emit_cleanup(&mut backend, current, &mut batch, true)
+                            {
+                                lost_endpoint = Some((current.activation, reason));
+                            }
+                            backoff.record_activity();
+                            preempted_by_stop = true;
+                            break;
+                        }
+                        let Some(item) = pop_next_in_order(&handoff) else {
+                            break;
+                        };
+                        // Drop any stale-activation slot pushed concurrently across a reconnect.
+                        if item.activation != current.activation {
+                            continue;
+                        }
+                        batch.push((item.timestamp_ns, item.message));
                     }
-                    let Some(item) = pop_next_in_order(&handoff) else {
-                        break;
-                    };
-                    // Drop any stale-activation slot pushed concurrently across a reconnect.
-                    if item.activation != current.activation {
-                        continue;
-                    }
-                    batch.push((item.timestamp_ns, item.message));
                 }
                 if !preempted_by_stop && !batch.is_empty() {
                     backoff.record_activity();
@@ -555,12 +445,14 @@ fn run_output_worker<B: OutputBackend>(
                             lost_endpoint = Some((current.activation, reason));
                         }
                         Err((sent, OutputSendError::Transient(_))) => {
-                            // Record any confirmed prefix and stop immediately
-                            // rather than re-submitting O(N^2) suffixes.
+                            // Record any confirmed prefix and schedule bounded retry
+                            // strictly for unsent release/cleanup messages so hardware
+                            // notes do not stick without causing O(N^2) retry storms.
                             let delivered_end = sent.min(batch.len());
                             for &(_, message) in &batch[..delivered_end] {
                                 current.ledger.observe_sent(message);
                             }
+                            current.schedule_unsent_releases(&batch[delivered_end..]);
                         }
                     }
                     batch.clear();
@@ -641,14 +533,36 @@ fn run_output_worker<B: OutputBackend>(
             signal.wake.set_parked(false);
             continue;
         }
+        let pending_retry_wait = active.as_ref().and_then(|current| {
+            current.has_pending_retry().then(|| {
+                current
+                    .next_retry_at
+                    .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or(OUTPUT_RELEASE_RETRY_INTERVAL)
+            })
+        });
+        if pending_retry_wait.is_some_and(|wait| wait.is_zero()) {
+            signal.wake.set_parked(false);
+            continue;
+        }
         #[cfg(test)]
         signal.park_count.fetch_add(1, Ordering::Relaxed);
-        match compute_output_wait(
+        let wait = match compute_output_wait(
             active.is_some(),
             outbox.has_pending(),
             idle_parked,
             &mut backoff,
         ) {
+            OutputWait::ParkIndefinitely => pending_retry_wait
+                .map(OutputWait::Timeout)
+                .unwrap_or(OutputWait::ParkIndefinitely),
+            OutputWait::Timeout(duration) => OutputWait::Timeout(
+                pending_retry_wait
+                    .map(|retry| duration.min(retry))
+                    .unwrap_or(duration),
+            ),
+        };
+        match wait {
             OutputWait::ParkIndefinitely => std::thread::park(),
             OutputWait::Timeout(duration) => std::thread::park_timeout(duration),
         }
@@ -663,7 +577,7 @@ fn run_output_worker<B: OutputBackend>(
     handoff.priority.discard_all();
     if let Some(mut old) = active.take() {
         if backend.is_present(&old.endpoint) {
-            emit_cleanup(&mut backend, &mut old, &mut batch);
+            let _ = emit_cleanup(&mut backend, &mut old, &mut batch, false);
         }
         backend.close(old.endpoint);
     }
