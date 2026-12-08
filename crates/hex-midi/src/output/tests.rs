@@ -1568,3 +1568,97 @@ fn open_idle_output_port_backs_off_from_500us_polling_and_drains_syscall_free_pr
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].bytes, vec![0x91, 64, 96]);
 }
+
+#[test]
+fn transient_send_error_does_not_trigger_quadratic_suffix_retry_storm() {
+    struct CountingTransientBackend {
+        port: OutputPort,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl OutputBackend for CountingTransientBackend {
+        type Endpoint = ();
+        fn discover(&mut self) -> Result<Vec<OutputPort>, String> {
+            Ok(vec![self.port.clone()])
+        }
+        fn connect(&mut self, _port: &OutputPort) -> Result<Self::Endpoint, String> {
+            Ok(())
+        }
+        fn is_present(&mut self, _endpoint: &Self::Endpoint) -> bool {
+            true
+        }
+        fn send(
+            &mut self,
+            _endpoint: &mut Self::Endpoint,
+            _timestamp_ns: u64,
+            _message: EncodedMidiMessage,
+        ) -> Result<(), OutputSendError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(OutputSendError::Transient("busy".into()))
+        }
+        fn send_batch(
+            &mut self,
+            _endpoint: &mut Self::Endpoint,
+            _messages: &[(u64, EncodedMidiMessage)],
+        ) -> Result<(), (usize, OutputSendError)> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err((0, OutputSendError::Transient("busy".into())))
+        }
+        fn close(&mut self, _endpoint: Self::Endpoint) {}
+    }
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let backend = CountingTransientBackend {
+        port: port(33, "transient"),
+        calls: Arc::clone(&calls),
+    };
+    let mut worker = OutputWorker::start_with_backend(backend).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(33, "transient"),
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(_)),
+        }
+    ));
+
+    // Enqueue 32 messages in a tight burst. Even if split across a few polls,
+    // each batch hitting Transient must execute once (never O(N^2) suffix retries).
+    for i in 0..32_u8 {
+        assert_eq!(
+            producer.try_send(
+                1,
+                TimestampedOutputMessage {
+                    timestamp_ns: 100 + u64::from(i),
+                    message: OutputMessage::ControlChange {
+                        channel: 0,
+                        cc: 1,
+                        value: i,
+                    },
+                },
+            ),
+            OutputEnqueueResult::Queued
+        );
+    }
+    // Wait briefly for the worker to drain, then drop (which also triggers cleanup).
+    let deadline = std::time::Instant::now() + Duration::from_millis(200);
+    while calls.load(std::sync::atomic::Ordering::SeqCst) == 0
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(worker);
+    let total_calls = calls.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        (1..=32).contains(&total_calls),
+        "expected linear/single-shot send_batch attempts on Transient, observed {total_calls}"
+    );
+}
