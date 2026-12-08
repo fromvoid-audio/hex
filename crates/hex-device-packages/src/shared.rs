@@ -384,27 +384,34 @@ impl SharedPackageDefinition {
             return Err(DeviceContractError::InvalidParameterValue);
         };
 
-        // Apply parameter edit on a control-side instance and re-capture opaque state.
-        let mut inst = self
-            .module
-            .create_instance(48_000)
-            .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-        if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 && !raw_state.is_empty() {
-            inst.set_state(raw_state)
-                .map_err(|_| DeviceContractError::MalformedState)?;
-        }
-        let ev = [AbiParamEvent {
-            sample_offset: 0,
-            parameter_id: parameter.value(),
-            value: float_val,
-            reserved: 0,
-        }];
-        let input = [[0.0f32; 2]; 1];
-        let mut output = [[0.0f32; 2]; 1];
-        inst.process(&input, &mut output, &ev, &[])
-            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
-
+        // Only instantiate and re-capture opaque state when the package declares
+        // `CAP_STATE_PERSISTENCE`. Stateless / borrowed-resource packages persist
+        // parameters solely through the parameter wrapper and must not have
+        // resource-less `process()` invoked on control.
         let new_raw = if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 {
+            let mut inst = self
+                .module
+                .create_instance(48_000)
+                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+            if !raw_state.is_empty() {
+                inst.set_state(raw_state)
+                    .map_err(|_| DeviceContractError::MalformedState)?;
+            }
+            let ev = [AbiParamEvent {
+                sample_offset: 0,
+                parameter_id: parameter.value(),
+                value: float_val,
+                reserved: 0,
+            }];
+            let input = [[0.0f32; 2]; 1];
+            let mut output = [[0.0f32; 2]; 1];
+            let process_result = if (self.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
+                inst.process_with_resources(&input, &mut output, &ev, &[], &[])
+            } else {
+                inst.process(&input, &mut output, &ev, &[])
+            };
+            process_result.map_err(|_| DeviceContractError::InvalidParameterValue)?;
+
             let mut buf = vec![0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
             let len = inst
                 .get_state(&mut buf)

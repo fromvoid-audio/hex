@@ -94,6 +94,17 @@ impl InstalledInstrumentRuntime {
         (self.capabilities & CAP_CHANNEL_EXPRESSION) != 0
     }
 
+    pub(super) fn deferred_reset_event_count(&self) -> usize {
+        if self.pending_reset_all_notes_off {
+            1
+        } else {
+            self.pending_reset_notes
+                .iter()
+                .filter(|slot| slot.is_some())
+                .count()
+        }
+    }
+
     fn param_index(&self, id: ParameterId) -> Option<usize> {
         self.param_descriptors[..self.param_count]
             .iter()
@@ -125,25 +136,9 @@ impl InstalledInstrumentRuntime {
 
         // Flush any deferred reset note-offs/all-notes-off for borrowed-resource
         // instruments now that real caller resources are available at sample 0.
-        for pending in &mut self.pending_reset_notes {
-            if let Some(pitch) = pending.take()
-                && note_count < self.note_scratch.len()
-            {
-                self.note_scratch[note_count] = AbiNoteEvent {
-                    sample_offset: 0,
-                    kind: NOTE_EVENT_OFF,
-                    note: pitch,
-                    channel: 0,
-                    reserved0: 0,
-                    velocity: 0.0,
-                    detune_cents: 0.0,
-                    reserved1: 0,
-                };
-                note_count += 1;
-            }
-        }
         if self.pending_reset_all_notes_off {
             self.pending_reset_all_notes_off = false;
+            self.pending_reset_notes.fill(None);
             if note_count < self.note_scratch.len() {
                 self.note_scratch[note_count] = AbiNoteEvent {
                     sample_offset: 0,
@@ -156,6 +151,24 @@ impl InstalledInstrumentRuntime {
                     reserved1: 0,
                 };
                 note_count += 1;
+            }
+        } else {
+            for pending in &mut self.pending_reset_notes {
+                if let Some(pitch) = pending.take()
+                    && note_count < self.note_scratch.len()
+                {
+                    self.note_scratch[note_count] = AbiNoteEvent {
+                        sample_offset: 0,
+                        kind: NOTE_EVENT_OFF,
+                        note: pitch,
+                        channel: 0,
+                        reserved0: 0,
+                        velocity: 0.0,
+                        detune_cents: 0.0,
+                        reserved1: 0,
+                    };
+                    note_count += 1;
+                }
             }
         }
 
@@ -462,15 +475,18 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
         // parameters resync at sample 0 of the next block, and defer note-offs
         // until real resources are provided.
         if self.supports_borrowed_resources && self.required_resource_count > 0 {
-            for slot in &mut self.active_occurrences {
-                if let Some((_, pitch)) = slot.take()
-                    && let Some(dst) = self.pending_reset_notes.iter_mut().find(|s| s.is_none())
-                {
-                    *dst = Some(pitch);
-                }
-            }
             if self.supports_channel_expression() {
+                self.active_occurrences.fill(None);
+                self.pending_reset_notes.fill(None);
                 self.pending_reset_all_notes_off = true;
+            } else {
+                for slot in &mut self.active_occurrences {
+                    if let Some((_, pitch)) = slot.take()
+                        && let Some(dst) = self.pending_reset_notes.iter_mut().find(|s| s.is_none())
+                    {
+                        *dst = Some(pitch);
+                    }
+                }
             }
             return;
         }
@@ -495,16 +511,16 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
             }
         }
 
-        // Emit note-off / all-notes-off for every active note so C module clears voices cleanly.
+        // Emit all-notes-off (preferred when supported) or per-voice note-offs
+        // so the C module clears sounding voices without redundant scratch churn.
         let mut note_count = 0usize;
-        for slot in &mut self.active_occurrences {
-            if let Some((_, pitch)) = slot.take()
-                && note_count < self.note_scratch.len()
-            {
+        if self.supports_channel_expression() {
+            self.active_occurrences.fill(None);
+            if note_count < self.note_scratch.len() {
                 self.note_scratch[note_count] = AbiNoteEvent {
                     sample_offset: 0,
-                    kind: NOTE_EVENT_OFF,
-                    note: pitch,
+                    kind: NOTE_EVENT_ALL_NOTES_OFF,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
                     channel: 0,
                     reserved0: 0,
                     velocity: 0.0,
@@ -513,19 +529,24 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
                 };
                 note_count += 1;
             }
-        }
-        if self.supports_channel_expression() && note_count < self.note_scratch.len() {
-            self.note_scratch[note_count] = AbiNoteEvent {
-                sample_offset: 0,
-                kind: NOTE_EVENT_ALL_NOTES_OFF,
-                note: NOTE_EVENT_CHANNEL_WIDE,
-                channel: 0,
-                reserved0: 0,
-                velocity: 0.0,
-                detune_cents: 0.0,
-                reserved1: 0,
-            };
-            note_count += 1;
+        } else {
+            for slot in &mut self.active_occurrences {
+                if let Some((_, pitch)) = slot.take()
+                    && note_count < self.note_scratch.len()
+                {
+                    self.note_scratch[note_count] = AbiNoteEvent {
+                        sample_offset: 0,
+                        kind: NOTE_EVENT_OFF,
+                        note: pitch,
+                        channel: 0,
+                        reserved0: 0,
+                        velocity: 0.0,
+                        detune_cents: 0.0,
+                        reserved1: 0,
+                    };
+                    note_count += 1;
+                }
+            }
         }
         if let Some(inst) = self.instance.as_mut()
             && (param_count > 0 || note_count > 0)
