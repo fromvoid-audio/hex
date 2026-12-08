@@ -192,7 +192,7 @@ pub fn level_meter_with_target(
     target: Option<MeterTarget>,
 ) -> Div {
     let cap = crate::meter_clip::ClipIndicator {
-        id: format!("{id}-above").into(),
+        selector: MeterSelector::Plain(id.clone()),
         clipping: above,
         held_clipping: false,
         color: style.above,
@@ -210,6 +210,7 @@ pub fn signal_meter(id: SharedString, fraction: f32, style: LevelMeterStyle) -> 
 #[derive(Clone)]
 pub(crate) enum MeterSelector {
     Plain(SharedString),
+    Side(SharedString, &'static str),
     Channel(SharedString, usize),
 }
 
@@ -217,16 +218,47 @@ impl MeterSelector {
     fn base(&self) -> String {
         match self {
             Self::Plain(id) => id.to_string(),
+            Self::Side(id, side) => format!("{id}-{side}"),
             Self::Channel(id, index) => format!("{id}-channel-{index}"),
         }
     }
 
-    fn with_suffix(&self, suffix: &str) -> String {
+    pub(crate) fn with_suffix(&self, suffix: &str) -> String {
         match self {
             Self::Plain(id) => format!("{id}{suffix}"),
+            Self::Side(id, side) => format!("{id}-{side}{suffix}"),
             Self::Channel(id, index) => format!("{id}-channel-{index}{suffix}"),
         }
     }
+
+    pub(crate) fn element_id(&self, tag: usize) -> gpui::ElementId {
+        match self {
+            Self::Plain(id) => (id.clone(), tag).into(),
+            Self::Side(id, side) => {
+                let side_offset = if *side == "right" { 100 } else { 50 };
+                (id.clone(), tag + side_offset).into()
+            }
+            Self::Channel(id, index) => (id.clone(), tag + 1_000 + *index).into(),
+        }
+    }
+}
+
+/// [`signal_meter_with_target`] for a stereo side (`"left"` / `"right"`) without
+/// eagerly allocating a `String` on every 60 Hz frame.
+pub(crate) fn signal_meter_side_with_target(
+    id: SharedString,
+    side: &'static str,
+    fraction: f32,
+    style: LevelMeterStyle,
+    target: Option<MeterTarget>,
+) -> Div {
+    meter_body_direction(
+        MeterSelector::Side(id, side),
+        fraction,
+        style,
+        false,
+        target,
+    )
 }
 
 /// [`signal_meter`] for an indexed channel without eagerly formatting a `String`

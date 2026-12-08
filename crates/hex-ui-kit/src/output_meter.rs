@@ -56,7 +56,7 @@ pub fn render_meter_bar_with_target(
     hold_color: u32,
     target: Option<hex_widgets::MeterTarget>,
 ) -> Div {
-    let hold_selector = format!("{id}-peak-hold");
+    let hold_id = id.clone();
     let show_hold = hold_fraction.is_finite() && hold_fraction > 0.0;
     let clamped_hold = if hold_fraction.is_finite() {
         hold_fraction.clamp(0.0, 1.0)
@@ -68,7 +68,7 @@ pub fn render_meter_bar_with_target(
         |bar| {
             bar.child(
                 div()
-                    .debug_selector(move || hold_selector.clone())
+                    .debug_selector(move || format!("{hold_id}-peak-hold"))
                     .absolute()
                     .top(relative(1.0 - clamped_hold))
                     .w_full()
@@ -105,7 +105,7 @@ fn field(theme: theme::ActiveTheme, input: MeterInput, latched_clip: bool) -> Di
 
 fn control(
     theme: theme::ActiveTheme,
-    channel: &'static str,
+    meter_id: &'static str,
     value: Peak,
     hold: Peak,
     clipped: bool,
@@ -156,7 +156,7 @@ fn control(
     // Canonical availability/peak interpretation stays here; the shared gauge
     // only receives bounded display geometry and caller-resolved colors.
     render_meter_bar_with_target(
-        format!("output-meter-{channel}").into(),
+        SharedString::new_static(meter_id),
         value.fraction(),
         hold.fraction(),
         above,
@@ -189,8 +189,22 @@ pub fn render(theme: impl theme::ThemeSource, input: MeterInput) -> Stateful<Div
         .items_center()
         .gap(px(4.0))
         .bg(rgb(theme.color(theme::PaletteRole::Surface)))
-        .child(control(theme, "left", left, Peak::Zero, false, None))
-        .child(control(theme, "right", right, Peak::Zero, false, None))
+        .child(control(
+            theme,
+            "output-meter-left",
+            left,
+            Peak::Zero,
+            false,
+            None,
+        ))
+        .child(control(
+            theme,
+            "output-meter-right",
+            right,
+            Peak::Zero,
+            false,
+            None,
+        ))
         .child(field(theme, input, false))
 }
 
@@ -245,10 +259,20 @@ pub fn render_unified_with_target(
         .gap(px(4.0))
         .bg(rgb(theme.color(theme::PaletteRole::Surface)))
         .child(control(
-            theme, "left", left, hold_left, clip_left, target_db,
+            theme,
+            "output-meter-left",
+            left,
+            hold_left,
+            clip_left,
+            target_db,
         ))
         .child(control(
-            theme, "right", right, hold_right, clip_right, target_db,
+            theme,
+            "output-meter-right",
+            right,
+            hold_right,
+            clip_right,
+            target_db,
         ))
         .child(field(theme, input, clip_left || clip_right))
 }

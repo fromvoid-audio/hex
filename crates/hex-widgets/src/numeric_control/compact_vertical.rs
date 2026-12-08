@@ -12,10 +12,10 @@ impl NumericControl {
         } else {
             0.0
         };
-        let rail_id = format!("{}-slider", self.id);
-        let fill_id = format!("{}-bar-fill", self.id);
+        let rail_id = self.id.clone();
+        let fill_id = self.id.clone();
         div()
-            .debug_selector(move || rail_id.clone())
+            .debug_selector(move || format!("{rail_id}-slider"))
             .relative()
             .size_full()
             .overflow_hidden()
@@ -31,7 +31,7 @@ impl NumericControl {
             )
             .child(
                 div()
-                    .debug_selector(move || fill_id.clone())
+                    .debug_selector(move || format!("{fill_id}-bar-fill"))
                     .absolute()
                     .bottom(relative(value.min(origin)))
                     .w_full()

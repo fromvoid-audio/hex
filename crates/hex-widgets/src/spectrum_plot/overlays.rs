@@ -9,12 +9,14 @@ use gpui::{
 use std::{cell::RefCell, rc::Rc};
 
 const MAX_CHIP_LABEL_CACHE_ENTRIES: usize = 32;
+const MAX_CROSSHAIR_LABEL_CACHE_ENTRIES: usize = 8;
 const MAX_LEGEND_ITEMS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ChipLabelKey {
     text: SharedString,
     color_rgb: u32,
+    font_size_bits: u32,
     font: Font,
 }
 
@@ -54,6 +56,8 @@ impl ChipLabelCache {
 thread_local! {
     static CHIP_LABEL_CACHE: RefCell<ChipLabelCache> =
         RefCell::new(ChipLabelCache::new(MAX_CHIP_LABEL_CACHE_ENTRIES));
+    static CROSSHAIR_LABEL_CACHE: RefCell<ChipLabelCache> =
+        RefCell::new(ChipLabelCache::new(MAX_CROSSHAIR_LABEL_CACHE_ENTRIES));
 }
 
 pub(super) fn paint_overlays(
@@ -89,6 +93,7 @@ pub(super) fn paint_overlays(
             let key = ChipLabelKey {
                 text: badge.clone(),
                 color_rgb: style.text,
+                font_size_bits: 8.5_f32.to_bits(),
                 font: font.clone(),
             };
             let shaped = CHIP_LABEL_CACHE.with(|cache| {
@@ -133,6 +138,7 @@ pub(super) fn paint_overlays(
             let key = ChipLabelKey {
                 text: item.label.clone(),
                 color_rgb: style.muted,
+                font_size_bits: 8.5_f32.to_bits(),
                 font: font.clone(),
             };
             let shaped = CHIP_LABEL_CACHE.with(|cache| {
@@ -257,36 +263,56 @@ pub(super) fn paint_overlays(
         if cross.primary_label.is_empty() {
             return;
         }
-        let primary_run = TextRun {
-            len: cross.primary_label.len(),
+        let primary_key = ChipLabelKey {
+            text: cross.primary_label.clone(),
+            color_rgb: style.text,
+            font_size_bits: 9.0_f32.to_bits(),
             font: font.clone(),
-            color: text_hsla,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
         };
-        let primary_shaped = window.text_system().shape_line(
-            cross.primary_label.clone(),
-            px(9.0),
-            &[primary_run],
-            None,
-        );
+        let primary_shaped = CROSSHAIR_LABEL_CACHE.with(|cache| {
+            cache.borrow_mut().get_or_insert_with(primary_key, || {
+                let primary_run = TextRun {
+                    len: cross.primary_label.len(),
+                    font: font.clone(),
+                    color: text_hsla,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window.text_system().shape_line(
+                    cross.primary_label.clone(),
+                    px(9.0),
+                    &[primary_run],
+                    None,
+                )
+            })
+        });
         let secondary_shaped = cross
             .secondary_label
             .as_ref()
             .filter(|s| !s.is_empty())
             .map(|text| {
-                let run = TextRun {
-                    len: text.len(),
+                let key = ChipLabelKey {
+                    text: text.clone(),
+                    color_rgb: style.muted,
+                    font_size_bits: 8.5_f32.to_bits(),
                     font: font.clone(),
-                    color: muted_hsla,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
                 };
-                window
-                    .text_system()
-                    .shape_line(text.clone(), px(8.5), &[run], None)
+                CROSSHAIR_LABEL_CACHE.with(|cache| {
+                    cache.borrow_mut().get_or_insert_with(key, || {
+                        let run = TextRun {
+                            len: text.len(),
+                            font: font.clone(),
+                            color: muted_hsla,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        window
+                            .text_system()
+                            .shape_line(text.clone(), px(8.5), &[run], None)
+                    })
+                })
             });
         let text_w = f32::from(primary_shaped.width).max(
             secondary_shaped
