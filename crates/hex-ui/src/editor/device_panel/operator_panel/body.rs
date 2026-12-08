@@ -138,6 +138,7 @@ pub(in crate::editor::device_panel) fn render_body(
             cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
                     && !event.is_held
+                    && !event.keystroke.modifiers.modified()
                     && let Some(entry) = view.device_panel.operator_pages.get_mut(&device)
                     && entry.armed_fm_source.take().is_some()
                 {
@@ -149,6 +150,7 @@ pub(in crate::editor::device_panel) fn render_body(
                     && !event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.alt
                     && !event.keystroke.modifiers.platform
+                    && !event.keystroke.modifiers.function
                     && owner.is_some_and(|owner| owner.is_current(view))
                 {
                     if finalize_controls(view, cx) {

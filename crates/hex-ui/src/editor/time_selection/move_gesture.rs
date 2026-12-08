@@ -54,10 +54,12 @@ impl EditorView {
         if !self.interaction.time_selection_project_scope
             || self.mode != EditorMode::Arrangement
             || self.edit_pending()
+            || self.has_blocking_overlay()
+            || self.any_recording_blocks_edits()
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
             || self.tracks.name.is_editing()
-            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -97,10 +99,12 @@ impl EditorView {
     pub(in super::super) fn begin_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
         if self.mode != EditorMode::Arrangement
             || self.edit_pending()
+            || self.has_blocking_overlay()
+            || self.any_recording_blocks_edits()
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
             || self.tracks.name.is_editing()
-            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open

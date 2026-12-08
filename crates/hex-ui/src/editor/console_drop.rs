@@ -80,12 +80,11 @@ impl EditorView {
             && self.browser_audio_drag_is_current(drag)
             && self.console_target_exists(target)
             && !self.edit_pending()
+            && !self.has_blocking_overlay()
+            && !self.any_recording_blocks_edits()
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
             && self.persistence.audio_batch.is_none()
-            && !self.settings.tuning.open
-            && !self.settings.theme.open
-            && !self.settings.changelog.is_open()
             && !self.device_panel.has_pending_draft(cx)
             && self.settings.tuning.client.snapshot().is_none();
         // The worker control owns cancellation after admission. The paint is
@@ -176,13 +175,12 @@ impl EditorView {
             let valid = current
                 && self.console_target_exists(target)
                 && self.console_column_clip_valid(drag)
+                && !self.has_blocking_overlay()
+                && !self.any_recording_blocks_edits()
                 && !self.persistence.save_dialog_open
                 && !self.persistence.export_dialog_open
                 && !self.persistence.export_pending
                 && self.persistence.audio_batch.is_none()
-                && !self.settings.tuning.open
-                && !self.settings.theme.open
-                && !self.settings.changelog.is_open()
                 && !self.device_panel.has_pending_draft(cx)
                 && self.settings.tuning.client.snapshot().is_none();
             self.retire_console_clip_drag(drag);

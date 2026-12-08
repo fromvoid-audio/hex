@@ -218,7 +218,13 @@ pub(super) fn render(
             )
             .on_mouse_down_out(cx.listener(move |view, _, _, cx| close(view, cx, device)))
             .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "tab" {
+                let m = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                {
                     close(view, cx, device);
                 }
             }))

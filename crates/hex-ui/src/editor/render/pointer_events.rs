@@ -406,6 +406,7 @@ impl EditorView {
                 return;
             }
             if event.keystroke.key == "escape"
+                && !event.keystroke.modifiers.modified()
                 && (view.cancel_trim_gesture(cx)
                     | view.cancel_active_native_device_drag()
                     | view.device_panel.mapping_source.take().is_some()
