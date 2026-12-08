@@ -292,51 +292,57 @@ pub struct BuildReceipt {
     pub helper_sha256: String,
     pub modules: Vec<crate::Module>,
 }
+pub(crate) const OFFLINE_SOURCE_ENTRIES: &[(&str, &[u8])] = &[
+    (
+        "offline.cpp",
+        include_bytes!("../native/offline.cpp").as_slice(),
+    ),
+    (
+        "offline_host.hpp",
+        include_bytes!("../native/offline_host.hpp").as_slice(),
+    ),
+    (
+        "offline_wire.hpp",
+        include_bytes!("../native/offline_wire.hpp").as_slice(),
+    ),
+    (
+        "../../hex-scan-supervisor/native/offline_wire_base.hpp",
+        include_bytes!("../../hex-scan-supervisor/native/offline_wire_base.hpp").as_slice(),
+    ),
+    (
+        "processing_fixture.cpp",
+        include_bytes!("../native/processing_fixture.cpp").as_slice(),
+    ),
+    (
+        "midi_fixture.cpp",
+        include_bytes!("../native/midi_fixture.cpp").as_slice(),
+    ),
+    (
+        "delay_attempt.hpp",
+        include_bytes!("../native/delay_attempt.hpp").as_slice(),
+    ),
+    (
+        "delay_wire.hpp",
+        include_bytes!("../native/delay_wire.hpp").as_slice(),
+    ),
+    (
+        "delay_fixture.cpp",
+        include_bytes!("../native/delay_fixture.cpp").as_slice(),
+    ),
+    (
+        "platform_identity.hpp",
+        include_bytes!("../native/platform_identity.hpp").as_slice(),
+    ),
+    (
+        "macos_runtime.hpp",
+        include_bytes!("../native/macos_runtime.hpp").as_slice(),
+    ),
+];
+
 pub fn source_hash() -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    for (name, bytes) in [
-        (
-            "offline.cpp",
-            include_bytes!("../native/offline.cpp").as_slice(),
-        ),
-        (
-            "offline_host.hpp",
-            include_bytes!("../native/offline_host.hpp").as_slice(),
-        ),
-        (
-            "offline_wire.hpp",
-            include_bytes!("../native/offline_wire.hpp").as_slice(),
-        ),
-        (
-            "processing_fixture.cpp",
-            include_bytes!("../native/processing_fixture.cpp").as_slice(),
-        ),
-        (
-            "midi_fixture.cpp",
-            include_bytes!("../native/midi_fixture.cpp").as_slice(),
-        ),
-        (
-            "delay_attempt.hpp",
-            include_bytes!("../native/delay_attempt.hpp").as_slice(),
-        ),
-        (
-            "delay_wire.hpp",
-            include_bytes!("../native/delay_wire.hpp").as_slice(),
-        ),
-        (
-            "delay_fixture.cpp",
-            include_bytes!("../native/delay_fixture.cpp").as_slice(),
-        ),
-        (
-            "platform_identity.hpp",
-            include_bytes!("../native/platform_identity.hpp").as_slice(),
-        ),
-        (
-            "macos_runtime.hpp",
-            include_bytes!("../native/macos_runtime.hpp").as_slice(),
-        ),
-    ] {
+    for &(name, bytes) in OFFLINE_SOURCE_ENTRIES {
         h.update(name);
         h.update([0]);
         h.update(bytes);
@@ -715,4 +721,65 @@ pub fn decode_midi(
         state_owner,
         final_gain,
     })
+}
+
+#[cfg(test)]
+mod source_hash_parity_tests {
+    use super::OFFLINE_SOURCE_ENTRIES;
+
+    fn extract_quoted_list(block: &str) -> Vec<&str> {
+        let open = block.find('[').expect("opening bracket");
+        let close = block.find(']').expect("closing bracket");
+        block[open + 1..close]
+            .split(',')
+            .filter_map(|item| {
+                let trimmed = item.trim();
+                trimmed
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .or_else(|| trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn offline_source_hash_matches_python_builders_and_tracks_shared_wire_header() {
+        let rs_entries: Vec<&str> = OFFLINE_SOURCE_ENTRIES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        let build_macos = include_str!("../native/build_macos.py");
+        let macos_start = build_macos
+            .find("OFFLINE_SOURCE=[")
+            .expect("OFFLINE_SOURCE in build_macos.py");
+        assert_eq!(
+            rs_entries,
+            extract_quoted_list(&build_macos[macos_start..]),
+            "Rust offline source_hash() must match native/build_macos.py::OFFLINE_SOURCE"
+        );
+
+        let build_linux = include_str!("../native/build.py");
+        let linux_start = build_linux
+            .find("for name in ['offline.cpp'")
+            .expect("offline list in build.py");
+        assert_eq!(
+            rs_entries,
+            extract_quoted_list(&build_linux[linux_start..]),
+            "Rust offline source_hash() must match native/build.py offline source list"
+        );
+
+        let wire_hpp = include_str!("../native/offline_wire.hpp");
+        for line in wire_hpp.lines() {
+            if let Some(inc) = line
+                .trim()
+                .strip_prefix("#include \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
+                assert!(
+                    rs_entries.contains(&inc),
+                    "offline_wire.hpp local include {inc:?} missing from OFFLINE_SOURCE_ENTRIES"
+                );
+            }
+        }
+    }
 }

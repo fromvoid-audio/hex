@@ -217,6 +217,13 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
             lat = session.latency->get(session.plugin);
             lat_known = 1;
           }
+          std::string bound_err;
+          if (!session.host.is_bounded(bound_err)) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_BUS_LAYOUT, true,
+                        bound_err);
+            break;
+          }
           Writer body;
           body.text(session.plugin_id);
           body.u(session.audio_in_count, 4);

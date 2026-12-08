@@ -6,7 +6,7 @@ PIN='195b42a004144fab0b3cf95e9c067187d15365b7'
 NATIVE=Path(__file__).resolve().parent
 REPO=NATIVE.parents[2]
 DESCRIPTOR_SOURCE=['fixture.cpp','probe.cpp','platform_identity.hpp','macos_runtime.hpp']
-OFFLINE_SOURCE=['offline.cpp','offline_host.hpp','offline_wire.hpp','processing_fixture.cpp','midi_fixture.cpp','delay_attempt.hpp','delay_wire.hpp','delay_fixture.cpp','platform_identity.hpp','macos_runtime.hpp']
+OFFLINE_SOURCE=['offline.cpp','offline_host.hpp','offline_wire.hpp','../../hex-scan-supervisor/native/offline_wire_base.hpp','processing_fixture.cpp','midi_fixture.cpp','delay_attempt.hpp','delay_wire.hpp','delay_fixture.cpp','platform_identity.hpp','macos_runtime.hpp']
 def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 def source_hash(names):
     h=hashlib.sha256()

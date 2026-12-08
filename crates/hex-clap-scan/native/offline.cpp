@@ -112,7 +112,10 @@ int main(int argc,char** argv)  {
   rlimit core  {
     0,0
   };
-  setrlimit(RLIMIT_CORE,&core);
+  if(setrlimit(RLIMIT_CORE,&core)!=0){
+    std::fprintf(stderr,"failed to disable core dumps: %s\n",std::strerror(errno));
+    return 2;
+  }
   try  {
     check(argc==3,"arguments");
 #if defined(__APPLE__) && defined(__aarch64__)

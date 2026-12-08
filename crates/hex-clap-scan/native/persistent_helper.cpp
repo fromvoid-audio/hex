@@ -6,6 +6,7 @@
 #include "persistent/dsp_ops.hpp"
 #include "persistent/gui_ops.hpp"
 #include "persistent/lifecycle_ops.hpp"
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -65,7 +66,10 @@ int main(int argc, char** argv) {
   }
 #endif
   rlimit core{0, 0};
-  setrlimit(RLIMIT_CORE, &core);
+  if (setrlimit(RLIMIT_CORE, &core) != 0) {
+    std::fprintf(stderr, "failed to disable core dumps: %s\n", std::strerror(errno));
+    return 2;
+  }
   std::signal(SIGPIPE, SIG_IGN);
 
   if (argc != 2) {

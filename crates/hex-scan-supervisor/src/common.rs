@@ -76,9 +76,40 @@ pub fn hex_digest(value: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
-    use rustix::fs::{Mode, OFlags, open};
-    match open(
+fn open_retry_eintr(
+    path: &Path,
+    flags: rustix::fs::OFlags,
+    mode: rustix::fs::Mode,
+) -> Result<rustix::fd::OwnedFd, rustix::io::Errno> {
+    loop {
+        match rustix::fs::open(path, flags, mode) {
+            Ok(fd) => return Ok(fd),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn openat_retry_eintr(
+    dir: &rustix::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    flags: rustix::fs::OFlags,
+    mode: rustix::fs::Mode,
+) -> Result<rustix::fd::OwnedFd, rustix::io::Errno> {
+    loop {
+        match rustix::fs::openat(dir, name, flags, mode) {
+            Ok(fd) => return Ok(fd),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
+    use rustix::fs::{Mode, OFlags};
+    match open_retry_eintr(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
@@ -90,7 +121,7 @@ fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
     if !fs::symlink_metadata(path)
         .map_err(|_| "file metadata unavailable")?
         .file_type()
@@ -123,8 +154,8 @@ pub fn file_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn verify_controlled_components_nofollow(root: &Path, relative: &Path) -> Result<(), String> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-    let mut dir_fd = match open(
+    use rustix::fs::{Mode, OFlags};
+    let mut dir_fd = match open_retry_eintr(
         root,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
@@ -141,7 +172,7 @@ fn verify_controlled_components_nofollow(root: &Path, relative: &Path) -> Result
         } else {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
         };
-        match openat(&dir_fd, component.as_os_str(), flags, Mode::empty()) {
+        match openat_retry_eintr(&dir_fd, component.as_os_str(), flags, Mode::empty()) {
             Ok(fd) => {
                 if !is_last {
                     dir_fd = fd;

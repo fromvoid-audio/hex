@@ -22,6 +22,7 @@ PERSISTENT_SOURCE = [
     'persistent/dsp_ops.hpp',
     'persistent/gui_ops.hpp',
     'offline_wire.hpp',
+    '../../hex-scan-supervisor/native/offline_wire_base.hpp',
     'delay_wire.hpp',
     'processing_fixture.cpp',
     'midi_fixture.cpp',
