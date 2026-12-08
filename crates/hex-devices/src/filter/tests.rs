@@ -941,6 +941,15 @@ fn settled_block_fast_paths_match_scalar_oracle_bit_for_bit() {
             ),
             false,
         ),
+        (
+            "vowel_env_tiny",
+            patch(
+                &patch(&base, TYPE, ParameterValue::Choice(9)),
+                ENV_AMOUNT,
+                ParameterValue::Float(1.0e-5),
+            ),
+            false,
+        ),
     ];
 
     let input: Vec<[f32; 2]> = (0..512)

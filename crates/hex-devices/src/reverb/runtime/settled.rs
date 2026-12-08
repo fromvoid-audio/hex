@@ -75,44 +75,20 @@ impl ReverbSettledScratch {
 #[inline(never)]
 fn fill_lfo_trig_chunk(
     n: usize,
-    phase_io: &mut f32,
+    osc: &mut LfoQuadrature,
     step: f32,
     sin_out: &mut [f32; CHUNK],
     cos_out: &mut [f32; CHUNK],
     neg_sin_out: Option<&mut [f32; CHUNK]>,
 ) -> ((f32, f32), (f32, f32)) {
     let n = n.min(CHUNK);
-    let mut phase = *phase_io;
-    let mut sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-    let mut cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-    for k in 0..n {
-        let (si, co) = (std::f32::consts::TAU * phase).sin_cos();
-        sin_out[k] = si;
-        cos_out[k] = co;
-        sin_bounds.0 = sin_bounds.0.min(si);
-        sin_bounds.1 = sin_bounds.1.max(si);
-        cos_bounds.0 = cos_bounds.0.min(co);
-        cos_bounds.1 = cos_bounds.1.max(co);
-        let next = phase + step;
-        phase = if next >= 1.0 { next - 1.0 } else { next };
-    }
+    let bounds = osc.fill_chunk(n, step, sin_out, cos_out);
     if let Some(neg) = neg_sin_out {
         for k in 0..n {
             neg[k] = -sin_out[k];
         }
     }
-    *phase_io = phase;
-    (sin_bounds, cos_bounds)
-}
-
-#[inline(always)]
-fn advance_lfo_phase_only(n: usize, phase_io: &mut f32, step: f32) {
-    let mut phase = *phase_io;
-    for _ in 0..n {
-        let next = phase + step;
-        phase = if next >= 1.0 { next - 1.0 } else { next };
-    }
-    *phase_io = phase;
+    bounds
 }
 
 impl ReverbRuntime {
@@ -165,8 +141,8 @@ impl ReverbRuntime {
             low: s.feedback_low,
             high: s.feedback_high,
         };
-        let mut spin_phase = s.spin_phase;
-        let mut chorus_phase = s.chorus_phase;
+        let mut spin_osc = s.spin_osc;
+        let mut chorus_osc = s.chorus_osc;
         let mut stage3_state = Stage3MixState {
             previous: s.previous,
             next: s.next,
@@ -240,14 +216,14 @@ impl ReverbRuntime {
             let (spin_sin_bounds, spin_cos_bounds) = if has_spin {
                 fill_lfo_trig_chunk(
                     n,
-                    &mut spin_phase,
+                    &mut spin_osc,
                     spin_step,
                     &mut scratch.lfo_sin,
                     &mut scratch.lfo_cos,
                     Some(&mut scratch.lfo_neg_sin),
                 )
             } else {
-                advance_lfo_phase_only(n, &mut spin_phase, spin_step);
+                spin_osc.advance_phase_only_n(n, spin_step);
                 (
                     (f32::INFINITY, f32::NEG_INFINITY),
                     (f32::INFINITY, f32::NEG_INFINITY),
@@ -317,14 +293,14 @@ impl ReverbRuntime {
             let (chorus_sin_bounds, chorus_cos_bounds) = if has_chorus {
                 fill_lfo_trig_chunk(
                     n,
-                    &mut chorus_phase,
+                    &mut chorus_osc,
                     chorus_step,
                     &mut scratch.lfo_sin,
                     &mut scratch.lfo_cos,
                     None,
                 )
             } else {
-                advance_lfo_phase_only(n, &mut chorus_phase, chorus_step);
+                chorus_osc.advance_phase_only_n(n, chorus_step);
                 (
                     (f32::INFINITY, f32::NEG_INFINITY),
                     (f32::INFINITY, f32::NEG_INFINITY),
@@ -400,8 +376,8 @@ impl ReverbRuntime {
         ];
         s.feedback_low = feedback_state.low;
         s.feedback_high = feedback_state.high;
-        s.spin_phase = spin_phase;
-        s.chorus_phase = chorus_phase;
+        s.spin_osc = spin_osc;
+        s.chorus_osc = chorus_osc;
         s.previous = stage3_state.previous;
         s.next = stage3_state.next;
 

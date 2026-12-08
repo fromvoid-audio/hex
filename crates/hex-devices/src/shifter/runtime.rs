@@ -179,8 +179,8 @@ impl ShifterRuntime {
                 s.delay_frames_smooth,
             );
             [
-                4.0 * ((feedback * dl) / 4.0).tanh(),
-                4.0 * ((feedback * dr) / 4.0).tanh(),
+                4.0 * hex_dsp::fast_tanh_f64((feedback * dl) * 0.25),
+                4.0 * hex_dsp::fast_tanh_f64((feedback * dr) * 0.25),
             ]
         } else {
             [0.0, 0.0]
@@ -261,10 +261,8 @@ impl ShifterRuntime {
                     let weights = if ch == 1 && phases == ch0_phases {
                         ch0_weights
                     } else {
-                        let w = [
-                            0.5 * (1.0 - (TAU * phases[0]).cos()),
-                            0.5 * (1.0 - (TAU * phases[1]).cos()),
-                        ];
+                        let w0 = 0.5 * (1.0 - (TAU * phases[0]).cos());
+                        let w = [w0, 1.0 - w0];
                         if ch == 0 {
                             ch0_phases = phases;
                             ch0_weights = w;

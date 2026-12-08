@@ -152,7 +152,7 @@ impl ChannelState {
         feedback: f64,
     ) -> f64 {
         let fb = if feedback.abs() > 1.0e-12 {
-            (self.feedback_sample * feedback).tanh()
+            hex_dsp::fast_tanh_f64(self.feedback_sample * feedback)
         } else {
             0.0
         };
@@ -162,7 +162,7 @@ impl ChannelState {
             *z = flush_quiet(x - coeff * y);
             x = y;
         }
-        self.feedback_sample = flush_quiet(x.tanh());
+        self.feedback_sample = flush_quiet(hex_dsp::fast_tanh_f64(x));
         x
     }
 
@@ -175,7 +175,7 @@ impl ChannelState {
     ) -> f64 {
         let delayed = self.read_ring_hermite(delay_frames);
         let fb = if feedback.abs() > 1.0e-6 {
-            (delayed * feedback).tanh()
+            hex_dsp::fast_tanh_f64(delayed * feedback)
         } else {
             0.0
         };

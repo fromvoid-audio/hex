@@ -358,7 +358,7 @@ impl FilterRuntime {
             // 4: Mode 9 (Vowel 3-formant parallel SVF resonator bank)
             4 => {
                 let compute_vowel_g = |m: f64| -> [f64; 3] {
-                    if m == 0.0 {
+                    if m.abs() < super::math::VOWEL_MOD_EPSILON {
                         cache.vowel_g
                     } else {
                         let formants = vowel_formants_hz(cache.morph_norm, modulated_cutoff(m));
