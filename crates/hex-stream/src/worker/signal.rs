@@ -137,6 +137,17 @@ impl IdleBackoff {
         self.idle_step = 0;
     }
 
+    pub(super) fn should_indefinitely_park(
+        &self,
+        signal: &WorkerSignal,
+        allow_indefinite_park: bool,
+        now: Instant,
+    ) -> bool {
+        allow_indefinite_park
+            && signal.is_idle_parked()
+            && now.saturating_duration_since(self.last_activity) >= Self::ACTIVE_WINDOW
+    }
+
     pub(super) fn wait(
         &mut self,
         signal: &WorkerSignal,
@@ -146,7 +157,8 @@ impl IdleBackoff {
         if signal.is_stopped() {
             return seen_epoch;
         }
-        if allow_indefinite_park && signal.is_idle_parked() {
+        let now = Instant::now();
+        if self.should_indefinitely_park(signal, allow_indefinite_park, now) {
             self.spins = Self::BURST_YIELDS;
             return signal.wait_event(seen_epoch, None);
         }
@@ -155,7 +167,7 @@ impl IdleBackoff {
             thread::yield_now();
             return seen_epoch;
         }
-        let timeout = if self.last_activity.elapsed() < Self::ACTIVE_WINDOW {
+        let timeout = if now.saturating_duration_since(self.last_activity) < Self::ACTIVE_WINDOW {
             self.idle_step = 0;
             Self::ACTIVE_PARK
         } else {
@@ -179,4 +191,42 @@ pub(crate) struct WorkerQueues {
     pub(crate) ready: Producer<Box<PageBuffer>>,
     pub(crate) returns: Consumer<Box<PageBuffer>>,
     pub(crate) failures: Producer<StreamFailure>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_park_waits_for_active_window_before_indefinite_sleep() {
+        let signal = WorkerSignal::new();
+        signal.set_idle_park(true);
+        let mut backoff = IdleBackoff::new();
+        let start = backoff.last_activity;
+
+        // Immediately after activity (e.g. pause/stop fade still draining),
+        // indefinite parking must NOT engage yet so in-flight requests drain.
+        assert!(!backoff.should_indefinitely_park(&signal, true, start));
+        assert!(!backoff.should_indefinitely_park(
+            &signal,
+            true,
+            start + Duration::from_millis(10)
+        ));
+
+        let seen = signal.current_epoch();
+        let before = Instant::now();
+        let _ = backoff.wait(&signal, seen, true);
+        assert!(
+            before.elapsed() < Duration::from_millis(50),
+            "active window must keep wait bounded even when idle_park is set"
+        );
+
+        // Once the active window has elapsed without new activity, 0 Hz park engages.
+        let after_window = start + IdleBackoff::ACTIVE_WINDOW;
+        assert!(backoff.should_indefinitely_park(&signal, true, after_window));
+        assert!(!backoff.should_indefinitely_park(&signal, false, after_window));
+
+        signal.set_idle_park(false);
+        assert!(!backoff.should_indefinitely_park(&signal, true, after_window));
+    }
 }

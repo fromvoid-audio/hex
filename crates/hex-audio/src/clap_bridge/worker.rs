@@ -188,16 +188,13 @@ impl ClapBridgeWorker {
                                 std::hint::spin_loop();
                                 continue;
                             }
-                            endpoint.shared.worker_parked.store(true, Ordering::SeqCst);
                             if endpoint.shared.shutdown_requested.load(Ordering::SeqCst)
                                 || endpoint.shared.signal_epoch.load(Ordering::Acquire)
                                     != seen_epoch
                             {
-                                endpoint.shared.worker_parked.store(false, Ordering::SeqCst);
                                 continue;
                             }
                             thread::park_timeout(backoff.next_wait());
-                            endpoint.shared.worker_parked.store(false, Ordering::SeqCst);
                         }
                     }
                 }
