@@ -1323,3 +1323,80 @@ fn cached_child_deferred_popup_keeps_clicks_after_outer_modal_reprepaints(
         "clicks on a cached child's deferred popup must still dispatch after outer modal_mouse re-prepaints"
     );
 }
+
+#[gpui::test]
+fn nested_modal_mouse_keeps_inner_modal_topmost_and_blocks_outer_clicks(
+    cx: &mut gpui::TestAppContext,
+) {
+    struct NestedModals {
+        outer_clicks: usize,
+        inner_clicks: usize,
+    }
+
+    impl Render for NestedModals {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .modal_mouse()
+                    .id("outer-modal")
+                    .debug_selector(|| "nested-outer-modal".to_string())
+                    .size_full()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| {
+                            this.outer_clicks += 1;
+                        }),
+                    )
+                    .child(
+                        div()
+                            .modal_mouse()
+                            .id("inner-modal")
+                            .debug_selector(|| "nested-inner-modal".to_string())
+                            .w(px(100.0))
+                            .h(px(100.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.inner_clicks += 1;
+                                }),
+                            ),
+                    ),
+            )
+        }
+    }
+
+    let handle = cx.add_window(|_, _| NestedModals {
+        outer_clicks: 0,
+        inner_clicks: 0,
+    });
+    let mut visual = gpui::VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    let inner = visual
+        .debug_bounds("nested-inner-modal")
+        .expect("inner modal must render");
+    let outer = visual
+        .debug_bounds("nested-outer-modal")
+        .expect("outer modal must render");
+
+    // Clicking inside the inner modal hits the inner modal once (and does NOT reach outer).
+    let inside_inner = gpui::point(inner.origin.x + px(20.0), inner.origin.y + px(20.0));
+    visual.simulate_mouse_down(inside_inner, MouseButton::Left, gpui::Modifiers::default());
+    visual.simulate_mouse_up(inside_inner, MouseButton::Left, gpui::Modifiers::default());
+    visual.run_until_parked();
+
+    // Clicking outside the inner modal (on the outer modal) is blocked by the inner modal.
+    let outside_inner = gpui::point(outer.origin.x + px(150.0), outer.origin.y + px(150.0));
+    visual.simulate_mouse_down(outside_inner, MouseButton::Left, gpui::Modifiers::default());
+    visual.simulate_mouse_up(outside_inner, MouseButton::Left, gpui::Modifiers::default());
+    visual.run_until_parked();
+
+    let (outer_clicks, inner_clicks) = handle
+        .read_with(&visual, |this, _| (this.outer_clicks, this.inner_clicks))
+        .expect("read nested modals");
+    assert_eq!(inner_clicks, 1, "inner modal must receive its click once");
+    assert_eq!(
+        outer_clicks, 0,
+        "inner .modal_mouse() must remain topmost and block clicks to the outer modal"
+    );
+}

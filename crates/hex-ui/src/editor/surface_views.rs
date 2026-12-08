@@ -10,8 +10,13 @@
 //! `EditorView`'s element tree. Because GPUI's `Element for Entity<V>` forwards
 //! layout directly to the child's returned element without introducing an extra
 //! style box, existing flex geometry, debug selectors, and event bubbling stay
-//! identical while allowing each surface to own its own GPUI `EntityId`, render
-//! isolation, and targeted repaint notifications.
+//! identical while giving each surface its own GPUI `EntityId`, encapsulated
+//! view-domain state, and unmounted-surface elision (e.g. `ClipDetailSurfaceView`
+//! does not render while `DevicePanelSurfaceView` is active). Note that in GPUI
+//! `Window::mark_view_dirty` propagates dirty state along the ancestor view path
+//! so ancestor `AnyView::cached` wrappers miss cache and re-render dirty
+//! descendants; 60 Hz surfaces that must bypass `EditorView::render` live as
+//! siblings under [`super::EditorWindowRoot`] (such as `PlaybackOverlayView`).
 
 use super::{EditorMode, EditorView};
 use crate::theme;
@@ -501,25 +506,26 @@ mod tests {
             );
         });
 
-        // Mutating owned state directly on each child surface repaints only that child surface
-        // without triggering a full EditorView::render.
+        // Mutating owned state directly on each child surface persists on that
+        // child entity and triggers a repaint through GPUI's view path while
+        // keeping the unmounted ClipDetailSurfaceView unrendered.
         let (
-            editor_renders_before,
             browser_renders_before,
             timeline_renders_before,
             transport_renders_before,
             device_renders_before,
+            detail_renders_before,
             browser_entity,
             timeline_entity,
             transport_entity,
             device_entity,
         ) = editor.read_with(&visual, |view, cx| {
             (
-                view.render_count,
                 view.surfaces.browser.read(cx).render_count(),
                 view.surfaces.timeline.read(cx).render_count(),
                 view.surfaces.transport.read(cx).render_count(),
                 view.surfaces.device_panel.read(cx).render_count(),
+                view.surfaces.clip_detail.read(cx).render_count(),
                 view.surfaces.browser.clone(),
                 view.surfaces.timeline.clone(),
                 view.surfaces.transport.clone(),
@@ -532,24 +538,13 @@ mod tests {
         });
         visual.run_until_parked();
         editor.read_with(&visual, |view, cx| {
-            assert_eq!(view.render_count, editor_renders_before);
             assert!(view.surfaces.browser.read(cx).render_count() > browser_renders_before);
             assert_eq!(view.surfaces.browser.read(cx).state.audition_gain, 0.5);
             assert_eq!(
-                view.surfaces.timeline.read(cx).render_count(),
-                timeline_renders_before
+                view.surfaces.clip_detail.read(cx).render_count(),
+                detail_renders_before,
+                "unmounted ClipDetailSurfaceView must not render on BrowserSurfaceView notify"
             );
-            assert_eq!(
-                view.surfaces.transport.read(cx).render_count(),
-                transport_renders_before
-            );
-            assert_eq!(
-                view.surfaces.device_panel.read(cx).render_count(),
-                device_renders_before
-            );
-        });
-        let browser_after = editor.read_with(&visual, |view, cx| {
-            view.surfaces.browser.read(cx).render_count()
         });
         timeline_entity.update(&mut visual, |surface, cx| {
             surface.state.mixer_show_io = true;
@@ -565,11 +560,15 @@ mod tests {
         });
         visual.run_until_parked();
         editor.read_with(&visual, |view, cx| {
-            assert_eq!(view.render_count, editor_renders_before);
-            assert_eq!(view.surfaces.browser.read(cx).render_count(), browser_after);
             assert!(view.surfaces.timeline.read(cx).render_count() > timeline_renders_before);
+            assert!(view.surfaces.timeline.read(cx).state.mixer_show_io);
             assert!(view.surfaces.transport.read(cx).render_count() > transport_renders_before);
             assert!(view.surfaces.device_panel.read(cx).render_count() > device_renders_before);
+            assert_eq!(
+                view.surfaces.clip_detail.read(cx).render_count(),
+                detail_renders_before,
+                "unmounted ClipDetailSurfaceView must stay unrendered"
+            );
         });
     }
 

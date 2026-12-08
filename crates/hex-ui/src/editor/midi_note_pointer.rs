@@ -150,7 +150,7 @@ impl EditorView {
                     if !view.audio_detail.clip_view_open
                         || view.device_panel.active
                         || view.midi_editor.draw_mode
-                        || view.interaction.context_menu.is_some()
+                        || view.has_blocking_overlay()
                         || !view.midi_editor.focus.is_focused(window)
                         || !f32::from(position.x).is_finite()
                         || !f32::from(position.y).is_finite()
@@ -405,7 +405,7 @@ impl EditorView {
         if !self.audio_detail.clip_view_open
             || self.device_panel.active
             || self.midi_editor.draw_mode
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
             || !self.midi_editor.focus.is_focused(window)
         {
             return;
