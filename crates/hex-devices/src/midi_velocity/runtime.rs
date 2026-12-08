@@ -43,10 +43,13 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
     fn preflight_block(
         &self,
         input: &[NativeInstrumentEvent],
-        _frame_count: usize,
+        frame_count: usize,
         output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        if frame_count == 0 {
+            return Err(NativeMidiProcessorError::InvalidInputEventBatch);
+        }
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }

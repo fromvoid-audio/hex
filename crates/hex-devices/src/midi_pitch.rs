@@ -483,10 +483,13 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
     fn preflight_block(
         &self,
         input: &[NativeInstrumentEvent],
-        _frame_count: usize,
+        frame_count: usize,
         output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        if frame_count == 0 {
+            return Err(NativeMidiProcessorError::InvalidInputEventBatch);
+        }
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
@@ -1200,5 +1203,13 @@ mod tests {
         ledger.observe(&out[..flushed]);
         assert!(ledger.active.is_empty());
         assert!(pair.committed_is_quiescent());
+
+        // Zero-frame blocks must be rejected cleanly by preflight_block.
+        pair.begin_block();
+        assert_eq!(
+            pair.process_block(&[], 0, &mut out, None),
+            Err(NativeMidiProcessorError::InvalidInputEventBatch)
+        );
+        pair.rollback_block();
     }
 }

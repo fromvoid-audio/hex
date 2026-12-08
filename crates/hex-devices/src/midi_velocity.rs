@@ -698,5 +698,13 @@ mod tests {
         }
         assert!(ledger.is_empty());
         assert!(pair_fixed.committed_is_quiescent());
+
+        // Zero-frame blocks must be rejected cleanly by preflight_block.
+        pair_fixed.begin_block();
+        assert_eq!(
+            pair_fixed.process_block(&[], 0, &mut out, None),
+            Err(NativeMidiProcessorError::InvalidInputEventBatch)
+        );
+        pair_fixed.rollback_block();
     }
 }

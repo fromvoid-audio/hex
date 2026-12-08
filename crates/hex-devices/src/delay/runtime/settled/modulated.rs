@@ -420,7 +420,7 @@ impl Runtime {
         let morph = f64::from(targets.lfo.morph);
         let skew = 0.01 + 0.98 * morph;
         let one_minus_skew = 1.0 - skew;
-        let ramp_exp = if matches!(wave, 2 | 3) {
+        let ramp_exp = if matches!(wave, 2 | 3) && morph != 0.5 {
             2.0_f64.powf((morph - 0.5) * 4.0)
         } else {
             1.0

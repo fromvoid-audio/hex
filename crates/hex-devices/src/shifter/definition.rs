@@ -198,7 +198,7 @@ static SHIFTER_DRIVE_NORM: std::sync::OnceLock<f64> = std::sync::OnceLock::new()
 
 #[inline]
 pub(super) fn shifter_drive_norm() -> f64 {
-    *SHIFTER_DRIVE_NORM.get_or_init(|| 2.0_f64.tanh())
+    *SHIFTER_DRIVE_NORM.get_or_init(|| hex_dsp::fast_tanh_f64(2.0))
 }
 
 impl PreparedOwnedProcessorRuntime for PreparedShifter {
