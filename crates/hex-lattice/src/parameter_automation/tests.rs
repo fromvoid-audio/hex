@@ -2109,3 +2109,81 @@ fn effective_host_bypass_gates_output_gain_staging_and_transient_receipts() {
     );
     assert_eq!(dry_frames, [[1.0, -1.0]; 32]);
 }
+
+#[test]
+fn host_gain_constant_and_cursor_match_host_gain_at_bit_for_bit() {
+    struct StepClock(u64);
+    impl NativeInstrumentClock for StepClock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.0 + offset as u64)
+        }
+        fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.0 + offset as u64)
+        }
+        fn arrangement_beat_range(&self, start: usize, frames: usize) -> Option<(u64, u64)> {
+            if frames == 0 {
+                return None;
+            }
+            Some((self.0 + start as u64, self.0 + (start + frames - 1) as u64))
+        }
+    }
+
+    let prepared = PreparedParameterAutomation::new_with_host(
+        Vec::new(),
+        vec![HostAutomationLane {
+            target: DeviceAutomationTarget::HostOutputGain,
+            points: 0..3,
+        }],
+        vec![
+            ParameterAutomationPoint {
+                beat_raw: 0,
+                normalized: 0.25,
+                step: false,
+                curve_tension_millis: 500,
+            },
+            ParameterAutomationPoint {
+                beat_raw: 64,
+                normalized: 0.75,
+                step: false,
+                curve_tension_millis: 0,
+            },
+            ParameterAutomationPoint {
+                beat_raw: 128,
+                normalized: 0.75,
+                step: false,
+                curve_tension_millis: 0,
+            },
+        ],
+    )
+    .unwrap();
+
+    // Ramping segment [0..64): not constant, cursor matches scalar host_gain_at bit-exact.
+    let ramp_clock = StepClock(0);
+    let ramp_block = prepared.block(Some(&ramp_clock), 64);
+    assert_eq!(
+        ramp_block.host_gain_constant_in_block(DeviceAutomationTarget::HostOutputGain, 1.0),
+        None
+    );
+    let mut cursor = ramp_block.host_gain_cursor(DeviceAutomationTarget::HostOutputGain, 1.0);
+    for offset in 0..64 {
+        assert_eq!(
+            cursor.next_linear(offset).to_bits(),
+            ramp_block
+                .host_gain_at(DeviceAutomationTarget::HostOutputGain, offset)
+                .unwrap_or(1.0)
+                .to_bits(),
+            "cursor/scalar mismatch at offset {offset}"
+        );
+    }
+
+    // Flat segment [64..128): constant fast path returns exact scalar value.
+    let flat_clock = StepClock(64);
+    let flat_block = prepared.block(Some(&flat_clock), 64);
+    let expected = flat_block
+        .host_gain_at(DeviceAutomationTarget::HostOutputGain, 0)
+        .unwrap();
+    assert_eq!(
+        flat_block.host_gain_constant_in_block(DeviceAutomationTarget::HostOutputGain, 1.0),
+        Some(expected)
+    );
+}

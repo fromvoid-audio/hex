@@ -67,14 +67,29 @@ fn render_rate_route(
     base_rate: impl Fn(usize) -> Result<LfoRate, Error>,
     contribution: impl Fn(usize) -> f64,
 ) -> Result<(), Error> {
+    let mut last_depth: Option<f64> = None;
+    let mut last_scale = 1.0_f64;
     for (frame, sample) in output.iter_mut().enumerate() {
         let base_rate = base_rate(frame)?;
-        let depth = contribution(frame).clamp(-1.0, 1.0);
+        let raw = contribution(frame);
+        let depth = if raw.is_finite() {
+            raw.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         let rate = if depth == 0.0 {
             base_rate
         } else {
+            let scale = if last_depth == Some(depth) {
+                last_scale
+            } else {
+                let computed = (4.0 * depth).exp2();
+                last_depth = Some(depth);
+                last_scale = computed;
+                computed
+            };
             base_rate
-                .scaled((4.0 * depth).exp2())
+                .scaled(scale)
                 .map_err(|_| Error::InvalidParameterValue)?
         };
         oscillator.set_rate(rate);

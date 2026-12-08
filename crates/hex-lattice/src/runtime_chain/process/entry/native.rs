@@ -313,16 +313,29 @@ impl NativeRuntimeChain {
             entry.scratch_output_gain_ramp = host_output_gain_ramp::OutputGainRamp::INACTIVE;
         }
         let ramping = !input && (releasing || entry.scratch_output_gain_ramp.active());
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let mut gain = values.host_gain_at(target, offset).unwrap_or(base);
-            if ramping {
-                gain = entry.scratch_output_gain_ramp.next(gain);
-            }
+        if !ramping && let Some(gain) = values.host_gain_constant_in_block(target, base) {
             if gain != 1.0 {
-                frame[0] *= gain;
-                frame[1] *= gain;
+                for frame in frames.iter_mut() {
+                    frame[0] *= gain;
+                    frame[1] *= gain;
+                }
             }
-            entry.scratch_host_gains[index] = gain;
+            if !frames.is_empty() {
+                entry.scratch_host_gains[index] = gain;
+            }
+        } else {
+            let mut cursor = values.host_gain_cursor(target, base);
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                let mut gain = cursor.next_linear(offset);
+                if ramping {
+                    gain = entry.scratch_output_gain_ramp.next(gain);
+                }
+                if gain != 1.0 {
+                    frame[0] *= gain;
+                    frame[1] *= gain;
+                }
+                entry.scratch_host_gains[index] = gain;
+            }
         }
         if releasing && !frames.is_empty() {
             host_output_gain_ramp::finish_release(entry);
