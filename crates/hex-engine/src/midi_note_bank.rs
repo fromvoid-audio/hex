@@ -312,11 +312,28 @@ pub(crate) struct PreparedMidiNoteBank {
 
 pub(crate) type NoteKeys = Vec<u16>;
 
+/// Typed failure returned by [`PreparedMidiNoteBank::prepare`] so callers can
+/// distinguish allocation failures from invalid inputs without string matching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MidiNoteBankPrepareError {
+    Allocation,
+    Invalid(&'static str),
+}
+
+impl From<MidiNoteBankPrepareError> for Invalid {
+    fn from(error: MidiNoteBankPrepareError) -> Self {
+        match error {
+            MidiNoteBankPrepareError::Allocation => Invalid("could not reserve midi note bank"),
+            MidiNoteBankPrepareError::Invalid(reason) => Invalid(reason),
+        }
+    }
+}
+
 pub(crate) fn prepare_silent(
     keys: &mut NoteKeys,
     previous: Option<&Arc<PreparedMidiNoteBank>>,
 ) -> Result<Arc<PreparedMidiNoteBank>, Invalid> {
-    PreparedMidiNoteBank::prepare(keys, &SilentInstrument, previous, None)
+    PreparedMidiNoteBank::prepare(keys, &SilentInstrument, previous, None).map_err(Invalid::from)
 }
 
 struct SilentInstrument;
@@ -395,29 +412,39 @@ impl PreparedMidiNoteBank {
         instrument: &dyn PreparedNativeInstrument,
         previous: Option<&Arc<Self>>,
         shared_context: Option<(u16, &SharedContextOwner)>,
-    ) -> Result<Arc<Self>, Invalid> {
+    ) -> Result<Arc<Self>, MidiNoteBankPrepareError> {
         keys.sort_unstable();
         keys.dedup();
         let count = keys.len();
         if count > MAX_NOTE_BANK_ENTRIES_PER_TRACK {
-            return Err(Invalid("midi note bank entry limit reached"));
+            return Err(MidiNoteBankPrepareError::Invalid(
+                "midi note bank entry limit reached",
+            ));
         }
-        let requested_bytes = count
-            .checked_mul(std::mem::size_of::<BankEntry>())
-            .ok_or(Invalid("midi note bank allocation size overflow"))?;
+        let requested_bytes = count.checked_mul(std::mem::size_of::<BankEntry>()).ok_or(
+            MidiNoteBankPrepareError::Invalid("midi note bank allocation size overflow"),
+        )?;
         let per_track_byte_limit = MAX_NOTE_BANK_ENTRIES_PER_TRACK
             .checked_mul(std::mem::size_of::<BankEntry>())
-            .ok_or(Invalid("midi note bank allocation limit overflow"))?;
+            .ok_or(MidiNoteBankPrepareError::Invalid(
+                "midi note bank allocation limit overflow",
+            ))?;
         if requested_bytes > per_track_byte_limit {
-            return Err(Invalid("midi note bank allocation limit reached"));
+            return Err(MidiNoteBankPrepareError::Invalid(
+                "midi note bank allocation limit reached",
+            ));
         }
         if shared_context.is_none()
             && instrument
                 .prepare_shared_analytic_context()
-                .map_err(|_| Invalid("shared analytic instrument context is unsupported"))?
+                .map_err(|_| {
+                    MidiNoteBankPrepareError::Invalid(
+                        "shared analytic instrument context is unsupported",
+                    )
+                })?
                 .is_some()
         {
-            return Err(Invalid(
+            return Err(MidiNoteBankPrepareError::Invalid(
                 "shared analytic instrument requires a prepared context table",
             ));
         }
@@ -431,7 +458,7 @@ impl PreparedMidiNoteBank {
         let mut entries = Vec::new();
         entries
             .try_reserve_exact(count)
-            .map_err(|_| Invalid("could not reserve midi note bank"))?;
+            .map_err(|_| MidiNoteBankPrepareError::Allocation)?;
         for &key in keys.iter() {
             let pitch = (key >> 8) as u8;
             let velocity = key as u8;
@@ -443,19 +470,25 @@ impl PreparedMidiNoteBank {
                     note: context
                         .context()
                         .prepare_note(pitch, velocity)
-                        .map_err(|_| Invalid("midi note cannot be prepared by its instrument"))?,
+                        .map_err(|_| {
+                            MidiNoteBankPrepareError::Invalid(
+                                "midi note cannot be prepared by its instrument",
+                            )
+                        })?,
                 }
             } else {
-                PreparedMidiNote::Inline(
-                    instrument
-                        .prepare_note(pitch, velocity)
-                        .map_err(|_| Invalid("midi note cannot be prepared by its instrument"))?,
-                )
+                PreparedMidiNote::Inline(instrument.prepare_note(pitch, velocity).map_err(
+                    |_| {
+                        MidiNoteBankPrepareError::Invalid(
+                            "midi note cannot be prepared by its instrument",
+                        )
+                    },
+                )?)
             };
             entries.push(BankEntry { key, sampler });
         }
         if entries.len() != count || entries.capacity() < count {
-            return Err(Invalid(
+            return Err(MidiNoteBankPrepareError::Invalid(
                 "midi note bank admission changed during preparation",
             ));
         }

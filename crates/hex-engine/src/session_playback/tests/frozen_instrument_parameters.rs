@@ -166,7 +166,8 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                     let track = tail.track_id;
                     let mut provisional = [[0.0; 2]; 2];
                     let mut onsets = Default::default();
-                    let mut events = Vec::new();
+                    let mut events =
+                        Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
                     for frame in [u64::MAX, cut] {
                         let result = tail.render_source(
                             &mut provisional,

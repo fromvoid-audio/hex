@@ -121,11 +121,12 @@ impl PreparedMidiInstrumentTemplate {
         }
         let bank =
             crate::midi_note_bank::PreparedMidiNoteBank::prepare(&mut keys, instrument, None, None)
-                .map_err(|error| {
-                    if error.0.contains("reserve") {
+                .map_err(|error| match error {
+                    crate::midi_note_bank::MidiNoteBankPrepareError::Allocation => {
                         MidiTemplateError::Allocation
-                    } else {
-                        MidiTemplateError::InvalidSource(error.0)
+                    }
+                    crate::midi_note_bank::MidiNoteBankPrepareError::Invalid(reason) => {
+                        MidiTemplateError::InvalidSource(reason)
                     }
                 })?;
         Self::prepare_with_bank(source, bank)
