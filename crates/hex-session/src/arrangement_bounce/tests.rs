@@ -3424,6 +3424,219 @@ fn isolated_bounce_prunes_device_output_routes_to_dropped_tracks_and_returns() {
     );
 }
 
+#[test]
+fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 400_000).unwrap();
+    let add_audio = |session: &mut Session, name: &str, frame: [f32; 2]| -> (TrackId, ClipId) {
+        let Created::Track(track) = session
+            .command(Command::from(hex_project::TrackCommand::InsertTrack {
+                name: name.into(),
+                before_track: None,
+            }))
+            .unwrap()
+        else {
+            panic!("audio track")
+        };
+        let path = folder.0.join(format!("{name}.wav"));
+        grouping::write_fixture(&path, 8_000, &[frame; 512]);
+        let decoded =
+            hex_media::decode_wav_file(&path, hex_media::Limits::new(32_000, 2_000)).unwrap();
+        let (Created::Imported { clip, .. }, _) = session
+            .import_prepared_audio_clip_revision(
+                PreparedImport::new(decoded).unwrap(),
+                track,
+                0,
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("audio clip")
+        };
+        (track, clip)
+    };
+    let (kick, _) = add_audio(&mut session, "kick", [0.75, 0.75]);
+    let (bass, bass_clip) = add_audio(&mut session, "bass", [0.0625, 0.0625]);
+    let (silent_pad, _) = add_audio(&mut session, "silent", [0.0, 0.0]);
+    let compressor = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+    )
+    .unwrap();
+    let Created::Device(bass_comp) = session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: bass,
+            before: None,
+            state: compressor.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("bass compressor")
+    };
+    let Created::Device(silent_comp) = session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: silent_pad,
+            before: None,
+            state: compressor,
+        }))
+        .unwrap()
+    else {
+        panic!("silent compressor")
+    };
+    for device in [bass_comp, silent_comp] {
+        session
+            .command(Command::from(hex_project::RoutingCommand::SetSidechain {
+                device,
+                source: Some(kick),
+            }))
+            .unwrap();
+    }
+    // Soloing kick must not silence bass during an isolated bounce of bass.
+    session
+        .command(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: kick,
+            exclusive: false,
+        }))
+        .unwrap();
+
+    let sample_at = |session: &Session, track: TrackId, index: usize| -> f32 {
+        let asset = session.project().track(track).unwrap().clips()[0].asset();
+        session.media_bank().resident.get(&asset).unwrap().frames()[index][0]
+    };
+
+    // 1. Silent track with loud kick sidechain prints digital silence (zero key bleed into Main).
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(silent_pad),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("bouncing sidechained track must not fail with routing owner no longer exists");
+    let silent_asset = session.project().track(silent_pad).unwrap().clips()[0].asset();
+    assert!(
+        session
+            .media_bank()
+            .resident
+            .get(&silent_asset)
+            .unwrap()
+            .frames()
+            .iter()
+            .flatten()
+            .all(|&s| s == 0.0),
+        "silent sidechained track must not leak kick key audio into offline Main"
+    );
+    assert!(session.undo());
+
+    // 2. Clip bounce on bass preserves original sidechain and prints strong ducking from kick.
+    session
+        .bounce_arrangement(
+            BounceTarget::Clips(vec![bass_clip]),
+            false,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("clip bounce of sidechained track must succeed");
+    let bounced_clip_track = session
+        .project()
+        .tracks()
+        .iter()
+        .find(|track| ![kick, bass, silent_pad].contains(&track.id()))
+        .expect("bounced clip track")
+        .id();
+    let ducked_clip_sample = sample_at(&session, bounced_clip_track, 400);
+    assert!(
+        ducked_clip_sample > 0.001 && ducked_clip_sample < 0.04,
+        "clip bounce must print sidechain ducking below unkeyed 0.0625, got {ducked_clip_sample}"
+    );
+    assert_eq!(session.project().sidechains().len(), 2);
+    assert!(session.undo());
+
+    // 3. Multi-track in-place bounce ([kick, bass]) succeeds, prints ducking on bass,
+    //    retires bass's deleted compressor sidechain, and restores it cleanly on Undo.
+    let before_sidechains = session.project().sidechains().to_vec();
+    session
+        .bounce_arrangement(
+            BounceTarget::Tracks(vec![kick, bass]),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("multi-track in-place bounce with sidechain must succeed");
+    let ducked_in_place = sample_at(&session, bass, 400);
+    assert!(
+        ducked_in_place > 0.001 && ducked_in_place < 0.04,
+        "in-place bounce must print sidechain ducking below unkeyed 0.0625, got {ducked_in_place}"
+    );
+    assert!(
+        !session
+            .project()
+            .sidechains()
+            .iter()
+            .any(|route| route.device == bass_comp),
+        "retired compressor sidechain must be pruned after in-place bounce"
+    );
+    assert!(session.undo());
+    assert_eq!(session.project().sidechains(), before_sidechains.as_slice());
+
+    // 4. Group track as sidechain key retains the group subtree as SendsOnly and prints ducking.
+    let Created::Track(drums) = session
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[kick]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("drums group")
+    };
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: bass_comp,
+            source: Some(drums),
+        }))
+        .unwrap();
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(bass),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .expect("bouncing track keyed by a group must retain group children as SendsOnly");
+    let group_ducked = sample_at(&session, bass, 400);
+    assert!(
+        group_ducked > 0.001 && group_ducked < 0.04,
+        "group-keyed sidechain bounce must print ducking below unkeyed 0.0625, got {group_ducked}"
+    );
+    assert!(session.undo());
+
+    // 5. Track freeze on a sidechained track also succeeds and prints ducking.
+    session
+        .freeze_track(bass, &folder.0, &hex_export::ExportControl::default(), None)
+        .expect("freezing a sidechained track must succeed");
+    let frozen_asset = session
+        .project()
+        .track(bass)
+        .unwrap()
+        .frozen()
+        .unwrap()
+        .asset;
+    let frozen_sample = session
+        .media_bank()
+        .resident
+        .get(&frozen_asset)
+        .unwrap()
+        .frames()[400][0];
+    assert!(
+        frozen_sample > 0.001 && frozen_sample < 0.04,
+        "frozen sidechained track must print ducking below unkeyed 0.0625, got {frozen_sample}"
+    );
+}
+
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
 #[path = "tests/parallel.rs"]

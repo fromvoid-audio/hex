@@ -3343,3 +3343,51 @@ fn input_monitoring_in_auto_off_transition_matrix_pcm_oracle() {
         assert!((frame[0] - 0.3).abs() < 1e-5 && (frame[1] + 0.3).abs() < 1e-5);
     }
 }
+
+#[test]
+fn frozen_track_retains_dormant_sidechain_until_unfrozen() {
+    let mut f = fixture(&[&[], &[]], 128);
+    let main = f.tracks[0];
+    let key = f.tracks[1];
+    let device = insert_test_compressor(&mut f, CompressorDestination::Track);
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device,
+            source: Some(key),
+        }))
+        .unwrap();
+    let asset = f.editor.project().track(main).unwrap().clips()[0].asset();
+    f.editor
+        .execute(Command::from(
+            hex_project::TrackCommand::FreezeTrackWithAsset {
+                track: main,
+                asset,
+                start: 0,
+                duration: 128,
+            },
+        ))
+        .unwrap();
+    let frozen_revision = prepare_with_compressor(&f);
+    assert!(
+        frozen_revision
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .is_none_or(|graph| graph.key_stages.iter().all(Option::is_none)),
+        "frozen track's dormant sidechain must not require a live device node"
+    );
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::UnfreezeTrack {
+            track: main,
+        }))
+        .unwrap();
+    let unfrozen_revision = prepare_with_compressor(&f);
+    assert!(
+        unfrozen_revision
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .is_some_and(|graph| graph.key_stages.iter().any(Option::is_some)),
+        "unfreezing must restore the active sidechain key stage"
+    );
+}
