@@ -6,6 +6,7 @@ mod routing;
 impl SessionPlayback {
     pub(super) fn render_playing<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
@@ -14,6 +15,7 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         self.with_render_scratch_and_scalar(|playback, render_scratch, scalar| {
             playback.render_playing_with_scalar(
+                revision,
                 output,
                 pages,
                 sinks,
@@ -24,8 +26,10 @@ impl SessionPlayback {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_playing_with_scalar<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         mut pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
@@ -138,10 +142,6 @@ impl SessionPlayback {
                 })
         });
 
-        // Borrow one revision handle across the whole render block instead of
-        // cloning and dropping `Arc<PreparedRevision>` per scalar frame.
-        let revision = Arc::clone(&self.revision);
-
         while output_offset < output.len() {
             if let Some(region) = region {
                 (arrangement_frame, arrangement_loop_pass) =
@@ -224,7 +224,7 @@ impl SessionPlayback {
                     && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
                         output,
                         &mut compensated::PipelinedBlocksCall {
-                            revision: &revision,
+                            revision,
                             timing: RouteChunkTiming {
                                 performance_frame,
                                 arrangement_frame,
@@ -285,7 +285,7 @@ impl SessionPlayback {
                     let rendered = self.render_compensated_route_block(
                         &mut output[output_offset..chunk_end],
                         compensated::CompensatedBlockCall {
-                            revision: &revision,
+                            revision,
                             timing: RouteChunkTiming {
                                 performance_frame,
                                 arrangement_frame,
@@ -401,6 +401,7 @@ impl SessionPlayback {
                         .is_some_and(|runtime| runtime.graph.independent_main_routes()))
                 .then_some(arrangement_loop_pass);
                 self.prepare_resident_sources(
+                    revision,
                     compensated::ResidentSourceWindow {
                         performance_frame,
                         arrangement_frame,
@@ -536,7 +537,7 @@ impl SessionPlayback {
                 self.render_compensated_route_frame(
                     &mut output[output_offset..chunk_end],
                     compensated::CompensatedFrameCall {
-                        revision: &revision,
+                        revision,
                         timing: RouteChunkTiming {
                             performance_frame,
                             arrangement_frame,
@@ -573,6 +574,7 @@ impl SessionPlayback {
                 }
             } else {
                 self.render_route_chunk(
+                    revision,
                     &mut output[output_offset..chunk_end],
                     pages.as_deref_mut(),
                     RouteChunkTiming {

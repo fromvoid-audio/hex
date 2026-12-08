@@ -190,10 +190,10 @@ fn route_compensated_track_sends(
     let fader_arrival_send = compensation.graph.plan.nodes()
         [compensation.graph.tracks[index].fader]
         .output_arrival_frames;
-    let send_automated = track.has_send_automation();
     for send_index in 0..send_count {
         let send = &compensation.graph.tracks[index].sends[send_index];
         let (target, static_gain, edge) = (send.target, send.gain, send.edge);
+        let send_automated = track.has_send_automation_for(send_index);
         let live_send_active =
             mixer_recording.affects_send(track_id, send_index, return_buses, track);
         let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;

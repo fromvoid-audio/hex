@@ -48,8 +48,10 @@ struct UnorderedTrackTarget<'a> {
 }
 
 impl SessionPlayback {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::session_playback::render) fn render_route_chunk<P: MediaPages + ?Sized>(
         &mut self,
+        revision: &PreparedRevision,
         output: &mut [Frame],
         mut pages: Option<&mut P>,
         chunk_timing: RouteChunkTiming,
@@ -74,9 +76,8 @@ impl SessionPlayback {
         let ForeignRenderStage { foreign, external } = stage;
         let region = self.active_loop_region();
         let loop_fade = region.and_then(|region| {
-            crate::loop_seam::LoopEndFade::new(region, self.revision.arrangement().sample_rate())
+            crate::loop_seam::LoopEndFade::new(region, revision.arrangement().sample_rate())
         });
-        let revision = Arc::clone(&self.revision);
         let tracks = revision.arrangement().tracks();
         for scratch in &mut self.scratch.returns {
             scratch[..output.len()].fill([0.0; 2]);
@@ -97,7 +98,7 @@ impl SessionPlayback {
 
         // Phase 0: Check whether this flat track wave qualifies for parallel native DSP execution.
         let parallel_ctx = ParallelWaveContext {
-            revision: &revision,
+            revision,
             chunk_timing,
             frame_count: output.len(),
             sources,
@@ -110,7 +111,7 @@ impl SessionPlayback {
             external,
         };
         let inline_ctx = InlineTrackContext {
-            revision: &revision,
+            revision,
             chunk_timing,
             sources,
             live_audio,
@@ -142,7 +143,7 @@ impl SessionPlayback {
                         index,
                         slot,
                         ParallelTrackFinish {
-                            revision: &revision,
+                            revision,
                             arrangement_frame,
                             frame_offset,
                             output: &mut *output,

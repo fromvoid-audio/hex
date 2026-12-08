@@ -53,16 +53,11 @@ impl SessionPlayback {
         arrangement_frame: u64,
         loop_pass: u64,
     ) -> Result<TransportStamp, SessionPlaybackError> {
-        let revision = Arc::clone(&self.revision);
-        let timing = timing_view_for(
-            revision.session(),
-            self.periodic_tempo(),
-            self.clocks.anchor,
-        );
+        let session = self.revision.session();
+        let timing = timing_view_for(session, self.periodic_tempo(), self.clocks.anchor);
         let beat = timing
             .frame_to_beat(performance_frame)
             .map_err(|_| SessionPlaybackError::TempoConversion)?;
-        let session = self.revision.session();
         let arrangement_beat = session.timing().frame_to_beat(arrangement_frame).ok();
         Ok(TransportStamp {
             authored_clock_epoch: Some(self.clocks.authored_epoch),

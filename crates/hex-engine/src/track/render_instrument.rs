@@ -187,25 +187,28 @@ impl Track {
             if instrument.mutable {
                 return Ok(());
             }
+            let mut bypass_scratch: Option<[[f32; 2]; 256]> = None;
+            let mut bypass_capture_scratch: Option<[[f32; 2]; 256]> = None;
             for chunk_start in (start_frame..end_frame).step_by(256) {
                 let chunk_end = chunk_start.saturating_add(256).min(end_frame);
                 let output_start = (chunk_start - start_frame) as usize;
                 let output_end = (chunk_end - start_frame) as usize;
                 let chunk_len = output_end - output_start;
-                let mut bypass_scratch = [[0.0_f32; 2]; 256];
-                let mut bypass_capture_scratch = [[0.0_f32; 2]; 256];
                 let target = if self.instrument_bypass_lane.is_some() {
-                    &mut bypass_scratch[..chunk_len]
+                    let buf = bypass_scratch.get_or_insert([[0.0_f32; 2]; 256]);
+                    buf[..chunk_len].fill([0.0_f32; 2]);
+                    &mut buf[..chunk_len]
                 } else {
                     &mut output[output_start..output_end]
                 };
-                let mut chunk_capture = if self.instrument_bypass_lane.is_some() {
-                    capture
-                        .as_ref()
-                        .map(|_| &mut bypass_capture_scratch[..chunk_len])
-                } else {
-                    None
-                };
+                let mut chunk_capture =
+                    if self.instrument_bypass_lane.is_some() && capture.is_some() {
+                        let buf = bypass_capture_scratch.get_or_insert([[0.0_f32; 2]; 256]);
+                        buf[..chunk_len].fill([0.0_f32; 2]);
+                        Some(&mut buf[..chunk_len])
+                    } else {
+                        None
+                    };
                 let chunk_performance_frame = performance_frame
                     .checked_add(chunk_start - start_frame)
                     .ok_or(Invalid("midi performance frame overflow"))?;
@@ -413,15 +416,20 @@ impl Track {
                 if let Some(error) = failure {
                     return Err(error);
                 }
-                if let Some(bypass_lane) = &self.instrument_bypass_lane {
+                if let Some(bypass_lane) = &self.instrument_bypass_lane
+                    && let Some(bypass_buf) = bypass_scratch.as_ref()
+                {
+                    let bypass_cap_buf = bypass_capture_scratch.as_ref();
                     for i in 0..chunk_len {
                         let gain = bypass_lane.gain_at(chunk_start + i as u64);
                         if gain != 0.0 {
-                            let s = bypass_scratch[i];
+                            let s = bypass_buf[i];
                             output[output_start + i][0] += s[0] * gain;
                             output[output_start + i][1] += s[1] * gain;
-                            if let Some(cap) = capture.as_deref_mut() {
-                                let c = bypass_capture_scratch[i];
+                            if let (Some(cap), Some(cap_buf)) =
+                                (capture.as_deref_mut(), bypass_cap_buf)
+                            {
+                                let c = cap_buf[i];
                                 cap[output_start + i][0] += c[0] * gain;
                                 cap[output_start + i][1] += c[1] * gain;
                             }
