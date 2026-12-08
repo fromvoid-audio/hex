@@ -724,3 +724,37 @@ fn constant_tempo_fast_path_skips_per_sample_clock_queries_and_matches_oracle() 
     assert_eq!(slow_clock.per_sample_calls.load(Ordering::Relaxed), 64);
     assert_eq!(fast_bank.samples(id), slow_bank.samples(id));
 }
+
+#[test]
+fn render_rate_route_sanitizes_nonfinite_inputs_and_matches_unmodified_rate() {
+    let base = LfoRate::free(48_000.0, 2.0).unwrap();
+    let mut osc_nan = ModulationLfo::new(base, 0.0).unwrap();
+    let mut osc_zero = ModulationLfo::new(base, 0.0).unwrap();
+    let mut out_nan = [0.0_f32; 16];
+    let mut out_zero = [0.0_f32; 16];
+    let inputs = [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        -0.25,
+        -0.25,
+        f64::NAN,
+        0.0,
+        0.5,
+        0.5,
+        0.0,
+        f64::INFINITY,
+    ];
+    let clean = [
+        0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, -0.25, -0.25, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0,
+    ];
+    super::render_rate_route(&mut osc_nan, &mut out_nan, |_| Ok(base), |i| inputs[i]).unwrap();
+    super::render_rate_route(&mut osc_zero, &mut out_zero, |_| Ok(base), |i| clean[i]).unwrap();
+    assert_eq!(out_nan, out_zero);
+    assert!(out_nan.iter().all(|s| s.is_finite()));
+}
