@@ -318,11 +318,7 @@ impl DevicePackageCatalog {
             manifest: parsed.manifest,
         };
         catalog.packages.push(record.clone());
-        if let Err(err) = self.write_catalog_atomic_unlocked(&catalog) {
-            // Roll back unreferenced generation dir if catalog commit failed.
-            let _ = fs::remove_dir_all(&final_gen_dir);
-            return Err(err);
-        }
+        self.commit_installed_generation_unlocked(&catalog, &final_gen_dir, sync_directory)?;
 
         Ok(InstallOutcome::Installed(record))
     }
@@ -363,7 +359,11 @@ impl DevicePackageCatalog {
 
     pub(super) fn lock_shared(&self) -> Result<CatalogLockGuard, PackageInstallError> {
         let file = self.open_lock_file()?;
-        fs2::FileExt::try_lock_shared(&file)?;
+        // Match `lock_exclusive`'s bounded backoff so catalog readers wait briefly
+        // for a cooperating concurrent install rather than failing immediately.
+        acquire_with_backoff(EXCLUSIVE_LOCK_TIMEOUT, || {
+            fs2::FileExt::try_lock_shared(&file)
+        })?;
         Ok(CatalogLockGuard { file })
     }
 
@@ -468,7 +468,24 @@ impl DevicePackageCatalog {
         Ok(parsed)
     }
 
-    pub(super) fn write_catalog_atomic_unlocked(
+    fn commit_installed_generation_unlocked(
+        &self,
+        catalog: &CatalogFile,
+        final_gen_dir: &Path,
+        sync_dir: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), PackageInstallError> {
+        if let Err(err) = self.commit_catalog_rename_unlocked(catalog) {
+            // Roll back unreferenced generation dir only when catalog.json did not commit.
+            let _ = fs::remove_dir_all(final_gen_dir);
+            return Err(err);
+        }
+        // `catalog.json` now references `final_gen_dir` on disk; preserve it even if
+        // post-rename directory durability fails.
+        sync_dir(&self.root)?;
+        Ok(())
+    }
+
+    fn commit_catalog_rename_unlocked(
         &self,
         catalog: &CatalogFile,
     ) -> Result<(), PackageInstallError> {
@@ -491,6 +508,14 @@ impl DevicePackageCatalog {
             let _ = fs::remove_file(&tmp_path);
             return Err(error.into());
         }
+        Ok(())
+    }
+
+    pub(super) fn write_catalog_atomic_unlocked(
+        &self,
+        catalog: &CatalogFile,
+    ) -> Result<(), PackageInstallError> {
+        self.commit_catalog_rename_unlocked(catalog)?;
         sync_directory(&self.root)?;
         Ok(())
     }
@@ -643,6 +668,79 @@ mod lock_hardening_tests {
         fs::remove_file(&lock_path).unwrap();
         std::os::unix::fs::symlink(&target, &lock_path).unwrap();
         assert!(store.open_lock_file().is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_rename_sync_failure_preserves_committed_generation_dir() {
+        static SEQ: AtomicU64 = AtomicU64::new(100);
+        let dir = std::env::temp_dir().join(format!(
+            "hex-pkg-sync-preserve-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = DevicePackageCatalog::open_and_recover(&dir).unwrap();
+        let gen_dir = dir.join("generations/gen-test");
+        fs::create_dir_all(&gen_dir).unwrap();
+        fs::write(gen_dir.join("marker.txt"), b"committed").unwrap();
+
+        let catalog = CatalogFile {
+            catalog_version: 1,
+            packages: Vec::new(),
+            selected_defaults: BTreeMap::new(),
+        };
+        let err = store
+            .commit_installed_generation_unlocked(&catalog, &gen_dir, |_| {
+                Err(io::Error::other("simulated post-rename sync failure"))
+            })
+            .unwrap_err();
+        assert!(matches!(err, PackageInstallError::Io(_)));
+        assert!(
+            gen_dir.is_dir(),
+            "committed generation dir must not be deleted when post-rename sync_directory fails"
+        );
+        assert!(dir.join("catalog.json").is_file());
+
+        // Pre-rename failure (catalog.json blocked by a symlink) still cleans up unreferenced gen_dir.
+        let blocked_gen = dir.join("generations/gen-precommit-fail");
+        fs::create_dir_all(&blocked_gen).unwrap();
+        fs::remove_file(dir.join("catalog.json")).unwrap();
+        std::os::unix::fs::symlink(dir.join("decoy"), dir.join("catalog.json")).unwrap();
+        assert!(
+            store
+                .commit_installed_generation_unlocked(&catalog, &blocked_gen, |_| Ok(()))
+                .is_err()
+        );
+        assert!(
+            !blocked_gen.exists(),
+            "pre-rename failure must still clean up the unreferenced generation dir"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_shared_waits_for_brief_exclusive_lock_with_backoff() {
+        static SEQ: AtomicU64 = AtomicU64::new(200);
+        let dir = std::env::temp_dir().join(format!(
+            "hex-pkg-shared-backoff-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = DevicePackageCatalog::open_and_recover(&dir).unwrap();
+        let exclusive = store.lock_exclusive().unwrap();
+        let release = std::thread::spawn(move || {
+            let gate = (Mutex::new(()), Condvar::new());
+            let guard = gate.0.lock().unwrap();
+            let _ = gate.1.wait_timeout(guard, Duration::from_millis(15));
+            drop(exclusive);
+        });
+        let shared = store
+            .lock_shared()
+            .expect("lock_shared must wait for brief exclusive lock via backoff");
+        drop(shared);
+        release.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 }

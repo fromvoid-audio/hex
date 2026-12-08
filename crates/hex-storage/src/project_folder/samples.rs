@@ -137,6 +137,23 @@ fn verify_sample_unchanged(file: &File, before: &fs::Metadata) -> io::Result<()>
     Ok(())
 }
 
+fn fill_buf_retry_eintr<'a, R: io::Read>(
+    reader: &'a mut BufReader<R>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<&'a [u8]> {
+    loop {
+        check_cancelled(cancelled)?;
+        match reader.fill_buf() {
+            Ok(bytes) => {
+                let len = bytes.len();
+                return Ok(&reader.buffer()[..len]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub(super) fn copy_sample(
     input: &File,
     file: &mut File,
@@ -145,8 +162,7 @@ pub(super) fn copy_sample(
     let before = input.metadata()?;
     let mut reader = BufReader::with_capacity(SAMPLE_IO_BYTES, input.take(before.len()));
     loop {
-        check_cancelled(cancelled)?;
-        let bytes = reader.fill_buf()?;
+        let bytes = fill_buf_retry_eintr(&mut reader, cancelled)?;
         if bytes.is_empty() {
             break;
         }
@@ -177,9 +193,8 @@ pub(super) fn same_bytes(a: &mut File, b: File, cancelled: &impl Fn() -> bool) -
     let mut a = BufReader::with_capacity(SAMPLE_IO_BYTES, a.take(left.len()));
     let mut b = BufReader::with_capacity(SAMPLE_IO_BYTES, b.take(right.len()));
     loop {
-        check_cancelled(cancelled)?;
-        let a_buf = a.fill_buf()?;
-        let b_buf = b.fill_buf()?;
+        let a_buf = fill_buf_retry_eintr(&mut a, cancelled)?;
+        let b_buf = fill_buf_retry_eintr(&mut b, cancelled)?;
         let len = a_buf.len().min(b_buf.len());
         if len == 0 {
             let equal = a_buf.is_empty() && b_buf.is_empty();
@@ -205,4 +220,58 @@ pub(super) fn check_cancelled(cancelled: &impl Fn() -> bool) -> io::Result<()> {
 
 pub(super) fn sync_directory(path: &Path) -> io::Result<()> {
     crate::files::sync_directory(path)
+}
+
+#[cfg(test)]
+mod eintr_tests {
+    use super::*;
+    use std::io::Read;
+
+    struct FlakyInterruptedReader<'a> {
+        interrupts_remaining: usize,
+        payload: &'a [u8],
+        pos: usize,
+    }
+
+    impl Read for FlakyInterruptedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.interrupts_remaining > 0 {
+                self.interrupts_remaining -= 1;
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "simulated EINTR",
+                ));
+            }
+            let remaining = &self.payload[self.pos..];
+            let n = remaining.len().min(buf.len());
+            buf[..n].copy_from_slice(&remaining[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn fill_buf_retry_eintr_recovers_from_interrupted_reads_and_honors_cancel() {
+        let mut reader = BufReader::new(FlakyInterruptedReader {
+            interrupts_remaining: 3,
+            payload: b"sample-bytes",
+            pos: 0,
+        });
+        let got = fill_buf_retry_eintr(&mut reader, &|| false).unwrap();
+        assert_eq!(got, b"sample-bytes");
+
+        let mut cancelled_reader = BufReader::new(FlakyInterruptedReader {
+            interrupts_remaining: 2,
+            payload: b"unused",
+            pos: 0,
+        });
+        let checks = std::cell::Cell::new(0_usize);
+        let err = fill_buf_retry_eintr(&mut cancelled_reader, &|| {
+            let next = checks.get() + 1;
+            checks.set(next);
+            next >= 2
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+    }
 }
