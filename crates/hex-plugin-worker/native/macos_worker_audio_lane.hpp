@@ -217,14 +217,15 @@ struct AudioLane {
             // This keeps the failure reply paired with that exchange
             // instead of racing a later write against child exit.
             WorkerDeadline deadline(state.config, state.try_worker_deadline);
-            while (started && (!state.worker_failure.load() ||
-                               state.live_stage.load(std::memory_order_acquire) == LiveFailed ||
-                               state.page_stage.load(std::memory_order_acquire) == PageFailed)) {
+            while (started && !state.done.load(std::memory_order_acquire) &&
+                   (!state.worker_failure.load() ||
+                    state.live_stage.load(std::memory_order_acquire) == LiveFailed ||
+                    state.page_stage.load(std::memory_order_acquire) == PageFailed)) {
                 state.phase.store(1, std::memory_order_release); // receiving a complete frame
                 state.worker_in_poll.store(true, std::memory_order_release);
                 deadline.before_read(state.channel, state.wake_pipe.fds[0]);
                 bool audio_ready = false;
-                while (!audio_ready) {
+                while (!audio_ready && !state.done.load(std::memory_order_acquire)) {
                     pollfd inputs[2] = {{state.channel, POLLIN, 0}, {state.wake_pipe.fds[0], POLLIN, 0}};
                     const int ready = ::poll(inputs, 2, -1);
                     if (ready < 0 && errno == EINTR) continue;
@@ -235,6 +236,7 @@ struct AudioLane {
                         state.boundary_drain_seq.fetch_add(1, std::memory_order_seq_cst);
                         if (state.boundary_waiter.load(std::memory_order_seq_cst))
                             state.boundary_done_pipe.signal();
+                        if (state.done.load(std::memory_order_acquire)) break;
                         if (!(inputs[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
                     }
                     audio_ready = true;
@@ -242,6 +244,7 @@ struct AudioLane {
                 state.worker_in_poll.store(false, std::memory_order_seq_cst);
                 if (state.boundary_waiter.load(std::memory_order_seq_cst))
                     state.boundary_done_pipe.signal();
+                if (state.done.load(std::memory_order_acquire)) break;
                 const auto* active_shm = state.shm_ring.active() ? &state.shm_ring : nullptr;
                 const auto received = packet.read(state.channel, state.config, state.blocks, state.frames, true, nullptr, active_shm);
                 if (received == 2 || received == 3) { deadline.end_stream(); deadline.leave(); }

@@ -71,9 +71,9 @@ struct CompletedEditRing {
     std::mutex drain_mutex;
 
     size_t size() const {
-        const auto w = written.load(std::memory_order_acquire);
         const auto r = read.load(std::memory_order_acquire);
-        return static_cast<size_t>(w - r);
+        const auto w = written.load(std::memory_order_acquire);
+        return w > r ? static_cast<size_t>(w - r) : 0;
     }
 
     size_t free_slots() const {
