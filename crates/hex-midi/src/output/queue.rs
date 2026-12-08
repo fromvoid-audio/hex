@@ -121,6 +121,12 @@ impl<const N: usize> OutputRing<N> {
         let tail = self.tail.load(Ordering::Acquire);
         head == tail
     }
+
+    pub(super) fn available(&self) -> usize {
+        let tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.load(Ordering::Acquire);
+        N.saturating_sub(tail.wrapping_sub(head))
+    }
 }
 
 pub(super) struct SharedOutputHandoff {
@@ -204,6 +210,13 @@ impl OutputProducer {
     /// ring was full.
     pub fn overflow_count(&self) -> u64 {
         self.shared.normal_overflow_count.load(Ordering::Relaxed)
+    }
+
+    /// Wait-free lower bound on free slots currently available in the normal
+    /// output ring. Because `OutputProducer` is the sole SPSC producer, at
+    /// least this many consecutive `try_send` calls will fit without overflow.
+    pub fn normal_available(&self) -> usize {
+        self.shared.normal.available()
     }
 
     /// Wait-free, allocation-free, syscall-free enqueue of one timestamped MIDI

@@ -184,6 +184,9 @@ impl MpeOutputAllocator {
         timestamp_ns: u64,
     ) -> Result<(), MpeOutputError> {
         self.check_activation(activation, producer)?;
+        if producer.normal_available() < ZONE_SETUP_MESSAGES {
+            return Err(MpeOutputError::QueueOverflow);
+        }
         let ts = self.monotonic_timestamp(timestamp_ns);
         let master = self.config.zone.master_channel();
         let member_count = self.capacity() as u8;
@@ -266,6 +269,9 @@ impl MpeOutputAllocator {
         let channel = self
             .select_lru_free_channel()
             .ok_or(MpeOutputError::ChannelsExhausted)?;
+        if producer.normal_available() < NOTE_ON_MESSAGES {
+            return Err(MpeOutputError::QueueOverflow);
+        }
         let ts = self.monotonic_timestamp(timestamp_ns);
         let bend_u14 = cents_to_pitch_bend_u14(
             initial.pitch_bend_cents,
@@ -697,6 +703,10 @@ impl MpeOutputAllocator {
         Ok(())
     }
 }
+
+const RPN_MSB_MESSAGES: usize = 6;
+const ZONE_SETUP_MESSAGES: usize = 3 * RPN_MSB_MESSAGES;
+const NOTE_ON_MESSAGES: usize = 4;
 
 #[derive(Clone, Copy)]
 struct RpnMsb {
@@ -1338,5 +1348,86 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn zone_setup_and_note_on_refuse_atomically_on_near_full_queue() {
+        let ledger = SyntheticMpeLedger::new(vec![OutputPort {
+            id: 7,
+            name: "mpe-atomic".into(),
+        }]);
+        let mut worker = OutputWorker::start_with_backend(ledger.backend()).unwrap();
+        let handle = worker.handle();
+        let mut producer = worker.take_producer().unwrap();
+        connect(&handle, 1, 7, "mpe-atomic");
+
+        // Pause the synthetic backend so the worker blocks inside `send()` on the
+        // first filler message and cannot drain subsequent normal-ring slots.
+        ledger.set_paused(true);
+
+        let capacity = producer.normal_available();
+        assert!(capacity > ZONE_SETUP_MESSAGES);
+
+        let mut filler_sent = 0usize;
+        let mut fill_to_leave = |producer: &mut OutputProducer, leave: usize| {
+            while producer.normal_available() > leave {
+                assert_eq!(
+                    producer.try_send(
+                        1,
+                        TimestampedOutputMessage {
+                            timestamp_ns: 1,
+                            message: OutputMessage::ControlChange {
+                                channel: 0,
+                                cc: 1,
+                                value: 0,
+                            },
+                        },
+                    ),
+                    OutputEnqueueResult::Queued
+                );
+                filler_sent += 1;
+            }
+        };
+
+        // Leave fewer than ZONE_SETUP_MESSAGES (18) free slots.
+        fill_to_leave(&mut producer, ZONE_SETUP_MESSAGES - 1);
+        let config = MpeConfig::with_ranges(MpeZone::Lower { member_channels: 4 }, 48, 2).unwrap();
+        let mut allocator = MpeOutputAllocator::new(config).unwrap();
+        assert_eq!(
+            allocator.send_zone_setup(1, &mut producer, 100),
+            Err(MpeOutputError::QueueOverflow)
+        );
+
+        // Fill further leaving fewer than NOTE_ON_MESSAGES (4) free slots.
+        fill_to_leave(&mut producer, NOTE_ON_MESSAGES - 1);
+        let occ = MpeOutputOccurrence {
+            source_id: 1,
+            occurrence_id: 1,
+        };
+        assert_eq!(
+            allocator.note_on(
+                1,
+                &mut producer,
+                200,
+                MpeNoteOn {
+                    occurrence: occ,
+                    pitch: 60,
+                    velocity: 100,
+                    initial: MpeInitialExpression::default(),
+                },
+            ),
+            Err(MpeOutputError::QueueOverflow)
+        );
+        assert_eq!(allocator.active_count(), 0);
+
+        // Unpause and drain: only the filler CC 1 messages may appear on the wire —
+        // zero partial RPN messages and zero partial NoteOn expression messages.
+        ledger.set_paused(false);
+        let drained = ledger.wait_for(|events| events.len() >= filler_sent);
+        assert_eq!(drained.len(), filler_sent);
+        assert!(
+            drained.iter().all(|event| event.bytes == [0xB0, 1, 0]),
+            "refused multi-message MPE calls must emit zero partial wire messages"
+        );
     }
 }
