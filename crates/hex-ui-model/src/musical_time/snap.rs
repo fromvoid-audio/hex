@@ -159,13 +159,10 @@ pub enum SnapGrid {
     OffDensity(AdaptiveGridDensity),
     // Fixed resolutions are retained only as musical-time regression fixtures.
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(dead_code)] // Used by feature-gated window and timeline fixtures.
     Quarter,
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(dead_code)] // Used by feature-gated window and timeline fixtures.
     Eighth,
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(dead_code)] // Used by feature-gated window and timeline fixtures.
     Sixteenth,
 }
 

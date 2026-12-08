@@ -1,12 +1,12 @@
 # ranked engineering index
 
-Snapshot: 8 December 2026, upstream `69214e76f` (40 workspace crates). Live linked Pulse issues own
+Snapshot: 8 December 2026, upstream `711de9a34` (40 workspace crates). Live linked Pulse issues own
 requirements, status, priority and acceptance. Refresh them before choosing work.
 
 | rank | opportunity | evidence and benefit | effort / risk | next action |
 | --- | --- | --- | --- | --- |
-| 1 | **M99 Pass-9 Audit Polish & Regression Remediation** (`#15440`–`#15460`) | 20 of 21 boundary-scoped audit polish tickets merged across Waves 1–4 (`#15440`–`#15454`, `#15456`–`#15460`): CI/script hardening, `hex-plugin-worker` & `third_party/cpal` fixes, RT/DSP/worker-pool/engine/ABI/plugin-host fixes, UI/widget/session/storage optimizations, typed `NativeControlError` variants, module splits below 800 prod LOC, and workspace hygiene. | small / low | resolve user decision on `#15455` (`hex-preferences` & `hex-report` symlinked parent-directory policy) |
-| 2 | pre-existing test harness follow-ups observed during M99 | (a) `hex-engine::session_playback::tests::checkpoint_sources` (`EventCapacity` with 0-capacity `Vec::new()`), (b) `hex-native-audio --features allocation-probe` compile drift in `plugins.rs:49` & `resident_preview.rs:3925,3966`, (c) `hex-ui::editor::device_panel::tests::clicking_a_device_meter_clears_its_held_overload_line` (`add_menu_open` after `#7049`). | small / low | ticket and fix per owning boundary when prioritized |
+| 1 | **M100 Pass-10 Audit Polish & Regression Remediation** (`#15461`–`#15484`) | All 24 boundary-scoped audit polish tickets merged across Waves 1–4 (`#15461`–`#15484`, PRs `#7076`–`#7099`): RT publication custody/allocation-probe/third-party CPAL & GPUI fixes, CI/style script guards, DSP non-finite & per-sample hot-path optimizations, FFI/IPC/plugin-worker containment & shutdown hardening, UI `out_section` & 60 Hz hot-path polish, `hex-project`/`hex-storage`/`hex-export`/`hex-session`/`hex-stream`/`hex-desktop`/`hex-report` perf & idle-wakeup elimination, deduplication, and `< 800` prod LOC splits. | done | synced to Pass-10 M100 HEAD |
+| 2 | **M99 Pass-9 follow-up hold** (`#15455`) | 20 of 21 M99 tickets merged (`#15440`–`#15454`, `#15456`–`#15460`); `#15455` (`hex-preferences` & `hex-report` symlinked parent-directory policy) remains held for explicit user decision. | small / low | resolve user decision on `#15455` when prioritized |
 | 3 | bit-exact DSP/engine hot-path perf (`profile_dynamics` `-91.2%` Gate / `-59.8%` Compressor landed in Cycle 393) | Secondary DSP targets: `profile_shifter`, `profile_erosion_redux`, `profile_phaser_flanger`. | small–medium / low–moderate with exact hashes & unit tests | revisit when DSP perf wave resumes |
 
 ## preserved holds & external drafts

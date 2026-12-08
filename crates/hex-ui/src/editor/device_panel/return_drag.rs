@@ -158,6 +158,13 @@ pub(super) fn render_chain(
     ))
 }
 
+pub(super) struct ReturnDropTargetSpec<'a> {
+    pub(super) owner: EffectBusOwner,
+    pub(super) section: hex_project::DeviceChainSection,
+    pub(super) device: Option<&'a hex_project::Device>,
+    pub(super) next: Option<&'a hex_project::Device>,
+}
+
 fn render_return_drop_target(
     view: &EditorView,
     cx: &mut Context<EditorView>,
@@ -170,26 +177,30 @@ fn render_return_drop_target(
     render_return_drop_target_in_section(
         view,
         cx,
-        owner,
-        hex_project::DeviceChainSection::Main,
-        device,
-        next,
+        ReturnDropTargetSpec {
+            owner,
+            section: hex_project::DeviceChainSection::Main,
+            device,
+            next,
+        },
         visible_bounds,
         rendered,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_return_drop_target_in_section(
     view: &EditorView,
     cx: &mut Context<EditorView>,
-    owner: EffectBusOwner,
-    section: hex_project::DeviceChainSection,
-    device: Option<&hex_project::Device>,
-    next: Option<&hex_project::Device>,
+    spec: ReturnDropTargetSpec<'_>,
     visible_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     rendered: Stateful<Div>,
 ) -> Stateful<Div> {
+    let ReturnDropTargetSpec {
+        owner,
+        section,
+        device,
+        next,
+    } = spec;
     let before = device.map(hex_project::Device::id);
     let left_target = ReturnDeviceDropTarget {
         owner,
