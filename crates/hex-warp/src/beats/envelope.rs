@@ -72,12 +72,22 @@ pub(super) fn apply(
     for index in 0..schedule.len() - 1 {
         let start = schedule.point(index).output as usize;
         let end = schedule.point(index + 1).output as usize;
+        let len = end.saturating_sub(start);
+        if len == 0 {
+            continue;
+        }
+        let rate = scale / len as f64;
+        let step_factor = rate.exp();
+        let mut gain = 1.0_f64;
         for (age, frame) in pcm[start..end].iter_mut().enumerate() {
             if age % 1024 == 0 {
                 work.check(1024 * 8)?;
+                if age > 0 && age % 4096 == 0 {
+                    gain = (rate * age as f64).exp();
+                }
             }
-            let gain = (scale * age as f64 / (end - start) as f64).exp();
             *frame = finite(frame.map(|x| f64::from(x) * gain))?;
+            gain *= step_factor;
         }
     }
     Ok(())
