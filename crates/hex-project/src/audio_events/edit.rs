@@ -442,8 +442,14 @@ impl AudioEvents {
                     source_start,
                     fade: original
                         .fade
-                        .map(|fade| fade.reanchor(source_start, end - start))
-                        .transpose()?,
+                        .map(|fade| {
+                            fade.fit_to_corners(original.source_start, original.length())?
+                                .map(|fitted| fitted.reanchor_to_corners(source_start, end - start))
+                                .transpose()
+                                .map(Option::flatten)
+                        })
+                        .transpose()?
+                        .flatten(),
                     ..original
                 });
             }
@@ -527,19 +533,50 @@ impl AudioEvents {
         Ok(())
     }
 
+    /// Split at the clip's virtual view crop boundaries while keeping the
+    /// authored source fade domain intact until an explicit inner edit runs.
+    pub(super) fn split_virtual_view_bounds(
+        &self,
+        start: u64,
+        end: u64,
+        length: u64,
+    ) -> Result<Self, Invalid> {
+        self.validate_geometry(length)?;
+        if start >= end || end > length {
+            return Err(Invalid("invalid audio event split range"));
+        }
+        let mut next = self.clone();
+        next.split_at_with_fade_mode(start, false)?;
+        next.split_at_with_fade_mode(end, false)?;
+        next.validate_geometry(length)?;
+        Ok(next)
+    }
+
     /// The caller has validated the ordered, non-overlapping event geometry.
     fn split_at(&mut self, at: u64) -> Result<(), Invalid> {
+        self.split_at_with_fade_mode(at, true)
+    }
+
+    fn split_at_with_fade_mode(&mut self, at: u64, anchor_fades: bool) -> Result<(), Invalid> {
         let index = self.events.partition_point(|event| event.end <= at);
         let Some(&event) = self.events.get(index).filter(|event| event.start < at) else {
             return Ok(());
         };
+        let cut = at - event.start;
+        let (left_fade, right_fade) = match (anchor_fades, event.fade) {
+            (true, Some(fade)) => fade.split_at_corners(event.source_start, event.length(), cut)?,
+            (false, fade) => (fade, fade),
+            (true, None) => (None, None),
+        };
         let right = AudioEvent {
             id: self.id()?,
             start: at,
-            source_start: event.source_start + (at - event.start),
+            source_start: event.source_start + cut,
+            fade: right_fade,
             ..event
         };
         self.events[index].end = at;
+        self.events[index].fade = left_fade;
         self.events.insert(index + 1, right);
         Ok(())
     }
@@ -597,10 +634,32 @@ impl AudioEvents {
             .map(|event| {
                 let a = start.max(event.start);
                 let b = end.min(event.end);
+                let mut source_start = event.source_start;
+                let mut length = event.length();
+                let mut fade = event.fade;
+                if a > event.start {
+                    let cut = a - event.start;
+                    fade = fade.and_then(|fade| {
+                        fade.split_at_corners(source_start, length, cut)
+                            .ok()
+                            .and_then(|(_, right)| right)
+                    });
+                    source_start += cut;
+                    length -= cut;
+                }
+                if b < event.end {
+                    let cut = b - a;
+                    fade = fade.and_then(|fade| {
+                        fade.split_at_corners(source_start, length, cut)
+                            .ok()
+                            .and_then(|(left, _)| left)
+                    });
+                }
                 AudioEvent {
                     start: a - start,
                     end: b - start,
-                    source_start: event.source_start + (a - event.start),
+                    source_start,
+                    fade,
                     ..*event
                 }
             })
