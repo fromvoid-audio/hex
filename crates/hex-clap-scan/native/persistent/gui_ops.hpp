@@ -337,6 +337,15 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "GUI parent token must be non-zero");
             break;
           }
+          // Synthetic Cocoa parent pointers are strictly confined to Hex's controlled
+          // test fixture (`org.hex.controlled.gui-fixture`). Real third-party CLAP
+          // plugins expect a genuine AppKit `NSView*` and would SIGSEGV dereferencing
+          // a `uint64_t*` sentinel; refuse them until real view embedding is wired.
+          if (session.plugin_id != "org.hex.controlled.gui-fixture") {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_UNSUPPORTED, false,
+                        "synthetic Cocoa parent sentinel is restricted to controlled test fixtures");
+            break;
+          }
           // Isolated synthetic Cocoa parent handle confined strictly to helper memory.
           const uint64_t prev_sentinel = session.synthetic_cocoa_parent_sentinel;
           session.synthetic_cocoa_parent_sentinel = parent_token;
@@ -459,9 +468,9 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
         case OP_GUI_DESTROY: {
           uint64_t gui_gen = r.u(8);
           check(r.at == payload.size(), "trailing request bytes");
-          if (!session.initialized || !session.gui_created) {
+          if (!session.initialized || session.faulted || !session.gui_created) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
-                        "gui_destroy requires live GUI");
+                        "gui_destroy requires live non-faulted GUI");
             break;
           }
           if (gui_gen != session.active_gui_gen) {

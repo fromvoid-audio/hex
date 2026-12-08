@@ -106,7 +106,10 @@ int main(int argc,char** argv)  {
 #if defined(__APPLE__) && defined(__aarch64__)
     const auto runtime_before=HexMacRuntime::snapshot();
 #endif
-    uint64_t expected=std::stoull(argv[2]);
+    size_t expected_idx = 0;
+    std::string expected_arg(argv[2]);
+    uint64_t expected = std::stoull(expected_arg, &expected_idx, 10);
+    check(expected_idx == expected_arg.size() && expected != 0, "request identity argument");
     uint8_t header[12];
     io(header,12,false);
 #if defined(__APPLE__) && defined(__aarch64__)

@@ -192,9 +192,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
 
         case OP_QUERY_PORTS: {
           check(r.at == payload.size(), "trailing request bytes");
-          if (!session.initialized) {
+          if (!session.initialized || session.faulted) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
-                        "plugin not initialized");
+                        "plugin not initialized or session faulted");
             break;
           }
           std::string bus_err;
@@ -337,9 +337,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
 
         case OP_STOP_PROCESSING: {
           check(r.at == payload.size(), "trailing request bytes");
-          if (!session.active) {
+          if (!session.active || session.faulted) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
-                        "stop_processing requires active instance");
+                        "stop_processing requires active non-faulted instance");
             break;
           }
           if (session.processing) {
@@ -376,9 +376,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
 
         case OP_DEACTIVATE: {
           check(r.at == payload.size(), "trailing request bytes");
-          if (!session.active || session.processing) {
+          if (!session.active || session.processing || session.faulted) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
-                        "deactivate requires active stopped instance");
+                        "deactivate requires active stopped non-faulted instance");
             break;
           }
           session.plugin->deactivate(session.plugin);
@@ -434,6 +434,12 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
 
         case OP_DESTROY_UNLOAD: {
           check(r.at == payload.size(), "trailing request bytes");
+          if (session.faulted) {
+            write_error(expected_gen, op_gen, opcode, ERR_TEARDOWN_FAULT, true,
+                        "refusing plugin teardown after session fault", session.lifecycle);
+            keep_running = false;
+            break;
+          }
           std::string tear_err;
           session.teardown_all(tear_err);
           bool unloaded_cleanly = tear_err.empty();
