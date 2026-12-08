@@ -306,7 +306,23 @@ impl SignalRuntime {
         } else {
             self.can_continue_pre_main(other)
         };
+        let new_sidechain_keys_silent = fresh.is_some()
+            || self.delay_graph.key_stages == other.delay_graph.key_stages
+            || self.delay_graph.key_stages.iter().flatten().all(|stage| {
+                let Some(ends) = self.delay_graph.pre_main_endpoints(stage.key_edge) else {
+                    return false;
+                };
+                let matched =
+                    other.delay_graph.key_stages.iter().flatten().any(|old| {
+                        other.delay_graph.pre_main_endpoints(old.key_edge) == Some(ends)
+                    });
+                matched
+                    || self
+                        .delays
+                        .edge_history_is_silent(self.delay_graph.pre_main_edges[stage.key_edge])
+            });
         compatible
+            && new_sidechain_keys_silent
             && self.horizon() >= other.horizon()
             && ((fresh.is_none() && self.delay_graph.clock_only_compatible(&other.delay_graph))
                 || {

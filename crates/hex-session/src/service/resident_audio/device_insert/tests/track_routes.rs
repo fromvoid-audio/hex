@@ -1,5 +1,6 @@
 //! Resident route commands retain canonical/history custody until audio's terminal.
 use super::*;
+use hex_lattice_contract::NativeDeviceMetadata as _;
 use hex_project::{TrackDestination, TrackId, TrackSelectionIds};
 
 fn route_fixture() -> (
@@ -325,4 +326,150 @@ fn track_move_consent_is_truthful_and_cancel_keeps_the_old_route() {
     );
     assert_eq!(cancelled.state.project, original.project);
     assert_eq!(cancelled.state.revision, original.revision);
+}
+
+#[test]
+fn resident_sidechain_route_stages_with_confirmation_and_running_undo_redo() {
+    let (service, fixture, _) = service();
+    let run = |command| {
+        service.submit(Request::Edit(command)).unwrap();
+        receive(&service)
+    };
+    let Created::Track(kick) = run(Command::from(hex_project::TrackCommand::AddTrack {
+        name: "kick".into(),
+    }))
+    .created
+    .unwrap() else {
+        panic!("kick track");
+    };
+    let Created::Track(synth) = run(Command::from(hex_project::TrackCommand::AddTrack {
+        name: "synth".into(),
+    }))
+    .created
+    .unwrap() else {
+        panic!("synth track");
+    };
+    let comp_state = hex_devices::compressor::COMPRESSOR_DEFINITION
+        .default_state()
+        .unwrap();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track: synth,
+                before: None,
+                state: comp_state,
+            },
+        )))
+        .unwrap();
+    let _pending_insert = receive(&service);
+    let inserted = install_candidate(&service, &fixture);
+    let Created::Device(compressor) = inserted.created.unwrap() else {
+        panic!("compressor device");
+    };
+
+    let route_cmd = Command::from(hex_project::RoutingCommand::SetSidechain {
+        device: compressor,
+        source: Some(kick),
+    });
+    assert_eq!(
+        resident_graph_edit_operation(&route_cmd, false),
+        Some(GraphEditOperation::RouteSidechain)
+    );
+    let mut sink = Arc::clone(&fixture);
+    assert!(should_stage_resident_graph_edit(
+        &inserted.state.project,
+        &route_cmd,
+        &mut sink
+    ));
+
+    // 1. Submit sidechain route; verify confirmation offer -> proceed -> install.
+    service.submit(Request::Edit(route_cmd.clone())).unwrap();
+    let pending = receive(&service);
+    assert!(!pending.request_complete);
+    assert_eq!(
+        pending.status.as_deref(),
+        Some("sidechain edit pending · waiting for audio")
+    );
+    assert!(pending.state.project.sidechains().is_empty());
+    {
+        let mut guard = fixture.lock().unwrap();
+        guard.offer_deadline = Some(Instant::now() + Duration::from_secs(3));
+        guard
+            .candidate
+            .as_ref()
+            .unwrap()
+            .state
+            .store(REFUSED, Ordering::Release);
+    }
+    let offered = receive(&service);
+    let offer = offered
+        .device_insert_confirmation
+        .expect("refused sidechain route must emit confirmation offer");
+    assert_eq!(offer.operation(), GraphEditOperation::RouteSidechain);
+    assert!(offer.proceed());
+    let deadline = Instant::now() + crate::test_wait::HANG_BOUND;
+    while fixture
+        .lock()
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap()
+        .submission
+        == offer.submission()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for retry candidate"
+        );
+        std::thread::yield_now();
+    }
+    let installed = install_candidate(&service, &fixture);
+    assert_eq!(installed.status.as_deref(), Some("sidechain updated"));
+    assert_eq!(
+        installed.state.project.sidechains(),
+        &[hex_project::SidechainRoute {
+            device: compressor,
+            source: kick,
+        }]
+    );
+
+    // 2. Selecting the same sidechain source again is a no-op without audio churn.
+    let audio_revision = fixture.lock().unwrap().revision;
+    service.submit(Request::Edit(route_cmd)).unwrap();
+    let no_op = receive(&service);
+    assert_eq!(no_op.status.as_deref(), Some("no change"));
+    assert_eq!(fixture.lock().unwrap().revision, audio_revision);
+
+    // 3. Running Undo and Redo of the sidechain route stage through device_insert
+    // so latency-shifting history steps can confirm/cut instead of freezing.
+    fixture.lock().unwrap().playing = true;
+    service.submit(Request::Undo).unwrap();
+    let undo_pending = receive(&service);
+    assert!(!undo_pending.request_complete);
+    let undone = install_candidate(&service, &fixture);
+    assert!(undone.state.project.sidechains().is_empty());
+
+    service.submit(Request::Redo).unwrap();
+    let redo_pending = receive(&service);
+    assert!(!redo_pending.request_complete);
+    let redone = install_candidate(&service, &fixture);
+    assert_eq!(
+        redone.state.project.sidechains(),
+        &[hex_project::SidechainRoute {
+            device: compressor,
+            source: kick,
+        }]
+    );
+
+    // 4. With NoOutput, sidechain edit falls back cleanly without staging.
+    fixture.lock().unwrap().active = None;
+    let disconnect = Command::from(hex_project::RoutingCommand::SetSidechain {
+        device: compressor,
+        source: None,
+    });
+    assert!(!should_stage_resident_graph_edit(
+        &redone.state.project,
+        &disconnect,
+        &mut sink
+    ));
 }

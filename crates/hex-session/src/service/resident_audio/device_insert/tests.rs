@@ -68,6 +68,7 @@ struct Fixture {
     pending_publication: bool,
     pending_observed: Option<std::sync::mpsc::SyncSender<()>>,
     no_output: bool,
+    playing: bool,
 }
 
 impl WorkerAudioSink for Arc<Mutex<Fixture>> {
@@ -81,6 +82,10 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
 
     fn resident_publication_enabled(&self) -> bool {
         true
+    }
+
+    fn resident_playing(&mut self) -> bool {
+        self.lock().unwrap().playing
     }
 
     fn prepare_resident_effects(

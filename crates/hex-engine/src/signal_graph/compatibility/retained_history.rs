@@ -34,12 +34,25 @@ impl SignalGraph {
             })
         }) && previous.next().is_none()
     }
+    /// Whether the pre-Main edge at `position` is a sidechain detector key edge.
+    /// Key edges drive detector inputs only and never sum directly into audible output.
+    pub(in crate::signal_graph) fn is_sidechain_key_edge(&self, position: usize) -> bool {
+        self.pre_main_edges
+            .get(position)
+            .and_then(|&edge_index| self.plan.edges().get(edge_index))
+            .and_then(|edge| self.key_stages.get(edge.to_index))
+            .and_then(|stage| *stage)
+            .is_some_and(|stage| stage.key_edge == position)
+    }
+
     /// Visit the pre-Main edges of `self` and `other` that join the same typed
     /// endpoints, as `(self plan edge, other plan edge)`. Both lists are sorted
     /// by typed endpoints (stable keys follow `NodeId` order), so this is one
     /// bounded merge walk. An edge present on only one side must carry no
-    /// delay, so it holds no in-flight PCM; a paired edge must keep its delay.
-    /// Returns false on any other mismatch.
+    /// delay, so it holds no in-flight PCM—except when `fresh` is `None` and
+    /// the edge is a sidechain detector key edge (a newly added key ring starts
+    /// silent and a removed key ring never fed audible audio). A paired edge
+    /// must keep its delay. Returns false on any other mismatch.
     pub(in crate::signal_graph) fn pair_retained_pre_main_edges(
         &self,
         other: &Self,
@@ -52,6 +65,7 @@ impl SignalGraph {
                 .zip(graph.pre_main_edges.get(position).copied())
         };
         let delay = |graph: &Self, index: usize| graph.plan.edges()[index].delay_frames;
+        let allow_key_edge_diff = fresh.is_none();
         let (mut a, mut b) = (0, 0);
         loop {
             if fresh.is_some_and(|owner| self.pre_main_edge_touches_owner(a, owner)) {
@@ -75,13 +89,17 @@ impl SignalGraph {
                     b += 1;
                 }
                 (Some((ka, ia)), kb) if kb.is_none_or(|(kb, _)| ka < kb) => {
-                    if delay(self, ia) != 0 {
+                    if delay(self, ia) != 0
+                        && !(allow_key_edge_diff && self.is_sidechain_key_edge(a))
+                    {
                         return false;
                     }
                     a += 1;
                 }
                 (_, Some((_, ib))) => {
-                    if delay(other, ib) != 0 {
+                    if delay(other, ib) != 0
+                        && !(allow_key_edge_diff && other.is_sidechain_key_edge(b))
+                    {
                         return false;
                     }
                     b += 1;
@@ -295,7 +313,35 @@ impl SignalGraph {
         } else {
             self.key_stages == other.key_stages
         };
-        if !same_keys
+        // Sidechain key edges feed detector inputs only. When no track/return
+        // owner is added/removed/changed (`fresh.is_none()`), adding, changing,
+        // or removing a sidechain route can preserve all existing pre-Main
+        // delay rings and transport stamps as long as every node (including
+        // Main devices) keeps its exact latency and arrival frames and every
+        // surviving edge keeps its exact delay.
+        let sidechain_key_change_allowed = fresh.is_none()
+            && !same_keys
+            && self.main_latency() == other.main_latency()
+            && self.plan.max_latency_frames() == other.plan.max_latency_frames()
+            && self.main_devices.len() == other.main_devices.len()
+            && self
+                .main_devices
+                .iter()
+                .zip(&other.main_devices)
+                .all(|(&a, &b)| {
+                    let (na, nb) = (self.plan.nodes()[a], other.plan.nodes()[b]);
+                    self.typed[a] == other.typed[b]
+                        && (
+                            na.latency_frames,
+                            na.input_arrival_frames,
+                            na.output_arrival_frames,
+                        ) == (
+                            nb.latency_frames,
+                            nb.input_arrival_frames,
+                            nb.output_arrival_frames,
+                        )
+                });
+        if (!same_keys && !sidechain_key_change_allowed)
             || match fresh {
                 Some(
                     FreshHistory::Track(_)

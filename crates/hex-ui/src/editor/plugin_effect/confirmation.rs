@@ -13,6 +13,7 @@ pub(super) fn device_confirmation_title(operation: GraphEditOperation) -> &'stat
         GraphEditOperation::MoveDevice => "interrupt playback to move devices?",
         GraphEditOperation::MoveTrack => "interrupt playback to move this track?",
         GraphEditOperation::PowerDevice => "interrupt playback to change device power?",
+        GraphEditOperation::RouteSidechain => "interrupt playback to change sidechain routing?",
         GraphEditOperation::RemoveTrack => "interrupt playback to remove this track?",
     }
 }

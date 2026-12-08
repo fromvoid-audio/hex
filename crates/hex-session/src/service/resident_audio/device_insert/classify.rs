@@ -255,6 +255,14 @@ pub(in crate::service) fn resident_graph_edit_operation(
         {
             Some(GraphEditOperation::InsertDevice)
         }
+        Command::Routing(cmd)
+            if matches!(
+                cmd.as_ref(),
+                hex_project::RoutingCommand::SetSidechain { .. }
+            ) =>
+        {
+            Some(GraphEditOperation::RouteSidechain)
+        }
         _ => catalog_graph_edit_operation(command, controlled),
     }
 }
