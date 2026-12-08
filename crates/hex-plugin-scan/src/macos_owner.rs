@@ -16,7 +16,7 @@ use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions};
 use std::{
     io::Write,
     os::{
-        fd::{AsFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             net::UnixStream,
             process::{CommandExt, ExitStatusExt},
@@ -29,7 +29,35 @@ use std::{
 
 const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
 const CLEANUP_BUDGET: Duration = Duration::from_millis(500);
-const CANCEL_POLL_SLICE: Duration = Duration::from_millis(10);
+const CANCEL_POLL_MIN_MS: u64 = 10;
+const CANCEL_POLL_MAX_MS_WITHOUT_FD: u64 = 50;
+const CANCEL_POLL_MAX_MS_WITH_FD: u64 = 250;
+
+fn next_scan_poll_slice(
+    backoff_ms: &mut u64,
+    had_activity: bool,
+    has_cancel_fd: bool,
+    remaining: Option<Duration>,
+) -> Duration {
+    let cap_ms = if has_cancel_fd {
+        CANCEL_POLL_MAX_MS_WITH_FD
+    } else {
+        CANCEL_POLL_MAX_MS_WITHOUT_FD
+    };
+    let slice_ms = if had_activity {
+        *backoff_ms = CANCEL_POLL_MIN_MS;
+        CANCEL_POLL_MIN_MS
+    } else {
+        let current = (*backoff_ms).clamp(CANCEL_POLL_MIN_MS, cap_ms);
+        *backoff_ms = current.saturating_mul(2).min(cap_ms);
+        current
+    };
+    let slice = Duration::from_millis(slice_ms);
+    match remaining {
+        Some(rem) => rem.min(slice),
+        None => slice,
+    }
+}
 
 fn poll_timespec(duration: Duration) -> rustix::event::Timespec {
     rustix::event::Timespec {
@@ -94,13 +122,17 @@ struct ScanIoWait<'a, A: AsFd, B: AsFd, C: AsFd> {
     read_stdout: bool,
     stderr: &'a C,
     read_stderr: bool,
+    cancel_fd: Option<BorrowedFd<'a>>,
     timeout: Duration,
 }
 
-/// Event-driven wait on active scan channels. Closed/EOF descriptors are
-/// excluded so `poll(2)` never busy-spins; `SIGCHLD`/`SIGINT`/`SIGTERM`
-/// interrupt the wait immediately with `EINTR`.
-fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(wait: ScanIoWait<'_, A, B, C>) {
+/// Event-driven wait on active scan channels plus an optional cancellation fd
+/// (parent stdin). Closed/EOF descriptors are excluded so `poll(2)` never
+/// busy-spins; `SIGCHLD`/`SIGINT`/`SIGTERM` interrupt the wait immediately with
+/// `EINTR`. Returns `true` if `cancel_fd` reported EOF/error without incoming
+/// data so callers that tolerate disconnected stdin stop re-polling it.
+fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(wait: ScanIoWait<'_, A, B, C>) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
     let ScanIoWait {
         channel,
         read_channel,
@@ -109,36 +141,55 @@ fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(wait: ScanIoWait<'_, A, B, C>) 
         read_stdout,
         stderr,
         read_stderr,
+        cancel_fd,
         timeout,
     } = wait;
     if timeout.is_zero() {
-        return;
+        return false;
     }
-    let mut fds = Vec::with_capacity(3);
-    let mut channel_flags = rustix::event::PollFlags::empty();
+    let mut channel_flags = PollFlags::empty();
     if read_channel {
-        channel_flags |= rustix::event::PollFlags::IN;
+        channel_flags |= PollFlags::IN;
     }
     if write_channel {
-        channel_flags |= rustix::event::PollFlags::OUT;
+        channel_flags |= PollFlags::OUT;
     }
+    let mut storage = [
+        PollFd::new(channel, PollFlags::empty()),
+        PollFd::new(channel, PollFlags::empty()),
+        PollFd::new(channel, PollFlags::empty()),
+        PollFd::new(channel, PollFlags::empty()),
+    ];
+    let mut count = 0usize;
     if !channel_flags.is_empty() {
-        fds.push(rustix::event::PollFd::new(channel, channel_flags));
+        storage[count] = PollFd::new(channel, channel_flags);
+        count += 1;
     }
     if read_stdout {
-        fds.push(rustix::event::PollFd::new(
-            stdout,
-            rustix::event::PollFlags::IN,
-        ));
+        storage[count] = PollFd::new(stdout, PollFlags::IN);
+        count += 1;
     }
     if read_stderr {
-        fds.push(rustix::event::PollFd::new(
-            stderr,
-            rustix::event::PollFlags::IN,
-        ));
+        storage[count] = PollFd::new(stderr, PollFlags::IN);
+        count += 1;
     }
+    let cancel_idx = if let Some(fd) = cancel_fd {
+        let idx = count;
+        storage[count] = PollFd::from_borrowed_fd(fd, PollFlags::IN);
+        count += 1;
+        Some(idx)
+    } else {
+        None
+    };
     let ts = poll_timespec(timeout);
-    let _ = rustix::event::poll(&mut fds, Some(&ts));
+    match poll(&mut storage[..count], Some(&ts)) {
+        Ok(n) if n > 0 => cancel_idx.is_some_and(|idx| {
+            storage[idx]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+        }),
+        _ => false,
+    }
 }
 
 pub struct Pending {
@@ -398,12 +449,13 @@ fn drain(reader: &mut UnixStream, output: &mut Vec<u8>, limit: usize) -> Result<
 
 pub use hex_scan_supervisor::unix::stdin_cancelled;
 
-pub fn run(
+pub fn run_with_cancel_fd(
     build: Build,
     bundle: Bundle,
     attempt: Attempt,
     deadline: Duration,
     wait_for_plugin: bool,
+    mut cancel_fd: Option<BorrowedFd<'_>>,
     mut cancelled: impl FnMut() -> Result<bool, String>,
 ) -> Result<(Report, Option<Pending>), String> {
     if deadline.is_zero() || deadline > Duration::from_secs(30) {
@@ -465,9 +517,20 @@ pub fn run(
     let mut staged = None;
     let mut stopped = None;
     let mut cause = None;
+    let mut idle_poll_ms = CANCEL_POLL_MIN_MS;
 
     let work = (|| -> Result<(), String> {
         loop {
+            let activity_before = (
+                sent,
+                incoming.len(),
+                out.len(),
+                err.len(),
+                channel_eof,
+                stdout_eof,
+                stderr_eof,
+                terminal_phase,
+            );
             if let Some(reason) = interruption(deadline_started, deadline, &mut cancelled)? {
                 stopped = Some(reason);
                 return Err(format!("scan {reason}"));
@@ -547,14 +610,30 @@ pub fn run(
             if eof && staged.is_none() && (!terminal_phase || incoming.is_empty()) {
                 return Err("scan protocol closed before terminal result".into());
             }
-            let wait_slice = match deadline_started {
+            let remaining = match deadline_started {
                 Some(started) => match deadline.checked_sub(started.elapsed()) {
                     None | Some(Duration::ZERO) => continue,
-                    Some(remaining) => remaining.min(CANCEL_POLL_SLICE),
+                    Some(rem) => Some(rem),
                 },
-                None => CANCEL_POLL_SLICE,
+                None => None,
             };
-            wait_scan_io_event(ScanIoWait {
+            let activity_after = (
+                sent,
+                incoming.len(),
+                out.len(),
+                err.len(),
+                channel_eof,
+                stdout_eof,
+                stderr_eof,
+                terminal_phase,
+            );
+            let wait_slice = next_scan_poll_slice(
+                &mut idle_poll_ms,
+                activity_after != activity_before,
+                cancel_fd.is_some(),
+                remaining,
+            );
+            let cancel_disconnected = wait_scan_io_event(ScanIoWait {
                 channel: &channel,
                 read_channel: !channel_eof,
                 write_channel: sent < outgoing.len(),
@@ -562,8 +641,12 @@ pub fn run(
                 read_stdout: !stdout_eof,
                 stderr: &stderr,
                 read_stderr: !stderr_eof,
+                cancel_fd,
                 timeout: wait_slice,
             });
+            if cancel_disconnected && !wait_for_plugin {
+                cancel_fd = None;
+            }
         }
         Ok(())
     })();
@@ -875,6 +958,7 @@ mod tests {
             read_stdout: true,
             stderr: &stderr,
             read_stderr: true,
+            cancel_fd: None,
             timeout: Duration::from_secs(5),
         });
         assert!(
@@ -964,5 +1048,56 @@ mod tests {
             Err(rustix::io::Errno::SRCH),
             "dropping Pending must terminate and reap its process-group helper"
         );
+    }
+
+    #[test]
+    fn wait_scan_io_event_wakes_on_cancel_fd_and_backoff_caps_idle_wakeups() {
+        let mut backoff_ms = CANCEL_POLL_MIN_MS;
+        let slices: Vec<u64> = (0..6)
+            .map(|_| next_scan_poll_slice(&mut backoff_ms, false, true, None).as_millis() as u64)
+            .collect();
+        assert_eq!(slices, vec![10, 20, 40, 80, 160, 250]);
+        assert_eq!(
+            next_scan_poll_slice(&mut backoff_ms, true, true, Some(Duration::from_millis(5))),
+            Duration::from_millis(5)
+        );
+        assert_eq!(backoff_ms, CANCEL_POLL_MIN_MS);
+
+        let (ch_a, _ch_b) = UnixStream::pair().unwrap();
+        let (out_a, _out_b) = UnixStream::pair().unwrap();
+        let (err_a, _err_b) = UnixStream::pair().unwrap();
+        let (cancel_rx, mut cancel_tx) = UnixStream::pair().unwrap();
+        cancel_tx.write_all(b"x").unwrap();
+        let started = Instant::now();
+        let disconnected = wait_scan_io_event(ScanIoWait {
+            channel: &ch_a,
+            read_channel: true,
+            write_channel: false,
+            stdout: &out_a,
+            read_stdout: true,
+            stderr: &err_a,
+            read_stderr: true,
+            cancel_fd: Some(cancel_rx.as_fd()),
+            timeout: Duration::from_secs(2),
+        });
+        assert!(!disconnected);
+        assert!(started.elapsed() < Duration::from_millis(100));
+
+        // Closing cancel_tx without writing data reports disconnect so callers
+        // that tolerate disconnected stdin stop re-polling it.
+        let (cancel_rx2, cancel_tx2) = UnixStream::pair().unwrap();
+        drop(cancel_tx2);
+        let disconnected2 = wait_scan_io_event(ScanIoWait {
+            channel: &ch_a,
+            read_channel: true,
+            write_channel: false,
+            stdout: &out_a,
+            read_stdout: true,
+            stderr: &err_a,
+            read_stderr: true,
+            cancel_fd: Some(cancel_rx2.as_fd()),
+            timeout: Duration::from_secs(2),
+        });
+        assert!(disconnected2);
     }
 }

@@ -44,7 +44,9 @@ fn run() -> i32 {
         Bundle::inspect(&PathBuf::from(&arguments[2])).map(|bundle| (build, bundle))
     });
     let result = prepared.and_then(|(build, bundle)| {
-        owner::run(
+        use std::os::fd::AsFd;
+        let stdin = std::io::stdin();
+        owner::run_with_cancel_fd(
             build,
             bundle,
             Attempt {
@@ -53,6 +55,7 @@ fn run() -> i32 {
             },
             Duration::from_millis(deadline),
             wait_for_plugin,
+            Some(stdin.as_fd()),
             || owner::stdin_cancelled(wait_for_plugin),
         )
     });
