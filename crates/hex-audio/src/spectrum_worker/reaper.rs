@@ -10,18 +10,13 @@ use std::{
     time::Duration,
 };
 
-struct StopState {
-    stopped: bool,
-    active: bool,
-}
-
 /// Control/worker-only stop and activity signal that wakes the spectrum worker
 /// immediately on shutdown, drop, or target activation, and parks at 0 Hz when
 /// no spectrum targets are active. Never accessed by the real-time audio callback.
 pub(super) struct StopSignal {
     stopped: AtomicBool,
     active: AtomicBool,
-    lock: Mutex<StopState>,
+    lock: Mutex<()>,
     changed: Condvar,
 }
 
@@ -30,10 +25,7 @@ impl StopSignal {
         Self {
             stopped: AtomicBool::new(stopped),
             active: AtomicBool::new(true),
-            lock: Mutex::new(StopState {
-                stopped,
-                active: true,
-            }),
+            lock: Mutex::new(()),
             changed: Condvar::new(),
         }
     }
@@ -47,21 +39,16 @@ impl StopSignal {
     }
 
     pub(super) fn set_active(&self, active: bool) {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let prev = self.active.swap(active, Ordering::AcqRel);
-        if prev == active {
-            return;
-        }
-        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.active = active;
-        if active {
+        if active && !prev {
             self.changed.notify_all();
         }
     }
 
     pub(super) fn request_stop(&self) {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         self.stopped.store(true, Ordering::Release);
-        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.stopped = true;
         self.changed.notify_all();
     }
 
@@ -70,7 +57,7 @@ impl StopSignal {
             return;
         }
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        while !guard.stopped && !guard.active {
+        while !self.stopped.load(Ordering::Acquire) && !self.active.load(Ordering::Acquire) {
             guard = self
                 .changed
                 .wait(guard)
@@ -83,7 +70,7 @@ impl StopSignal {
             return;
         }
         let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.stopped || self.is_stopped() {
+        if self.stopped.load(Ordering::Acquire) {
             return;
         }
         let _ = self.changed.wait_timeout(guard, timeout);
@@ -166,5 +153,43 @@ impl Drop for SpectrumReaper {
         // Dropping the control handle requests worker exit but never joins it.
         // Owners needing lifecycle confirmation must call shutdown_and_join.
         self.stop.request_stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_set_active_never_diverges_or_wedges_wait_while_inactive() {
+        let signal = Arc::new(StopSignal::new(false));
+        let waiter_signal = Arc::clone(&signal);
+        let waiter = std::thread::spawn(move || {
+            while !waiter_signal.is_stopped() {
+                waiter_signal.wait_while_inactive();
+                std::thread::yield_now();
+            }
+        });
+        let toggle_a = Arc::clone(&signal);
+        let toggle_b = Arc::clone(&signal);
+        let a = std::thread::spawn(move || {
+            for _ in 0..2_000 {
+                toggle_a.set_active(false);
+                toggle_a.set_active(true);
+            }
+        });
+        let b = std::thread::spawn(move || {
+            for _ in 0..2_000 {
+                toggle_b.set_active(true);
+                toggle_b.set_active(false);
+            }
+        });
+        a.join().unwrap();
+        b.join().unwrap();
+        signal.set_active(true);
+        assert!(signal.is_active());
+        signal.wait_while_inactive();
+        signal.request_stop();
+        waiter.join().unwrap();
     }
 }
