@@ -172,7 +172,7 @@ use policy::{
     ActivePublication, CommandCut, DeferredPublication, QueuedCommand, QueuedPublication,
     RenderOutcome, action_invalidates_processor_audition, command_cut, enqueue_ordinary,
     fault_cursor_intent, is_pause_action, is_stop_action, native_epoch_accepts_successor,
-    recovery_cursor_action, stale_output_start, starts_playback,
+    recovery_cursor_action, stale_output_start, starts_playback, wakes_stream_workers,
 };
 use route_snapshot::{AtomicRouteSlot, MAX_TRACKS, ROUTE_READER_ATTEMPTS};
 

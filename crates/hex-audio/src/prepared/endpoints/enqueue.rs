@@ -115,13 +115,7 @@ pub(super) fn enqueue_action(
     }
     if is_stop_action(action) || is_pause_action(action) {
         source.stream_idle.set_idle(true);
-    } else if starts_playback(action)
-        || matches!(
-            action,
-            PlaybackAction::Transport(PlaybackCommand::Seek(_))
-                | PlaybackAction::Session(hex_engine::SessionPlaybackCommand::Seek(_))
-        )
-    {
+    } else if wakes_stream_workers(action) {
         source.stream_idle.set_idle(false);
     }
     Ok(next)

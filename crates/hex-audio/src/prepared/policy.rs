@@ -77,6 +77,38 @@ pub(super) fn starts_playback(action: PlaybackAction) -> bool {
     )
 }
 
+/// Returns `true` when an enqueued action can trigger or continue disk-stream
+/// reads (including arrangement handoffs and quantized track/clip stops), so
+/// parked stream workers must wake before the callback stages new requests.
+pub(super) fn wakes_stream_workers(action: PlaybackAction) -> bool {
+    match action {
+        PlaybackAction::SetMetronome(_) => false,
+        PlaybackAction::Transport(cmd) => match cmd {
+            PlaybackCommand::Play
+            | PlaybackCommand::PlayFrom(_)
+            | PlaybackCommand::PlayFromWithNoteChase { .. }
+            | PlaybackCommand::Seek(_) => true,
+            PlaybackCommand::Pause | PlaybackCommand::Stop => false,
+        },
+        PlaybackAction::Session(cmd) => match cmd {
+            hex_engine::SessionPlaybackCommand::Play
+            | hex_engine::SessionPlaybackCommand::Seek(_)
+            | hex_engine::SessionPlaybackCommand::LaunchClip { .. }
+            | hex_engine::SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+            | hex_engine::SessionPlaybackCommand::CueMidiClip { .. }
+            | hex_engine::SessionPlaybackCommand::LaunchScene { .. }
+            | hex_engine::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+            | hex_engine::SessionPlaybackCommand::StopTrack { .. }
+            | hex_engine::SessionPlaybackCommand::StopAllClips { .. }
+            | hex_engine::SessionPlaybackCommand::BackToArrangement { .. } => true,
+            hex_engine::SessionPlaybackCommand::Pause
+            | hex_engine::SessionPlaybackCommand::Stop
+            | hex_engine::SessionPlaybackCommand::CancelPending { .. } => false,
+        },
+        PlaybackAction::LaunchAndPlay(_) => true,
+    }
+}
+
 // A start queued before an output fault must not revive that output, even
 // if graph recovery clears the fault before the command reaches the callback.
 pub(super) fn stale_output_start(status: &Status, queued: QueuedCommand) -> bool {
@@ -418,5 +450,48 @@ mod tests {
         )));
         assert!(PublicationPolicy::InheritRuntime.inherits_runtime());
         assert!(!PublicationPolicy::InstallFreshRuntime.inherits_runtime());
+    }
+
+    #[test]
+    fn wakes_stream_workers_covers_non_play_stream_staged_session_actions() {
+        use hex_engine::{LaunchQuantization, SessionPlaybackCommand};
+        use hex_project::{Command, Created, Editor, Project, TrackCommand};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t".into() }))
+            .unwrap()
+        else {
+            panic!("expected Track");
+        };
+        assert!(wakes_stream_workers(PlaybackAction::Session(
+            SessionPlaybackCommand::BackToArrangement {
+                quantization: LaunchQuantization::Immediate,
+            },
+        )));
+        assert!(wakes_stream_workers(PlaybackAction::Session(
+            SessionPlaybackCommand::StopAllClips {
+                quantization: LaunchQuantization::Immediate,
+            },
+        )));
+        assert!(wakes_stream_workers(PlaybackAction::Session(
+            SessionPlaybackCommand::StopTrack {
+                track,
+                quantization: LaunchQuantization::Immediate,
+            },
+        )));
+        assert!(wakes_stream_workers(PlaybackAction::Transport(
+            PlaybackCommand::Seek(0),
+        )));
+        assert!(!wakes_stream_workers(PlaybackAction::Transport(
+            PlaybackCommand::Pause,
+        )));
+        assert!(!wakes_stream_workers(PlaybackAction::Transport(
+            PlaybackCommand::Stop,
+        )));
+        assert!(!wakes_stream_workers(PlaybackAction::Session(
+            SessionPlaybackCommand::CancelPending { track: None },
+        )));
+        assert!(!wakes_stream_workers(PlaybackAction::SetMetronome(true)));
     }
 }

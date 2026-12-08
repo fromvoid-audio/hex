@@ -313,11 +313,11 @@ impl ClapBridgeCallback {
             match self.active.drain_ledger.record_block(true, frames as u32) {
                 Ok(()) => {
                     self.active.draining_tail = true;
-                    let silence = [0.0f32; CLAP_MAX_BLOCK_FRAMES];
+                    const SILENCE: [f32; CLAP_MAX_BLOCK_FRAMES] = [0.0; CLAP_MAX_BLOCK_FRAMES];
                     if self.submit_audio_block(
                         frames,
-                        &silence[..frames],
-                        &silence[..frames],
+                        &SILENCE[..frames],
+                        &SILENCE[..frames],
                         &[],
                         true,
                     ) {

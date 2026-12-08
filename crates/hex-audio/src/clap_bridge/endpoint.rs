@@ -18,7 +18,6 @@ pub(super) struct ClapBridgeShared {
     pub(super) active_generation: AtomicU64,
     pub(super) shutdown_requested: AtomicBool,
     pub(super) signal_epoch: AtomicU64,
-    pub(super) worker_parked: AtomicBool,
     pub(super) blocks_submitted: AtomicU64,
     pub(super) blocks_completed: AtomicU64,
     pub(super) worker_processed: AtomicU64,
@@ -34,7 +33,6 @@ impl ClapBridgeShared {
             active_generation: AtomicU64::new(generation),
             shutdown_requested: AtomicBool::new(false),
             signal_epoch: AtomicU64::new(0),
-            worker_parked: AtomicBool::new(false),
             blocks_submitted: AtomicU64::new(0),
             blocks_completed: AtomicU64::new(0),
             worker_processed: AtomicU64::new(0),
@@ -67,7 +65,6 @@ impl ClapBridgeShared {
     /// Control-side wake used exclusively during shutdown/Drop so a parked worker
     /// exits immediately. Never call from an audio callback thread.
     pub(super) fn unpark_for_shutdown_on_control(&self) {
-        self.worker_parked.store(false, Ordering::SeqCst);
         if let Some(thread) = self.worker_thread.get() {
             thread.unpark();
         }
