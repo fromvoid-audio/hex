@@ -499,14 +499,29 @@ fn create_backing_fd() -> io::Result<(OwnedFd, bool)> {
 fn extract_single_scm_rights_fd(msg: &libc::msghdr) -> io::Result<OwnedFd> {
     let mut extracted: Option<OwnedFd> = None;
     let mut total_fds: usize = 0;
+    let mut truncated = false;
+    let control_base = msg.msg_control as usize;
+    let control_end = control_base.saturating_add(msg.msg_controllen as usize);
 
-    // SAFETY: Walk ancillary headers returned by kernel (or test buffer) within `msg`.
+    // SAFETY: Walk ancillary headers returned by kernel (or test buffer) within `msg`,
+    // strictly clamped to `[control_base, control_end)`.
     unsafe {
         let mut cmsg = libc::CMSG_FIRSTHDR(msg);
         while !cmsg.is_null() {
+            let cmsg_addr = cmsg as usize;
+            if cmsg_addr < control_base || cmsg_addr >= control_end {
+                truncated = true;
+                break;
+            }
+            let remaining = control_end - cmsg_addr;
+            let raw_cmsg_len = (*cmsg).cmsg_len as usize;
+            if raw_cmsg_len > remaining {
+                truncated = true;
+            }
+            let clamped_cmsg_len = raw_cmsg_len.min(remaining);
             if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
-                let data_len = ((*cmsg).cmsg_len as usize)
-                    .saturating_sub((libc::CMSG_DATA(cmsg) as usize) - (cmsg as usize));
+                let data_offset = (libc::CMSG_DATA(cmsg) as usize).saturating_sub(cmsg_addr);
+                let data_len = clamped_cmsg_len.saturating_sub(data_offset);
                 let fd_count = data_len / std::mem::size_of::<RawFd>();
                 for index in 0..fd_count {
                     let mut raw_fd: RawFd = -1;
@@ -518,10 +533,10 @@ fn extract_single_scm_rights_fd(msg: &libc::msghdr) -> io::Result<OwnedFd> {
                     total_fds = total_fds.saturating_add(1);
                     if raw_fd >= 0 {
                         let owned = OwnedFd::from_raw_fd(raw_fd);
-                        if total_fds == 1 {
+                        if !truncated && total_fds == 1 {
                             extracted = Some(owned);
                         } else {
-                            // Refuse extra descriptors and close both the first and extra fds.
+                            // Refuse extra or truncated descriptors and close them all.
                             extracted = None;
                         }
                     } else {
@@ -529,11 +544,14 @@ fn extract_single_scm_rights_fd(msg: &libc::msghdr) -> io::Result<OwnedFd> {
                     }
                 }
             }
+            if truncated {
+                break;
+            }
             cmsg = libc::CMSG_NXTHDR(msg, cmsg);
         }
     }
 
-    if total_fds != 1 {
+    if truncated || total_fds != 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "malformed shm fd control message",
@@ -599,5 +617,42 @@ mod tests {
                 "rejected SCM_RIGHTS fd {fd} must be closed"
             );
         }
+    }
+
+    #[test]
+    fn extract_single_scm_rights_clamps_truncated_cmsg_len_and_closes_fd() {
+        let mut pipe_fds = [-1_i32; 2];
+        assert_eq!(unsafe { libc::pipe(pipe_fds.as_mut_ptr()) }, 0);
+        let fd1 = pipe_fds[0];
+        unsafe { libc::close(pipe_fds[1]) };
+
+        let one_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+        let mut cmsg_buf = vec![0_u64; one_space.div_ceil(std::mem::size_of::<u64>())];
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_control = cmsg_buf.as_mut_ptr().cast::<libc::c_void>();
+        msg.msg_controllen = one_space as _;
+
+        unsafe {
+            let cmsg = libc::CMSG_FIRSTHDR(&msg);
+            assert!(!cmsg.is_null());
+            (*cmsg).cmsg_level = libc::SOL_SOCKET;
+            (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+            // Advertise far more bytes than `msg_controllen` holds (simulating MSG_CTRUNC).
+            (*cmsg).cmsg_len = libc::CMSG_LEN((16 * std::mem::size_of::<RawFd>()) as u32) as _;
+            std::ptr::copy_nonoverlapping(
+                (&fd1 as *const RawFd).cast::<u8>(),
+                libc::CMSG_DATA(cmsg),
+                std::mem::size_of::<RawFd>(),
+            );
+        }
+
+        let err = extract_single_scm_rights_fd(&msg)
+            .expect_err("truncated SCM_RIGHTS cmsg_len must be rejected without OOB read");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            unsafe { libc::fcntl(fd1, libc::F_GETFD) },
+            -1,
+            "fd inside truncated SCM_RIGHTS buffer must be closed"
+        );
     }
 }

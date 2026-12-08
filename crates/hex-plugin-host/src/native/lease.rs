@@ -1,6 +1,15 @@
 //! Child process custody, waitable lease retirement, and bounded shutdown.
 use super::*;
 
+fn retry_eintr<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match op() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
 pub(crate) fn duration_to_ms_u32(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
@@ -48,7 +57,7 @@ impl ChildCustody {
 
     pub(super) fn observe(&mut self) -> Result<Option<ExitStatus>> {
         let result = match self {
-            Self::Owned(child, _) => child.try_wait(),
+            Self::Owned(child, _) => retry_eintr(|| child.try_wait()),
             Self::Reaped(status) => return Ok(Some(*status)),
             Self::Lost(error) => {
                 return Err(Error::Custody(crate::CustodyError::Lost(Arc::clone(error))));
@@ -66,7 +75,7 @@ impl ChildCustody {
     #[cfg(all(test, feature = "allocation-probe"))]
     pub(super) fn reap(&mut self) -> Result<ExitStatus> {
         let result = match self {
-            Self::Owned(child, _) => child.wait(),
+            Self::Owned(child, _) => retry_eintr(|| child.wait()),
             Self::Reaped(status) => return Ok(*status),
             Self::Lost(error) => {
                 return Err(Error::Custody(crate::CustodyError::Lost(Arc::clone(error))));
@@ -409,5 +418,29 @@ mod tests {
             Err(rustix::io::Errno::SRCH),
             "dropped ChildCustody must reap its probe child (no zombie remaining)"
         );
+    }
+
+    #[test]
+    fn retry_eintr_retries_interrupted_and_propagates_terminal_errors() {
+        let mut attempts = 0usize;
+        let ok = retry_eintr(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+            } else {
+                Ok(42_u32)
+            }
+        });
+        assert_eq!(ok.unwrap(), 42);
+        assert_eq!(attempts, 3);
+
+        let err = retry_eintr::<u32>(|| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 }
