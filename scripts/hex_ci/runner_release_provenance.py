@@ -308,7 +308,8 @@ class _RunnerReleaseProvenanceMixin:
                         "competing release owner replaced pending marker during final publication; "
                         "preserved competing owner bytes"
                     )
-                assert custody_error is not None
+                if custody_error is None:
+                    raise RuntimeError("custody_error must be populated on competing owner failure")
                 raise custody_error
 
             os.fsync(directory)

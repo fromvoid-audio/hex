@@ -118,12 +118,12 @@ def main():
         errors.append("unexpected GPUI added-file scope")
     for name, expected in manifest.get("added_files", {}).items():
         path = vendor / name
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             errors.append(f"GPUI added-source/provenance mismatch: {name}")
     for name, original in manifest["original_files"].items():
         path = vendor / name
         expected = manifest["patched_files"].get(name, original)
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             errors.append(f"GPUI source/provenance mismatch: {name}")
     local_metadata = {"HEX-PATCHES.md", "hex-provenance.json", "hex-patches.diff"}
     extra = {

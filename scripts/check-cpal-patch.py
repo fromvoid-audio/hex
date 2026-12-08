@@ -75,7 +75,11 @@ def main() -> int:
     allowed_delta = {"src/host/coreaudio/macos/device.rs", "src/host/coreaudio/macos/mod.rs",
                      "src/host/coreaudio/mod.rs", "src/platform/mod.rs"}
     for name, digests in expected.items():
-        digest = hashlib.sha256((root / name).read_bytes()).hexdigest()
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            errors.append(f"symlink or non-file tracked entry: {name}")
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if digest != digests["current"]:
             errors.append(name)
         if name not in allowed_delta and digests["original"] != digests["current"]:

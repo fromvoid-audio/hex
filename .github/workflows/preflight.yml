@@ -32,9 +32,33 @@ jobs:
           python3 scripts/check-dependency-patches.py
           python3 scripts/check-xattr-compat.py --provenance-only
 
-      - name: Run guard unit tests
+      - name: Run pure-Python guard unit tests
         run: |
-          python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+          python3 - <<'PY'
+          import pathlib, sys, unittest
+
+          # Cargo/rustc/registry-dependent modules run in the macos-third-party
+          # job where rust-toolchain.toml and locked crates are fetched.
+          CARGO_DEPENDENT = {
+              "test_ci_plan.py",
+              "test_hex_test_build.py",
+              "test_local_ci.py",
+              "test_pcm_build_gate.py",
+              "test_stream_build_inputs.py",
+              "test_third_party_ci.py",
+              "test_ui_build_identity.py",
+          }
+          tests_dir = pathlib.Path("scripts/tests")
+          sys.path.insert(0, str(tests_dir))
+          loader = unittest.TestLoader()
+          suite = unittest.TestSuite()
+          for path in sorted(tests_dir.glob("test_*.py")):
+              if path.name not in CARGO_DEPENDENT:
+                  suite.addTests(loader.loadTestsFromName(path.stem))
+          suite.addTests(loader.loadTestsFromName("test_ci_plan.ModuleScopeTests"))
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(0 if result.wasSuccessful() else 1)
+          PY
 
   macos-third-party:
     name: Excluded third_party Checks (macOS)
@@ -81,3 +105,14 @@ jobs:
 
       - name: Verify excluded third_party crates
         run: python3 scripts/check-third-party.py
+
+      - name: Run Cargo-dependent guard unit tests
+        run: |
+          PYTHONPATH=scripts/tests python3 -m unittest \
+            test_ci_plan \
+            test_hex_test_build \
+            test_local_ci \
+            test_pcm_build_gate \
+            test_stream_build_inputs \
+            test_third_party_ci \
+            test_ui_build_identity -v

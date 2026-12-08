@@ -178,7 +178,8 @@ class LocalCiRunner(_RunnerStateMixin, _RunnerTargetMixin):
             "execution": "executed",
         }
         steps = self.summary["steps"]
-        assert isinstance(steps, list)
+        if not isinstance(steps, list):
+            raise RuntimeError("summary['steps'] must be a list")
         steps.append(entry)
         try:
             self._write_summary()

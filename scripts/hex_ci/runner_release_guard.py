@@ -270,7 +270,8 @@ class _RunnerReleaseGuardMixin:
                     before_replace=verify_initial_owner,
                     reserved_exchange=(existing_reservation, initial_owner_stat, initial_owner_bytes, str(target)),
                 )
-                assert published_pending is not None
+                if published_pending is None:
+                    raise RuntimeError("published_pending must not be None after reserved exchange")
                 existing_reservation._adopt_published_owner(published_pending, pending_bytes)
                 fresh_owner = published_pending
             else:
@@ -422,7 +423,8 @@ class _RunnerReleaseGuardMixin:
         finally:
             self.summary["target_cache"]["cleanup_duration_seconds"] = round(time.monotonic() - started, 6)
         target_cache = self.summary["target_cache"]
-        assert isinstance(target_cache, dict)
+        if not isinstance(target_cache, dict):
+            raise RuntimeError("summary['target_cache'] must be a dict")
         target_cache["cleanup_exit_code"] = result.returncode
         target_cache["cleanup_log"] = str(log_path.relative_to(self.root))
         return result.returncode == 0

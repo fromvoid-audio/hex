@@ -131,6 +131,24 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
                 ("python3", "scripts/check-gpui-patch.py"),
                 "hex-desktop",
             ),
+            (
+                "third_party/xattr/src/sys/unix.rs",
+                "xattr",
+                "third-party-xattr-checks",
+                ("python3", "scripts/check-third-party.py", "--crate", "xattr"),
+                "xattr-patch",
+                ("python3", "scripts/check-xattr-compat.py", "--provenance-only"),
+                "hex-ui",
+            ),
+            (
+                "third_party/xattr/hex-provenance.json",
+                "xattr",
+                "third-party-xattr-checks",
+                ("python3", "scripts/check-third-party.py", "--crate", "xattr"),
+                "xattr-patch",
+                ("python3", "scripts/check-xattr-compat.py", "--provenance-only"),
+                "hex-desktop",
+            ),
         )
         for (
             changed_path,
@@ -164,6 +182,7 @@ class ThirdPartyCiCoverageTests(unittest.TestCase):
         for changed_path, skipped_step in (
             ("crates/hex-audio/src/open_outcome.rs", "third-party-cpal-checks"),
             ("crates/hex-ui/src/report.rs", "third-party-gpui-checks"),
+            ("crates/hex-ui/src/report.rs", "third-party-xattr-checks"),
         ):
             with self.subTest(changed_path=changed_path):
                 scope, affected, _ = ci_plan.classify([changed_path], self.inventory)
