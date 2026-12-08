@@ -23,7 +23,7 @@ inline tresult PLUGIN_API Host::restartComponent(int32 flags) {
     const bool latency_enabled=observes_latency_restarts.load(std::memory_order_acquire);
     // A setter may report changed latency while applying host feedback.
     // This records intent only. Metadata getter recursion still refuses.
-    if (dispatching && !(applying_feedback && (flags & kLatencyChanged))) {
+    if (dispatching && !(applying_feedback && flags == kLatencyChanged)) {
         recursive=true; refuse(RecursiveRestart); return kResultFalse;
     }
     const uint32 bits=static_cast<uint32>(flags);

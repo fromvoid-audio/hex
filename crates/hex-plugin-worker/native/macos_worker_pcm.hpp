@@ -259,6 +259,13 @@ struct AudioQuantumProcessor {
             window.inputEvents = event_channels ? &input_notes : nullptr;
             if (output_channels && !output_notes.begin(width, output_channels,
                 hex_instance::OUTPUT_NOTE_COUNT - packet.output_event_count)) {
+                const bool input_returned = state.parameter_input.end_sdk();
+                const bool output_returned = state.parameter_output.end_sdk();
+                const bool notes_returned = !event_channels || input_notes.end();
+                if (!input_returned || !output_returned || !notes_returned) {
+                    error(state.channel, &state.config, Processing);
+                    std::_Exit(Processing);
+                }
                 state.worker_failure.store(Processing);
                 break;
             }

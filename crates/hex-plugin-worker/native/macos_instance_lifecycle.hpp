@@ -258,8 +258,10 @@ inline ConfigurationResult Instance::configure(const ProcessingConfiguration& re
     for (int32 i=1;i<input_count;++i)
         if (!auxiliary_input_matches(i,observed) || observed!=inputs[i])
             return ConfigurationResult::ArrangementMismatch;
-    if (report_output_buses)
+    if (report_output_buses) {
         output_bus_info_.reset(new (std::nothrow) BusInfo[output_count]);
+        if (!output_bus_info_) return ConfigurationResult::SetupRefused;
+    }
     for (int32 i=1;i<output_count;++i)
         if (!additional_output_matches(i,observed) || observed!=outputs[i])
             return ConfigurationResult::ArrangementMismatch;
