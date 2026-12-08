@@ -48,24 +48,34 @@ pub fn peak(amplitude: f32) -> Peak {
 }
 
 impl Peak {
-    fn text(self) -> String {
+    fn write_to(self, out: &mut String) {
+        use std::fmt::Write as _;
         match self {
-            Self::Zero => "-inf".into(),
-            Self::BelowFloor => "<-60".into(),
-            Self::Invalid => "invalid".into(),
+            Self::Zero => out.push_str("-inf"),
+            Self::BelowFloor => out.push_str("<-60"),
+            Self::Invalid => out.push_str("invalid"),
             Self::Level { db, above, .. } => {
-                let value = if db > 99.9 {
-                    ">99.9".into()
+                if db > 99.9 {
+                    out.push_str(">99.9");
                 } else if db.abs() < 0.05 {
-                    if above { "+0.0".into() } else { "0.0".into() }
+                    out.push_str(if above { "+0.0" } else { "0.0" });
                 } else if db > 0.0 {
-                    format!("+{db:.1}")
+                    let _ = write!(out, "+{db:.1}");
                 } else {
-                    format!("{db:.1}")
-                };
-                format!("{value}{}", if above { "!" } else { "" })
+                    let _ = write!(out, "{db:.1}");
+                }
+                if above {
+                    out.push('!');
+                }
             }
         }
+    }
+
+    #[cfg(test)]
+    fn text(self) -> String {
+        let mut out = String::new();
+        self.write_to(&mut out);
+        out
     }
 
     pub fn fraction(self) -> f32 {
@@ -87,7 +97,13 @@ pub fn readout(input: MeterInput) -> String {
         MeterInput::Stopped => "sample peak · stopped".into(),
         MeterInput::Fault => "sample peak · fault".into(),
         MeterInput::Last { left, right } => {
-            format!("last l {} r {} dbfs", peak(left).text(), peak(right).text())
+            let mut out = String::with_capacity(32);
+            out.push_str("last l ");
+            peak(left).write_to(&mut out);
+            out.push_str(" r ");
+            peak(right).write_to(&mut out);
+            out.push_str(" dbfs");
+            out
         }
     }
 }

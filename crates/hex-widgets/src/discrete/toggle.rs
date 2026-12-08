@@ -262,8 +262,7 @@ impl Toggle {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let m = event.keystroke.modifiers;
-        if m.platform || m.control || m.alt || m.shift {
+        if event.is_held || event.keystroke.modifiers.modified() {
             return;
         }
         let accepts_input = self.availability.interactive()

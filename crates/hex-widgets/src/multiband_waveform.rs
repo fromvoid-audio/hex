@@ -21,8 +21,14 @@ const PLOT_INSET_BOTTOM: f32 = 6.0;
 const MIN_STRIDE_BAR_WIDTH_PX: f32 = 0.75;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum LabelCacheText {
+    Static(SharedString),
+    ThresholdTenths(i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct LabelCacheKey {
-    label: SharedString,
+    label: LabelCacheText,
     color_rgb: u32,
     font: Font,
 }
@@ -146,14 +152,24 @@ pub fn waveform_threshold_y_positions(
     Some((mid_y - amp * half_h, mid_y + amp * half_h))
 }
 
-fn format_threshold_label(threshold_dbfs: f32) -> SharedString {
-    let rounded = threshold_dbfs.round();
-    if (threshold_dbfs - rounded).abs() < 0.05 {
-        let whole = if rounded == 0.0 { 0 } else { rounded as i32 };
-        SharedString::from(format!("{whole} db"))
+fn quantize_threshold_tenths(threshold_dbfs: f32) -> i32 {
+    let tenths = (threshold_dbfs * 10.0).round() as i32;
+    if tenths == 0 { 0 } else { tenths }
+}
+
+fn format_threshold_label_tenths(tenths: i32) -> SharedString {
+    if tenths % 10 == 0 {
+        SharedString::from(format!("{} db", tenths / 10))
     } else {
-        SharedString::from(format!("{threshold_dbfs:.1} db"))
+        let sign = if tenths < 0 { "-" } else { "" };
+        let abs = tenths.unsigned_abs();
+        SharedString::from(format!("{sign}{}.{} db", abs / 10, abs % 10))
     }
+}
+
+#[cfg(test)]
+fn format_threshold_label(threshold_dbfs: f32) -> SharedString {
+    format_threshold_label_tenths(quantize_threshold_tenths(threshold_dbfs))
 }
 
 #[inline]
@@ -618,15 +634,16 @@ pub fn multiband_waveform(
                                     line_color,
                                 ));
                             }
-                            let label = format_threshold_label(threshold_db);
+                            let tenths = quantize_threshold_tenths(threshold_db);
                             let font = window.text_style().font();
                             let key = LabelCacheKey {
-                                label: label.clone(),
+                                label: LabelCacheText::ThresholdTenths(tenths),
                                 color_rgb: style.text,
                                 font: font.clone(),
                             };
                             let shaped = WAVEFORM_LABEL_CACHE.with(|cache| {
                                 cache.borrow_mut().get_or_insert_with(key, || {
+                                    let label = format_threshold_label_tenths(tenths);
                                     let run = TextRun {
                                         len: label.len(),
                                         font,
@@ -635,12 +652,9 @@ pub fn multiband_waveform(
                                         underline: None,
                                         strikethrough: None,
                                     };
-                                    window.text_system().shape_line(
-                                        label.clone(),
-                                        px(8.5),
-                                        &[run],
-                                        None,
-                                    )
+                                    window
+                                        .text_system()
+                                        .shape_line(label, px(8.5), &[run], None)
                                 })
                             });
                             let pill_w = f32::from(shaped.width) + 10.0;
@@ -675,7 +689,7 @@ pub fn multiband_waveform(
                         if let Some(label) = data.label.as_ref().filter(|l| !l.is_empty()) {
                             let font = window.text_style().font();
                             let key = LabelCacheKey {
-                                label: label.clone(),
+                                label: LabelCacheText::Static(label.clone()),
                                 color_rgb: style.muted,
                                 font: font.clone(),
                             };

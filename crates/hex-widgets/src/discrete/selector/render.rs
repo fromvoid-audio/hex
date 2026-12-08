@@ -17,7 +17,7 @@ impl gpui::Render for Selector {
             let position = selected as f32 / self.choices.len().saturating_sub(1).max(1) as f32;
             let style = self.style;
             let enabled = self.enabled;
-            let knob_id = format!("{}-knob", self.id);
+            let selector_id = self.id.clone();
             let held = self.dial_press.is_some();
             let owner = cx.entity_id();
             let row = div()
@@ -56,7 +56,7 @@ impl gpui::Render for Selector {
                 )
                 .child(
                     div()
-                        .debug_selector(move || knob_id.clone())
+                        .debug_selector(move || format!("{selector_id}-knob"))
                         .size(px(26.0))
                         .cursor(gpui::CursorStyle::ResizeUpDown)
                         .on_mouse_down(MouseButton::Left, cx.listener(Self::dial_down))
@@ -357,7 +357,7 @@ impl gpui::Render for Selector {
                     cx.stop_propagation();
                     selector.choose(index, window, cx)
                 });
-                let marker_id = format!("{}-option-marker-{index}", self.id);
+                let marker_base = self.id.clone();
                 popup = popup.child(
                     div()
                         .id(SharedString::from(format!("{}-option-{index}", self.id)))
@@ -401,7 +401,9 @@ impl gpui::Render for Selector {
                         .when(index == self.selected, |option| {
                             option.child(
                                 div()
-                                    .debug_selector(move || marker_id.clone())
+                                    .debug_selector(move || {
+                                        format!("{marker_base}-option-marker-{index}")
+                                    })
                                     .absolute()
                                     .left_0()
                                     .top_0()

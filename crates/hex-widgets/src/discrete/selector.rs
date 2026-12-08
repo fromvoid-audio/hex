@@ -316,9 +316,11 @@ impl Selector {
     }
 
     fn cancel_popup(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        self.highlighted = None;
-        cx.notify();
+        if self.open || self.highlighted.is_some() {
+            self.open = false;
+            self.highlighted = None;
+            cx.notify();
+        }
     }
 
     fn navigate_popup(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -365,13 +367,20 @@ impl Selector {
             move |event, window, cx| {
                 let _ = owner.update(cx, |selector, cx| {
                     if let Some(event) = event.downcast_ref::<gpui::MouseMoveEvent>() {
-                        if let Some(press) = selector.dial_press.as_mut() {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            if selector.dial_press.take().is_some() {
+                                cx.notify();
+                            }
+                        } else if let Some(press) = selector.dial_press.as_mut() {
                             let steps = ((press.origin_y - f32::from(event.position.y)) / 24.0)
                                 .round() as isize;
-                            press.preview = (press.start as isize + steps)
+                            let next_preview = (press.start as isize + steps)
                                 .clamp(0, selector.choices.len() as isize - 1)
                                 as usize;
-                            cx.notify();
+                            if next_preview != press.preview {
+                                press.preview = next_preview;
+                                cx.notify();
+                            }
                         }
                     } else if event
                         .downcast_ref::<gpui::MouseUpEvent>()
@@ -507,11 +516,10 @@ impl Selector {
         if !self.enabled {
             return;
         }
-        let modifiers = event.keystroke.modifiers;
-        let modified = modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift;
+        let modified = event.keystroke.modifiers.modified();
         if self.appearance == SelectorAppearance::CompactDial {
             if self.dial_press.is_some() {
-                if event.keystroke.key == "escape" {
+                if event.keystroke.key == "escape" && !modified {
                     self.dial_press = None;
                     cx.notify();
                 }

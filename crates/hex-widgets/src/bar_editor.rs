@@ -312,20 +312,28 @@ impl gpui::Render for BarEditor {
                     return;
                 }
                 if editor.drag.is_some() {
-                    if event.keystroke.key == "escape" {
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                         editor.cancel(cx);
-                        cx.notify();
                     }
                     cx.stop_propagation();
                     return;
                 }
-                let modifiers = event.keystroke.modifiers;
-                if modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift {
+                if event.keystroke.modifiers.modified() {
                     return;
                 }
-                match event.keystroke.key.as_str() {
-                    "left" => editor.selected = editor.selected.saturating_sub(1),
-                    "right" => editor.selected = (editor.selected + 1).min(editor.count - 1),
+                let changed = match event.keystroke.key.as_str() {
+                    "left" => {
+                        let next = editor.selected.saturating_sub(1);
+                        let changed = next != editor.selected;
+                        editor.selected = next;
+                        changed
+                    }
+                    "right" => {
+                        let next = (editor.selected + 1).min(editor.count - 1);
+                        let changed = next != editor.selected;
+                        editor.selected = next;
+                        changed
+                    }
                     "up" | "down" => {
                         let y = (editor.values[editor.selected]
                             + if event.keystroke.key == "up" {
@@ -349,10 +357,13 @@ impl gpui::Render for BarEditor {
                             BarEditorMode::Paint,
                             cx,
                         );
+                        true
                     }
                     _ => return,
+                };
+                if changed {
+                    cx.notify();
                 }
-                cx.notify();
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))

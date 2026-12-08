@@ -23,11 +23,11 @@ pub fn device_state_indicator(
     on_color: u32,
     off_color: u32,
 ) -> Stateful<Div> {
-    let selector = id.to_string();
-    let indicator = format!("{id}-indicator");
+    let selector = id.clone();
+    let indicator = id.clone();
     div()
         .id(id)
-        .debug_selector(move || selector.clone())
+        .debug_selector(move || selector.to_string())
         .size(px(DEVICE_HEADER_ACTION_SIZE))
         .flex_shrink_0()
         .flex()
@@ -37,7 +37,7 @@ pub fn device_state_indicator(
         .hover(|hover| hover.opacity(0.8))
         .child(
             div()
-                .debug_selector(move || indicator.clone())
+                .debug_selector(move || format!("{indicator}-indicator"))
                 .size(px(8.0))
                 .rounded(px(crate::TOGGLE_CORNER_RADIUS))
                 .bg(rgb(if checked { on_color } else { off_color })),

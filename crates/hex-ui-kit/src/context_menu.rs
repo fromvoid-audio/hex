@@ -276,9 +276,12 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
         .on_key_down(
             cx.listener(move |owner, event: &gpui::KeyDownEvent, window, cx| {
                 cx.stop_propagation();
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
                 match event.keystroke.key.as_str() {
-                    "escape" => dismiss(owner, window, cx),
-                    "enter" => {
+                    "escape" if !event.is_held => dismiss(owner, window, cx),
+                    "enter" if !event.is_held => {
                         if let Some(action) = &selected_action {
                             select(owner, action.clone(), window, cx);
                         }
