@@ -166,7 +166,7 @@ impl OrderedKeys {
                 self.fault(Self::token(raw));
                 return;
             }
-            self.slots[tail as usize % CAPACITY].store(encoded, Release);
+            self.slots[(tail % CAPACITY as u64) as usize].store(encoded, Release);
             self.tail.store(next, Release);
         }
     }
@@ -254,41 +254,75 @@ impl OrderedKeys {
         let words = std::array::from_fn(|index| self.baseline[index].load(Acquire));
         (self.state.load(Acquire) == raw).then_some(words)
     }
-    pub fn snapshot(&self) -> Option<KeyBatch> {
+    /// Copy at most `BATCH` committed key events into `out` without zeroing
+    /// unused slots on idle polls. Returns `true` when `out` was updated with
+    /// an active or sealed snapshot.
+    pub fn snapshot_into(&self, out: &mut KeyBatch) -> bool {
         let raw = self.state.load(Acquire);
         if !matches!(Self::phase(raw), ACTIVE | SEALED) {
-            return None;
+            return false;
         }
         let start = self.head.load(Acquire);
-        let end = if Self::phase(raw) == SEALED {
+        let sealed = Self::phase(raw) == SEALED;
+        let end = if sealed {
             self.sealed_tail.load(Acquire)
         } else {
             self.tail.load(Acquire)
         };
-        let available = end.checked_sub(start)?;
+        let Some(available) = end.checked_sub(start) else {
+            return false;
+        };
         if available > CAPACITY as u64 {
             self.fault(Self::token(raw));
-            return None;
+            return false;
         }
         let len = (available as usize).min(BATCH);
-        let mut events = [None; BATCH];
-        for (index, event) in events.iter_mut().enumerate().take(len) {
-            *event =
-                KeyEvent::decode(self.slots[(start as usize + index) % CAPACITY].load(Acquire));
+        for (index, event) in out.events.iter_mut().enumerate().take(len) {
+            let slot_index = ((start + index as u64) % CAPACITY as u64) as usize;
+            *event = KeyEvent::decode(self.slots[slot_index].load(Acquire));
             if event.is_none() {
                 self.fault(Self::token(raw));
-                return None;
+                return false;
             }
         }
-        (self.state.load(Acquire) == raw).then_some(KeyBatch {
-            activation: Self::token(raw),
-            output_epoch: self.output_epoch.load(Acquire),
-            events,
-            len,
-            start,
-            sealed: Self::phase(raw) == SEALED,
-            end,
-        })
+        if self.state.load(Acquire) != raw {
+            return false;
+        }
+        out.activation = Self::token(raw);
+        out.output_epoch = self.output_epoch.load(Acquire);
+        out.len = len;
+        out.start = start;
+        out.sealed = sealed;
+        out.end = end;
+        true
+    }
+
+    /// Return `None` without zero-initializing a `KeyBatch` on the stack when
+    /// active and idle (`available == 0 && !sealed`). Sealed empty batches are
+    /// still returned so callers observe sealing.
+    pub fn snapshot_non_empty(&self) -> Option<KeyBatch> {
+        let raw = self.state.load(Acquire);
+        let phase = Self::phase(raw);
+        if !matches!(phase, ACTIVE | SEALED) {
+            return None;
+        }
+        if phase == ACTIVE && self.tail.load(Acquire) == self.head.load(Acquire) {
+            return None;
+        }
+        self.snapshot()
+    }
+
+    pub fn snapshot(&self) -> Option<KeyBatch> {
+        let mut batch = KeyBatch {
+            activation: MidiKeyActivation(0),
+            output_epoch: 0,
+            events: [None; BATCH],
+            len: 0,
+            start: 0,
+            sealed: false,
+            end: 0,
+        };
+        self.snapshot_into(&mut batch).then_some(batch)
     }
     pub fn commit(&self, batch: &KeyBatch, consumed: usize) {
         if consumed > batch.len {
