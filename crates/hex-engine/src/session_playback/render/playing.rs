@@ -258,6 +258,7 @@ impl SessionPlayback {
                             arrangement_loop_pass,
                         )?;
                     }
+                    self.prune_expired_scratch_state(performance_frame);
                     output_offset = output_offset
                         .checked_add(pipelined_frames)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -322,14 +323,7 @@ impl SessionPlayback {
                             arrangement_loop_pass,
                         )?;
                     }
-                    self.scratch
-                        .releases
-                        .retain(|entry| entry.end_frame() > performance_frame);
-                    for route in &mut self.scratch.routes {
-                        route.audio_release = route
-                            .audio_release
-                            .filter(|release| release.active_at(performance_frame));
-                    }
+                    self.prune_expired_scratch_state(performance_frame);
                     output_offset = chunk_end;
                     continue;
                 }
@@ -744,17 +738,7 @@ impl SessionPlayback {
                 (arrangement_frame, arrangement_loop_pass) =
                     normalize_loop_cursor(arrangement_frame, region, arrangement_loop_pass)?;
             }
-            self.scratch
-                .releases
-                .retain(|entry| entry.end_frame() > performance_frame);
-            for route in &mut self.scratch.routes {
-                route.audio_release = route
-                    .audio_release
-                    .filter(|release| release.active_at(performance_frame));
-            }
-            self.scratch
-                .suppressions
-                .retain(|entry| entry.until_frame > performance_frame);
+            self.prune_expired_scratch_state(performance_frame);
             output_offset = chunk_end;
         }
 
@@ -771,5 +755,131 @@ impl SessionPlayback {
             pages,
         });
         Ok(())
+    }
+
+    fn prune_expired_scratch_state(&mut self, performance_frame: u64) {
+        self.scratch
+            .releases
+            .retain(|entry| entry.end_frame() > performance_frame);
+        for route in &mut self.scratch.routes {
+            route.audio_release = route
+                .audio_release
+                .filter(|release| release.active_at(performance_frame));
+        }
+        self.scratch
+            .suppressions
+            .retain(|entry| entry.until_frame > performance_frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_project::{Command, Created, Editor, Project};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn expired_suppressions_are_pruned_and_restore_compensated_block_fast_path() {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::ONE,
+                    notes: vec![hex_project::MidiNoteInsert {
+                        active: true,
+                        start: hex_project::BeatTime::ZERO,
+                        duration: hex_project::BeatTime::from_ratio(1, 2).unwrap(),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let note = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.id() == track)
+            .unwrap()
+            .midi_clips()[0]
+            .notes()[0]
+            .id();
+        let limiter =
+            crate::default_native_device_state(crate::DeviceTypeId::from_static("hex.limiter"))
+                .unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: limiter,
+            }))
+            .unwrap();
+        let revision = Arc::new(
+            PreparedRevision::prepare(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(crate::SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(revision).unwrap();
+        let horizon = playback
+            .compensation
+            .as_ref()
+            .expect("limiter track must activate latency compensation")
+            .horizon() as usize;
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+        // Warm the compensation delay-stamp ring past `horizon` so block-compensated routing is eligible.
+        let mut warmup = vec![[0.0; 2]; horizon.max(64) + 64];
+        playback.render(&mut warmup).unwrap();
+        let before_frame = playback.clocks.performance_frame;
+        assert!(playback.route_state.suppressions.is_empty());
+
+        // Seed an expiring suppression and verify render prunes it cleanly.
+        let key = crate::mutable_instrument::MutableOccurrenceKey {
+            track,
+            clip,
+            note,
+            iteration: 0,
+            loop_pass: 0,
+        };
+        playback.route_state.suppressions.push(
+            crate::midi_template::MidiOccurrenceSuppression::analytic(key, before_frame + 32),
+        );
+        let mut output = [[0.0; 2]; 64];
+        playback.render(&mut output).unwrap();
+        assert_eq!(playback.clocks.performance_frame, before_frame + 64);
+        assert!(
+            playback.route_state.suppressions.is_empty(),
+            "expired suppression must be pruned after advancing performance_frame"
+        );
+
+        // Directly verify the shared fast-path helper prunes expired suppressions while keeping live ones.
+        playback.scratch.suppressions.clear();
+        playback.scratch.suppressions.push(
+            crate::midi_template::MidiOccurrenceSuppression::analytic(key, 100),
+        );
+        playback.scratch.suppressions.push(
+            crate::midi_template::MidiOccurrenceSuppression::analytic(key, 200),
+        );
+        playback.prune_expired_scratch_state(100);
+        assert_eq!(playback.scratch.suppressions.len(), 1);
+        assert_eq!(playback.scratch.suppressions[0].until_frame, 200);
     }
 }
