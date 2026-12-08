@@ -76,18 +76,26 @@ fn stat_identity(stat: &rustix::fs::Stat) -> StageIdentity {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn reserve_stage_at(parent: &Path) -> io::Result<(OwnedFd, String, PathBuf)> {
     use rustix::fs::{Mode, OFlags};
-    let parent_fd = rustix::fs::openat(
-        rustix::fs::CWD,
-        parent,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
+    // Canonicalize the parent directory so Save As works into legitimate
+    // symlinked parent directories (such as `/tmp` or symlinked external
+    // volumes) while keeping `O_NOFOLLOW` on the reserved stage and inner entries.
+    let canonical_parent = fs::canonicalize(parent)?;
+    let parent_fd = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            rustix::fs::CWD,
+            &canonical_parent,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    })
     .map_err(io::Error::from)?;
     let dir_mode = Mode::from_bits_truncate(0o700);
     for _ in 0..32 {
         let serial = NEXT_STAGE.fetch_add(1, Relaxed);
         let stage_name = format!(".hex-project-{}-{serial}", std::process::id());
-        match rustix::fs::mkdirat(&parent_fd, stage_name.as_str(), dir_mode) {
+        match crate::files::retry_eintr(|| {
+            rustix::fs::mkdirat(&parent_fd, stage_name.as_str(), dir_mode)
+        }) {
             Ok(()) => {
                 let staging = parent.join(&stage_name);
                 return Ok((parent_fd, stage_name, staging));
@@ -104,12 +112,14 @@ pub(super) fn reserve_stage_at(parent: &Path) -> io::Result<(OwnedFd, String, Pa
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn verify_dir_fd_empty(stage_fd: &OwnedFd) -> Result<(), StorageError> {
     use rustix::fs::{Dir, Mode, OFlags};
-    let scan_fd = rustix::fs::openat(
-        stage_fd,
-        ".",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
+    let scan_fd = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            stage_fd,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    })
     .map_err(io::Error::from)?;
     let mut dir = Dir::new(scan_fd).map_err(io::Error::from)?;
     for entry in dir.by_ref() {
@@ -131,29 +141,35 @@ pub(super) fn initialize_stage_at(
     _staging: PathBuf,
 ) -> Result<StageCustody, StorageError> {
     use rustix::fs::{Mode, OFlags};
-    let stage_fd = rustix::fs::openat(
-        &parent_fd,
-        stage_name.as_str(),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
+    let stage_fd = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            &parent_fd,
+            stage_name.as_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    })
     .map_err(io::Error::from)?;
     let stat = rustix::fs::fstat(&stage_fd).map_err(io::Error::from)?;
     let identity = stat_identity(&stat);
     // Reject any non-empty directory substituted between `mkdirat` and `openat`
     // before writing `.hex-project` or `samples/`.
     verify_dir_fd_empty(&stage_fd)?;
-    let marker_fd = rustix::fs::openat(
-        &stage_fd,
-        MARKER,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_bits_truncate(0o600),
-    )
+    let marker_fd = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            &stage_fd,
+            MARKER,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )
+    })
     .map_err(io::Error::from)?;
     File::from(marker_fd).sync_all()?;
-    rustix::fs::mkdirat(&stage_fd, SAMPLES, Mode::from_bits_truncate(0o700))
-        .map_err(io::Error::from)?;
-    rustix::fs::fsync(&stage_fd).map_err(io::Error::from)?;
+    crate::files::retry_eintr(|| {
+        rustix::fs::mkdirat(&stage_fd, SAMPLES, Mode::from_bits_truncate(0o700))
+    })
+    .map_err(io::Error::from)?;
+    crate::files::retry_eintr(|| rustix::fs::fsync(&stage_fd)).map_err(io::Error::from)?;
     Ok(StageCustody {
         parent_fd,
         stage_fd,
@@ -165,29 +181,34 @@ pub(super) fn initialize_stage_at(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn open_sample_directory_at(stage_fd: &OwnedFd, subpath: &Path) -> io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags};
-    let mut current = rustix::fs::openat(
-        stage_fd,
-        SAMPLES,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
+    let mut current = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            stage_fd,
+            SAMPLES,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    })
     .map_err(io::Error::from)?;
     let dir_mode = Mode::from_bits_truncate(0o700);
     for component in subpath.components() {
         let Component::Normal(component) = component else {
             return Err(io::Error::other("invalid project sample path"));
         };
-        match rustix::fs::mkdirat(&current, component, dir_mode) {
-            Ok(()) => rustix::fs::fsync(&current).map_err(io::Error::from)?,
+        match crate::files::retry_eintr(|| rustix::fs::mkdirat(&current, component, dir_mode)) {
+            Ok(()) => crate::files::retry_eintr(|| rustix::fs::fsync(&current))
+                .map_err(io::Error::from)?,
             Err(rustix::io::Errno::EXIST) => {}
             Err(error) => return Err(io::Error::from(error)),
         }
-        current = rustix::fs::openat(
-            &current,
-            component,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
+        current = crate::files::retry_eintr(|| {
+            rustix::fs::openat(
+                &current,
+                component,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+        })
         .map_err(io::Error::from)?;
     }
     Ok(current)
@@ -216,12 +237,14 @@ pub(super) fn collect_sample_at(
     }
     let mut input = open_regular_sample(source)?;
     let len = input.metadata()?.len();
-    match rustix::fs::openat(
-        &dir_fd,
-        name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
+    match crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            &dir_fd,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    }) {
         Ok(existing_fd) => {
             let existing_file = File::from(existing_fd);
             let existing_meta = existing_file.metadata()?;
@@ -247,12 +270,14 @@ pub(super) fn collect_sample_at(
     for _ in 0..32 {
         let serial = NEXT_STAGE.fetch_add(1, Relaxed);
         let temp_name = format!(".hex-r-{}-{serial}", std::process::id());
-        match rustix::fs::openat(
-            &dir_fd,
-            temp_name.as_str(),
-            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(0o600),
-        ) {
+        match crate::files::retry_eintr(|| {
+            rustix::fs::openat(
+                &dir_fd,
+                temp_name.as_str(),
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_bits_truncate(0o600),
+            )
+        }) {
             Ok(fd) => {
                 staged = Some((temp_name, File::from(fd)));
                 break;
@@ -269,7 +294,7 @@ pub(super) fn collect_sample_at(
     check_cancelled(&cancelled)?;
     let _published = publication::publish_new_isolated_at(&dir_fd, &mut file, &temp_name, name)?;
     drop(file);
-    rustix::fs::fsync(&dir_fd).map_err(io::Error::from)?;
+    crate::files::retry_eintr(|| rustix::fs::fsync(&dir_fd)).map_err(io::Error::from)?;
     Ok(())
 }
 
@@ -291,12 +316,14 @@ pub(super) fn save_document_at(
     for _ in 0..32 {
         let serial = NEXT_STAGE.fetch_add(1, Relaxed);
         let temp_name = format!(".hex-pending-{}-{serial}", std::process::id());
-        match rustix::fs::openat(
-            stage_fd,
-            temp_name.as_str(),
-            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(0o600),
-        ) {
+        match crate::files::retry_eintr(|| {
+            rustix::fs::openat(
+                stage_fd,
+                temp_name.as_str(),
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_bits_truncate(0o600),
+            )
+        }) {
             Ok(fd) => {
                 staged = Some((temp_name, File::from(fd)));
                 break;
@@ -316,7 +343,7 @@ pub(super) fn save_document_at(
     let retained_stage = published
         .staging_remains()
         .then(|| PathBuf::from(&temp_name));
-    let warning = rustix::fs::fsync(stage_fd)
+    let warning = crate::files::retry_eintr(|| rustix::fs::fsync(stage_fd))
         .map_err(io::Error::from)
         .err()
         .map(|source| ReplaceWarning {
@@ -334,11 +361,13 @@ pub(super) fn save_document_at(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn verify_stage_entry_identity(custody: &StageCustody) -> Result<(), StorageError> {
     use rustix::fs::{AtFlags, FileType};
-    let stat = rustix::fs::statat(
-        &custody.parent_fd,
-        custody.stage_name.as_str(),
-        AtFlags::SYMLINK_NOFOLLOW,
-    )
+    let stat = crate::files::retry_eintr(|| {
+        rustix::fs::statat(
+            &custody.parent_fd,
+            custody.stage_name.as_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+    })
     .map_err(io::Error::from)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::Directory
         || stat_identity(&stat) != custody.identity

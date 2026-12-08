@@ -99,6 +99,29 @@ pub(super) fn read_document_nofollow(path: &Path) -> Result<Vec<u8>, StorageErro
 /// Recovery sidecars frame a document with a header and its target file name.
 const ENVELOPE_HEADROOM: usize = 64 * 1024;
 
+/// Retry a fallible `std::io` syscall on `EINTR` (`ErrorKind::Interrupted`).
+pub(crate) fn retry_eintr_io<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match op() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+/// Retry a fallible `rustix` syscall on `Errno::INTR`.
+#[cfg(unix)]
+pub(crate) fn retry_eintr<T>(
+    mut op: impl FnMut() -> rustix::io::Result<T>,
+) -> rustix::io::Result<T> {
+    loop {
+        match op() {
+            Err(rustix::io::Errno::INTR) => continue,
+            other => return other,
+        }
+    }
+}
+
 /// Accept documents reached through a link, but never wait for a pipe
 /// writer. Check the opened handle so path changes cannot bypass the check.
 pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)> {
@@ -109,7 +132,7 @@ pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path)?;
+    let file = retry_eintr_io(|| options.open(path))?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(std::io::Error::new(
