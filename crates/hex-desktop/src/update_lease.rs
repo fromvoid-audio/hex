@@ -47,22 +47,25 @@ impl UpdateLease {
 }
 
 const SHARED_DOWNGRADE_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
-const SHARED_DOWNGRADE_RETRY_STEP: std::time::Duration = std::time::Duration::from_millis(1);
+const SHARED_DOWNGRADE_RETRY_MIN: std::time::Duration = std::time::Duration::from_millis(1);
+const SHARED_DOWNGRADE_RETRY_MAX: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Acquire a shared lock on `file`, returning `true` if no other process held
 /// any lock on it (verified by taking a transient non-blocking exclusive lock
 /// and downgrading to shared on the same open file description).
 ///
-/// Retries brief `WouldBlock` errors on `try_lock_shared` so a concurrently
-/// launching instance hitting another instance's brief `LOCK_EX -> LOCK_SH`
-/// downgrade window acquires the shared lease instead of failing startup, while
-/// a genuinely held installer exclusive lock still fails closed.
+/// Retries brief `WouldBlock` errors on `try_lock_shared` with bounded
+/// exponential backoff so a concurrently launching instance hitting another
+/// instance's brief `LOCK_EX -> LOCK_SH` downgrade window acquires the shared
+/// lease instead of failing startup, while a genuinely held installer exclusive
+/// lock still fails closed.
 fn acquire_shared_detecting_sole(file: &File) -> io::Result<bool> {
     if fs2::FileExt::try_lock_exclusive(file).is_ok() {
         fs2::FileExt::try_lock_shared(file)?;
         return Ok(true);
     }
     let deadline = std::time::Instant::now() + SHARED_DOWNGRADE_RETRY_BUDGET;
+    let mut backoff = SHARED_DOWNGRADE_RETRY_MIN;
     loop {
         match fs2::FileExt::try_lock_shared(file) {
             Ok(()) => return Ok(false),
@@ -74,7 +77,8 @@ fn acquire_shared_detecting_sole(file: &File) -> io::Result<bool> {
                 if remaining.is_zero() {
                     return Err(error);
                 }
-                std::thread::sleep(SHARED_DOWNGRADE_RETRY_STEP.min(remaining));
+                std::thread::sleep(backoff.min(remaining));
+                backoff = backoff.saturating_mul(2).min(SHARED_DOWNGRADE_RETRY_MAX);
             }
             Err(error) => return Err(error),
         }

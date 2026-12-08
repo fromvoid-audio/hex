@@ -369,10 +369,12 @@ impl MultiPortAggregator {
             let decoder = &mut decoders[port_index];
             let notes_out = std::cell::RefCell::new(&mut emitted_notes);
             let emit = |event| {
-                notes_out.borrow_mut().push(TimestampedNoteEvent {
-                    timestamp_ns,
-                    event,
-                });
+                if let Ok(mut out) = notes_out.try_borrow_mut() {
+                    out.push(TimestampedNoteEvent {
+                        timestamp_ns,
+                        event,
+                    });
+                }
             };
             if let Some(mpe) = mpe_decoders.get_mut(port_index) {
                 if port_count > 1 {
@@ -481,10 +483,12 @@ impl MultiPortAggregator {
                 let timestamp_ns = clock.advance(self.timebase, timestamp_ticks);
                 let notes_out = std::cell::RefCell::new(&mut emitted_notes);
                 let emit = |event| {
-                    notes_out.borrow_mut().push(TimestampedNoteEvent {
-                        timestamp_ns,
-                        event,
-                    });
+                    if let Ok(mut out) = notes_out.try_borrow_mut() {
+                        out.push(TimestampedNoteEvent {
+                            timestamp_ns,
+                            event,
+                        });
+                    }
                 };
                 if let Some(mpe) = mpe_decoder.as_deref_mut() {
                     let emit_mpe = |event: MpeExpressionEvent| {
