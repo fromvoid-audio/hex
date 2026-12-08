@@ -534,20 +534,14 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleSolo, window, cx| {
-            if window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("hex_text_editing"))
-            {
+            if super::solo_key_blocked_by_context(&window.context_stack()) {
                 return;
             }
             if view.enter_automation_snap_from_window(window) {
                 cx.notify();
                 return;
             }
-            if let Some(track) = view.selected_track {
-                view.toggle_solo(track, true);
-            }
+            view.toggle_selected_tracks_solo(true);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleRollingRecorderIsolation, _, cx| {
@@ -559,20 +553,14 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &AdditiveSolo, window, cx| {
-            if window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("hex_text_editing"))
-            {
+            if super::solo_key_blocked_by_context(&window.context_stack()) {
                 return;
             }
             if view.enter_automation_snap_from_window(window) {
                 cx.notify();
                 return;
             }
-            if let Some(track) = view.selected_track {
-                view.toggle_solo(track, false);
-            }
+            view.toggle_selected_tracks_solo(false);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &PreviousTrack, window, cx| {

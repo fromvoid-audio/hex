@@ -3,13 +3,14 @@
 use super::super::EditorView;
 use gpui::{Context, MouseButton, MouseUpEvent, prelude::*};
 
-/// True when a focused context stack owns `\` (free-text entry or blocking modal)
-/// and must not toggle track mute. Numeric parameter controls (including inline
-/// numeric entry, which never accepts `\`) do not block track mute.
-pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyContext]) -> bool {
-    let numeric_control = context_stack
-        .iter()
-        .any(|context| context.contains("hex_numeric_control"));
+fn primary_track_hotkey_blocked_by_context(
+    context_stack: &[gpui::KeyContext],
+    allow_numeric_text_edit: bool,
+) -> bool {
+    let numeric_control = allow_numeric_text_edit
+        && context_stack
+            .iter()
+            .any(|context| context.contains("hex_numeric_control"));
     context_stack.iter().any(|context| {
         context.contains("hex_text_input")
             || context.contains("hex_browser_search")
@@ -20,6 +21,22 @@ pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyC
             || context.contains("hex_device_picker")
             || (context.contains("hex_text_editing") && !numeric_control)
     })
+}
+
+/// True when a focused context stack owns `\` (free-text entry or blocking modal)
+/// and must not toggle track mute. Numeric parameter controls (including inline
+/// numeric entry, which never accepts `\`) do not block track mute.
+pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyContext]) -> bool {
+    primary_track_hotkey_blocked_by_context(context_stack, true)
+}
+
+/// True when a focused context stack owns `s` / `shift-s` (any active text
+/// editing — including inline numeric text entry where `s`/`ms`/`st` is typed —
+/// or a blocking modal) and must not toggle track solo. Focused non-editing
+/// controls (knobs, sliders, EQ graphs, browser results, piano roll) do not
+/// block track solo.
+pub(in crate::editor) fn solo_key_blocked_by_context(context_stack: &[gpui::KeyContext]) -> bool {
+    primary_track_hotkey_blocked_by_context(context_stack, false)
 }
 
 impl EditorView {
@@ -99,6 +116,55 @@ impl EditorView {
             return true;
         }
         false
+    }
+
+    /// Handle `s` (exclusive solo) and `shift-s` (additive solo) in capture
+    /// phase from anywhere in `EditorView` or a sibling device overlay
+    /// (including while adjusting device parameters) without altering keyboard
+    /// focus or interrupting an active parameter gesture. Yields to active
+    /// automation snapping, computer MIDI keyboard / tuning audition, active
+    /// text editing (including numeric text entry), and blocking modals.
+    pub(in crate::editor) fn handle_solo_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if !event.keystroke.key.eq_ignore_ascii_case("s")
+            || modifiers.platform
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.function
+        {
+            return false;
+        }
+        if super::super::device_panel::picker_is_open(self)
+            || self.has_strict_blocking_modal()
+            || self.settings.issue_report.is_open()
+            || self.is_free_text_naming()
+            || solo_key_blocked_by_context(&window.context_stack())
+            || self.tuning_audition_accepts(&event.keystroke.key, modifiers, window)
+            || self.computer_keyboard_accepts(&event.keystroke.key, modifiers, window, cx)
+        {
+            return false;
+        }
+        if self.automation_snap_key_down(event, window) {
+            cx.notify();
+            return true;
+        }
+        if !event.is_held {
+            let exclusive = !modifiers.shift;
+            let action = if exclusive {
+                "hex_editor::ToggleSolo"
+            } else {
+                "hex_editor::AdditiveSolo"
+            };
+            let _scope = crate::diagnostics::action_scope(cx, action);
+            self.toggle_selected_tracks_solo(exclusive);
+            cx.notify();
+        }
+        true
     }
 
     pub(super) fn attach_root_pointer_and_key_handlers(
@@ -384,6 +450,15 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            if view.automation_snap_key_down(event, window) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.handle_solo_key_down(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if view.handle_device_comparison_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
@@ -393,11 +468,6 @@ impl EditorView {
                 return;
             }
             if view.focal_delete_key_down(event, window, cx) {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            if view.automation_snap_key_down(event, window) {
                 cx.stop_propagation();
                 cx.notify();
                 return;

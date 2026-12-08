@@ -352,6 +352,32 @@ impl EditorView {
         self.enqueue(Request::Edit(command));
     }
 
+    pub(super) fn toggle_selected_tracks_solo(&mut self, exclusive: bool) {
+        if self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.device_panel.preset_dialog_open
+        {
+            return;
+        }
+        let selected = self.selected_track_ids();
+        if selected.len() > 1 {
+            match hex_project::TrackSelectionIds::new(&selected) {
+                Ok(tracks) => {
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::ToggleSoloTracks { tracks, exclusive },
+                    )));
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                }
+            }
+        } else if let Some(track) = selected.first().copied().or(self.selected_track) {
+            self.toggle_solo(track, exclusive);
+        }
+    }
+
     pub(super) fn select_neighbor_track(
         &mut self,
         forward: bool,

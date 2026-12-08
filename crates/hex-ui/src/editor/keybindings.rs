@@ -32,13 +32,15 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
-        KeyBinding::new("s", ToggleSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        KeyBinding::new("shift-s", AdditiveSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        // `\` (mute/unmute selected track(s) or focused Return) is a primary
-        // capture-phase hotkey handled in `EditorView::handle_mute_key_down`,
-        // `DeviceOverlaysView`, and `intercept_keystrokes` so it works from
-        // anywhere (including device parameter adjustments), yielding only to
-        // free-text inputs and blocking modals.
+        // `s` / `shift-s` (exclusive / additive solo) and `\` (mute/unmute
+        // selected track(s) or focused Return) are primary capture-phase
+        // hotkeys handled in `EditorView::handle_solo_key_down`,
+        // `EditorView::handle_mute_key_down`, `DeviceOverlaysView`, and
+        // `intercept_keystrokes` so they work from anywhere (including device
+        // parameter adjustments). `s`/`shift-s` yields to automation snapping,
+        // computer MIDI keyboard / tuning audition, active text editing
+        // (including numeric text entry), and blocking modals; `\` yields only
+        // to free-text inputs and blocking modals.
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new(
@@ -471,6 +473,74 @@ mod tests {
             assert!(
                 blocked(disallowed),
                 "primary `\\` mute shortcut must yield in context stack {disallowed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn solo_key_context_allows_non_editing_surfaces_but_blocks_text_editing_and_modals() {
+        let blocked = |stack: &[&str]| {
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            super::super::render::solo_key_blocked_by_context(&contexts)
+        };
+
+        for allowed in [
+            &["hex_editor"][..],
+            &["hex_editor", "hex_numeric_control"],
+            &["hex_editor", "hex_device_selection", "hex_numeric_control"],
+            &["hex_gain_numeric_editor", "hex_numeric_control"],
+            &["hex_response_graph_remove"],
+            &["hex_response_graph"],
+            &["hex_editor", "hex_device_selection", "hex_bar_editor"],
+            &["hex_editor", "hex_device_selection", "hex_selector_open"],
+            &["hex_editor", "hex_device_selection", "hex_modulator_slot"],
+            &["hex_editor", "hex_midi"],
+            &["hex_editor", "hex_audio_events"],
+            &["hex_browser"],
+            &["hex_tuning"],
+            &["hex_theme_settings"],
+            &["hex_cpu_profiler"],
+            &["hex_controller_input"],
+        ] {
+            assert!(
+                !blocked(allowed),
+                "primary `s` solo shortcut must work in context stack {allowed:?}"
+            );
+        }
+
+        for disallowed in [
+            &["hex_editor", "hex_text_input"][..],
+            &["hex_browser_search"],
+            &["hex_browser_inline_edit hex_text_editing"],
+            &["hex_track_name hex_text_editing"],
+            &["hex_clip_name hex_text_editing"],
+            &["hex_source_name hex_text_editing"],
+            &["hex_tuning_name hex_text_editing"],
+            &["hex_device_picker hex_text_editing"],
+            &[
+                "hex_editor",
+                "hex_device_selection",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &[
+                "hex_gain_numeric_editor",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &[
+                "hex_project_tempo_editor hex_text_editing",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &["hex_update_preparing"],
+            &["hex_device_confirmation"],
+            &["hex_missing_media"],
+            &["hex_issue_report"],
+        ] {
+            assert!(
+                blocked(disallowed),
+                "primary `s` solo shortcut must yield in context stack {disallowed:?}"
             );
         }
     }
