@@ -1472,3 +1472,138 @@ fn instrument_automation_evaluates_each_active_lane_once_per_sample() {
         "process must evaluate each active lane once per sample (not twice across all params)"
     );
 }
+
+#[test]
+fn borrowed_resource_instrument_reset_defers_flush_and_does_not_fault() {
+    use hex_lattice::{
+        DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView, DeviceResources,
+    };
+    use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+
+    struct OneMonoResource<'a>(&'a [f32]);
+    impl DeviceResources for OneMonoResource<'_> {
+        fn len(&self) -> usize {
+            1
+        }
+        fn get(&self, index: usize) -> Option<DeviceResourceView<'_>> {
+            (index == 0).then(|| DeviceResourceView {
+                slot: DeviceAssetSlot::new(1).unwrap(),
+                identity: DeviceResourceIdentity {
+                    asset: DeviceAssetKey::new(1).unwrap(),
+                    content: [1; 32],
+                    derivation: [2; 32],
+                    derivation_version: 1,
+                },
+                sample_rate: 48_000,
+                pcm: DeviceResourcePcm::Mono(self.0),
+            })
+        }
+    }
+
+    let tmp = TempDir::new("borrowed_res_reset");
+    let c_src = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+typedef struct ResResetInst { uint8_t active; } ResResetInst;
+static int32_t d(HexAbiDescriptor* o) {
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o);
+    o->magic = HEX_PACKAGE_ABI_MAGIC;
+    o->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
+    o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
+    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY | HEX_CAP_BORROWED_RESOURCES;
+    o->tail_frames = 16u;
+    o->parameter_count = 0u;
+    o->max_state_bytes = 0u;
+    const char* s = "hex.pkg.resreset";
+    memcpy(o->type_id, s, strlen(s));
+    o->type_id_len = (uint32_t)strlen(s);
+    return HEX_ABI_OK;
+}
+static int32_t pd(uint32_t i, HexAbiParameterDescriptor* o) { (void)i; (void)o; return HEX_ABI_INVALID_ARG; }
+static int32_t c(uint32_t sr, void** out) { (void)sr; *out = calloc(1, sizeof(ResResetInst)); return *out ? HEX_ABI_OK : HEX_ABI_ALLOCATION_FAILED; }
+static void x(void* i) { free(i); }
+static int32_t ss(void* i, const uint8_t* b, uint32_t n) { (void)i; (void)b; (void)n; return HEX_ABI_OK; }
+static int32_t gs(const void* i, uint8_t* o, uint32_t cap, uint32_t* n) { (void)i; (void)o; (void)cap; *n = 0u; return HEX_ABI_OK; }
+static int32_t p_no_res(void* i, const HexAbiProcessContext* ctx, const float* in_s, float* out_s, const HexAbiParamEvent* pe, const HexAbiNoteEvent* ne) {
+    (void)i; (void)ctx; (void)in_s; (void)out_s; (void)pe; (void)ne;
+    return HEX_ABI_INVALID_ARG;
+}
+static int32_t p_res(void* i, const HexAbiProcessContext* ctx, const float* in_s, float* out_s, const HexAbiParamEvent* pe, const HexAbiNoteEvent* ne, const HexAbiResourceView* res, uint32_t res_count) {
+    (void)in_s; (void)pe;
+    if (res_count == 0u || !res || !res[0].samples || res[0].meta.frame_count == 0u) return HEX_ABI_INVALID_ARG;
+    ResResetInst* st = (ResResetInst*)i;
+    for (uint32_t ni = 0u; ni < ctx->note_event_count; ++ni) {
+        if (ne[ni].kind == HEX_NOTE_EVENT_ON) st->active = 1u;
+        else if (ne[ni].kind == HEX_NOTE_EVENT_OFF || ne[ni].kind == HEX_NOTE_EVENT_ALL_NOTES_OFF) st->active = 0u;
+    }
+    float v = st->active ? res[0].samples[0] : 0.0f;
+    for (uint32_t f = 0u; f < ctx->frames; ++f) { out_s[2u*f] = v; out_s[2u*f + 1u] = v; }
+    return HEX_ABI_OK;
+}
+int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
+    if (v != HEX_PACKAGE_ABI_VERSION_V1 || vt->struct_size != sizeof(*vt)) return HEX_ABI_UNSUPPORTED_ABI;
+    vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd; vt->create = c; vt->destroy = x; vt->set_state = ss; vt->get_state = gs; vt->process = p_no_res; return HEX_ABI_OK;
+}
+int32_t hex_device_abi_v1_resources_entry(uint32_t v, HexAbiResourceVtableV1* vt) {
+    if (v != HEX_PACKAGE_ABI_VERSION_V1 || vt->struct_size != sizeof(*vt)) return HEX_ABI_UNSUPPORTED_ABI;
+    vt->abi_version = v; vt->process_with_resources = p_res; return HEX_ABI_OK;
+}
+"#;
+    let dylib = compile_inline_fixture(&tmp, "resreset", c_src);
+    let def =
+        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x99; 32]).unwrap();
+    let id = DeviceTypeId::new("hex.pkg.resreset").unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let state = reg
+        .default_state(id)
+        .unwrap()
+        .with_asset_references(vec![DeviceAssetReference {
+            slot: DeviceAssetSlot::new(1).unwrap(),
+            asset: DeviceAssetKey::new(1).unwrap(),
+        }])
+        .unwrap();
+    let sample_pcm = [0.5_f32; 8];
+    let resources = OneMonoResource(&sample_pcm);
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &resources,
+    };
+    let factory = reg
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let mut rt = factory.create_runtime();
+
+    // Trigger note on with real borrowed resource -> renders 0.5.
+    let note_on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut out = [[0.0_f32; 2]; 4];
+    rt.process_block(&note_on, &mut out, &resources);
+    assert_eq!(out[0], [0.5, 0.5]);
+
+    // Reset has no resources parameter: must NOT call resource-less process or fault!
+    rt.reset();
+    assert!(rt.is_quiescent());
+
+    // Next block with resources receives the deferred note-off -> silent, not faulted.
+    let mut after_reset = [[0.0_f32; 2]; 4];
+    rt.process_block(&[], &mut after_reset, &resources);
+    assert_eq!(after_reset[0], [0.0, 0.0]);
+
+    // Subsequent note-on still works (proves instance was NOT permanently bricked by reset).
+    let mut retriggered = [[0.0_f32; 2]; 4];
+    rt.process_block(&note_on, &mut retriggered, &resources);
+    assert_eq!(retriggered[0], [0.5, 0.5]);
+}

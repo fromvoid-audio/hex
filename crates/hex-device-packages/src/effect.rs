@@ -402,8 +402,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             }
             let local_offset = (sample_offset - seg_start) as u32;
             for &(slot, target) in &sample_changes[..changes_at_sample] {
-                self.applied_values[slot] = target;
                 if pending_count < self.param_scratch.len() {
+                    self.applied_values[slot] = target;
                     self.param_scratch[pending_count] = AbiParamEvent {
                         sample_offset: local_offset,
                         parameter_id: self.param_descriptors[slot].id.value(),
