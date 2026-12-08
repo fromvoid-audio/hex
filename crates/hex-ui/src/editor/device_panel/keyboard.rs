@@ -451,14 +451,23 @@ impl EditorView {
         {
             return;
         }
-        let (Some(Created::Device(first)), DeviceClipboardAction::Duplicate { before, .. }) =
-            (&event.created, pending.action)
-        else {
+        let (Some(Created::Device(first)), section, before) = (match pending.action {
+            DeviceClipboardAction::Duplicate { before, .. } => (
+                &event.created,
+                hex_project::DeviceChainSection::Main,
+                before,
+            ),
+            DeviceClipboardAction::DuplicateInSection {
+                section, before, ..
+            } => (&event.created, section, before),
+            _ => return,
+        }) else {
             return;
         };
-        // Paste creates one contiguous run. Its first birth and the retained
-        // destination gap identify every inserted card, including descendants.
-        let order = chain_ids(&event.state.project, stamp.owner);
+        // Paste creates one contiguous run within `section`. Its first birth and
+        // the retained destination gap identify every inserted card, including
+        // descendants, without crossing into a sibling section (e.g. collapsed Out).
+        let order = section_chain_ids(&event.state.project, stamp.owner, section);
         let Some(start) = order.iter().position(|id| id == first) else {
             return;
         };
@@ -474,9 +483,7 @@ impl EditorView {
         self.device_panel.select_only(Some(*primary));
         self.device_panel.selected_others.extend(rest);
         self.device_panel
-            .chain_window
-            .reveal_after_prepare(*primary);
-        self.device_panel.chain_window.focus_after_prepare(*primary);
+            .reveal_and_focus_after_prepare_in_section(section, *primary);
     }
 
     pub(in crate::editor) fn reconcile_deleted_device_selection(&mut self, event: &Event) {
@@ -586,15 +593,24 @@ impl EditorView {
             let Some(entry) = self.device_panel.deleted_selections.remove(index) else {
                 return;
             };
+            let primary_section = project_owner(owner)
+                .and_then(|project_owner| {
+                    event
+                        .state
+                        .project
+                        .device_section(project_owner, entry.primary)
+                })
+                .unwrap_or(hex_project::DeviceChainSection::Main);
+            if primary_section == hex_project::DeviceChainSection::Out
+                && !self.device_panel.out_section.open
+            {
+                self.device_panel.out_section.open = true;
+            }
             self.device_panel.select_only(Some(entry.primary));
             self.device_panel.selected_others.extend(entry.others);
             self.device_panel.selection_anchor = entry.anchor.or(Some(entry.primary));
             self.device_panel
-                .chain_window
-                .reveal_after_prepare(entry.primary);
-            self.device_panel
-                .chain_window
-                .focus_after_prepare(entry.primary);
+                .reveal_and_focus_after_prepare_in_section(primary_section, entry.primary);
         }
     }
 }

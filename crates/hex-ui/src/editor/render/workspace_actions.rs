@@ -441,6 +441,7 @@ impl EditorView {
                 window,
                 cx,
             )
+            | self.device_panel.out_section.cancel_resize()
             | self.cancel_trim_gesture(cx)
             | self.cancel_track_resize(cx)
             | self.cancel_track_reorder()

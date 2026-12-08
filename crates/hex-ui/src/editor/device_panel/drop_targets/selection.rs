@@ -272,21 +272,17 @@ impl EditorView {
         section: hex_project::DeviceChainSection,
         before: Option<DeviceId>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<bool> {
         let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source else {
-            return false;
+            return None;
         };
-        let Some((source, selected)) = self.device_drag_selection(drag) else {
-            return false;
-        };
+        let (source, selected) = self.device_drag_selection(drag)?;
         if source != owner || selected.ids().len() < 2 {
-            return false;
+            return None;
         }
         let selected = selected.clone();
         self.clear_native_device_drag(drag);
-        let Some(project_owner) = project_owner(owner) else {
-            return false;
-        };
+        let project_owner = project_owner(owner)?;
         let request = if section == hex_project::DeviceChainSection::Out
             || self.state.as_ref().is_some_and(|state| {
                 selected
@@ -311,7 +307,8 @@ impl EditorView {
                 before,
             }
         };
-        if self.enqueue_device_barrier(request) {
+        let admitted = self.enqueue_device_barrier(request);
+        if admitted {
             self.device_panel.select_only(Some(device));
             self.device_panel
                 .selected_others
@@ -321,6 +318,6 @@ impl EditorView {
             self.status = "moving devices".into();
         }
         cx.notify();
-        true
+        Some(admitted)
     }
 }

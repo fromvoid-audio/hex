@@ -8,7 +8,7 @@ impl EditorView {
         drop_target: drag::NativeDeviceDropTarget,
         window: &mut Window,
         cx: &mut Context<EditorView>,
-    ) {
+    ) -> bool {
         cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
         let owns_drag = self
             .device_panel
@@ -27,7 +27,7 @@ impl EditorView {
                 Some("device drag canceled · project or source changed".into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
 
         let pending_edit = self.persistence.opening_project
@@ -45,12 +45,12 @@ impl EditorView {
             self.device_panel.message = Some(message.into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         if !finalize_controls(self, cx) {
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
 
         let still_current = self.native_device_drag_is_current(drag)
@@ -63,7 +63,7 @@ impl EditorView {
                 Some("device drag canceled · project or source changed".into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
 
         let Some(track) = self.selected_track else {
@@ -71,18 +71,18 @@ impl EditorView {
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         };
         let Some(state) = self.state.as_ref() else {
             self.clear_native_device_drag(drag);
-            return;
+            return false;
         };
         let Some(target_track) = state.project.track(track) else {
             self.error = Some("device drop target is no longer available".into());
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         };
         if let Some(anchor) = drop_target.before
             && !target_track.ordered_device_chain().any(|node| match node {
@@ -95,7 +95,7 @@ impl EditorView {
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
 
         let target_section = drop_target.section;
@@ -131,7 +131,7 @@ impl EditorView {
             self.device_panel.message = Some(message.into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         let before = if is_instrument_drag && drop_target.replace.is_none() {
             target_track
@@ -153,7 +153,7 @@ impl EditorView {
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         if drag.source.is_catalog_vst3_instrument()
             && (target_track.is_group()
@@ -163,7 +163,7 @@ impl EditorView {
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         if let Some(replacement) = drop_target.replace {
             let (valid_target, message) = if drag.source.is_catalog_vst3_effect() {
@@ -186,7 +186,7 @@ impl EditorView {
                 self.device_panel.message = self.error.as_ref().map(ToString::to_string);
                 self.clear_native_device_drag(drag);
                 cx.notify();
-                return;
+                return false;
             }
         }
         if window.modifiers().alt
@@ -199,26 +199,32 @@ impl EditorView {
                 before,
             );
             self.clear_native_device_drag(drag);
-            match request {
+            let admitted = match request {
                 Ok(request) => {
                     if self.enqueue_device_barrier(request) {
                         self.error = None;
                         self.status = "copying devices".into();
+                        true
+                    } else {
+                        false
                     }
                 }
-                Err(reason) => self.error = Some(reason.into()),
-            }
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    false
+                }
+            };
             cx.notify();
-            return;
+            return admitted;
         }
-        if self.reorder_selected_devices_on_drop(
+        if let Some(admitted) = self.reorder_selected_devices_on_drop(
             drag,
             DevicePanelOwner::Track(track),
             target_section,
             before,
             cx,
         ) {
-            return;
+            return admitted;
         }
         if let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source
             && self.state.as_ref().is_some_and(|state| {
@@ -234,7 +240,7 @@ impl EditorView {
             self.status = "device order unchanged".into();
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
 
         let source = match drag.source {
@@ -254,13 +260,14 @@ impl EditorView {
                         ),
                     };
                     self.clear_native_device_drag(drag);
-                    if self.enqueue_catalog_device(request) {
+                    let admitted = self.enqueue_catalog_device(request);
+                    if admitted {
                         self.error = None;
                         self.device_panel.message = None;
                         self.status = "adding device".into();
                     }
                     cx.notify();
-                    return;
+                    return admitted;
                 }
                 NativeDeviceDropSource::Browser { class, type_id }
             }
@@ -294,9 +301,13 @@ impl EditorView {
                         }
                     };
                 self.clear_native_device_drag(drag);
+                self.error = None;
                 self.insert_plugin_effect(selection, destination, insert_before, cx);
+                let admitted = self.error.is_none()
+                    && (self.device_panel.pending_plugin_effect.is_some()
+                        || self.device_panel.insert_confirmation.is_some());
                 cx.notify();
-                return;
+                return admitted;
             }
             drag::NativeDeviceDragSource::Existing {
                 device,
@@ -321,13 +332,14 @@ impl EditorView {
                         before,
                     };
                     self.clear_native_device_drag(drag);
-                    if self.enqueue_device_barrier(request) {
+                    let admitted = self.enqueue_device_barrier(request);
+                    if admitted {
                         self.error = None;
                         self.device_panel.message = None;
                         self.status = "moving device".into();
                     }
                     cx.notify();
-                    return;
+                    return admitted;
                 }
                 NativeDeviceDropSource::Existing {
                     device,
@@ -346,7 +358,8 @@ impl EditorView {
             control: None,
         };
         self.clear_native_device_drag(drag);
-        if self.enqueue_catalog_device(request) {
+        let admitted = self.enqueue_catalog_device(request);
+        if admitted {
             self.error = None;
             self.device_panel.message = None;
             self.status = match source {
@@ -358,5 +371,6 @@ impl EditorView {
             };
         }
         cx.notify();
+        admitted
     }
 }

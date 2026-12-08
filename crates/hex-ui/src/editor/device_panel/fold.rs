@@ -152,7 +152,7 @@ fn apply(
         };
     }
     if changed {
-        panel.chain_window.reveal_after_prepare(device);
+        panel.reveal_after_prepare_device(device);
         cx.notify();
     }
 }

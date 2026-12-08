@@ -451,7 +451,7 @@ pub(super) fn focus_listener(
                         cx.defer_in(window, |_, _, cx| cx.notify());
                     }
                 };
-            let handle = view.device_panel.chain_window.focus(device, cx);
+            let handle = view.device_panel.focus_device(device, cx);
             let subscription = cx.on_focus_in(&handle, window, select_eq);
             let graph_focus = view.device_panel.eq_panels[&device]
                 .entity

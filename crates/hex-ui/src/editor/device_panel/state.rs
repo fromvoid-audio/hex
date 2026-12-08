@@ -291,6 +291,27 @@ impl DevicePanelState {
         }
     }
 
+    pub(super) fn reveal_after_prepare_device(&mut self, device: DeviceId) {
+        if self.out_section.chain_window.contains(device) {
+            self.out_section.chain_window.reveal_after_prepare(device);
+        } else {
+            self.chain_window.reveal_after_prepare(device);
+        }
+    }
+
+    pub(super) fn reveal_and_focus_after_prepare_in_section(
+        &mut self,
+        section: hex_project::DeviceChainSection,
+        device: DeviceId,
+    ) {
+        let window = match section {
+            hex_project::DeviceChainSection::Main => &mut self.chain_window,
+            hex_project::DeviceChainSection::Out => &mut self.out_section.chain_window,
+        };
+        window.reveal_after_prepare(device);
+        window.focus_after_prepare(device);
+    }
+
     pub(super) fn device_is_focused(&self, device: DeviceId, window: &Window) -> bool {
         self.chain_window.device_is_focused(device, window)
             || self
@@ -424,7 +445,7 @@ impl DevicePanelState {
         window: &mut Window,
         cx: &App,
     ) {
-        self.chain_window.focus(device, cx).focus(window);
+        self.focus_device(device, cx).focus(window);
     }
 
     /// Resolve the device owning current keyboard focus, checking sibling
@@ -443,7 +464,9 @@ impl DevicePanelState {
                 return Some(device);
             }
         }
-        self.chain_window.focused_device(window, cx)
+        self.chain_window
+            .focused_device(window, cx)
+            .or_else(|| self.out_section.chain_window.focused_device(window, cx))
     }
 
     /// A menu selecting another card restores that card only when a card owned
@@ -455,9 +478,8 @@ impl DevicePanelState {
         cx: &App,
     ) -> Option<gpui::FocusHandle> {
         let previous = self.selected_device?;
-        self.chain_window
-            .device_is_focused(previous, window)
-            .then(|| self.chain_window.focus(device, cx))
+        self.device_is_focused(previous, window)
+            .then(|| self.focus_device(device, cx))
     }
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(in crate::editor) fn has_control_for(&self, device: DeviceId) -> bool {
