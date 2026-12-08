@@ -54,6 +54,7 @@ impl Runtime {
         let mut sub_samples = [SubBlockSample::default(); SUB_BLOCK];
         let mut sub_filter_triplet: Option<[f32; 3]> = None;
         let mut sub_filter_frame: Option<crate::operator_filter::Frame> = None;
+        let mut cached_filter_drive: Option<(u32, f64)> = None;
         for (local, slot) in sub_samples[..sub_len].iter_mut().enumerate() {
             let offset = sub_start + local;
             let beat = if base.needs_companion_beat {
@@ -253,11 +254,24 @@ impl Runtime {
             } else {
                 base.base_shaper_wet_pct
             };
-            let filter_drive_db = if (mask & FILTER_DRIVE_MASK) != 0 {
-                Self::read_target(values, mask, automation::FILTER_DRIVE_IDX, offset)
-                    .map_or(base.base_filter_drive_db, |v| f64::from(v).clamp(0.0, 24.0))
+            let filter_drive_linear = if (mask & FILTER_DRIVE_MASK) != 0 {
+                match Self::read_target(values, mask, automation::FILTER_DRIVE_IDX, offset) {
+                    Some(v) => {
+                        let bits = v.to_bits();
+                        if let Some((prev_bits, prev_lin)) = cached_filter_drive
+                            && prev_bits == bits
+                        {
+                            prev_lin
+                        } else {
+                            let lin = filter_shaper::filter_drive_linear(f64::from(v));
+                            cached_filter_drive = Some((bits, lin));
+                            lin
+                        }
+                    }
+                    None => base.base_filter_drive_linear,
+                }
             } else {
-                base.base_filter_drive_db
+                base.base_filter_drive_linear
             };
             let pan_override = if (mask & PAN_MASK) != 0 {
                 Self::read_target(values, mask, automation::PAN_IDX, offset)
@@ -287,7 +301,7 @@ impl Runtime {
                 filter_env_amount_st,
                 shaper_drive_pct,
                 shaper_wet_pct,
-                filter_drive_db,
+                filter_drive_linear,
                 pan_override,
                 base_filter_triplet: base.base_filter_triplet,
             };

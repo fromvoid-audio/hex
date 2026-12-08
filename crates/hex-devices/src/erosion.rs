@@ -499,7 +499,7 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedErosion {
             amount: self.amount,
             bandpass: self.bandpass,
             phase_inc: self.frequency.value() / f64::from(self.sample_rate),
-            sine_phase: 0.0,
+            sine_osc: crate::quadrature::UnitPhasor::zero(),
             channels: [
                 ChannelState::new(NOISE_SEEDS[0]),
                 ChannelState::new(NOISE_SEEDS[1]),

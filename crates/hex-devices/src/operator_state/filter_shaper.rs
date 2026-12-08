@@ -68,6 +68,12 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     ]
 }
 
+/// Precompute linear circuit drive gain from authored dB in `[0.0, 24.0]`.
+#[inline]
+pub(super) fn filter_drive_linear(drive_db: f64) -> f64 {
+    10.0_f64.powf(drive_db.clamp(0.0, 24.0) / 20.0)
+}
+
 /// Original Hex nonlinear filter circuit saturation laws.
 ///
 /// Every mode maps `0.0 -> 0.0`, rejects non-finite inputs to `0.0`, and stays
@@ -78,14 +84,13 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
 /// - `3` (`smp`): cubic-boosted arctangent saturation.
 /// - `4` (`prd`): asymmetric dual-stage hyperbolic saturation.
 #[inline]
-pub(super) fn apply_circuit(x: f64, circuit: u32, drive_db: f64) -> f64 {
+pub(super) fn apply_circuit_linear(x: f64, circuit: u32, drive: f64) -> f64 {
     if !x.is_finite() || x == 0.0 {
         return 0.0;
     }
     if circuit == 0 {
         return x;
     }
-    let drive = 10.0_f64.powf(drive_db.clamp(0.0, 24.0) / 20.0);
     let y = match circuit {
         1 => {
             let u = (x * drive).clamp(-32.0, 32.0);
@@ -112,6 +117,12 @@ pub(super) fn apply_circuit(x: f64, circuit: u32, drive_db: f64) -> f64 {
         _ => x,
     };
     if y.is_finite() { y } else { 0.0 }
+}
+
+#[cfg(test)]
+#[inline]
+pub(super) fn apply_circuit(x: f64, circuit: u32, drive_db: f64) -> f64 {
+    apply_circuit_linear(x, circuit, filter_drive_linear(drive_db))
 }
 
 /// Original Hex waveshaper transfer laws.
@@ -154,7 +165,7 @@ pub(super) fn process_subframe(
     sample: f32,
     filter_enabled: bool,
     circuit: u32,
-    filter_drive_db: f64,
+    filter_drive_linear: f64,
     shaper_type: u32,
     shaper_drive_pct: f64,
     shaper_wet_pct: f64,
@@ -164,7 +175,7 @@ pub(super) fn process_subframe(
         return 0.0;
     }
     if filter_enabled && circuit != 0 {
-        x = apply_circuit(x, circuit, filter_drive_db);
+        x = apply_circuit_linear(x, circuit, filter_drive_linear);
     }
     if shaper_type != 0 {
         x = apply_shaper(x, shaper_type, shaper_drive_pct, shaper_wet_pct);

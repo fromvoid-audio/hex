@@ -40,6 +40,7 @@ pub use settled::FilterBlockScratch;
 pub struct FilterRuntime {
     base: PreparedFilter,
     controls: crate::parameter_binding::Controls<Settings, COUNT>,
+    static_cache: StaticModeCache,
     target_frame: SvfFrame,
     frame: SvfFrame,
     ramp: u32,

@@ -32,7 +32,7 @@ pub(super) struct ChorusScalar {
     pub(super) next: usize,
     pub(super) valid: usize,
     pub(super) stale_slots: bool,
-    pub(super) phase: f64,
+    pub(super) osc: crate::quadrature::UnitPhasor,
     pub(super) ramps: [hex_dsp::LinearRamp; PARAM_COUNT],
     pub(super) targets: ChorusSettings,
     pub(super) hpf_state: [f64; 2],
@@ -64,7 +64,7 @@ impl ChorusScalar {
             next: 0,
             valid: 0,
             stale_slots: false,
-            phase: 0.0,
+            osc: crate::quadrature::UnitPhasor::zero(),
             ramps: [
                 hex_dsp::LinearRamp::settled(f64::from(settings.rate_hz)),
                 hex_dsp::LinearRamp::settled(f64::from(settings.amount)),

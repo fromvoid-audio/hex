@@ -20,12 +20,14 @@ pub(super) struct VoiceSampleParams {
     pub(super) gate_held: Option<[f64; 4]>,
 }
 
+pub(super) type VoiceCachedFilter = Option<([u32; 3], u64, crate::operator_filter::Frame)>;
+
 #[inline]
 pub(super) fn render_voice_sample_dispatch(
     voice: &mut Voice,
     source: VoiceRenderContext<'_>,
     params: VoiceSampleParams,
-    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+    voice_cached_filter: &mut VoiceCachedFilter,
 ) -> StereoFrame {
     if let Some(amount) = source.sample.spectrum_amount {
         render_voice_sample_ramping_spectrum(voice, source, amount, params, voice_cached_filter)
@@ -50,7 +52,7 @@ fn render_voice_sample_ramping_spectrum(
     source: VoiceRenderContext<'_>,
     amount: f64,
     params: VoiceSampleParams,
-    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+    voice_cached_filter: &mut VoiceCachedFilter,
 ) -> StereoFrame {
     let interpolated = Spectrum::at(*source.spectrum, source.factory.target, amount);
     render_voice_sample(
@@ -70,7 +72,7 @@ fn render_voice_sample(
     voice: &mut Voice,
     render: VoiceRenderContext<'_>,
     params: VoiceSampleParams,
-    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+    voice_cached_filter: &mut VoiceCachedFilter,
 ) -> StereoFrame {
     let VoiceRenderContext {
         factory,
@@ -245,32 +247,48 @@ fn render_voice_sample(
         let triplet = ctx
             .automated_filter_triplet
             .unwrap_or(ctx.base_filter_triplet);
+        let triplet_bits = [
+            triplet[0].to_bits(),
+            triplet[1].to_bits(),
+            triplet[2].to_bits(),
+        ];
         let mod_oct = if quality {
             voice.effective.cutoff_octaves
         } else {
             0.0
         };
-        let freq =
-            (f64::from(triplet[0]) * (mod_oct + filter_env_oct).exp2()).clamp(20.0, 20_000.0);
-        let res = (f64::from(triplet[1])
-            + if quality {
-                voice.effective.resonance_delta
-            } else {
-                0.0
-            })
-        .clamp(0.0, 100.0);
-        let morph = (f64::from(triplet[2])
-            + if quality {
-                voice.effective.morph_delta
-            } else {
-                0.0
-            })
-        .clamp(0.0, 100.0);
-        factory
-            .settings
-            .filter
-            .frame_with_overrides(effective_filter_rate, freq, res, morph)
-            .or(ctx.filter_frame)
+        let total_oct = mod_oct + filter_env_oct;
+        let oct_bits = total_oct.to_bits();
+        if let Some((prev_triplet, prev_oct, frame)) = *voice_cached_filter
+            && prev_triplet == triplet_bits
+            && prev_oct == oct_bits
+        {
+            Some(frame)
+        } else {
+            let freq = (f64::from(triplet[0]) * total_oct.exp2()).clamp(20.0, 20_000.0);
+            let res = (f64::from(triplet[1])
+                + if quality {
+                    voice.effective.resonance_delta
+                } else {
+                    0.0
+                })
+            .clamp(0.0, 100.0);
+            let morph = (f64::from(triplet[2])
+                + if quality {
+                    voice.effective.morph_delta
+                } else {
+                    0.0
+                })
+            .clamp(0.0, 100.0);
+            factory
+                .settings
+                .filter
+                .frame_with_overrides(effective_filter_rate, freq, res, morph)
+                .inspect(|&frame| {
+                    *voice_cached_filter = Some((triplet_bits, oct_bits, frame));
+                })
+                .or(ctx.filter_frame)
+        }
     } else if let Some(triplet) = ctx.automated_filter_triplet {
         if quality
             && voice.modulated_filter.is_some_and(|f| f.armed)
@@ -278,8 +296,15 @@ fn render_voice_sample(
                 || voice.effective.resonance_delta != 0.0
                 || voice.effective.morph_delta != 0.0)
         {
-            if let Some((prev, frame)) = *voice_cached_filter
-                && prev == triplet
+            let triplet_bits = [
+                triplet[0].to_bits(),
+                triplet[1].to_bits(),
+                triplet[2].to_bits(),
+            ];
+            let oct_bits = voice.effective.cutoff_octaves.to_bits();
+            if let Some((prev_triplet, prev_oct, frame)) = *voice_cached_filter
+                && prev_triplet == triplet_bits
+                && prev_oct == oct_bits
             {
                 Some(frame)
             } else {
@@ -293,7 +318,7 @@ fn render_voice_sample(
                     .filter
                     .frame_with_overrides(effective_filter_rate, freq, res, morph)
                     .inspect(|&frame| {
-                        *voice_cached_filter = Some((triplet, frame));
+                        *voice_cached_filter = Some((triplet_bits, oct_bits, frame));
                     })
                     .or(ctx.automated_filter_frame)
             }
@@ -369,7 +394,7 @@ fn render_voice_sample(
                 sample,
                 filter_enabled,
                 filter_circuit,
-                ctx.filter_drive_db,
+                ctx.filter_drive_linear,
                 shaper_type,
                 ctx.shaper_drive_pct,
                 ctx.shaper_wet_pct,

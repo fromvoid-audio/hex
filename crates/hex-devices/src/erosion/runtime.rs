@@ -88,7 +88,7 @@ pub struct ErosionRuntime {
     pub(super) amount: OnePoleSmoother,
     pub(super) bandpass: BiquadCoefficients,
     pub(super) phase_inc: f64,
-    pub(super) sine_phase: f64,
+    pub(super) sine_osc: crate::quadrature::UnitPhasor,
     pub(super) channels: [ChannelState; 2],
     pub(super) silent_frames: u32,
     pub(super) history_clear: bool,
@@ -96,7 +96,7 @@ pub struct ErosionRuntime {
 
 impl ErosionRuntime {
     fn clear_history(&mut self) {
-        self.sine_phase = 0.0;
+        self.sine_osc.reset();
         self.channels = [
             ChannelState::new(NOISE_SEEDS[0]),
             ChannelState::new(NOISE_SEEDS[1]),
@@ -125,24 +125,11 @@ impl ErosionRuntime {
     }
 
     #[inline(always)]
-    fn advance_sine_phase(&mut self, phase_inc: f64) -> f64 {
-        let phase = self.sine_phase;
-        let mut next = phase + phase_inc;
-        if next >= 1.0 {
-            next -= 1.0;
-            if next >= 1.0 {
-                next -= next.floor();
-            }
-        }
-        self.sine_phase = next;
-        phase
-    }
-
-    #[inline(always)]
     fn process_frame_params<const MODE: u8, const BYPASSED: bool>(
         &mut self,
         frame: &mut StereoFrame,
-        phase_inc: f64,
+        step_sin: f64,
+        step_cos: f64,
         swing: f64,
         bp: &BiquadCoefficients,
     ) {
@@ -168,9 +155,9 @@ impl ErosionRuntime {
 
         self.history_clear = false;
 
-        // Advance audio-rate sine carrier continuously to keep phase deterministic,
-        // but only evaluate `sin()` when sine mode is active.
-        let phase = self.advance_sine_phase(phase_inc);
+        // Advance audio-rate sine carrier continuously to keep phase deterministic
+        // across mode switches without per-sample `sin()` calls.
+        let (sine_mod, _) = self.sine_osc.advance_by_step(step_sin, step_cos);
 
         let mod_pair = match MODE {
             0 => {
@@ -181,10 +168,7 @@ impl ErosionRuntime {
                 self.channels[0].next_bandpassed_noise(bp),
                 self.channels[1].next_bandpassed_noise(bp),
             ],
-            _ => {
-                let sine_mod = (std::f64::consts::TAU * phase).sin();
-                [sine_mod, sine_mod]
-            }
+            _ => [sine_mod, sine_mod],
         };
 
         let delay0 = swing * (0.5 + 0.5 * mod_pair[0]);
@@ -209,16 +193,28 @@ impl ErosionRuntime {
             self.bandpass = noise_bandpass(freq_hz, width, self.base.sample_rate);
         }
         let amount = self.amount.advance();
-        let phase_inc = self.phase_inc;
+        let (step_sin, step_cos) = self.sine_osc.step_for(self.phase_inc);
         let swing = amount * self.base.max_delay_frames;
         let bp = self.bandpass;
         match (self.mode, bypassed) {
-            (0, false) => self.process_frame_params::<0, false>(frame, phase_inc, swing, &bp),
-            (1, false) => self.process_frame_params::<1, false>(frame, phase_inc, swing, &bp),
-            (_, false) => self.process_frame_params::<2, false>(frame, phase_inc, swing, &bp),
-            (0, true) => self.process_frame_params::<0, true>(frame, phase_inc, swing, &bp),
-            (1, true) => self.process_frame_params::<1, true>(frame, phase_inc, swing, &bp),
-            (_, true) => self.process_frame_params::<2, true>(frame, phase_inc, swing, &bp),
+            (0, false) => {
+                self.process_frame_params::<0, false>(frame, step_sin, step_cos, swing, &bp)
+            }
+            (1, false) => {
+                self.process_frame_params::<1, false>(frame, step_sin, step_cos, swing, &bp)
+            }
+            (_, false) => {
+                self.process_frame_params::<2, false>(frame, step_sin, step_cos, swing, &bp)
+            }
+            (0, true) => {
+                self.process_frame_params::<0, true>(frame, step_sin, step_cos, swing, &bp)
+            }
+            (1, true) => {
+                self.process_frame_params::<1, true>(frame, step_sin, step_cos, swing, &bp)
+            }
+            (_, true) => {
+                self.process_frame_params::<2, true>(frame, step_sin, step_cos, swing, &bp)
+            }
         }
     }
 
@@ -238,38 +234,38 @@ impl ErosionRuntime {
         {
             return;
         }
-        let phase_inc = self.phase_inc;
+        let (step_sin, step_cos) = self.sine_osc.step_for(self.phase_inc);
         let swing = self.amount.value() * self.base.max_delay_frames;
         let bp = self.bandpass;
         match (self.mode, bypassed) {
             (0, false) => {
                 for frame in frames {
-                    self.process_frame_params::<0, false>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<0, false>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
             (1, false) => {
                 for frame in frames {
-                    self.process_frame_params::<1, false>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<1, false>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
             (_, false) => {
                 for frame in frames {
-                    self.process_frame_params::<2, false>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<2, false>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
             (0, true) => {
                 for frame in frames {
-                    self.process_frame_params::<0, true>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<0, true>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
             (1, true) => {
                 for frame in frames {
-                    self.process_frame_params::<1, true>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<1, true>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
             (_, true) => {
                 for frame in frames {
-                    self.process_frame_params::<2, true>(frame, phase_inc, swing, &bp);
+                    self.process_frame_params::<2, true>(frame, step_sin, step_cos, swing, &bp);
                 }
             }
         }
@@ -396,7 +392,7 @@ impl NativeProcessorRuntime for ErosionRuntime {
             return;
         };
         self.channels = previous.channels;
-        self.sine_phase = previous.sine_phase;
+        self.sine_osc = previous.sine_osc;
         self.silent_frames = previous.silent_frames;
         self.history_clear =
             previous.history_clear && self.channels.iter().all(ChannelState::is_clear);

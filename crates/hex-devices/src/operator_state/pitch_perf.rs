@@ -221,7 +221,7 @@ pub(super) struct SpreadStage {
     left_buf: [f32; SPREAD_BUFFER_LEN],
     right_buf: [f32; SPREAD_BUFFER_LEN],
     write_pos: usize,
-    lfo_phase: f64,
+    lfo: crate::quadrature::UnitPhasor,
     active_tail_frames: u16,
     ring_dirty: bool,
 }
@@ -232,7 +232,7 @@ impl Default for SpreadStage {
             left_buf: [0.0; SPREAD_BUFFER_LEN],
             right_buf: [0.0; SPREAD_BUFFER_LEN],
             write_pos: 0,
-            lfo_phase: 0.0,
+            lfo: crate::quadrature::UnitPhasor::zero(),
             active_tail_frames: 0,
             ring_dirty: false,
         }
@@ -246,7 +246,7 @@ impl SpreadStage {
         self.left_buf.fill(0.0);
         self.right_buf.fill(0.0);
         self.write_pos = 0;
-        self.lfo_phase = 0.0;
+        self.lfo.reset();
         self.active_tail_frames = 0;
         self.ring_dirty = false;
     }
@@ -302,13 +302,10 @@ impl SpreadStage {
         } else {
             self.active_tail_frames = self.active_tail_frames.saturating_sub(1);
         }
-        let angle = std::f64::consts::TAU * self.lfo_phase;
-        let mod_l = angle.sin();
-        let mod_r = angle.cos();
+        let (mod_l, mod_r) = self.lfo.advance(SPREAD_LFO_HZ / rate_f);
         let wet_l = Self::read_linear(&self.left_buf, pos, center_delay + mod_depth * mod_l);
         let wet_r = Self::read_linear(&self.right_buf, pos, center_delay - mod_depth * mod_r);
         self.write_pos = (pos + 1) & SPREAD_BUFFER_MASK;
-        self.lfo_phase = (self.lfo_phase + SPREAD_LFO_HZ / rate_f).fract();
         let mix = 0.5 * amount;
         [
             frame[0] * (1.0 - mix) + wet_l * mix,

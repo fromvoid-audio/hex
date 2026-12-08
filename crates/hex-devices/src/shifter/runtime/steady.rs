@@ -44,6 +44,9 @@ impl ShifterRuntime {
             ),
         };
 
+        let (step_sin_l, step_cos_l) = s.lfo_osc[0].step_for(inc_l);
+        let (step_sin_r, step_cos_r) = s.lfo_osc[1].step_for(inc_r);
+
         // Quiescent silent-block fast path: skip DSP stages while advancing LFO phase/cycle
         // and `silent_frames` identically to per-sample `process_frame`.
         if s.is_quiescent() && frames.iter().all(|f| f[0] == 0.0 && f[1] == 0.0) {
@@ -59,7 +62,11 @@ impl ShifterRuntime {
                 {
                     let mut p = s.lfo_phase[0];
                     let mut c = s.lfo_cycle[0];
+                    let mut osc0 = s.lfo_osc[0];
+                    let mut osc1 = s.lfo_osc[1];
                     for _ in 0..count {
+                        let _ = osc0.advance_by_step(step_sin_l, step_cos_l);
+                        let _ = osc1.advance_by_step(step_sin_r, step_cos_r);
                         let next = p + inc_l;
                         if next >= 1.0 {
                             let wraps = next.floor() as u64;
@@ -71,12 +78,17 @@ impl ShifterRuntime {
                     }
                     s.lfo_phase = [p, p];
                     s.lfo_cycle = [c, c];
+                    s.lfo_osc = [osc0, osc1];
                 } else {
                     let mut p0 = s.lfo_phase[0];
                     let mut c0 = s.lfo_cycle[0];
                     let mut p1 = s.lfo_phase[1];
                     let mut c1 = s.lfo_cycle[1];
+                    let mut osc0 = s.lfo_osc[0];
+                    let mut osc1 = s.lfo_osc[1];
                     for _ in 0..count {
+                        let _ = osc0.advance_by_step(step_sin_l, step_cos_l);
+                        let _ = osc1.advance_by_step(step_sin_r, step_cos_r);
                         let next_l = p0 + inc_l;
                         if next_l >= 1.0 {
                             let wraps = next_l.floor() as u64;
@@ -96,6 +108,7 @@ impl ShifterRuntime {
                     }
                     s.lfo_phase = [p0, p1];
                     s.lfo_cycle = [c0, c1];
+                    s.lfo_osc = [osc0, osc1];
                 }
             }
             return;
@@ -183,6 +196,13 @@ impl ShifterRuntime {
         let mut pitch_written = 0_usize;
         let mut delay_written = 0_usize;
         let dry_mix = 1.0 - dry_wet;
+        let fast_sine_lfo = matches!(targets.lfo_waveform, LfoWaveform::Sine) && lfo_duty == 0.0;
+        let (rot_sin, rot_cos) =
+            if fast_sine_lfo && matches!(targets.lfo_stereo_mode, StereoMode::Phase) {
+                s.lfo_stereo_rotation_for(lfo_stereo)
+            } else {
+                (0.0, 1.0)
+            };
 
         for frame in frames.iter_mut() {
             let phase_l = s.lfo_phase[0];
@@ -192,6 +212,8 @@ impl ShifterRuntime {
                 StereoMode::Phase => s.lfo_cycle[0],
                 StereoMode::Spin => s.lfo_cycle[1],
             };
+            let (osc_sin_l, osc_cos_l) = s.lfo_osc[0].advance_by_step(step_sin_l, step_cos_l);
+            let (osc_sin_r, _) = s.lfo_osc[1].advance_by_step(step_sin_r, step_cos_r);
             let next_l = s.lfo_phase[0] + inc_l;
             if next_l >= 1.0 {
                 let wraps = next_l.floor() as u64;
@@ -249,6 +271,18 @@ impl ShifterRuntime {
 
             let (lfo_val_l, lfo_val_r) = if lfo_amount == 0.0 {
                 (0.0, 0.0)
+            } else if fast_sine_lfo {
+                let r_val = match targets.lfo_stereo_mode {
+                    StereoMode::Phase => {
+                        if lfo_stereo == 0.0 {
+                            osc_sin_l
+                        } else {
+                            osc_sin_l * rot_cos + osc_cos_l * rot_sin
+                        }
+                    }
+                    StereoMode::Spin => osc_sin_r,
+                };
+                (osc_sin_l * lfo_amount, r_val * lfo_amount)
             } else {
                 let phase_r = match targets.lfo_stereo_mode {
                     StereoMode::Phase => (phase_l + lfo_stereo).rem_euclid(1.0),

@@ -17,6 +17,8 @@ struct FrameParams {
     delay_ms: f64,
     feedback: f64,
     lfo_inc: f64,
+    lfo_step_sin: f64,
+    lfo_step_cos: f64,
     lfo_amount: f64,
     lfo_phase_cycles: f64,
     phase_offset_sin: f64,
@@ -47,6 +49,7 @@ pub struct PhaserFlangerRuntime {
     phase_offset_cos: f64,
     static_coeff: f64,
     lfo_cycle: f64,
+    lfo_osc: crate::quadrature::UnitPhasor,
     channels: [ChannelState; 2],
     silent_frames: u32,
     history_clear: bool,
@@ -76,6 +79,7 @@ impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
             phase_offset_cos,
             static_coeff,
             lfo_cycle,
+            lfo_osc,
             channels,
             silent_frames,
             history_clear,
@@ -104,6 +108,7 @@ impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
         self.phase_offset_cos = *phase_offset_cos;
         self.static_coeff = *static_coeff;
         self.lfo_cycle = *lfo_cycle;
+        self.lfo_osc = *lfo_osc;
         if skip_ring {
             for (dst, src) in self.channels.iter_mut().zip(channels.iter()) {
                 dst.copy_non_ring_from(src);
@@ -143,6 +148,7 @@ impl PhaserFlangerRuntime {
             phase_offset_cos,
             static_coeff: allpass_coeff_scaled(base.center_freq.value(), pi_over_sr, max_freq),
             lfo_cycle: 0.0,
+            lfo_osc: crate::quadrature::UnitPhasor::zero(),
             channels: [
                 ChannelState::new(SH_SEEDS[0]),
                 ChannelState::new(SH_SEEDS[1]),
@@ -154,6 +160,7 @@ impl PhaserFlangerRuntime {
 
     fn clear_history(&mut self) {
         self.lfo_cycle = 0.0;
+        self.lfo_osc.reset();
         self.channels = [
             ChannelState::new(SH_SEEDS[0]),
             ChannelState::new(SH_SEEDS[1]),
@@ -203,7 +210,13 @@ impl PhaserFlangerRuntime {
     }
 
     #[inline(always)]
-    fn eval_stereo_lfo(&mut self, base_phase: f64, p: &FrameParams) -> [f64; 2] {
+    fn eval_stereo_lfo(
+        &mut self,
+        base_phase: f64,
+        osc_sin: f64,
+        osc_cos: f64,
+        p: &FrameParams,
+    ) -> [f64; 2] {
         let p0 = wrap_unit_phase(base_phase);
         let p1 = wrap_unit_phase(base_phase + p.lfo_phase_cycles);
         if p.lfo_amount == 0.0 {
@@ -215,12 +228,10 @@ impl PhaserFlangerRuntime {
             self.channels[0].advance_sh(p0);
             self.channels[1].advance_sh(p1);
             if p.lfo_phase_cycles == 0.0 {
-                let s0 = (std::f64::consts::TAU * p0).sin();
-                return [s0, s0];
+                return [osc_sin, osc_sin];
             }
-            let (s0, c0) = (std::f64::consts::TAU * p0).sin_cos();
-            let s1 = s0 * p.phase_offset_cos + c0 * p.phase_offset_sin;
-            return [s0, s1];
+            let s1 = osc_sin * p.phase_offset_cos + osc_cos * p.phase_offset_sin;
+            return [osc_sin, s1];
         }
         if p.lfo_phase_cycles == 0.0 && p.lfo_shape < 4 {
             let v = self.channels[0].eval_lfo_wrapped(p0, p.lfo_shape);
@@ -273,8 +284,9 @@ impl PhaserFlangerRuntime {
             }
         }
         self.lfo_cycle = next_cycle;
+        let (osc_sin, osc_cos) = self.lfo_osc.advance_by_step(p.lfo_step_sin, p.lfo_step_cos);
 
-        let lfo = self.eval_stereo_lfo(base_phase, p);
+        let lfo = self.eval_stereo_lfo(base_phase, osc_sin, osc_cos, p);
         let dry0 = f64::from(sample[0]);
         let dry1 = f64::from(sample[1]);
 
@@ -344,12 +356,15 @@ impl PhaserFlangerRuntime {
     }
 
     #[inline]
-    fn current_frame_params(&self) -> FrameParams {
+    fn current_frame_params(&mut self) -> FrameParams {
+        let (lfo_step_sin, lfo_step_cos) = self.lfo_osc.step_for(self.lfo_inc);
         FrameParams {
             center_freq: self.center_freq.value(),
             delay_ms: self.delay_ms.value(),
             feedback: self.feedback.value(),
             lfo_inc: self.lfo_inc,
+            lfo_step_sin,
+            lfo_step_cos,
             lfo_amount: self.lfo_amount.value(),
             lfo_phase_cycles: self.lfo_phase_cycles,
             phase_offset_sin: self.phase_offset_sin,
@@ -375,6 +390,7 @@ impl PhaserFlangerRuntime {
         if rate_moving {
             self.lfo_inc = lfo_rate / sr;
         }
+        let (lfo_step_sin, lfo_step_cos) = self.lfo_osc.step_for(self.lfo_inc);
         let lfo_amount = self.lfo_amount.advance();
         let phase_moving = !self.lfo_phase.is_settled();
         let lfo_phase_deg = self.lfo_phase.advance();
@@ -390,6 +406,8 @@ impl PhaserFlangerRuntime {
             delay_ms,
             feedback,
             lfo_inc: self.lfo_inc,
+            lfo_step_sin,
+            lfo_step_cos,
             lfo_amount,
             lfo_phase_cycles: self.lfo_phase_cycles,
             phase_offset_sin: self.phase_offset_sin,
@@ -673,6 +691,7 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         };
         self.channels = previous.channels;
         self.lfo_cycle = previous.lfo_cycle;
+        self.lfo_osc = previous.lfo_osc;
         self.silent_frames = previous.silent_frames;
         self.history_clear =
             previous.history_clear && self.channels.iter().all(ChannelState::is_clear);

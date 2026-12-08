@@ -519,6 +519,13 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
     assert!((auto_buf[0][0] - 1.0).abs() < 1e-6);
     assert!((auto_buf[4][0] - 0.25).abs() < 1e-6);
 
+    // An empty unautomated block must not mark drifted parameters applied
+    // without calling the C ABI, so the next non-empty block still restores
+    // the drifted slot back to base gain (1.0) at sample 0.
+    rt.begin_block();
+    rt.process_block(&mut [], &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+
     // Next unautomated block restores the drifted slot back to base gain (1.0) at sample 0.
     let mut plain_buf = [[0.5f32, -0.5f32]; 4];
     rt.begin_block();

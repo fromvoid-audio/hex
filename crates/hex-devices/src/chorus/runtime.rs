@@ -82,7 +82,8 @@ pub(super) fn read_ring_cubic(
 
 #[derive(Clone, Copy)]
 pub(super) struct FrameParams {
-    pub(super) phase_inc: f64,
+    pub(super) step_sin: f64,
+    pub(super) step_cos: f64,
     pub(super) delay_ms: f64,
     pub(super) mod_depth_ms: f64,
     pub(super) feedback: f64,
@@ -113,15 +114,7 @@ impl ChorusRuntime {
         max_delay_frames: f64,
     ) {
         let s = &mut self.speculative;
-        let phase = s.phase;
-        let mut next_phase = phase + params.phase_inc;
-        if next_phase >= 1.0 {
-            next_phase -= 1.0;
-            if next_phase >= 1.0 {
-                next_phase = next_phase.rem_euclid(1.0);
-            }
-        }
-        s.phase = next_phase;
+        let (sin_l, cos_l) = s.osc.advance_by_step(params.step_sin, params.step_cos);
 
         let non_finite = !frame[0].is_finite() || !frame[1].is_finite();
         let in_l = if frame[0].is_finite() {
@@ -149,7 +142,6 @@ impl ChorusRuntime {
         }
 
         let len = self.ring.len();
-        let (sin_l, cos_l) = (TAU * phase).sin_cos();
         let (sin_r, cos_r) = if params.width_sin == 0.0 && params.width_cos == 1.0 {
             (sin_l, cos_l)
         } else if params.width_sin == 1.0 && params.width_cos == 0.0 {
@@ -246,8 +238,10 @@ impl ChorusRuntime {
         let hpf_pole = s.hpf_pole_for(hpf_hz, sr);
         let lpf_pole = s.lpf_pole_for(warmth, sr);
         let (width_sin, width_cos) = s.width_rotation_for(stereo_width);
+        let (step_sin, step_cos) = s.osc.step_for(rate_hz / sr);
         FrameParams {
-            phase_inc: rate_hz / sr,
+            step_sin,
+            step_cos,
             delay_ms,
             mod_depth_ms: amount * MAX_MOD_EXCURSION_MS * 0.5,
             feedback,
