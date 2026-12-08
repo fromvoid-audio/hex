@@ -11,12 +11,55 @@ use std::time::Instant;
 pub(super) const WIDTH: f32 =
     2.0 * hex_widgets::STEREO_PEAK_BAR_WIDTH + hex_widgets::STEREO_PEAK_BAR_GAP + 4.0;
 
+#[derive(Clone, Copy)]
+struct DeviceMeterMeta {
+    id: DeviceId,
+    type_id: hex_lattice_contract::DeviceTypeId,
+    input_gain_db: f32,
+    output_gain_db: f32,
+}
+
+impl DeviceMeterMeta {
+    fn from_device(device: &hex_project::Device) -> Self {
+        Self {
+            id: device.id(),
+            type_id: device.state().type_id(),
+            input_gain_db: device.state().input_gain_db(),
+            output_gain_db: device.state().output_gain_db(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TooltipKey {
+    tooltip_peaks: [u32; 2],
+    held: [u32; 2],
+    input_gain_db: u32,
+    output_gain_db: u32,
+}
+
+impl TooltipKey {
+    fn new(
+        tooltip_peaks: [f32; 2],
+        held: [f32; 2],
+        input_gain_db: f32,
+        output_gain_db: f32,
+    ) -> Self {
+        Self {
+            tooltip_peaks: [tooltip_peaks[0].to_bits(), tooltip_peaks[1].to_bits()],
+            held: [held[0].to_bits(), held[1].to_bits()],
+            input_gain_db: input_gain_db.to_bits(),
+            output_gain_db: output_gain_db.to_bits(),
+        }
+    }
+}
+
 /// Borrow the endpoint only from the currently audible, generation-matched owner.
-fn audible_meter<'a>(
-    view: &'a EditorView,
-    device: &hex_project::Device,
-) -> Option<&'a hex_engine::DeviceMeter> {
-    let id = device.id();
+fn audible_meter(
+    view: &EditorView,
+    id: DeviceId,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> Option<&hex_engine::DeviceMeter> {
     view.audio_pub
         .audible_playback
         .as_ref()
@@ -26,13 +69,13 @@ fn audible_meter<'a>(
                 .state
                 .project
                 .device(id)
-                .is_some_and(|audible| audible.state().type_id() == device.state().type_id())
+                .is_some_and(|audible| audible.state().type_id() == type_id)
         })
         .and_then(|candidate| {
             candidate
                 .observation
                 .as_ref()
-                .and_then(|observation| observation.meter(id.value(), device.state().type_id()))
+                .and_then(|observation| observation.meter(id.value(), type_id))
                 .or_else(|| {
                     candidate
                         .prepared_revision
@@ -49,7 +92,11 @@ fn audible_meter<'a>(
 /// Retaining meter state across that gap prevents 1-frame flashes to zero and
 /// wiped held peaks while still resetting on faults, offline audio, or device
 /// type replacement.
-fn preserves_handoff_source(view: &EditorView, device: &hex_project::Device) -> bool {
+fn preserves_handoff_source(
+    view: &EditorView,
+    id: DeviceId,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> bool {
     if view.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
         return false;
     }
@@ -77,8 +124,8 @@ fn preserves_handoff_source(view: &EditorView, device: &hex_project::Device) -> 
                 && candidate
                     .state
                     .project
-                    .device(device.id())
-                    .is_some_and(|audible| audible.state().type_id() == device.state().type_id())
+                    .device(id)
+                    .is_some_and(|audible| audible.state().type_id() == type_id)
         })
 }
 
@@ -87,8 +134,10 @@ pub(super) fn dynamics(
     device: &hex_project::Device,
     audible_routing: Option<u32>,
 ) -> Option<hex_engine::DynamicsMeter> {
-    let source = audible_meter(view, device);
-    let has_source = source.is_some() || preserves_handoff_source(view, device);
+    let id = device.id();
+    let type_id = device.state().type_id();
+    let source = audible_meter(view, id, type_id);
+    let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
     let reading = source.map(|meter| meter.take_dynamics());
     let playing = view.audio_status().is_some_and(|status| {
         status.playing.load(std::sync::atomic::Ordering::Relaxed)
@@ -96,12 +145,8 @@ pub(super) fn dynamics(
                 .render_fault
                 .load(std::sync::atomic::Ordering::Relaxed)
     });
-    let state = view
-        .device_panel
-        .meter_states
-        .entry(device.id())
-        .or_default();
-    state.attach(device.state().type_id(), has_source);
+    let state = view.device_panel.meter_states.entry(id).or_default();
+    state.attach(type_id, has_source);
     let now = Instant::now();
     let elapsed = now.duration_since(state.dynamics_updated).as_secs_f32();
     state.dynamics_updated = now;
@@ -117,9 +162,11 @@ pub(super) fn compressor_reading(
 ) -> Option<super::compressor_panel::display::Reading> {
     use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
-    let source = audible_meter(view, device);
+    let id = device.id();
+    let type_id = device.state().type_id();
+    let source = audible_meter(view, id, type_id);
     let source_addr = source.map(|meter| std::ptr::from_ref(meter).addr());
-    let has_source = source.is_some() || preserves_handoff_source(view, device);
+    let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
     // Drain even on Stop so the next play does not inherit an old transient.
     let drained = source.map(hex_engine::DeviceMeter::take_dynamics);
     let playing = view.audio_status().is_some_and(|status| {
@@ -128,12 +175,8 @@ pub(super) fn compressor_reading(
             && !status.device_fault.load(Relaxed)
             && !status.shutdown_complete.load(Acquire)
     });
-    let state = view
-        .device_panel
-        .meter_states
-        .entry(device.id())
-        .or_default();
-    state.attach(device.state().type_id(), has_source);
+    let state = view.device_panel.meter_states.entry(id).or_default();
+    state.attach(type_id, has_source);
     if let Some(addr) = source_addr {
         state.last_source = Some(addr);
     }
@@ -180,6 +223,7 @@ pub(in super::super) struct DeviceMeterView {
     device: DeviceId,
     levels: [f32; 2],
     held: [f32; 2],
+    tooltip_key: TooltipKey,
     tooltip: gpui::SharedString,
     colors: hex_widgets::MeterColors,
     target: Option<hex_widgets::MeterTargetSpec>,
@@ -191,11 +235,19 @@ struct DeviceMeterSpec {
     device: DeviceId,
     levels: [f32; 2],
     held: [f32; 2],
+    tooltip_key: TooltipKey,
     tooltip: gpui::SharedString,
     colors: hex_widgets::MeterColors,
     target: Option<hex_widgets::MeterTargetSpec>,
     style: hex_widgets::ControlStyle,
     editor: gpui::WeakEntity<EditorView>,
+}
+
+#[derive(Clone, Copy)]
+struct MeterThemeSpec {
+    colors: hex_widgets::MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
+    style: hex_widgets::ControlStyle,
 }
 
 impl DeviceMeterView {
@@ -204,6 +256,7 @@ impl DeviceMeterView {
             device: spec.device,
             levels: spec.levels,
             held: spec.held,
+            tooltip_key: spec.tooltip_key,
             tooltip: spec.tooltip,
             colors: spec.colors,
             target: spec.target,
@@ -212,33 +265,40 @@ impl DeviceMeterView {
         }
     }
 
-    fn sync(
+    fn sync_with_lazy_tooltip(
         &mut self,
         levels: [f32; 2],
         held: [f32; 2],
-        tooltip: gpui::SharedString,
-        colors: hex_widgets::MeterColors,
-        target: Option<hex_widgets::MeterTargetSpec>,
-        style: hex_widgets::ControlStyle,
+        tooltip_key: TooltipKey,
+        format_tooltip: impl FnOnce() -> gpui::SharedString,
+        theme_spec: MeterThemeSpec,
     ) -> bool {
-        let same = self.levels[0].to_bits() == levels[0].to_bits()
+        let same_tooltip_key = self.tooltip_key == tooltip_key;
+        let same_visual = self.levels[0].to_bits() == levels[0].to_bits()
             && self.levels[1].to_bits() == levels[1].to_bits()
             && self.held[0].to_bits() == held[0].to_bits()
             && self.held[1].to_bits() == held[1].to_bits()
-            && self.tooltip == tooltip
-            && self.colors == colors
-            && hex_widgets::MeterTargetSpec::same_bits(self.target, target)
-            && self.style == style;
-        if same {
+            && self.colors == theme_spec.colors
+            && hex_widgets::MeterTargetSpec::same_bits(self.target, theme_spec.target)
+            && self.style == theme_spec.style;
+        if same_tooltip_key && same_visual {
             return false;
+        }
+        let mut changed = !same_visual;
+        if !same_tooltip_key {
+            let next_tooltip = format_tooltip();
+            self.tooltip_key = tooltip_key;
+            if self.tooltip != next_tooltip {
+                self.tooltip = next_tooltip;
+                changed = true;
+            }
         }
         self.levels = levels;
         self.held = held;
-        self.tooltip = tooltip;
-        self.colors = colors;
-        self.target = target;
-        self.style = style;
-        true
+        self.colors = theme_spec.colors;
+        self.target = theme_spec.target;
+        self.style = theme_spec.style;
+        changed
     }
 
     fn sync_target(&mut self, target: Option<hex_widgets::MeterTargetSpec>) -> bool {
@@ -342,34 +402,51 @@ pub(in crate::editor) fn tick_hovered_isolated(
     if !any_active_or_decaying {
         return hovered_needs_root;
     }
-    let mounted: Vec<_> = view
-        .device_panel
-        .meter_views
-        .iter()
-        .map(|(&id, entity)| (id, entity.clone()))
-        .collect();
+    let mut mounted = std::mem::take(&mut view.device_panel.meter_tick_scratch);
+    mounted.clear();
+    mounted.extend(
+        view.device_panel
+            .meter_views
+            .iter()
+            .map(|(&id, entity)| (id, entity.clone())),
+    );
     let active_theme = theme::ActiveTheme::get(cx);
     let colors = theme::meter_colors(active_theme);
     let style = theme::control_style(active_theme);
     let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
+    let theme_spec = MeterThemeSpec {
+        colors,
+        target,
+        style,
+    };
     let mut any_changed = false;
-    for (id, entity) in mounted {
-        let Some(device) = view
+    for &(id, ref entity) in &mounted {
+        let Some(meta) = view
             .state
             .as_ref()
-            .and_then(|state| state.project.device(id).cloned())
+            .and_then(|state| state.project.device(id))
+            .map(DeviceMeterMeta::from_device)
         else {
             continue;
         };
-        let (levels, held, tooltip_peaks) = sample_levels(view, &device);
-        let tooltip = theme::text(tooltip_text(
-            tooltip_peaks,
-            held,
-            device.state().input_gain_db(),
-            device.state().output_gain_db(),
-        ));
+        let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id);
+        let tooltip_key =
+            TooltipKey::new(tooltip_peaks, held, meta.input_gain_db, meta.output_gain_db);
         let changed = entity.update(cx, |meter, cx| {
-            let changed = meter.sync(levels, held, tooltip, colors, target, style);
+            let changed = meter.sync_with_lazy_tooltip(
+                levels,
+                held,
+                tooltip_key,
+                || {
+                    theme::text(tooltip_text(
+                        tooltip_peaks,
+                        held,
+                        meta.input_gain_db,
+                        meta.output_gain_db,
+                    ))
+                },
+                theme_spec,
+            );
             if changed {
                 cx.notify();
             }
@@ -377,6 +454,8 @@ pub(in crate::editor) fn tick_hovered_isolated(
         });
         any_changed |= changed;
     }
+    mounted.clear();
+    view.device_panel.meter_tick_scratch = mounted;
     if any_changed {
         view.audio_pub.playback_subviews.mark_tick_activity();
     }
@@ -385,11 +464,11 @@ pub(in crate::editor) fn tick_hovered_isolated(
 
 fn sample_levels(
     view: &mut EditorView,
-    device: &hex_project::Device,
+    id: DeviceId,
+    type_id: hex_lattice_contract::DeviceTypeId,
 ) -> ([f32; 2], [f32; 2], [f32; 2]) {
-    let id = device.id();
     // Follow the audible device through pending edits; never read a candidate or export.
-    let source = audible_meter(view, device);
+    let source = audible_meter(view, id, type_id);
     let healthy = view.audio_status().is_some_and(|status| {
         !status
             .render_fault
@@ -403,10 +482,10 @@ fn sample_levels(
     });
     // Borrow only while reading peaks: caching an individual endpoint would outlive the
     // charged observation that owns it, especially when this panel is no longer visible.
-    let has_source = source.is_some() || preserves_handoff_source(view, device);
+    let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
     let peaks = source.map_or_else(Default::default, hex_engine::DeviceMeter::take_peaks);
     let state = view.device_panel.meter_states.entry(id).or_default();
-    state.attach(device.state().type_id(), has_source);
+    state.attach(type_id, has_source);
     let now = Instant::now();
     let elapsed = now.saturating_duration_since(state.updated).as_secs_f32();
     state.updated = now;
@@ -457,29 +536,33 @@ pub(super) fn render(
     device: &hex_project::Device,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
-    let (levels, held, tooltip_peaks) = sample_levels(view, device);
-    let (input_trim, output_trim) = (
-        device.state().input_gain_db(),
-        device.state().output_gain_db(),
-    );
-    let tooltip = theme::text(tooltip_text(tooltip_peaks, held, input_trim, output_trim));
+    let meta = DeviceMeterMeta::from_device(device);
+    let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id);
+    let tooltip_key = TooltipKey::new(tooltip_peaks, held, meta.input_gain_db, meta.output_gain_db);
     let active_theme = theme::ActiveTheme::get(cx);
     let colors = theme::meter_colors(active_theme);
     let style = theme::control_style(active_theme);
     let target = theme::meter_target_spec(active_theme, style.rail, view.active_target_gain_db());
-    let id = device.id();
+    let id = meta.id;
     let weak_editor = cx.entity().downgrade();
     let meter_entity = view
         .device_panel
         .meter_views
         .entry(id)
         .or_insert_with(|| {
+            let tooltip = theme::text(tooltip_text(
+                tooltip_peaks,
+                held,
+                meta.input_gain_db,
+                meta.output_gain_db,
+            ));
             cx.new(|_| {
                 DeviceMeterView::new(DeviceMeterSpec {
                     device: id,
                     levels,
                     held,
-                    tooltip: tooltip.clone(),
+                    tooltip_key,
+                    tooltip,
                     colors,
                     target,
                     style,
@@ -489,7 +572,24 @@ pub(super) fn render(
         })
         .clone();
     meter_entity.update(cx, |meter, cx| {
-        if meter.sync(levels, held, tooltip, colors, target, style) {
+        if meter.sync_with_lazy_tooltip(
+            levels,
+            held,
+            tooltip_key,
+            || {
+                theme::text(tooltip_text(
+                    tooltip_peaks,
+                    held,
+                    meta.input_gain_db,
+                    meta.output_gain_db,
+                ))
+            },
+            MeterThemeSpec {
+                colors,
+                target,
+                style,
+            },
+        ) {
             cx.notify();
         }
     });

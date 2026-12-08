@@ -494,14 +494,32 @@ impl FocalHeadersView {
         }
     }
 
-    pub(in crate::editor) fn sync(
-        &mut self,
-        active: std::collections::BTreeMap<TrackId, u32>,
-    ) -> bool {
-        if self.active == active {
+    pub(in crate::editor) fn clear(&mut self) -> bool {
+        if self.active.is_empty() {
             return false;
         }
-        self.active = active;
+        self.active.clear();
+        true
+    }
+
+    pub(in crate::editor) fn sync_entries(
+        &mut self,
+        entries: impl IntoIterator<Item = (TrackId, u32)> + Clone,
+    ) -> bool {
+        let mut count = 0usize;
+        let mut identical = true;
+        for (track_id, accent) in entries.clone() {
+            count += 1;
+            if self.active.get(&track_id).copied() != Some(accent) {
+                identical = false;
+                break;
+            }
+        }
+        if identical && count == self.active.len() {
+            return false;
+        }
+        self.active.clear();
+        self.active.extend(entries);
         true
     }
 }

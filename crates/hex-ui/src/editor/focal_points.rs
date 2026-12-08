@@ -20,7 +20,6 @@ use hex_project::{
     ElementColor, FocalMarkTarget, FocalRange, MarkType, MarkTypeId, Track, TrackId,
 };
 use hex_widgets::{TextInput, Toggle, ToggleAppearance, ToggleChanged, ToggleConfig};
-use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -407,10 +406,10 @@ impl EditorView {
             self.cancel_focal_brush();
             self.interaction.focal_delete.hovered = None;
         }
-        let active = self.active_focal_tracks(&*cx);
+        let active_theme = theme::ActiveTheme::get(cx);
         let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         focal_entity.update(cx, |view, cx| {
-            if view.sync(active) {
+            if self.sync_active_focal_headers(active_theme, view) {
                 cx.notify();
             }
         });
@@ -441,18 +440,19 @@ impl EditorView {
         }
     }
 
-    /// Active marked tracks and their resolved RGB accent colors at
-    /// [`Self::focal_reference_frame`]. Empty when track marks are hidden.
-    pub(super) fn active_focal_tracks(
+    /// Sync active marked tracks directly into `FocalHeadersView` without
+    /// allocating a `BTreeMap` on unchanged 60 Hz ticks.
+    pub(super) fn sync_active_focal_headers(
         &self,
         theme: impl theme::ThemeSource,
-    ) -> BTreeMap<TrackId, u32> {
+        view: &mut super::playback_subviews::FocalHeadersView,
+    ) -> bool {
         let active_theme = theme.active_theme();
         if !self.interaction.focal_delete.show_marks {
-            return BTreeMap::new();
+            return view.clear();
         }
         let Some(state) = self.state.as_ref() else {
-            return BTreeMap::new();
+            return view.clear();
         };
         if !state
             .project
@@ -460,15 +460,15 @@ impl EditorView {
             .iter()
             .any(|track| !track.focal_ranges().is_empty())
         {
-            return BTreeMap::new();
+            return view.clear();
         }
         let Some(frame) = self.focal_reference_frame() else {
-            return BTreeMap::new();
+            return view.clear();
         };
         let Ok(beat) = state.project.tempo_map().frame_to_beat(frame) else {
-            return BTreeMap::new();
+            return view.clear();
         };
-        state
+        let entries = state
             .project
             .tracks()
             .iter()
@@ -479,8 +479,8 @@ impl EditorView {
                     track.id(),
                     mark_type_accent(active_theme, &state.project, mark_type),
                 ))
-            })
-            .collect()
+            });
+        view.sync_entries(entries)
     }
 
     pub(super) fn current_track_focal_color(

@@ -98,18 +98,15 @@ impl EditorView {
         notify: bool,
     ) -> bool {
         let active_theme = theme::ActiveTheme::get(cx);
-        let label = self.diagnostics.cpu_meter.label();
-        let description = self.diagnostics.cpu_meter.description();
-        let fraction = self.diagnostics.cpu_meter.fraction();
-        let warning = self.diagnostics.cpu_meter.warning();
         let colors = (
             active_theme.color(theme::PaletteRole::Primary),
             active_theme.color(theme::PaletteRole::Secondary),
             active_theme.color(theme::PaletteRole::Muted),
         );
+        let cpu_meter = &self.diagnostics.cpu_meter;
         let entity = self.audio_pub.playback_subviews.cpu_meter.clone();
         let changed = entity.update(cx, |view, cx| {
-            let changed = view.sync(label, description, fraction, warning, colors);
+            let changed = view.sync_from(cpu_meter, colors);
             if changed && notify {
                 cx.notify();
             }
@@ -153,11 +150,12 @@ impl EditorView {
         notify: bool,
     ) -> bool {
         let active_theme = theme::ActiveTheme::get(cx);
-        let label = self.position_label();
+        let millis = self.position_millis();
         let text_color = active_theme.color(theme::PaletteRole::Text);
         let readout_entity = self.audio_pub.playback_subviews.position_readout.clone();
         let readout_changed = readout_entity.update(cx, |view, cx| {
-            let changed = view.sync(label, text_color);
+            let changed =
+                view.sync_millis(millis, text_color, || Self::format_position_millis(millis));
             if changed && notify {
                 cx.notify();
             }
@@ -203,10 +201,9 @@ impl EditorView {
             changed
         });
 
-        let active_focal = self.active_focal_tracks(active_theme);
         let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         let focal_changed = focal_entity.update(cx, |view, cx| {
-            let changed = view.sync(active_focal);
+            let changed = self.sync_active_focal_headers(active_theme, view);
             if changed && notify {
                 cx.notify();
             }

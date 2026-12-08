@@ -345,12 +345,15 @@ impl EditorView {
         }))
     }
 
-    pub(in crate::editor) fn position_label(&self) -> String {
+    pub(in crate::editor) fn position_millis(&self) -> u64 {
         let frame = self.cursor_position();
         let rate = self
             .state()
             .map_or(48_000_u64, |state| u64::from(state.project.sample_rate()));
-        let millis = frame.saturating_mul(1_000) / rate.max(1);
+        frame.saturating_mul(1_000) / rate.max(1)
+    }
+
+    pub(in crate::editor) fn format_position_millis(millis: u64) -> String {
         format!(
             "{}:{:02}.{:03}",
             millis / 60_000,
