@@ -135,6 +135,7 @@ impl Prepared {
     }
 
     fn refuse_live_capture<T>(&mut self, cause: Error) -> Result<T> {
+        self.live_capture = None;
         self.faulted = true;
         self.lease.cancel_native();
         Err(cause)

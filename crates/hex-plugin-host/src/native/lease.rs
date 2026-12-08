@@ -117,8 +117,11 @@ impl ChildCustody {
                 _ => None,
             };
             if let Some(entry) = watched {
-                return crate::channel::wait_fds_slice(&[entry], until, max_slice)
-                    != crate::channel::FdWaitOutcome::Closed;
+                return matches!(
+                    crate::channel::wait_fds_slice(&[entry], until, max_slice),
+                    crate::channel::FdWaitOutcome::TimedOut
+                        | crate::channel::FdWaitOutcome::Interrupted
+                );
             }
         }
         pause(until);
@@ -308,13 +311,14 @@ impl Drop for Lease {
             // Drain any stale nonblocking shortcut bytes queued before drop so
             // `PollFlags::IN` on the cancellation socket wakes on child exit EOF.
             let mut drain = [0_u8; 16];
-            while self
-                .cancellation
-                .stream
-                .as_ref()
-                .read(&mut drain)
-                .is_ok_and(|n| n > 0)
-            {}
+            loop {
+                match self.cancellation.stream.as_ref().read(&mut drain) {
+                    Ok(0) => break,
+                    Ok(_) => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
             self.child.reap_bounded_with_grace_and_exit_fd(
                 limit,
                 kill_grace,

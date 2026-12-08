@@ -381,7 +381,10 @@ impl ControlClient {
                 self.live_capture = None;
                 Err(Error::CaptureRefused(refusal))
             }
-            Err(cause) => self.refuse(cause),
+            Err(cause) => {
+                self.live_capture = None;
+                self.refuse(cause)
+            }
         }
     }
 }

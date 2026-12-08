@@ -118,6 +118,7 @@ pub(super) fn poll_and_drain<T>(
                     *is_eof = outcome.eof;
                 }
                 Err(value) => {
+                    *is_eof = true;
                     error.get_or_insert(value);
                 }
             }
@@ -131,9 +132,14 @@ pub(super) fn poll_and_drain<T>(
             Err(value) => {
                 *is_overflowed = true;
                 error.get_or_insert(value);
-                if let Ok(outcome) = discard_pending(stream) {
-                    received |= outcome.any_read;
-                    *is_eof = outcome.eof;
+                match discard_pending(stream) {
+                    Ok(outcome) => {
+                        received |= outcome.any_read;
+                        *is_eof = outcome.eof;
+                    }
+                    Err(_) => {
+                        *is_eof = true;
+                    }
                 }
             }
         }

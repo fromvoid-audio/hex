@@ -145,6 +145,8 @@ impl Channel {
         check: &mut impl FnMut() -> Result<()>,
     ) -> Result<()> {
         if let Some(shm) = shm {
+            check()?;
+            deadline(until)?;
             shm.write_request(bytes)
                 .map_err(|_| Error::Protocol("shared-memory request ring refused"))?;
             let doorbell = [hex_shm_ring::DOORBELL_BYTE];
@@ -1398,5 +1400,40 @@ mod shm_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn send_pcm_checks_cancellation_and_deadline_before_writing_shm() {
+        let (host_stream, _peer_stream) = UnixStream::pair().unwrap();
+        let mut channel = Channel::new(host_stream).unwrap();
+        let (mut host_ring, worker_fd) = hex_shm_ring::HostRing::create().unwrap();
+        let mut worker_ring = hex_shm_ring::WorkerRing::from_fd(worker_fd).unwrap();
+
+        let err = channel
+            .send_pcm(
+                b"payload",
+                Some(&mut host_ring),
+                Instant::now() + Duration::from_secs(1),
+                &mut || Err(Error::Cancelled),
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::Cancelled));
+
+        let err = channel
+            .send_pcm(
+                b"payload",
+                Some(&mut host_ring),
+                Instant::now() - Duration::from_millis(1),
+                &mut || Ok(()),
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::Timeout));
+
+        // Neither rejected send wrote a request into the SHM ring.
+        let mut scratch = [0_u8; 64];
+        assert!(
+            worker_ring.read_request(&mut scratch).is_err(),
+            "cancelled or expired send_pcm must not write an orphaned SHM request"
+        );
     }
 }

@@ -163,12 +163,23 @@ struct ClapStatSnapshot {
     executable: FileStatFingerprint,
 }
 
+fn info_plist_absent_no_symlink(canonical: &Path) -> bool {
+    let contents = canonical.join("Contents");
+    if std::fs::symlink_metadata(&contents).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return false;
+    }
+    matches!(
+        std::fs::symlink_metadata(contents.join("Info.plist")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 fn capture_clap_snapshot(identity: &ClapBundleIdentity) -> Option<ClapStatSnapshot> {
     let canonical =
         canonical_bundle_dir_no_symlink(&identity.supplied_path, &identity.canonical_path)?;
     let info = if identity.info_plist_sha256.is_some() {
         Some(stat_relative_member(&canonical, "Contents/Info.plist")?)
-    } else if canonical.join("Contents/Info.plist").exists() {
+    } else if !info_plist_absent_no_symlink(&canonical) {
         return None;
     } else {
         None
@@ -318,7 +329,7 @@ fn verify_clap_unchanged_with(
         {
             let info_ok = match info {
                 Some(fp) => stat_relative_member(&current, "Contents/Info.plist") == Some(fp),
-                None => !current.join("Contents/Info.plist").exists(),
+                None => info_plist_absent_no_symlink(&current),
             };
             if info_ok
                 && stat_relative_member(&current, &identity.executable_relative_path)
@@ -528,6 +539,24 @@ mod tests {
         assert!(
             verify_vst3_unchanged(&bundle, &executable).is_err(),
             "modified Info.plist must fail verification after refused record"
+        );
+    }
+
+    #[test]
+    fn info_plist_absent_rejects_dangling_symlink() {
+        let dir = TestTempDir::new_canonical("info-plist-dangling-symlink");
+        let contents = dir.join("Contents");
+        fs::create_dir_all(&contents).unwrap();
+        assert!(info_plist_absent_no_symlink(dir.path()));
+
+        std::os::unix::fs::symlink(
+            dir.join("nonexistent-target.plist"),
+            contents.join("Info.plist"),
+        )
+        .unwrap();
+        assert!(
+            !info_plist_absent_no_symlink(dir.path()),
+            "dangling Info.plist symlink must not spoof absence"
         );
     }
 }
