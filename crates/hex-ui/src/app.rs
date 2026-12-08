@@ -34,17 +34,35 @@ impl Daw {
             Ok(audio) => (Some(audio), "demo set ready · space to play".into()),
             Err(error) => (None, format!("audio unavailable: {error}").to_lowercase()),
         };
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
+        if audio.is_some() {
+            cx.spawn(async move |this, cx| {
+                let mut last_snapshot: Option<(bool, u64, u32, bool)> = None;
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                    let keep_running = this.update(cx, |daw, cx| {
+                        let Some(audio) = daw.audio.as_ref() else {
+                            return false;
+                        };
+                        let playing = audio.telemetry.playing.load(Relaxed);
+                        let beat_bits = audio.telemetry.beat().to_bits();
+                        let scene = audio.telemetry.scene.load(Relaxed);
+                        let fault = audio.telemetry.device_fault.load(Relaxed);
+                        let snapshot = (playing, beat_bits, scene, fault);
+                        if playing || last_snapshot != Some(snapshot) {
+                            last_snapshot = Some(snapshot);
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if !matches!(keep_running, Ok(true)) {
+                        break;
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
         let focus = cx.focus_handle();
         focus.focus(window);
         Self {

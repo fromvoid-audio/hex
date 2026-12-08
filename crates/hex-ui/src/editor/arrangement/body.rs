@@ -619,25 +619,9 @@ impl EditorView {
                                     .map_or(y, |bounds| bounds.top);
                                 let marker_top = (y - 12.0).max(top);
                                 let paint_theme = theme::ActiveTheme::get(cx);
-                                let text = theme::text("audible");
-                                let text_run = gpui::TextRun {
-                                    len: text.len(),
-                                    font: gpui::font(theme::FONT_FAMILY),
-                                    color: rgb(theme::color_in(
-                                        paint_theme,
-                                        theme::PaletteRole::Background,
-                                    ))
-                                    .into(),
-                                    background_color: None,
-                                    underline: None,
-                                    strikethrough: None,
-                                };
-                                let shaped = window.text_system().shape_line(
-                                    text,
-                                    px(10.0),
-                                    &[text_run],
-                                    None,
-                                );
+                                let bg_color =
+                                    theme::color_in(paint_theme, theme::PaletteRole::Background);
+                                let shaped = cached_audible_badge(window, bg_color);
                                 window.paint_quad(gpui::fill(
                                     gpui::Bounds::new(
                                         point(px(x), px(marker_top)),
@@ -670,4 +654,34 @@ impl EditorView {
                 .map(|layer| layer.right(px(header_width))),
         )
     }
+}
+
+fn cached_audible_badge(window: &mut Window, bg_color: u32) -> std::rc::Rc<gpui::ShapedLine> {
+    use std::{cell::RefCell, rc::Rc};
+    thread_local! {
+        static CACHE: RefCell<Option<(u32, Rc<gpui::ShapedLine>)>> = const { RefCell::new(None) };
+    }
+    CACHE.with(|cache| {
+        if let Some((cached_bg, shaped)) = cache.borrow().as_ref()
+            && *cached_bg == bg_color
+        {
+            return Rc::clone(shaped);
+        }
+        let text = theme::text("audible");
+        let text_run = gpui::TextRun {
+            len: text.len(),
+            font: gpui::font(theme::FONT_FAMILY),
+            color: rgb(bg_color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = Rc::new(
+            window
+                .text_system()
+                .shape_line(text, px(10.0), &[text_run], None),
+        );
+        *cache.borrow_mut() = Some((bg_color, Rc::clone(&shaped)));
+        shaped
+    })
 }

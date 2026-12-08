@@ -140,14 +140,14 @@ pub(super) fn oscillator_envelope_detail(
         });
         envelope::graph(view, cx, device, operator, values, parameters)
     };
-    let selector = if page == OperatorPage::Envelope {
-        format!("operator-envelope-{}-{operator}", device.value())
+    let prefix = if page == OperatorPage::Envelope {
+        "operator-envelope"
     } else {
-        format!("operator-osc-detail-{}-{operator}", device.value())
+        "operator-osc-detail"
     };
     div()
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
+        .id((prefix, (device.value() << 3) | (operator as u64)))
+        .debug_selector(move || format!("{prefix}-{}-{operator}", device.value()))
         .w_full()
         .h_full()
         .flex()

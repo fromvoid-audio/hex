@@ -114,11 +114,10 @@ pub(in crate::editor) fn render_midi_processor(
             device_view,
         ),
     );
-    let selector = format!("midi-processor-device-{}", device_id.value());
     let card_width = device_card_width(view, NativeDeviceClass::MidiProcessor, device);
     div()
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
+        .id(("midi-processor-device", device_id.value()))
+        .debug_selector(move || format!("midi-processor-device-{}", device_id.value()))
         .min_w(px(card_width))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex()
@@ -338,7 +337,6 @@ pub(in crate::editor) fn render_effect(
             device_view,
         ),
     );
-    let selector = format!("effect-device-{}", device_id.value());
     let card_width = device_card_width(view, NativeDeviceClass::Effect, device);
     let nest_depth = view
         .state
@@ -352,8 +350,8 @@ pub(in crate::editor) fn render_effect(
         .child(rendered)
         .children(marker);
     div()
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
+        .id(("effect-device", device_id.value()))
+        .debug_selector(move || format!("effect-device-{}", device_id.value()))
         .min_w(px(card_width))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex()

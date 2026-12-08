@@ -297,6 +297,59 @@ pub(super) fn render_arrangement(
     render_arrangement_bars(theme, track, reading, row_height, target_db).mt(px(2.0))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum MeterId {
+    Track(u64),
+    Return(u64),
+    Main,
+    #[cfg(test)]
+    Static(&'static str),
+}
+
+fn cached_meter_ids(key: MeterId) -> [gpui::SharedString; 3] {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    const MAX_CACHED_METER_IDS: usize = 512;
+    thread_local! {
+        static CACHE: RefCell<HashMap<MeterId, [gpui::SharedString; 3]>> =
+            RefCell::new(HashMap::new());
+    }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.get(&key) {
+            return entry.clone();
+        }
+        let ids: [gpui::SharedString; 3] = match key {
+            MeterId::Track(id) => [
+                format!("track-output-meter-{id}").into(),
+                format!("track-output-meter-{id}-left").into(),
+                format!("track-output-meter-{id}-right").into(),
+            ],
+            MeterId::Return(id) => [
+                format!("return-output-meter-{id}").into(),
+                format!("return-output-meter-{id}-left").into(),
+                format!("return-output-meter-{id}-right").into(),
+            ],
+            MeterId::Main => [
+                gpui::SharedString::new_static("main-output-meter"),
+                gpui::SharedString::new_static("main-output-meter-left"),
+                gpui::SharedString::new_static("main-output-meter-right"),
+            ],
+            #[cfg(test)]
+            MeterId::Static(s) => [
+                gpui::SharedString::new_static(s),
+                format!("{s}-left").into(),
+                format!("{s}-right").into(),
+            ],
+        };
+        if cache.len() >= MAX_CACHED_METER_IDS {
+            cache.clear();
+        }
+        cache.insert(key, ids.clone());
+        ids
+    })
+}
+
 pub(super) fn render_arrangement_bars(
     theme: impl theme::ThemeSource,
     track: TrackId,
@@ -306,7 +359,7 @@ pub(super) fn render_arrangement_bars(
 ) -> Div {
     render_meter(
         theme,
-        format!("track-output-meter-{}", track.value()),
+        MeterId::Track(track.value()),
         reading,
         row_height - 6.0,
         target_db,
@@ -322,7 +375,7 @@ pub(super) fn render_console(
 ) -> Div {
     render_meter(
         theme,
-        format!("track-output-meter-{}", track.value()),
+        MeterId::Track(track.value()),
         reading,
         height.max(10.0),
         target_db,
@@ -338,7 +391,7 @@ pub(super) fn render_console_return(
 ) -> Div {
     render_meter(
         theme,
-        format!("return-output-meter-{}", id.value()),
+        MeterId::Return(id.value()),
         reading,
         height.max(10.0),
         target_db,
@@ -351,13 +404,7 @@ pub(super) fn render_console_main(
     height: f32,
     target_db: Option<f32>,
 ) -> Div {
-    render_meter(
-        theme,
-        "main-output-meter".into(),
-        reading,
-        height.max(10.0),
-        target_db,
-    )
+    render_meter(theme, MeterId::Main, reading, height.max(10.0), target_db)
 }
 
 pub(super) fn render_return(
@@ -369,7 +416,7 @@ pub(super) fn render_return(
 ) -> Div {
     render_meter(
         theme,
-        format!("return-output-meter-{}", id.value()),
+        MeterId::Return(id.value()),
         reading,
         compact_meter_height(height),
         target_db,
@@ -384,7 +431,7 @@ pub(super) fn render_main(
 ) -> Div {
     render_meter(
         theme,
-        "main-output-meter".into(),
+        MeterId::Main,
         reading,
         (height - 6.0).max(10.0),
         target_db,
@@ -397,7 +444,7 @@ fn compact_meter_height(height: f32) -> f32 {
 
 fn render_meter(
     theme: impl theme::ThemeSource,
-    id: String,
+    key: MeterId,
     reading: MeterReading,
     height: f32,
     target_db: Option<f32>,
@@ -409,7 +456,7 @@ fn render_meter(
     let target_fraction =
         target_spec.map(|spec| scale::fraction(10_f32.powf(spec.target_db / 20.0)).clamp(0.0, 1.0));
     let peaks = reading.level;
-    let id = gpui::SharedString::from(id);
+    let [id, left_id, right_id] = cached_meter_ids(key);
     let mut bars = div()
         .debug_selector({
             let id = id.clone();
@@ -422,11 +469,10 @@ fn render_meter(
         ))
         .h(px(height))
         .flex_shrink_0();
-    for (channel, side) in ["left", "right"].into_iter().enumerate() {
+    for (channel, channel_id) in [left_id, right_id].into_iter().enumerate() {
         let peak = reading.level[channel];
         let hold = reading.peak_hold[channel];
         let clipped = reading.clipped[channel] || (peak.is_finite() && peak > 1.0);
-        let channel_id: gpui::SharedString = format!("{id}-{side}").into();
         let hold_color = if clipped || (hold.is_finite() && hold > 1.0) {
             colors.clipping
         } else if let Some(spec) = target_spec.filter(|spec| spec.intersects_amplitude(hold)) {
@@ -512,7 +558,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div().size_full().child(render_meter(
                     &*cx,
-                    "scale-probe".into(),
+                    MeterId::Static("scale-probe"),
                     MeterReading::from_peaks(self.peak),
                     compact_meter_height(self.height),
                     None,

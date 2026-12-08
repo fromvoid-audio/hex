@@ -1,6 +1,22 @@
 //! Isolated live spectrum canvas entity and interactive crosshair readout.
 use super::*;
 
+#[derive(Default)]
+struct CrosshairLabelCache {
+    primary_key: Option<(u32, u32, u32)>,
+    primary_label: SharedString,
+    secondary_key: Option<(Option<i32>, Option<i32>, i32)>,
+    secondary_label: SharedString,
+}
+
+fn quantize_db_tenths(db: f32) -> i32 {
+    if !db.is_finite() {
+        return i32::MIN;
+    }
+    let t = (db * 10.0).round() as i32;
+    if t == 0 { 0 } else { t }
+}
+
 /// Isolated live spectrum canvas entity so 60 Hz spectrum frames and 120 Hz
 /// crosshair hover repaint only this small panel instead of `EditorView`.
 pub(in crate::editor) struct ProjectSpectrumCanvas {
@@ -10,6 +26,7 @@ pub(in crate::editor) struct ProjectSpectrumCanvas {
     style: ControlStyle,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     hover_pos: Option<Point<Pixels>>,
+    crosshair_cache: std::cell::RefCell<CrosshairLabelCache>,
 }
 
 impl ProjectSpectrumCanvas {
@@ -25,6 +42,7 @@ impl ProjectSpectrumCanvas {
             style,
             bounds: Rc::new(Cell::new(None)),
             hover_pos: None,
+            crosshair_cache: std::cell::RefCell::new(CrosshairLabelCache::default()),
         }
     }
 
@@ -64,8 +82,19 @@ impl ProjectSpectrumCanvas {
         let min_hz = self.config.min_hz.max(1.0);
         let max_hz = self.config.max_hz.max(min_hz + 1.0);
         let hz = min_hz * (max_hz / min_hz).powf(norm_x);
-        let (freq_text, note_text) = format_hz_and_note(hz)?;
-        let primary_label: SharedString = format!("{freq_text} · {note_text}").into();
+        let primary_key = (norm_x.to_bits(), min_hz.to_bits(), max_hz.to_bits());
+        let primary_label = {
+            let mut cache = self.crosshair_cache.borrow_mut();
+            if cache.primary_key == Some(primary_key) {
+                cache.primary_label.clone()
+            } else {
+                let (freq_text, note_text) = format_hz_and_note(hz)?;
+                let formatted: SharedString = format!("{freq_text} · {note_text}").into();
+                cache.primary_key = Some(primary_key);
+                cache.primary_label = formatted.clone();
+                formatted
+            }
+        };
 
         let min_db = self.config.min_dbfs;
         let max_db = self.config.max_dbfs;
@@ -81,21 +110,36 @@ impl ProjectSpectrumCanvas {
             .map(|peak| sample_normalized_curve(peak, norm_x))
             .filter(|v| v.is_finite() && *v > 0.0);
 
-        let secondary_label: Option<SharedString> = match (trace_y, peak_y) {
+        let (live_db, pk_db) = match (trace_y, peak_y) {
             (Some(ty), Some(py)) if py > ty + 0.008 => {
-                let live_db = min_db + ty * span_db;
-                let pk_db = min_db + py * span_db;
-                Some(format!("{live_db:.1} db · pk {pk_db:.1} db").into())
+                (Some(min_db + ty * span_db), Some(min_db + py * span_db))
             }
-            (Some(ty), _) => {
-                let live_db = min_db + ty * span_db;
-                Some(format!("{live_db:.1} db").into())
+            (Some(ty), _) => (Some(min_db + ty * span_db), None),
+            (None, Some(py)) => (None, Some(min_db + py * span_db)),
+            (None, None) => (None, None),
+        };
+        let secondary_key = (
+            live_db.map(quantize_db_tenths),
+            pk_db.map(quantize_db_tenths),
+            quantize_db_tenths(cursor_db),
+        );
+        let secondary_label: Option<SharedString> = {
+            let mut cache = self.crosshair_cache.borrow_mut();
+            if cache.secondary_key == Some(secondary_key) {
+                Some(cache.secondary_label.clone())
+            } else {
+                let formatted: SharedString = match (live_db, pk_db) {
+                    (Some(live_db), Some(pk_db)) => {
+                        format!("{live_db:.1} db · pk {pk_db:.1} db").into()
+                    }
+                    (Some(live_db), None) => format!("{live_db:.1} db").into(),
+                    (None, Some(pk_db)) => format!("{cursor_db:.1} db · pk {pk_db:.1} db").into(),
+                    (None, None) => format!("{cursor_db:.1} db").into(),
+                };
+                cache.secondary_key = Some(secondary_key);
+                cache.secondary_label = formatted.clone();
+                Some(formatted)
             }
-            (None, Some(py)) => {
-                let pk_db = min_db + py * span_db;
-                Some(format!("{cursor_db:.1} db · pk {pk_db:.1} db").into())
-            }
-            (None, None) => Some(format!("{cursor_db:.1} db").into()),
         };
 
         let dot_color = primary_layer.map_or(self.style.accent, |layer| layer.color);

@@ -102,11 +102,14 @@ pub(super) fn operator_row(
         let accent = theme::oscillator_identity_color(src)
             .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary));
         let owner = context::Owner::capture(view, device);
-        let target_selector = format!("operator-fm-target-{}-{src}-{operator}", device.value());
-        let depth_selector = format!("operator-fm-depth-{}-{src}-{operator}", device.value());
         let overlay = hex_widgets::device_target_outline(accent)
-            .id(ElementId::Name(target_selector.clone().into()))
-            .debug_selector(move || target_selector.clone())
+            .id((
+                "operator-fm-target",
+                (device.value() << 6) | ((src as u64) << 3) | (operator as u64),
+            ))
+            .debug_selector(move || {
+                format!("operator-fm-target-{}-{src}-{operator}", device.value())
+            })
             .cursor(gpui::CursorStyle::PointingHand)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
@@ -155,7 +158,9 @@ pub(super) fn operator_row(
                     theme::color_in(active_theme, theme::PaletteRole::Background),
                     accent,
                 )
-                .debug_selector(move || depth_selector.clone())
+                .debug_selector(move || {
+                    format!("operator-fm-depth-{}-{src}-{operator}", device.value())
+                })
                 .child(theme::text(format!("{:+.0}%", mod_depth * 100.0)))
             }));
         Some(overlay)
@@ -307,12 +312,12 @@ fn operator_fm_handle(
     let accent = theme::oscillator_identity_color(operator)
         .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary));
     let style = crate::editor::device_panel::device_layout_style(active_theme);
-    let selector = format!("operator-fm-handle-{}-{operator}", device.value());
-    let role_selector = format!("operator-fm-role-{}-{operator}-{role}", device.value());
-    let armed_selector = format!("operator-fm-armed-{}-{operator}", device.value());
     hex_widgets::device_mod_handle_pill(armed, accent, style)
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
+        .id((
+            "operator-fm-handle",
+            (device.value() << 3) | (operator as u64),
+        ))
+        .debug_selector(move || format!("operator-fm-handle-{}-{operator}", device.value()))
         .cursor(gpui::CursorStyle::PointingHand)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |view, _, _, cx| {
@@ -332,7 +337,9 @@ fn operator_fm_handle(
         }))
         .child(
             div()
-                .debug_selector(move || role_selector.clone())
+                .debug_selector(move || {
+                    format!("operator-fm-role-{}-{operator}-{role}", device.value())
+                })
                 .text_size(px(6.0))
                 .text_color(rgb(if armed { style.background } else { style.muted }))
                 .child(theme::text(role)),
@@ -345,7 +352,7 @@ fn operator_fm_handle(
         )
         .children(armed.then(|| {
             div()
-                .debug_selector(move || armed_selector.clone())
+                .debug_selector(move || format!("operator-fm-armed-{}-{operator}", device.value()))
                 .absolute()
                 .top_0()
                 .right_0()
