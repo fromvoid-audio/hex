@@ -351,7 +351,7 @@ pub(crate) fn set_range(
     }
     // Every split allocates an identity. Without splits only active flags changed.
     if candidate.next_identity() != project.next_identity() {
-        Project::from_snapshot(candidate.snapshot())?;
+        candidate.validate_in_place()?;
     }
     *project = candidate;
     Ok(Created::None)

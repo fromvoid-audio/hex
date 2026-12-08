@@ -149,7 +149,7 @@ impl Project {
         drop(rate);
         // Includes shared aliases, retained roots, routing and mixed occupancy.
         // Keep the private candidate's offline availability and shared metadata.
-        Self::from_snapshot(candidate.snapshot())?;
+        candidate.validate_in_place()?;
         Ok(candidate)
     }
 }

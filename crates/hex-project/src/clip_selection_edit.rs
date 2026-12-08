@@ -448,7 +448,7 @@ pub(crate) fn apply(
         track.content = original;
     }
     if candidate.aliases.sources.is_empty() {
-        Project::from_snapshot(candidate.snapshot())?;
+        candidate.validate_in_place()?;
     }
     *project = candidate;
     Ok(Created::None)

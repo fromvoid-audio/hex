@@ -439,6 +439,93 @@ impl ClipAliases {
         }
         Ok(())
     }
+
+    pub(crate) fn validate_in_place(
+        &self,
+        ids: &mut BTreeSet<u64>,
+        max_id: &mut u64,
+    ) -> Result<usize, Invalid> {
+        if self.sources.len() > crate::MAX_CLIPS || self.members.len() > crate::MAX_CLIPS {
+            return Err(Invalid("clip alias inventory exceeds project limits"));
+        }
+        let mut note_count = 0usize;
+        for (&source_id, content) in &self.sources {
+            crate::snapshot::insert_id(source_id.value(), ids, max_id)?;
+            match content {
+                Content::Audio { content, .. } => {
+                    if matches!(content.clock, crate::AudioDomainClock::Frames(length)
+                        if length > crate::MAX_AUDIO_DOMAIN_FRAMES)
+                    {
+                        return Err(Invalid(
+                            "linked audio exceeds the supported frame event extent",
+                        ));
+                    }
+                }
+                Content::ConsoleAudio(_) => {}
+                Content::Midi(midi) => {
+                    let length = midi.source_length;
+                    if length == BeatTime::ZERO {
+                        return Err(Invalid("alias midi source must have positive length"));
+                    }
+                    note_count = note_count
+                        .checked_add(midi.notes.len())
+                        .filter(|count| *count <= crate::MAX_NOTES)
+                        .ok_or(Invalid("alias note limit reached"))?;
+                    for note in &midi.notes {
+                        crate::snapshot::insert_id(note.id.value(), ids, max_id)?;
+                        crate::midi::validate_note(
+                            note.start,
+                            note.duration,
+                            length,
+                            note.pitch,
+                            note.channel,
+                            note.velocity,
+                        )?;
+                        note.expression.validate()?;
+                        crate::midi::validate_note_expression_points(
+                            &note.expression_points,
+                            note.duration,
+                        )?;
+                    }
+                    crate::midi_note_overwrite::validate_occupancy(&midi.notes)?;
+                    crate::midi::validate_expression_lanes(&midi.expression_lanes, length)?;
+                }
+            }
+        }
+        let mut used = BTreeSet::new();
+        for (&clip_id, &source_id) in &self.members {
+            if clip_id.value() == 0 || !self.sources.contains_key(&source_id) {
+                return Err(Invalid("invalid or duplicate alias member reference"));
+            }
+            used.insert(source_id);
+        }
+        if used.len() != self.sources.len() {
+            return Err(Invalid("orphan alias source"));
+        }
+        Ok(note_count)
+    }
+
+    pub(crate) fn validate_bindings(&self, project: &Project) -> Result<(), Invalid> {
+        if self.members.is_empty() {
+            return Ok(());
+        }
+        let mut found = 0usize;
+        for (id, placement) in placements(project) {
+            let Some(source_id) = self.members.get(&id) else {
+                continue;
+            };
+            found += 1;
+            let stored = self
+                .sources
+                .get(source_id)
+                .ok_or(Invalid("alias source missing"))?;
+            let _ = placement.needs_binding(stored)?;
+        }
+        if found != self.members.len() {
+            return Err(Invalid("alias member missing"));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) enum Placement<'a> {

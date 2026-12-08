@@ -6,6 +6,7 @@ mod restore;
 mod restore_session;
 mod restore_tracks;
 mod types;
+mod validate;
 
 #[cfg(test)]
 mod tests;

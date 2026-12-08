@@ -482,7 +482,7 @@ pub(crate) fn paste(
     }
     // Includes sends, IDs, device assets, occupancy, counts, session and route
     // invariants. A refusal is discarded by the enclosing editor transaction.
-    Project::from_snapshot(project.snapshot())?;
+    project.validate_in_place()?;
     Ok(Created::Tracks {
         first: TrackId(first),
         last: TrackId(last),
