@@ -153,6 +153,12 @@ mod platform {
             })?;
             buffer.resize(size, 0);
             match read(&mut buffer) {
+                Ok(length) if length > limit => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "file attribute exceeds the size hex copies",
+                    ));
+                }
                 Ok(length) => {
                     buffer.truncate(length);
                     return Ok(buffer);
@@ -283,5 +289,27 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].operation, "list file attributes");
         assert!(warnings[0].attribute.is_none());
+    }
+
+    #[test]
+    fn zero_remaining_budget_allows_empty_xattr_and_rejects_one_byte_xattr() {
+        let directory = TestDir::new();
+        let source = directory.file("source");
+        let destination = directory.file("destination");
+        set(&source, "org.hex.empty", b"");
+        set(&source, "org.hex.one", b"x");
+        let limits = Limits {
+            total_bytes: 0,
+            ..Limits::DEFAULT
+        };
+
+        let warnings = copy(&source, &destination, limits);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].attribute.as_deref(), Some("org.hex.one"));
+        assert_eq!(
+            get(&destination, "org.hex.empty").as_deref(),
+            Some(&b""[..])
+        );
+        assert_eq!(get(&destination, "org.hex.one"), None);
     }
 }

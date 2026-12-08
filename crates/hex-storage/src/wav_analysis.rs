@@ -206,7 +206,7 @@ struct SidecarLockGuard(File);
 impl Drop for SidecarLockGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        let _ = fs2::FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }
 

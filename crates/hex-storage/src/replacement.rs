@@ -269,7 +269,7 @@ fn replace_encoded_with_hooks(
             use std::io::Read;
             file.write_all(&header)?;
             file.write_all(basename.as_bytes())?;
-            let (mut source, source_meta) = crate::files::open_document(target)?;
+            let (mut source, source_meta) = crate::files::open_regular_nofollow(target)?;
             if source_meta.len() != expected.byte_len() as u64 {
                 return Ok(());
             }

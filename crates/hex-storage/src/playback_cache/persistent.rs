@@ -299,7 +299,7 @@ impl PlaybackCache {
         let id = name(self.key);
         let path = dir.join(&id);
         let before_dir_stamp = dir_stamp(dir).ok();
-        let target_exists = path.exists();
+        let target_exists = fs::symlink_metadata(&path).is_ok();
         let mut inventory_after_eviction: Option<(u64, usize)> = None;
         if !target_exists
             && let Some(current_stamp) = before_dir_stamp
@@ -377,6 +377,7 @@ impl PlaybackCache {
             && same_volume
             && self.offset == 0
             && original_meta.len() == size;
+        let mut renamed = false;
         let result = (|| {
             let stage = if can_clone_standalone {
                 if cancel() {
@@ -423,6 +424,7 @@ impl PlaybackCache {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             fs::rename(&pending, &path)?;
+            renamed = true;
             let mut receipt = tempfile::NamedTempFile::new_in(dir)?;
             receipt.write_all(&stamp(&stage, &id)?)?;
             receipt
@@ -440,7 +442,7 @@ impl PlaybackCache {
             }
             Ok(())
         })();
-        if result.is_err() {
+        if result.is_err() && !renamed {
             let _ = fs::remove_file(&pending);
         }
         result
