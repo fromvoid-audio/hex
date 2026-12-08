@@ -461,13 +461,17 @@ pub(super) fn move_track_device_in_section(
         .take()
         .ok_or(Invalid("instrument slot is already empty"))?;
     project.tracks[source_index].instrument_position = None;
-    project.tracks[source_index].retained_source_path = false;
+    if source_index != target_index {
+        project.tracks[source_index].retained_source_path = false;
+    }
     let target = &mut project.tracks[target_index];
     let position =
         chain_effect_index_before_in_section(target, crate::DeviceChainSection::Main, before)?;
     target.instrument = Some(binding);
     target.instrument_position = Some(position);
-    if let Some(source) = receiver_transfer {
+    if source_index != target_index
+        && let Some(source) = receiver_transfer
+    {
         project.set_native_source_receiver(source, Some(target_track))?;
     }
     Ok(())

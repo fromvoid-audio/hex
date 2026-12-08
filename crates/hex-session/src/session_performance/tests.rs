@@ -454,6 +454,49 @@ fn stale_project_overflow_cancel_and_discontinuity_refuse_without_mutating() {
         seek_jump.record_batch(&[ev2], false),
         Err(SessionPerformanceError::TimingDiscontinuity)
     );
+    // Discontinuity taint is sticky: subsequent finish() and commit refuse without mutation.
+    assert_eq!(
+        seek_jump.finish(400),
+        Err(SessionPerformanceError::TimingDiscontinuity)
+    );
+    assert!(session.commit_session_performance(seek_jump, None).is_err());
+    assert_eq!(session.project(), &snapshot_before);
+
+    // 4b. Pre-first-event seek jump in linear mode (content_frame != performance_frame) is refused & tainted.
+    let mut pre_event_seek = SessionPerformanceCapture::new(binding.clone());
+    let jumped_first = DeliveredRouteTransition {
+        transition: AppliedSessionRouteTransition {
+            performance_frame: 100,
+            content_frame: 500,
+            ..ev1.transition
+        },
+        ..ev1
+    };
+    assert_eq!(
+        pre_event_seek.record_batch(&[jumped_first], false),
+        Err(SessionPerformanceError::TimingDiscontinuity)
+    );
+    assert_eq!(
+        pre_event_seek.finish(400),
+        Err(SessionPerformanceError::TimingDiscontinuity)
+    );
+
+    // 4c. Stale observation taint is sticky across finish() and commit.
+    let mut stale = SessionPerformanceCapture::new(binding.clone());
+    let bad_obs = DeliveredRouteTransition {
+        transport_epoch: 99,
+        ..ev1
+    };
+    assert_eq!(
+        stale.record_batch(&[ev1, bad_obs], false),
+        Err(SessionPerformanceError::StaleObservation)
+    );
+    assert_eq!(
+        stale.finish(400),
+        Err(SessionPerformanceError::StaleObservation)
+    );
+    assert!(session.commit_session_performance(stale, None).is_err());
+    assert_eq!(session.project(), &snapshot_before);
 
     // 5. Same-block events at equal performance frame succeed, but stale project refuses commit!
     let mut same_block = SessionPerformanceCapture::new(binding);

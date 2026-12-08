@@ -441,6 +441,47 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
     );
     assert!(editor.undo());
 
+    // Reordering the instrument past an effect on the same `receiver` track preserves `retained_source_path`.
+    let Created::Device(effect_id) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: receiver,
+            before: None,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::new("hex.test.fx").unwrap(),
+                1,
+                vec![1],
+            )
+            .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("effect device")
+    };
+    let inst_id = editor
+        .project()
+        .track(receiver)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    editor
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
+            device: inst_id,
+            track: receiver,
+            before: Some(effect_id),
+        }))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .retained_source_path(),
+        "same-track instrument reorder must preserve retained_source_path"
+    );
+    assert!(editor.undo());
+    assert!(editor.undo());
+
     // Moving the instrument off `receiver` to a new track succeeds and clears `retained_source_path`.
     let Created::Track(other) = editor
         .execute(Command::from(crate::TrackCommand::AddTrack {
