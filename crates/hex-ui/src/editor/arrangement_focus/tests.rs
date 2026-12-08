@@ -1601,9 +1601,7 @@ fn playback_frame(playing: bool, position: u64) -> crate::editor::refresh::Audio
 }
 
 #[gpui::test]
-fn section_focus_follows_playback_into_another_section_without_clearing_track_selection(
-    cx: &mut TestAppContext,
-) {
+fn section_focus_follows_cursor_into_another_section_and_ignores_playhead(cx: &mut TestAppContext) {
     let (mut visual, editor, f) = open(cx);
     let now = std::time::Instant::now();
 
@@ -1630,65 +1628,119 @@ fn section_focus_follows_playback_into_another_section_without_clearing_track_se
         );
     });
 
-    // With section focus OFF, playing in section 2 does not alter section selection.
+    // With section focus OFF, placing the cursor in section 2 does not alter section selection.
     select_section(&mut visual, 0, false);
     editor.update(&mut visual, |v, cx| {
-        v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx);
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
-        v.observe_audio_frame(Some(playback_frame(false, 150_000)), false, now, cx);
     });
 
-    // Activate section focus on section 0 and retain a track selection.
+    // Re-select section 0 (checkpointing the existing cursor), activate section focus, and retain a track selection.
+    select_section(&mut visual, 0, false);
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.update(&mut visual, |v, cx| {
         v.selected_track = Some(f.tracks[1]);
-        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
-        // Stopped playback inside section 2 does not switch focused section.
-        v.observe_audio_frame(Some(playback_frame(false, 150_000)), false, now, cx);
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
         assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+        // Moving the playback playhead into section 2 does NOT switch focused section.
+        v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx);
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
+        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+        v.observe_audio_frame(Some(playback_frame(false, 150_000)), false, now, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
+    });
 
-        // Starting playback inside section 2 promotes section 2 to the selected focused section.
-        assert!(v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx));
+    // Moving the cursor into section 2 promotes section 2 without disturbing track selection.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
         assert_eq!(v.timeline_nav.sections.selected_ids(), &[f.sections[2]]);
         assert_eq!(v.arrangement_track_indices(), &[1]);
         assert_eq!(
             v.selected_track,
             Some(f.tracks[1]),
-            "following playback preserves active track selection"
+            "following cursor preserves active track selection"
         );
+    });
 
-        // Playing through a gap between sections keeps the focused section rather than unfiltering.
-        v.observe_audio_frame(Some(playback_frame(true, 80_000)), false, now, cx);
+    // Placing the cursor in a gap between sections keeps the focused section rather than unfiltering.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(80_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
         assert_eq!(v.arrangement_track_indices(), &[1]);
+    });
 
-        // Entering section 1 updates focus to section 1 (no intersecting tracks).
-        assert!(v.observe_audio_frame(Some(playback_frame(true, 100_000)), false, now, cx));
+    // Placing the cursor inside section 1 updates focus to section 1 (no intersecting tracks).
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(100_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[1]));
         assert!(v.arrangement_track_indices().is_empty());
+    });
 
-        // Entering section 0 at its exact start boundary restores section 0 focus.
-        assert!(v.observe_audio_frame(Some(playback_frame(true, 48_000)), false, now, cx));
+    // Placing the cursor at section 0's exact start boundary restores section 0 focus.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(48_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
         assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+    });
+
+    // Locking play-start inside section 2 follows the locked cursor into section 2.
+    editor.update(&mut visual, |v, cx| {
+        v.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor {
+            track: None,
+            frame: 150_000,
+            generation: v.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
         cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
+        assert_eq!(v.arrangement_track_indices(), &[1]);
     });
 }
 
 #[gpui::test]
-fn section_focus_playback_follow_respects_manual_override_multi_select_and_enable_while_playing(
+fn section_focus_cursor_follow_respects_manual_override_multi_select_and_enable_with_cursor(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, f) = open(cx);
-    let now = std::time::Instant::now();
 
-    // 1. Enabling section focus while already playing inside section 2 immediately focuses section 2.
+    // 1. Placing the cursor in section 2 while focus is OFF and then pressing `q` immediately focuses section 2.
     select_section(&mut visual, 0, false);
     editor.update(&mut visual, |v, cx| {
-        v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx);
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
     });
     visual.simulate_keystrokes("q");
@@ -1699,24 +1751,27 @@ fn section_focus_playback_follow_respects_manual_override_multi_select_and_enabl
         assert_eq!(v.arrangement_track_indices(), &[1]);
     });
 
-    // 2. Manually selecting section 0 while playback stays inside section 2 is not overridden.
+    // 2. Manually selecting section 0 while the cursor stays in section 2 is not overridden.
     select_section(&mut visual, 0, false);
-    editor.update(&mut visual, |v, cx| {
-        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
-        v.observe_audio_frame(Some(playback_frame(true, 155_000)), false, now, cx);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
         assert_eq!(v.arrangement_track_indices(), &[1, 3]);
-
-        // Stopping and restarting playback in section 2 resumes following into section 2.
-        v.observe_audio_frame(Some(playback_frame(false, 155_000)), false, now, cx);
-        assert!(v.observe_audio_frame(Some(playback_frame(true, 155_000)), false, now, cx));
-        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
-        assert_eq!(v.arrangement_track_indices(), &[1]);
-        v.observe_audio_frame(Some(playback_frame(false, 155_000)), false, now, cx);
     });
 
-    // 3. Multi-section selection [0, 2] stays intact while playing inside either selected section,
-    //    and switches only when playback enters a section outside the selection (section 1).
+    // Placing a fresh cursor in section 2 re-engages cursor follow into section 2.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(155_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
+        assert_eq!(v.arrangement_track_indices(), &[1]);
+    });
+
+    // 3. Multi-section selection [0, 2] stays intact when moving the cursor inside either selected section,
+    //    and switches only when placing the cursor in a section outside the selection (section 1).
     select_section(&mut visual, 0, false);
     select_section(&mut visual, 2, true);
     editor.update(&mut visual, |v, cx| {
@@ -1724,20 +1779,31 @@ fn section_focus_playback_follow_respects_manual_override_multi_select_and_enabl
             v.timeline_nav.sections.selected_ids(),
             &[f.sections[0], f.sections[2]]
         );
-        v.observe_audio_frame(Some(playback_frame(true, 50_000)), false, now, cx);
+        v.place_locator_play_start(50_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, cx| {
         assert_eq!(
             v.timeline_nav.sections.selected_ids(),
             &[f.sections[0], f.sections[2]]
         );
-        v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx);
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, cx| {
         assert_eq!(
             v.timeline_nav.sections.selected_ids(),
             &[f.sections[0], f.sections[2]]
         );
-        assert!(v.observe_audio_frame(Some(playback_frame(true, 100_000)), false, now, cx));
+        v.place_locator_play_start(100_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[1]));
         assert_eq!(v.timeline_nav.sections.selected_ids(), &[f.sections[1]]);
         assert!(v.arrangement_track_indices().is_empty());
-        cx.notify();
     });
 }
