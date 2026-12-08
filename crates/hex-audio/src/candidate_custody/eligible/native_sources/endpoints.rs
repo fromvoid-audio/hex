@@ -355,6 +355,17 @@ impl NativeEndpointBank {
         }
         Ok(())
     }
+    pub(crate) fn has_requested_return(&self) -> bool {
+        if self.routing_len == 0 || self.cycle.active() {
+            return false;
+        }
+        self.routing.iter().take(self.routing_len).any(|&index| {
+            self.entries
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(NativeEndpointEnvelope::return_requested)
+        })
+    }
     pub(crate) fn take_requested(&mut self, index: usize) -> Option<NativeEndpointEnvelope> {
         if self.cycle.active() {
             return None;
