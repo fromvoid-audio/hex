@@ -2262,7 +2262,7 @@ fn frozen_play_start_keeps_original_processing_clock_and_exact_outer_frames() {
 }
 
 #[test]
-fn legacy_source_loop_start_refuses_without_inventing_an_outer_loop_or_changing_history() {
+fn legacy_source_loop_start_captures_repeat_placement_and_undoes_cleanly() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
@@ -2291,30 +2291,9 @@ fn legacy_source_loop_start_refuses_without_inventing_an_outer_loop_or_changing_
         }))
         .unwrap();
     let before = editor.project().snapshot();
-    assert!(
-        editor
-            .execute(Command::from(
-                hex_project::ClipCommand::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::PlayStart { position: 10 }
-                }
-            ))
-            .is_err()
-    );
-    assert_eq!(editor.project().snapshot(), before);
-    // Capture an explicit root cycle before editing that cycle's cursor.
-    editor
-        .execute(Command::from(
-            hex_project::ClipCommand::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::CycleRange {
-                    start: 0,
-                    end: 96,
-                    looping: true,
-                },
-            },
-        ))
-        .unwrap();
+    // Moving play start on a looped clip without an existing placement captures
+    // an explicit Repeat placement over its retained root cycle and preserves
+    // the source loop metadata and outer gate.
     editor
         .execute(Command::from(
             hex_project::ClipCommand::ResizeAudioClipView {
@@ -2332,10 +2311,90 @@ fn legacy_source_loop_start_refuses_without_inventing_an_outer_loop_or_changing_
         ),
         (37, 0, 96)
     );
-    assert_eq!(
-        source.audio_edit().unwrap().placement.unwrap().mode,
-        AudioViewMode::Repeat
+    let placement = source.audio_edit().unwrap().placement.unwrap();
+    assert_eq!(placement.mode, AudioViewMode::Repeat);
+    assert_eq!(placement.cycle_phase, 10);
+    let projection = AudioViewProjection::new(source, editor.project().tempo_map()).unwrap();
+    assert_eq!(projection.play_start_position().unwrap(), Some(10));
+    assert_eq!(projection.root_position_for_frame(0).unwrap(), Some(10));
+
+    // Out-of-range positions still fail atomically; undo restores the exact pre-edit clip.
+    let after = editor.project().snapshot();
+    assert!(
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::PlayStart { position: 96 },
+                }
+            ))
+            .is_err()
     );
+    assert_eq!(editor.project().snapshot(), after);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+}
+
+#[test]
+fn warped_looping_clip_without_placement_accepts_play_start_in_repeat_mode() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "warped loop".into(),
+            path: "never-opened.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let settings = hex_project::default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        hex_project::WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping: true,
+        }))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .placement
+            .is_none()
+    );
+    let before = editor.project().snapshot();
+    let target = BeatTime::from_quarters(1).unwrap().raw();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::PlayStart { position: target },
+            },
+        ))
+        .unwrap();
+    let updated = editor.project().clip(clip).unwrap();
+    let placement = updated.audio_edit().unwrap().placement.unwrap();
+    assert_eq!(placement.mode, AudioViewMode::Repeat);
+    assert_eq!(placement.cycle_phase, target);
+    let projection = AudioViewProjection::new(updated, editor.project().tempo_map()).unwrap();
+    assert_eq!(projection.play_start_position().unwrap(), Some(target));
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
 }
 
 #[test]

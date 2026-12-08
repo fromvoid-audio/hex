@@ -192,9 +192,6 @@ pub fn preview_view_resize(
         if let Some(content) = clip.audio_edit().and_then(|edit| edit.content_view) {
             return directed_start::preview(clip, position, content);
         }
-        if old.is_none() && clip.looping() {
-            return Err(Invalid("this audio view's play start is read-only"));
-        }
         if position < view_start || position >= view_end {
             return Err(Invalid("play start must be inside the retained cycle"));
         }
@@ -217,7 +214,14 @@ pub fn preview_view_resize(
             |p| p.outer_length,
         );
         let mut placement = AudioViewPlacement {
-            mode: old.map_or(AudioViewMode::Once, |p| p.mode),
+            mode: old.map_or(
+                if clip.looping() {
+                    AudioViewMode::Repeat
+                } else {
+                    AudioViewMode::Once
+                },
+                |p| p.mode,
+            ),
             outer_length,
             cycle_phase: position - view_start,
         };
