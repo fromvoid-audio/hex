@@ -327,13 +327,13 @@ pub(super) fn commit_planned(
                 // freeze would hide subsequent edits to this flattened track.
                 project.track_mut(track)?.frozen = None;
                 let retain = project.track(track).is_some_and(|owner| {
-                    owner.source_id().is_some_and(|source| {
-                        owner.receives_source_audio()
-                            && project
-                                .tracks()
-                                .iter()
-                                .any(|peer| peer.id() != track && peer.source_id() == Some(source))
-                    })
+                    owner.retained_source_path()
+                        || owner.source_id().is_some_and(|source| {
+                            owner.receives_source_audio()
+                                && project.tracks().iter().any(|peer| {
+                                    peer.id() != track && peer.source_id() == Some(source)
+                                })
+                        })
                 });
                 if retain {
                     project.track_mut(track)?.retained_source_path = true;

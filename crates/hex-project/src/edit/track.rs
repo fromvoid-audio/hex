@@ -371,7 +371,9 @@ impl Project {
                 Ok(Created::None)
             }
             TrackCommand::SetMeterPoint { beat, meter } => {
-                self.meter_map = self.meter_map.replace_point(MeterPoint::new(beat, meter))?;
+                self.meter_map = std::sync::Arc::new(
+                    self.meter_map.replace_point(MeterPoint::new(beat, meter))?,
+                );
                 Ok(Created::None)
             }
             TrackCommand::Mute { track, muted } => {

@@ -269,6 +269,14 @@ mod retained_source_batch_tests {
     fn batches_validate_retained_receiver_before_preparation_and_preserve_history_on_refusal() {
         for unlink in [false, true] {
             let (mut editor, receiver, source) = editor_with_receiver(true);
+            let Created::Track(unbound) = editor
+                .execute(Command::from(crate::TrackCommand::AddTrack {
+                    name: "unbound".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("unbound track")
+            };
             editor
                 .execute(Command::from(crate::TrackCommand::RenameTrack {
                     track: receiver,
@@ -280,6 +288,30 @@ mod retained_source_batch_tests {
             let undo = editor.can_undo();
             let redo = editor.can_redo();
             let mut called = false;
+            // Assigning a receiver to an unbound track must fail validation before preparation
+            // and preserve both project state and redo history.
+            let invalid_result = editor.execute_many_prepared(
+                vec![
+                    Command::from(crate::TrackCommand::AddTrack {
+                        name: "temporary".into(),
+                    }),
+                    Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+                        source,
+                        track: Some(unbound),
+                    }),
+                ],
+                |_, _| {
+                    called = true;
+                    Ok::<(), Invalid>(())
+                },
+            );
+            assert!(invalid_result.is_err());
+            assert!(!called, "invalid candidates must not reach preparation");
+            assert_eq!(editor.project().snapshot(), before);
+            assert_eq!(editor.can_undo(), undo);
+            assert_eq!(editor.can_redo(), redo);
+
+            // Unlinking or clearing a retained receiver succeeds and clears retained_source_path.
             let command = if unlink {
                 Command::from(crate::DeviceCommand::BindTrackSource {
                     track: receiver,
@@ -291,25 +323,35 @@ mod retained_source_batch_tests {
                     track: None,
                 })
             };
-            let result = editor.execute_many_prepared(
-                vec![
-                    Command::from(crate::TrackCommand::AddTrack {
-                        name: "temporary".into(),
-                    }),
-                    command,
-                ],
-                |_, _| {
-                    called = true;
-                    Ok::<(), Invalid>(())
-                },
+            editor
+                .execute_many_prepared(
+                    vec![
+                        Command::from(crate::TrackCommand::AddTrack {
+                            name: "temporary".into(),
+                        }),
+                        command,
+                    ],
+                    |_, _| Ok::<(), Invalid>(()),
+                )
+                .unwrap();
+            assert!(
+                !editor
+                    .project()
+                    .track(receiver)
+                    .unwrap()
+                    .retained_source_path()
             );
-            assert!(result.is_err());
-            assert!(!called, "invalid candidates must not reach preparation");
-            assert_eq!(editor.project().snapshot(), before);
-            assert_eq!(editor.can_undo(), undo);
-            assert_eq!(editor.can_redo(), redo);
-            assert!(editor.redo());
-            assert_eq!(editor.project().track(receiver).unwrap().name(), "changed");
+            assert!(editor.undo());
+            assert!(
+                editor
+                    .project()
+                    .track(receiver)
+                    .unwrap()
+                    .retained_source_path()
+            );
+            let mut expected = before;
+            expected.next_id = editor.project().next_identity();
+            assert_eq!(editor.project().snapshot(), expected);
         }
     }
 

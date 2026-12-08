@@ -113,33 +113,34 @@ impl Project {
         legacy.midi_routes.clear();
         let mut base = Self::from_snapshot(legacy)?;
         let existing = existing_ids(snapshot);
-        let feeds = base.validate_return_feeds_only(snapshot, &existing)?;
+        let routing = crate::RoutingSnapshotSlices::from_snapshot(snapshot);
+        let feeds = base.validate_return_feeds_only(&routing, &existing)?;
         base.routing = feeds.clone().into();
-        base.adopt_playable_snapshot_with_ids(snapshot, &existing)?;
+        base.adopt_playable_snapshot_with_ids(&routing, &existing)?;
         Ok(feeds)
     }
 
     pub(crate) fn validate_return_feeds_only(
         &self,
-        snapshot: &Snapshot,
+        routing: &crate::RoutingSnapshotSlices<'_>,
         existing: &BTreeSet<u64>,
     ) -> Result<Vec<ReturnFeed>, Invalid> {
-        if snapshot.audio_feeds.len() > crate::MAX_AUDIO_FEEDS
-            || snapshot.midi_routes.len() > crate::MAX_MIDI_ROUTES
+        if routing.audio_feeds.len() > crate::MAX_AUDIO_FEEDS
+            || routing.midi_routes.len() > crate::MAX_MIDI_ROUTES
         {
             return Err(Invalid("authored routing edge limit reached"));
         }
-        if snapshot.return_feeds.len() > MAX_RETURN_FEEDS {
+        if routing.return_feeds.len() > MAX_RETURN_FEEDS {
             return Err(Invalid("return feed limit reached"));
         }
         let mut seen = existing.clone();
-        seen.extend(snapshot.audio_feeds.iter().map(|r| r.id));
-        seen.extend(snapshot.midi_routes.iter().map(|r| r.id));
+        seen.extend(routing.audio_feeds.iter().map(|r| r.id));
+        seen.extend(routing.midi_routes.iter().map(|r| r.id));
         let mut pairs = BTreeSet::new();
-        let mut feeds = Vec::with_capacity(snapshot.return_feeds.len());
-        let mut edges = Vec::with_capacity(snapshot.return_feeds.len());
-        for feed in &snapshot.return_feeds {
-            if feed.id == 0 || feed.id >= snapshot.next_id || !seen.insert(feed.id) {
+        let mut feeds = Vec::with_capacity(routing.return_feeds.len());
+        let mut edges = Vec::with_capacity(routing.return_feeds.len());
+        for feed in routing.return_feeds {
+            if feed.id == 0 || feed.id >= routing.next_id || !seen.insert(feed.id) {
                 return Err(Invalid(
                     "return feed id must be globally unique below allocator high-water",
                 ));

@@ -97,55 +97,8 @@ impl Editor {
         let mut candidate = (*self.project).clone();
         let _ = candidate.apply(command)?;
         let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
-        let changed = match scope {
-            CommandValidationScope::PureMixer => pure_mixer_changed(&self.project, &candidate),
-            CommandValidationScope::TrackMixerAutomation(track) => {
-                track_mixer_automation_changed(&self.project, &candidate, track)
-            }
-            CommandValidationScope::MidiExpressionOnly => {
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.aliases != self.project.aliases
-                    || midi_notes_changed(&self.project, &candidate)
-            }
-            CommandValidationScope::MidiNotesOnly if !alias_changed => {
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                midi_notes_changed(&self.project, &candidate)
-            }
-            CommandValidationScope::ArrangementAudioClips => {
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_changed_retained_audio_roots(&self.project)?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                arrangement_audio_clips_changed(&self.project, &candidate)
-            }
-            _ => {
-                candidate.sync_auto_first_section()?;
-                candidate.prune_deleted_sidechains();
-                candidate.prune_deleted_device_output_routes();
-                candidate.prune_invalid_midi_routes();
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.validate_serial_units()?;
-                candidate.validate_source_bindings()?;
-                candidate.validate_track_hierarchy()?;
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_changed_retained_audio_roots(&self.project)?;
-                candidate.validate_device_asset_references()?;
-                candidate.validate_device_automation()?;
-                candidate.validate_device_modulation()?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                candidate.validate_playable_routes()?;
-                candidate != *self.project
-            }
-        };
+        let changed =
+            validate_and_diff_candidate(&self.project, &mut candidate, scope, alias_changed)?;
         if changed {
             Ok(Arc::new(candidate))
         } else {
@@ -191,55 +144,8 @@ impl Editor {
         let mut candidate = (*self.project).clone();
         let result = candidate.apply(command)?;
         let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
-        let changed = match scope {
-            CommandValidationScope::PureMixer => pure_mixer_changed(&self.project, &candidate),
-            CommandValidationScope::TrackMixerAutomation(track) => {
-                track_mixer_automation_changed(&self.project, &candidate, track)
-            }
-            CommandValidationScope::MidiExpressionOnly => {
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.aliases != self.project.aliases
-                    || midi_notes_changed(&self.project, &candidate)
-            }
-            CommandValidationScope::MidiNotesOnly if !alias_changed => {
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                midi_notes_changed(&self.project, &candidate)
-            }
-            CommandValidationScope::ArrangementAudioClips => {
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_changed_retained_audio_roots(&self.project)?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                arrangement_audio_clips_changed(&self.project, &candidate)
-            }
-            _ => {
-                candidate.sync_auto_first_section()?;
-                candidate.prune_deleted_sidechains();
-                candidate.prune_deleted_device_output_routes();
-                candidate.prune_invalid_midi_routes();
-                if alias_changed {
-                    candidate.validate_aliases()?;
-                }
-                candidate.validate_serial_units()?;
-                candidate.validate_source_bindings()?;
-                candidate.validate_track_hierarchy()?;
-                candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_changed_retained_audio_roots(&self.project)?;
-                candidate.validate_device_asset_references()?;
-                candidate.validate_device_automation()?;
-                candidate.validate_device_modulation()?;
-                candidate.validate_changed_midi_volumes(&self.project)?;
-                candidate.validate_playable_routes()?;
-                candidate != *self.project
-            }
-        };
+        let changed =
+            validate_and_diff_candidate(&self.project, &mut candidate, scope, alias_changed)?;
         let effect = plan.and_then(|p| p.finish(result, &self.project, &candidate));
         if require_midi && changed && effect.is_none() {
             return Err(Invalid("midi command changed unsupported project state"));
@@ -266,4 +172,60 @@ impl Editor {
             stopped_bounce,
         })
     }
+}
+
+fn validate_and_diff_candidate(
+    before: &Project,
+    candidate: &mut Project,
+    scope: CommandValidationScope,
+    alias_changed: bool,
+) -> Result<bool, Invalid> {
+    Ok(match scope {
+        CommandValidationScope::PureMixer => pure_mixer_changed(before, candidate),
+        CommandValidationScope::TrackMixerAutomation(track) => {
+            track_mixer_automation_changed(before, candidate, track)
+        }
+        CommandValidationScope::MidiExpressionOnly => {
+            if alias_changed {
+                candidate.validate_aliases()?;
+            }
+            candidate.aliases != before.aliases || midi_notes_changed(before, candidate)
+        }
+        CommandValidationScope::MidiNotesOnly if !alias_changed => {
+            candidate.validate_changed_midi_occupancy(before)?;
+            candidate.validate_changed_midi_volumes(before)?;
+            midi_notes_changed(before, candidate)
+        }
+        CommandValidationScope::ArrangementAudioClips => {
+            if alias_changed {
+                candidate.validate_aliases()?;
+            }
+            candidate.validate_changed_midi_occupancy(before)?;
+            candidate.validate_changed_arrangement_occupancy(before)?;
+            candidate.validate_changed_retained_audio_roots(before)?;
+            candidate.validate_changed_midi_volumes(before)?;
+            arrangement_audio_clips_changed(before, candidate)
+        }
+        _ => {
+            candidate.sync_auto_first_section()?;
+            candidate.prune_deleted_sidechains();
+            candidate.prune_deleted_device_output_routes();
+            candidate.prune_invalid_midi_routes();
+            if alias_changed {
+                candidate.validate_aliases()?;
+            }
+            candidate.validate_serial_units()?;
+            candidate.validate_source_bindings()?;
+            candidate.validate_track_hierarchy()?;
+            candidate.validate_changed_midi_occupancy(before)?;
+            candidate.validate_changed_arrangement_occupancy(before)?;
+            candidate.validate_changed_retained_audio_roots(before)?;
+            candidate.validate_device_asset_references()?;
+            candidate.validate_device_automation()?;
+            candidate.validate_device_modulation()?;
+            candidate.validate_changed_midi_volumes(before)?;
+            candidate.validate_playable_routes()?;
+            candidate != before
+        }
+    })
 }
