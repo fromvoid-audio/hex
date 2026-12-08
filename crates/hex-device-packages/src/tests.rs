@@ -1392,3 +1392,76 @@ fn dense_same_sample_midi_overflow_preserves_note_off_and_active_occurrences() {
         "active voice NoteOff must not be starved and overflow NoteOn must not desync active_occurrences"
     );
 }
+
+#[test]
+fn instrument_automation_evaluates_each_active_lane_once_per_sample() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingAutomation {
+        ids: [ParameterId; 1],
+        calls: AtomicUsize,
+    }
+    impl NativeParameterAutomation for CountingAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, parameter: ParameterId, sample_offset: usize) -> Option<ParameterValue> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if parameter == self.ids[0] {
+                Some(ParameterValue::Float(if sample_offset < 16 {
+                    0.25
+                } else {
+                    0.75
+                }))
+            } else {
+                None
+            }
+        }
+    }
+
+    let tmp = TempDir::new("inst_single_pass_auto");
+    let dylib = compile_fixture(&tmp, "sine", "sine_v1.c");
+    let def =
+        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x66; 32]).unwrap();
+    let id = NativeDeviceMetadata::type_id(&def);
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let state = reg.default_state(id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = reg
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let mut rt = factory.create_runtime();
+    let param_rt = rt.parameter_automation().expect("supports param events");
+    let first_param = param_rt.descriptors()[0].id;
+    let frames_len = 32usize;
+
+    let auto = CountingAutomation {
+        ids: [first_param],
+        calls: AtomicUsize::new(0),
+    };
+    param_rt
+        .preflight(&[], frames_len, None, &[], &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    assert_eq!(
+        auto.calls.swap(0, Ordering::Relaxed),
+        frames_len,
+        "preflight must evaluate each active lane once per sample"
+    );
+
+    let mut out = [[0.0f32; 2]; 32];
+    param_rt.process(&[], &mut out, None, &[], &auto, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(
+        auto.calls.load(Ordering::Relaxed),
+        frames_len,
+        "process must evaluate each active lane once per sample (not twice across all params)"
+    );
+}

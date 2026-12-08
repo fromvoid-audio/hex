@@ -119,16 +119,60 @@ impl InstalledInstrumentRuntime {
         let mut note_count = 0usize;
         let mut tail_start_offset_in_seg = 0usize;
 
+        let supports_params = self.supports_param_events();
+        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_count = 0usize;
+        if supports_params {
+            let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
+            if let Some(auto) = values {
+                for &id in auto.parameter_ids() {
+                    if let Some(slot) = self.param_index(id)
+                        && !lane_present[slot]
+                    {
+                        lane_present[slot] = true;
+                        active_slots[active_count] = slot;
+                        active_count += 1;
+                    }
+                }
+            }
+            // Restore any unautomated parameter whose applied value drifted from
+            // base_values (including initial NaN sync) once at sample 0.
+            for (slot, &is_automated) in lane_present.iter().enumerate().take(self.param_count) {
+                if !is_automated {
+                    let target = self.base_values[slot];
+                    self.current_values[slot] = target;
+                    if target.to_bits() != self.applied_values[slot].to_bits()
+                        && param_count < self.param_scratch.len()
+                    {
+                        self.applied_values[slot] = target;
+                        self.param_scratch[param_count] = AbiParamEvent {
+                            sample_offset: 0,
+                            parameter_id: self.param_descriptors[slot].id.value(),
+                            value: target,
+                            reserved: 0,
+                        };
+                        param_count += 1;
+                    }
+                }
+            }
+        }
+
+        // Single pass per sample over only active automated slots (no double inner loop).
+        let mut sample_changes = [(0usize, 0.0f32); PACKAGE_ABI_MAX_PARAMS as usize];
         for sample_offset in 0..frames.len() {
             let mut param_changes = 0usize;
-            if self.supports_param_events() {
-                for slot in 0..self.param_count {
+            if let Some(auto) = values
+                && supports_params
+            {
+                for &slot in &active_slots[..active_count] {
                     let desc = self.param_descriptors[slot];
-                    let target = values
-                        .and_then(|auto| auto.value_at(desc.id, sample_offset))
+                    let target = auto
+                        .value_at(desc.id, sample_offset)
                         .and_then(|v| param_value_to_f32(desc, v).ok())
                         .unwrap_or(self.base_values[slot]);
+                    self.current_values[slot] = target;
                     if target.to_bits() != self.applied_values[slot].to_bits() {
+                        sample_changes[param_changes] = (slot, target);
                         param_changes += 1;
                     }
                 }
@@ -180,26 +224,16 @@ impl InstalledInstrumentRuntime {
 
             let local_offset = (sample_offset - seg_start) as u32;
             // Parameter values apply BEFORE MIDI events at the same sample offset.
-            if self.supports_param_events() {
-                for slot in 0..self.param_count {
-                    let desc = self.param_descriptors[slot];
-                    let target = values
-                        .and_then(|auto| auto.value_at(desc.id, sample_offset))
-                        .and_then(|v| param_value_to_f32(desc, v).ok())
-                        .unwrap_or(self.base_values[slot]);
-                    self.current_values[slot] = target;
-                    if target.to_bits() != self.applied_values[slot].to_bits()
-                        && param_count < self.param_scratch.len()
-                    {
-                        self.applied_values[slot] = target;
-                        self.param_scratch[param_count] = AbiParamEvent {
-                            sample_offset: local_offset,
-                            parameter_id: desc.id.value(),
-                            value: target,
-                            reserved: 0,
-                        };
-                        param_count += 1;
-                    }
+            for &(slot, target) in &sample_changes[..param_changes] {
+                if param_count < self.param_scratch.len() {
+                    self.applied_values[slot] = target;
+                    self.param_scratch[param_count] = AbiParamEvent {
+                        sample_offset: local_offset,
+                        parameter_id: self.param_descriptors[slot].id.value(),
+                        value: target,
+                        reserved: 0,
+                    };
+                    param_count += 1;
                 }
             }
             let batch_end = ev_cursor + midi_at_sample;
@@ -303,16 +337,24 @@ impl InstrumentParameterRuntime for InstalledInstrumentRuntime {
             return Err(NativeInstrumentRuntimeError::UnsupportedOccurrenceGain);
         }
         self.preflight_events(events, frame_count, resources)?;
+        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_count = 0usize;
+        let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
         for &id in values.parameter_ids() {
-            if self.param_index(id).is_none() {
+            let Some(slot) = self.param_index(id) else {
                 return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
+            };
+            if !lane_present[slot] {
+                lane_present[slot] = true;
+                active_slots[active_count] = slot;
+                active_count += 1;
             }
         }
         for sample_offset in 0..frame_count {
-            for &id in values.parameter_ids() {
-                if let Some(val) = values.value_at(id, sample_offset)
-                    && let Some(slot) = self.param_index(id)
-                    && self.param_descriptors[slot].validate(val).is_err()
+            for &slot in &active_slots[..active_count] {
+                let desc = self.param_descriptors[slot];
+                if let Some(val) = values.value_at(desc.id, sample_offset)
+                    && desc.validate(val).is_err()
                 {
                     return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
                 }
