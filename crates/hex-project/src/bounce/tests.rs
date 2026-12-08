@@ -2153,6 +2153,133 @@ fn whole_group_in_place_collapses_nested_group_preserves_mixer_and_cleans_up_ref
 }
 
 #[test]
+fn group_bounce_allows_external_sidechain_keys_and_prunes_on_collapse() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { track: kick, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "kick".into(),
+            path: "kick.wav".into(),
+            sample_rate: 48_000,
+            frames: 240,
+        }))
+        .unwrap()
+    else {
+        panic!("kick")
+    };
+    let Created::Imported { track: child, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "pad".into(),
+            path: "pad.wav".into(),
+            sample_rate: 48_000,
+            frames: 240,
+        }))
+        .unwrap()
+    else {
+        panic!("pad")
+    };
+    let Created::Track(bus) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "synths".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("bus")
+    };
+    let comp_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    let Created::Device(bus_comp) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: bus,
+            before: None,
+            state: comp_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("bus comp")
+    };
+    let Created::Device(child_comp) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: child,
+            before: None,
+            state: comp_state,
+        }))
+        .unwrap()
+    else {
+        panic!("child comp")
+    };
+    for device in [bus_comp, child_comp] {
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetSidechain {
+                device,
+                source: Some(kick),
+            }))
+            .unwrap();
+    }
+
+    assert_eq!(
+        editor
+            .project()
+            .group_bounce_tracks(bus)
+            .unwrap()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![bus, child]
+    );
+    let range = TimeRange::new(vec![bus], 0, 120).unwrap();
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Range(range), false)
+            .is_ok()
+    );
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(bus), true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].track, plan[0].start, plan[0].end), (bus, 0, 240));
+
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(bus),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: bus,
+                start: 0,
+                frames: 240,
+                path: "synths-bounced.wav".into(),
+            }],
+        }))
+        .unwrap();
+
+    let p = editor.project();
+    assert_eq!(
+        p.tracks().iter().map(crate::Track::id).collect::<Vec<_>>(),
+        vec![kick, bus]
+    );
+    assert!(!p.track(bus).unwrap().is_group());
+    assert!(p.track(bus).unwrap().devices().is_empty());
+    assert!(p.sidechains().is_empty());
+
+    let after = p.snapshot();
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+    assert_eq!(editor.project().snapshot().sidechains, before.sidechains);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot().tracks, after.tracks);
+    assert_eq!(editor.project().snapshot().sidechains, after.sidechains);
+}
+
+#[test]
 fn whole_group_in_place_collapse_succeeds_at_max_tracks_limit() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track: child, .. } = editor
