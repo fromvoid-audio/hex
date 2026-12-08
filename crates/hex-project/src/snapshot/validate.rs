@@ -309,14 +309,9 @@ impl Project {
                 }
                 frozen.validate(&self.assets)?;
             }
-            if track.kind != TrackKind::Group && !track.group_output_mutes.is_empty() {
-                return Err(Invalid("only group tracks may carry group output mutes"));
-            }
-            for range in track.focal_ranges.iter() {
-                if !mark_type_ids.contains(&range.mark_type().value()) {
-                    return Err(Invalid("focal range mark type is missing"));
-                }
-            }
+            crate::group_output_mute::validate_ranges(track.kind, &track.group_output_mutes)?;
+            crate::focal_points::validate_ranges(&track.focal_ranges, &mark_type_ids)?;
+            crate::track_tags::validate_slice(&track.tags)?;
 
             let audio_clips = track.clips();
             let midi_clips = track.midi_clips();
@@ -419,6 +414,10 @@ impl Project {
                     "send automation lanes must have unique ascending return ids",
                 ));
             }
+            track
+                .balance_lane
+                .validate(crate::MixerLaneTarget::Balance)?;
+            track.mute_lane.validate(crate::MixerLaneTarget::Mute)?;
             total_mixer_points = total_mixer_points
                 .checked_add(track.balance_lane.points.len())
                 .and_then(|n| n.checked_add(track.mute_lane.points.len()))
@@ -430,6 +429,7 @@ impl Project {
                 if !return_ids.contains(&return_id.value()) {
                     return Err(Invalid("send automation return target is missing"));
                 }
+                lane.validate(crate::MixerLaneTarget::Send(*return_id))?;
                 total_mixer_points = total_mixer_points
                     .checked_add(lane.points.len())
                     .ok_or(Invalid("mixer automation point count overflow"))?;
@@ -726,5 +726,72 @@ mod tests {
             content: crate::SessionCellContent::Stop,
         });
         assert!(dangling_cell.validate_in_place().is_err());
+
+        let mut bad_balance_lane = editor.project().clone();
+        bad_balance_lane.tracks[0]
+            .balance_lane
+            .points
+            .push(crate::MixerAutomationPoint {
+                beat: crate::BeatTime::from_quarters(0).unwrap(),
+                value: 2.5,
+                outgoing: crate::AutomationInterpolation::Linear,
+            });
+        assert!(bad_balance_lane.validate_in_place().is_err());
+
+        let mut bad_mute_lane = editor.project().clone();
+        bad_mute_lane.tracks[0]
+            .mute_lane
+            .points
+            .push(crate::MixerAutomationPoint {
+                beat: crate::BeatTime::from_quarters(0).unwrap(),
+                value: -0.5,
+                outgoing: crate::AutomationInterpolation::Step,
+            });
+        assert!(bad_mute_lane.validate_in_place().is_err());
+
+        let mut bad_send_lane = editor.project().clone();
+        bad_send_lane.tracks[0].send_lanes.push((
+            ret,
+            crate::MixerAutomationLane {
+                points: vec![crate::MixerAutomationPoint {
+                    beat: crate::BeatTime::from_quarters(0).unwrap(),
+                    value: f32::NAN,
+                    outgoing: crate::AutomationInterpolation::Linear,
+                }],
+            },
+        ));
+        assert!(bad_send_lane.validate_in_place().is_err());
+
+        let mut dup_tags = editor.project().clone();
+        let tag = crate::TrackTag::new("drums").unwrap();
+        dup_tags.tracks[0].tags = vec![tag.clone(), tag];
+        assert!(dup_tags.validate_in_place().is_err());
+
+        let Created::MarkType(mark_type) = editor
+            .execute(Command::from(crate::TrackCommand::AddMarkType {
+                name: "intro".into(),
+                color: crate::ElementColor::Amber,
+            }))
+            .unwrap()
+        else {
+            panic!("mark type");
+        };
+        let mut adjacent_same_focal = editor.project().clone();
+        adjacent_same_focal.tracks[0].focal_ranges = vec![
+            crate::FocalRange::new(
+                crate::BeatTime::from_quarters(0).unwrap(),
+                crate::BeatTime::from_quarters(4).unwrap(),
+                mark_type,
+            )
+            .unwrap(),
+            crate::FocalRange::new(
+                crate::BeatTime::from_quarters(4).unwrap(),
+                crate::BeatTime::from_quarters(8).unwrap(),
+                mark_type,
+            )
+            .unwrap(),
+        ]
+        .into();
+        assert!(adjacent_same_focal.validate_in_place().is_err());
     }
 }
