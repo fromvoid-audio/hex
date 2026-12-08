@@ -10,11 +10,18 @@ use std::{
     time::Duration,
 };
 
-/// Control/worker-only stop signal that wakes the spectrum worker immediately
-/// on shutdown or drop. Never accessed by the real-time audio callback.
+struct StopState {
+    stopped: bool,
+    active: bool,
+}
+
+/// Control/worker-only stop and activity signal that wakes the spectrum worker
+/// immediately on shutdown, drop, or target activation, and parks at 0 Hz when
+/// no spectrum targets are active. Never accessed by the real-time audio callback.
 pub(super) struct StopSignal {
     stopped: AtomicBool,
-    lock: Mutex<bool>,
+    active: AtomicBool,
+    lock: Mutex<StopState>,
     changed: Condvar,
 }
 
@@ -22,7 +29,11 @@ impl StopSignal {
     pub(super) fn new(stopped: bool) -> Self {
         Self {
             stopped: AtomicBool::new(stopped),
-            lock: Mutex::new(stopped),
+            active: AtomicBool::new(true),
+            lock: Mutex::new(StopState {
+                stopped,
+                active: true,
+            }),
             changed: Condvar::new(),
         }
     }
@@ -31,11 +42,40 @@ impl StopSignal {
         self.stopped.load(Ordering::Acquire)
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_active(&self, active: bool) {
+        let prev = self.active.swap(active, Ordering::AcqRel);
+        if prev == active {
+            return;
+        }
+        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.active = active;
+        if active {
+            self.changed.notify_all();
+        }
+    }
+
     pub(super) fn request_stop(&self) {
         self.stopped.store(true, Ordering::Release);
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        *guard = true;
+        guard.stopped = true;
         self.changed.notify_all();
+    }
+
+    pub(super) fn wait_while_inactive(&self) {
+        if self.is_stopped() || self.is_active() {
+            return;
+        }
+        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !guard.stopped && !guard.active {
+            guard = self
+                .changed
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     pub(super) fn wait_timeout(&self, timeout: Duration) {
@@ -43,7 +83,7 @@ impl StopSignal {
             return;
         }
         let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if *guard || self.is_stopped() {
+        if guard.stopped || self.is_stopped() {
             return;
         }
         let _ = self.changed.wait_timeout(guard, timeout);

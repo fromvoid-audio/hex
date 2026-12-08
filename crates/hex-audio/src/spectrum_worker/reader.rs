@@ -2,11 +2,14 @@
 
 use super::{
     NativeSpectrumIdentity, ProjectSelection, PublishedProjectSpectrum, PublishedSpectra,
-    PublishedSpectrum, RESULT_QUEUE_CAPACITY, project,
+    PublishedSpectrum, RESULT_QUEUE_CAPACITY, StopSignal, project,
 };
 use crate::spectrum_target::SpectrumTargets;
 use std::{
-    sync::mpsc::{Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
     time::Instant,
 };
 
@@ -18,9 +21,16 @@ pub struct SpectrumReader {
     pub(super) latest_targets: Box<[Option<PublishedSpectra>]>,
     pub(super) native: Option<NativeSpectrumIdentity>,
     pub(super) project: Option<project::ProjectReader>,
+    pub(super) stop: Option<Arc<StopSignal>>,
 }
 
 impl SpectrumReader {
+    pub(crate) fn set_worker_active(&self, active: bool) {
+        if let Some(stop) = self.stop.as_ref() {
+            stop.set_active(active);
+        }
+    }
+
     pub fn project_available(&self) -> bool {
         self.project.is_some()
     }

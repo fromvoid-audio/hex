@@ -108,6 +108,7 @@ impl SpectrumReader {
             latest_targets,
             native,
             project,
+            stop: _,
         } = self;
         native.filter(|identity| {
             identity.project == project.as_ref().map(|p| p.ring_identity())

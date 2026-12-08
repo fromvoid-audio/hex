@@ -198,6 +198,7 @@ fn run_inner(
         }
     };
     let mut sources = bank.into_sources();
+    sources.sort_by_key(|source| source.metadata().key());
     let mut last_used = vec![0_u64; sources.len()];
     let mut reader_tick = 0_u64;
     // The bank is never resized or reordered while a job holds its index.
@@ -301,9 +302,7 @@ fn run_inner(
             });
             continue;
         }
-        let Some(index) = sources
-            .iter()
-            .position(|source| source.metadata().key() == key.source)
+        let Ok(index) = sources.binary_search_by_key(&key.source, |source| source.metadata().key())
         else {
             held = Some(GranularWorkerOutcome {
                 key,

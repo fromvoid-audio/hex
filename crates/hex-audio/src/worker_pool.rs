@@ -94,6 +94,33 @@ use sync::{
 };
 use worker::{WorkerLoopArgs, worker_loop};
 
+#[derive(Clone, Copy)]
+struct LptCachedPlan {
+    total: usize,
+    threads: usize,
+    owners: [usize; MAX_WAVE_TASKS],
+    coord_len: usize,
+    coord_slots: [u8; MAX_WAVE_TASKS],
+    worker_lens: [usize; MAX_WORKERS],
+    worker_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
+}
+
+impl LptCachedPlan {
+    const EMPTY: Self = Self {
+        total: 0,
+        threads: 0,
+        owners: [0; MAX_WAVE_TASKS],
+        coord_len: 0,
+        coord_slots: [0; MAX_WAVE_TASKS],
+        worker_lens: [0; MAX_WORKERS],
+        worker_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
+    };
+
+    fn matches(&self, total: usize, threads: usize, owners: &[usize]) -> bool {
+        self.total == total && self.threads == threads && self.owners[..total] == owners[..total]
+    }
+}
+
 /// Bounded lock-free real-time worker pool for topological wave DSP execution.
 ///
 /// Construct and drop on the control thread; audio callbacks invoke only the
@@ -118,14 +145,8 @@ pub struct AudioWorkerPool {
     worker_plan_lens: [usize; MAX_WORKERS],
     worker_plan_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
     lpt_plan_dirty: bool,
-    lpt_cached_total: usize,
-    lpt_cached_threads: usize,
-    lpt_cached_owners: [usize; MAX_WAVE_TASKS],
-    lpt_cached_coord_len: usize,
-    lpt_cached_coord_slots: [u8; MAX_WAVE_TASKS],
-    lpt_cached_worker_lens: [usize; MAX_WORKERS],
-    lpt_cached_worker_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
-    last_dispatched_lpt: bool,
+    lpt_cache: [LptCachedPlan; 2],
+    lpt_last_hit: Option<usize>,
     #[cfg(test)]
     waves_executed: usize,
 }
@@ -229,14 +250,8 @@ impl AudioWorkerPool {
             worker_plan_lens: [0; MAX_WORKERS],
             worker_plan_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
             lpt_plan_dirty: true,
-            lpt_cached_total: 0,
-            lpt_cached_threads: 0,
-            lpt_cached_owners: [0; MAX_WAVE_TASKS],
-            lpt_cached_coord_len: 0,
-            lpt_cached_coord_slots: [0; MAX_WAVE_TASKS],
-            lpt_cached_worker_lens: [0; MAX_WORKERS],
-            lpt_cached_worker_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
-            last_dispatched_lpt: false,
+            lpt_cache: [LptCachedPlan::EMPTY; 2],
+            lpt_last_hit: None,
             #[cfg(test)]
             waves_executed: 0,
         })

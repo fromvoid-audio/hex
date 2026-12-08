@@ -16,47 +16,56 @@ impl AudioWorkerPool {
     }
 
     fn apply_plan_for_wave(&mut self, total: usize, threads: usize) {
-        let cache_hit = !self.lpt_plan_dirty
-            && self.lpt_cached_total == total
-            && self.lpt_cached_threads == threads
-            && self.lpt_cached_owners[..total] == self.slot_owners[..total];
-        if !cache_hit {
-            self.build_lpt_plans(total, threads);
-            if total >= self.lpt_cached_total || self.lpt_plan_dirty {
-                self.lpt_plan_dirty = false;
-                self.lpt_cached_total = total;
-                self.lpt_cached_threads = threads;
-                self.lpt_cached_owners[..total].copy_from_slice(&self.slot_owners[..total]);
-                self.lpt_cached_coord_len = self.coord_plan_len;
-                self.lpt_cached_coord_slots[..self.coord_plan_len]
-                    .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
+        if !self.lpt_plan_dirty
+            && let Some(hit) = self
+                .lpt_cache
+                .iter()
+                .position(|entry| entry.matches(total, threads, &self.slot_owners))
+        {
+            if self.lpt_last_hit != Some(hit) {
+                let cached = &self.lpt_cache[hit];
+                self.coord_plan_len = cached.coord_len;
+                self.coord_plan_slots[..cached.coord_len]
+                    .copy_from_slice(&cached.coord_slots[..cached.coord_len]);
                 for p in 0..(threads - 1) {
-                    let len = self.worker_plan_lens[p];
-                    self.lpt_cached_worker_lens[p] = len;
-                    self.lpt_cached_worker_slots[p][..len]
-                        .copy_from_slice(&self.worker_plan_slots[p][..len]);
+                    let len = cached.worker_lens[p];
+                    self.worker_plan_lens[p] = len;
+                    self.worker_plan_slots[p][..len]
+                        .copy_from_slice(&cached.worker_slots[p][..len]);
                 }
-                self.last_dispatched_lpt = true;
-            } else {
-                // Smaller secondary waves (e.g., return/group waves) do not evict
-                // the steady-state cached main track-wave LPT partition.
-                self.last_dispatched_lpt = false;
+                self.lpt_last_hit = Some(hit);
             }
             return;
         }
 
-        if !self.last_dispatched_lpt {
-            self.coord_plan_len = self.lpt_cached_coord_len;
-            self.coord_plan_slots[..self.coord_plan_len]
-                .copy_from_slice(&self.lpt_cached_coord_slots[..self.coord_plan_len]);
-            for p in 0..(threads - 1) {
-                let len = self.lpt_cached_worker_lens[p];
-                self.worker_plan_lens[p] = len;
-                self.worker_plan_slots[p][..len]
-                    .copy_from_slice(&self.lpt_cached_worker_slots[p][..len]);
-            }
-            self.last_dispatched_lpt = true;
+        if self.lpt_plan_dirty {
+            self.lpt_plan_dirty = false;
+            self.lpt_cache[0].total = 0;
+            self.lpt_cache[1].total = 0;
+            self.lpt_last_hit = None;
         }
+        self.build_lpt_plans(total, threads);
+        // Keep the largest (primary) wave in slot 0 and secondary waves (e.g.,
+        // return/group waves or shrunk post-deletion waves) in slot 1 so
+        // multi-wave topologies hit the cache without thrashing.
+        let slot = if self.lpt_cache[0].total == 0 || total >= self.lpt_cache[0].total {
+            0
+        } else {
+            1
+        };
+        let entry = &mut self.lpt_cache[slot];
+        entry.total = total;
+        entry.threads = threads;
+        entry.owners[..total].copy_from_slice(&self.slot_owners[..total]);
+        entry.coord_len = self.coord_plan_len;
+        entry.coord_slots[..self.coord_plan_len]
+            .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
+        for p in 0..(threads - 1) {
+            let len = self.worker_plan_lens[p];
+            entry.worker_lens[p] = len;
+            entry.worker_slots[p][..len].copy_from_slice(&self.worker_plan_slots[p][..len]);
+        }
+        self.lpt_last_hit = Some(slot);
     }
 
     fn build_lpt_plans(&mut self, total: usize, threads: usize) {

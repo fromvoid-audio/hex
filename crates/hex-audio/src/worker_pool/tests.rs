@@ -1166,7 +1166,7 @@ fn lpt_affinity_caches_steady_state_plan_and_matches_serial() {
         "EWMA sampling must populate per-track durations"
     );
     assert!(
-        !pool.lpt_plan_dirty && pool.lpt_cached_total >= 16,
+        !pool.lpt_plan_dirty && pool.lpt_cache[0].total >= 16,
         "steady-state LPT partition must be cached after warmup"
     );
 }

@@ -80,7 +80,7 @@ impl Control {
         let action_failure = action_admission
             .as_ref()
             .map(action_outcomes::Admission::failure_signal);
-        let (endpoints, client) = reserve(ClientEndpoints {
+        let client_endpoints = ClientEndpoints {
             diagnostics,
             action_admission,
             output_identity,
@@ -103,7 +103,9 @@ impl Control {
             retained_receipt_target: None,
             #[cfg(all(test, feature = "allocation-probe"))]
             probe: None,
-        });
+        };
+        client_endpoints.sync_spectrum_worker_active();
+        let (endpoints, client) = reserve(client_endpoints);
         let (endpoint, publication) = reserve(publication);
         (
             Client {

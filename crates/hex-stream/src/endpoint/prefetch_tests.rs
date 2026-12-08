@@ -971,3 +971,30 @@ fn prefetch_hit_refreshes_lru_position_before_eviction() {
         end: 1,
     }));
 }
+
+#[test]
+fn cancelling_readiness_originated_demand_decrements_demand_pending_count() {
+    let key = source();
+    let mut worker = SlowWorker::new(8, key);
+    let page0 = ResourcePageKey {
+        source: key.into(),
+        page_index: 0,
+    };
+    let page1 = ResourcePageKey {
+        source: key.into(),
+        page_index: 1,
+    };
+    // Queue a readiness-only demand (no direct demand flag, mask = 1).
+    worker.endpoint.queue_readiness_demand(page0, 1);
+    assert_eq!(worker.endpoint.demand_pending_count, 1);
+    // While demand_pending_count > 0, speculative prefetch is blocked.
+    worker.endpoint.prefetch_page(key, 1);
+    assert_eq!(worker.endpoint.stats().prefetched_requests, 0);
+
+    // Cancelling the sole readiness mask must decrement demand_pending_count to 0
+    // so speculative lookahead is immediately unblocked.
+    worker.endpoint.cancel_readiness_demand(1);
+    assert_eq!(worker.endpoint.demand_pending_count, 0);
+    worker.endpoint.prefetch_page(key, page1.page_index);
+    assert_eq!(worker.endpoint.stats().prefetched_requests, 1);
+}
