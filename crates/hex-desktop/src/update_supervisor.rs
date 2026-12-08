@@ -167,6 +167,8 @@ fn start_with_interval(
                                 worker.publish(UpdateStatus::Selected(id));
                             }
                             Err(error) => {
+                                monitor_available = true;
+                                next_availability_check = Instant::now() + availability_interval;
                                 selection = None;
                                 worker.publish(UpdateStatus::Failed(id, error.to_string()));
                             }
@@ -761,10 +763,20 @@ mod tests {
         let _ = wait_for(&|s| matches!(s, UpdateStatus::Failed(2, _)));
         let _ = wait_for(&|s| matches!(s, UpdateStatus::Available));
 
-        // 3. Cancel after Select emits at most one Idle status and restores monitoring.
+        // 3. Failed re-Select after a prior successful Select must also restore
+        // background availability monitoring instead of wedging on commands.recv().
         client.send(UpdateCommand::Select(3)).unwrap();
         let _ = wait_for(&|s| matches!(s, UpdateStatus::Selected(3)));
-        client.send(UpdateCommand::Cancel(3)).unwrap();
+        fs::remove_file(&pending).unwrap();
+        client.send(UpdateCommand::Select(4)).unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Failed(4, _)));
+        fs::write(&pending, b"pending-v4").unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Available));
+
+        // 4. Cancel after Select emits at most one Idle status and restores monitoring.
+        client.send(UpdateCommand::Select(5)).unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Selected(5)));
+        client.send(UpdateCommand::Cancel(5)).unwrap();
         let _ = wait_for(&|s| matches!(s, UpdateStatus::Idle));
 
         handle.shutdown();
