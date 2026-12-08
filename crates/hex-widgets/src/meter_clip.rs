@@ -41,7 +41,7 @@ impl RenderOnce for ClipIndicator {
             state.previous_held = self.held_clipping;
             state.latched
         });
-        let selector = self.id.to_string();
+        let selector = self.id.clone();
         div()
             .id(self.id)
             .absolute()
@@ -50,7 +50,7 @@ impl RenderOnce for ClipIndicator {
             .w_full()
             .h(px(if visible { 4.0 } else { 0.0 }))
             .when(visible, |cap| {
-                cap.debug_selector(move || selector.clone())
+                cap.debug_selector(move || selector.to_string())
                     .bg(rgb(self.color))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {

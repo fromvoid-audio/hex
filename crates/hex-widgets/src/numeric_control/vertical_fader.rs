@@ -63,8 +63,8 @@ impl NumericControl {
                         });
                         crate::level_meter::append_fill_and_target(
                             rail,
-                            format!("{}-input-fill", self.id),
-                            &self.id,
+                            crate::level_meter::MeterSelector::Plain(self.id.clone()),
+                            "-input-fill",
                             fraction,
                             fill_color,
                             self.meter_readout.clipping,

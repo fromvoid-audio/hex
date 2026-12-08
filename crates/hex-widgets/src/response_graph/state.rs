@@ -20,6 +20,9 @@ impl ResponseGraph {
             style,
             analyzer_style: None,
             axes: None,
+            axis_label_widths: None,
+            #[cfg(test)]
+            axis_label_shapes: 0,
             curve_epoch: 0,
             static_paths: None,
             #[cfg(test)]
@@ -61,6 +64,7 @@ impl ResponseGraph {
         }
         if self.axes != axes {
             self.axes = axes;
+            self.axis_label_widths = None;
             self.curve_epoch = self.curve_epoch.wrapping_add(1);
             self.refresh_creation_hint(cx);
             self.refresh_curve_hover(cx);

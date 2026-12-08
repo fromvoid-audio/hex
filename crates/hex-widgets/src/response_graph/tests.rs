@@ -294,3 +294,52 @@ fn set_analyzers_reuses_cached_static_paths_and_rebuilds_on_curve_or_size_change
         assert_eq!(graph.static_path_builds, 3);
     });
 }
+
+#[gpui::test]
+fn axis_label_widths_cache_across_analyzer_updates_and_refresh_on_axes_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    let handle = cx.add_window(|_, cx| {
+        let mut graph = ResponseGraph::new(cx, "axis-cache", crate::tests::STYLE);
+        graph
+            .set_axes(
+                Some(ResponseGraphAxes {
+                    horizontal: vec![(0.0, "20".into()), (0.5, "1k".into()), (1.0, "20k".into())],
+                    vertical: vec![(0.5, "0".into())],
+                    right: vec![],
+                }),
+                cx,
+            )
+            .unwrap();
+        graph
+    });
+    let graph = handle.entity(cx).unwrap();
+    let mut visual = gpui::VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+    assert_eq!(graph.read_with(&visual, |g, _| g.axis_label_shapes), 1);
+
+    // Live analyzer redraws reuse cached axis widths without re-shaping text.
+    graph.update(&mut visual, |graph, cx| {
+        graph
+            .set_analyzers(Some(vec![[0.0, 0.2], [1.0, 0.8]]), None, None, cx)
+            .unwrap();
+    });
+    visual.run_until_parked();
+    assert_eq!(graph.read_with(&visual, |g, _| g.axis_label_shapes), 1);
+
+    // Changing axes invalidates cached widths and re-shapes once.
+    graph.update(&mut visual, |graph, cx| {
+        graph
+            .set_axes(
+                Some(ResponseGraphAxes {
+                    horizontal: vec![(0.0, "50".into()), (1.0, "10k".into())],
+                    vertical: vec![(0.5, "0".into())],
+                    right: vec![],
+                }),
+                cx,
+            )
+            .unwrap();
+    });
+    visual.run_until_parked();
+    assert_eq!(graph.read_with(&visual, |g, _| g.axis_label_shapes), 2);
+}
