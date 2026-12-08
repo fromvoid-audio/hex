@@ -239,7 +239,15 @@ fn acquire_for_executable(executable: &Path, build: &str) -> io::Result<Option<U
     if bytes.len() as u64 > MAX_RECEIPT_BYTES {
         return Err(invalid("test build receipt is too large"));
     }
-    let receipt: serde_json::Value =
+    #[derive(serde::Deserialize)]
+    struct TestBuildReceipt {
+        schema: Option<u64>,
+        profile: Option<String>,
+        source: Option<String>,
+        source_sha256: Option<String>,
+        app_path: Option<String>,
+    }
+    let receipt: TestBuildReceipt =
         serde_json::from_slice(&bytes).map_err(|_| invalid("invalid test build receipt"))?;
     let Some((_, provenance)) = build.rsplit_once(" source=") else {
         return Err(invalid("running build provenance is unavailable"));
@@ -251,18 +259,18 @@ fn acquire_for_executable(executable: &Path, build: &str) -> io::Result<Option<U
         return Err(invalid("running build provenance is unavailable"));
     };
     let installed_bundle = receipt
-        .get("app_path")
-        .and_then(|value| value.as_str())
+        .app_path
+        .as_deref()
         .and_then(|path| fs::canonicalize(path).ok());
     let actual_bundle = fs::canonicalize(bundle)?;
-    if receipt.get("schema").and_then(|v| v.as_u64()) != Some(2)
-        || receipt.get("profile").and_then(|v| v.as_str()) != Some("release")
+    if receipt.schema != Some(2)
+        || receipt.profile.as_deref() != Some("release")
         || source.len() != 40
         || tree.len() != 64
         || !source.bytes().all(|b| b.is_ascii_hexdigit())
         || !tree.bytes().all(|b| b.is_ascii_hexdigit())
-        || receipt.get("source").and_then(|v| v.as_str()) != Some(source)
-        || receipt.get("source_sha256").and_then(|v| v.as_str()) != Some(tree)
+        || receipt.source.as_deref() != Some(source)
+        || receipt.source_sha256.as_deref() != Some(tree)
         || installed_bundle.as_deref() != Some(actual_bundle.as_path())
     {
         return Err(invalid(

@@ -2632,6 +2632,7 @@ dependencies = [
  "hex-tuning",
  "hex-ui",
  "nix 0.31.3",
+ "serde",
  "serde_json",
  "sha2 0.11.0",
 ]

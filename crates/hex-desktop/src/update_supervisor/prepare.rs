@@ -134,13 +134,18 @@ pub(super) fn last_result(target: &Path) -> Option<(&'static str, bool)> {
         if bytes.len() > 4096 {
             continue;
         }
-        let Ok(result) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        #[derive(serde::Deserialize)]
+        struct UpdateResultReceipt {
+            version: Option<u64>,
+            status: Option<String>,
+        }
+        let Ok(result) = serde_json::from_slice::<UpdateResultReceipt>(&bytes) else {
             continue;
         };
-        if result.get("version").and_then(|value| value.as_u64()) != Some(1) {
+        if result.version != Some(1) {
             continue;
         }
-        let value = match result.get("status").and_then(|value| value.as_str()) {
+        let value = match result.status.as_deref() {
             Some("installed") => ("update installed", false),
             Some("restart_requested") => ("update installed · restart requested", false),
             Some("installed_restart_failed") => {
