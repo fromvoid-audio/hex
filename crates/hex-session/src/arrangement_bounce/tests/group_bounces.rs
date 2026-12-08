@@ -1410,3 +1410,157 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
     let bytes = hex_storage::encode(session.project()).unwrap();
     assert_eq!(hex_storage::decode(&bytes).unwrap().snapshot(), adopted);
 }
+
+#[test]
+fn bounce_succeeds_when_tracks_returns_and_main_have_out_section_devices() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 40_000).unwrap();
+    let child = audio_track(&mut session, &folder, "child", [0.25, -0.25]);
+    let unrelated = audio_track(&mut session, &folder, "unrelated", [0.125, 0.125]);
+    let group_id = group(&mut session, &[child], "bus");
+    let Created::ReturnTrack(ret) = session
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let fx = overdrive();
+    for owner in [
+        hex_project::DeviceChainOwner::Track(child),
+        hex_project::DeviceChainOwner::Track(group_id),
+        hex_project::DeviceChainOwner::Track(unrelated),
+        hex_project::DeviceChainOwner::Return(ret),
+        hex_project::DeviceChainOwner::Main,
+    ] {
+        session
+            .command(Command::from(
+                hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner,
+                    section: hex_project::DeviceChainSection::Out,
+                    before: None,
+                    state: fx.clone(),
+                },
+            ))
+            .unwrap();
+    }
+    let child_clip = session.project().track(child).unwrap().clips()[0].id();
+
+    // 1. BounceAndMuteSources on a group range drops `unrelated`, returns, and main.
+    let group_range = TimeRange::new(vec![group_id], 4_000, 4_192).unwrap();
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Range(group_range.clone()),
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert!(session.undo());
+
+    // 2. MergedRange bounce muting sources drops unselected tracks with out-section devices.
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::MergedRange {
+                range: group_range,
+                expand_groups: true,
+            },
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert!(session.undo());
+
+    // 3. Single-track clip bounce muting sources drops return and main out-sections.
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Clips(vec![child_clip]),
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert!(session.undo());
+
+    // 4. AudioGroup bounce clears all track devices while keeping tracks.
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::AudioGroup {
+                clips: vec![child_clip],
+                range: Some(TimeRange::new(vec![child], 4_000, 4_192).unwrap()),
+            },
+            true,
+            BounceAdoption::NewTracks,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert!(session.undo());
+
+    // 5. In-place whole-track bounce prints and resets out_device_count cleanly.
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Track(unrelated),
+            true,
+            BounceAdoption::NewTracks,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        session
+            .project()
+            .track(unrelated)
+            .unwrap()
+            .out_device_count(),
+        0
+    );
+    assert!(session.undo());
+    assert_eq!(
+        session
+            .project()
+            .track(unrelated)
+            .unwrap()
+            .out_device_count(),
+        1
+    );
+
+    // 6. In-place group bounce prints and resets the collapsed group's out_device_count.
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Track(group_id),
+            true,
+            BounceAdoption::NewTracks,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        session
+            .project()
+            .track(group_id)
+            .unwrap()
+            .out_device_count(),
+        0
+    );
+    assert!(session.undo());
+    assert_eq!(
+        session
+            .project()
+            .track(group_id)
+            .unwrap()
+            .out_device_count(),
+        1
+    );
+}
