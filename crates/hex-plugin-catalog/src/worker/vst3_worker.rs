@@ -151,24 +151,22 @@ pub(super) fn wait_for_scanner_io(
 ) {
     #[cfg(unix)]
     {
-        let mut wait_fds = Vec::with_capacity(2);
-        if !eof[0] {
-            wait_fds.push(rustix::event::PollFd::new(
-                output,
-                rustix::event::PollFlags::IN,
-            ));
-        }
-        if !eof[1] {
-            wait_fds.push(rustix::event::PollFd::new(
-                diagnostic,
-                rustix::event::PollFlags::IN,
-            ));
-        }
-        let ts = rustix::event::Timespec {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let mut storage = [
+            PollFd::new(output, PollFlags::IN),
+            PollFd::new(diagnostic, PollFlags::IN),
+        ];
+        let wait_fds: &mut [PollFd<'_>] = match eof {
+            [false, false] => &mut storage[..],
+            [false, true] => &mut storage[..1],
+            [true, false] => &mut storage[1..],
+            [true, true] => &mut [],
+        };
+        let ts = Timespec {
             tv_sec: timeout.as_secs().min(i64::MAX as u64) as i64,
             tv_nsec: i64::from(timeout.subsec_nanos()),
         };
-        let _ = rustix::event::poll(&mut wait_fds, Some(&ts));
+        let _ = poll(wait_fds, Some(&ts));
     }
     #[cfg(not(unix))]
     {
