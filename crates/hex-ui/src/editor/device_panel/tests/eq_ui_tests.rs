@@ -624,6 +624,13 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
     );
     for (index, (x, y, kind, hint)) in [
         (0.02, 0.4, hex_devices::eq::NodeKind::LowCut, "low-cut"),
+        (0.10, 0.4, hex_devices::eq::NodeKind::LowShelf, "low-shelf"),
+        (
+            0.90,
+            0.4,
+            hex_devices::eq::NodeKind::HighShelf,
+            "high-shelf",
+        ),
         (0.98, 0.4, hex_devices::eq::NodeKind::HighCut, "high-cut"),
         (0.5, 0.4, hex_devices::eq::NodeKind::Bell, "bell"),
         (0.5, 0.02, hex_devices::eq::NodeKind::Notch, "notch"),
@@ -680,7 +687,12 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             "creation shape follows the press zone, not the release"
         );
         assert!((node.frequency_hz - 20.0 * 1000.0_f32.powf(0.6)).abs() < 0.1);
-        if kind == hex_devices::eq::NodeKind::Bell {
+        if matches!(
+            kind,
+            hex_devices::eq::NodeKind::Bell
+                | hex_devices::eq::NodeKind::LowShelf
+                | hex_devices::eq::NodeKind::HighShelf
+        ) {
             assert!((node.gain_db - 9.6).abs() < 0.001);
         } else {
             assert_eq!(node.gain_db, 0.0);
@@ -1278,6 +1290,13 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
         for (x, y, kind, hint) in [
             (0.5, 0.025, hex_devices::eq::NodeKind::Notch, "notch"),
             (0.5, 0.5, hex_devices::eq::NodeKind::Bell, "bell"),
+            (0.10, 0.5, hex_devices::eq::NodeKind::LowShelf, "low-shelf"),
+            (
+                0.90,
+                0.5,
+                hex_devices::eq::NodeKind::HighShelf,
+                "high-shelf",
+            ),
             (0.02, 0.025, hex_devices::eq::NodeKind::LowCut, "low-cut"),
             (0.98, 0.025, hex_devices::eq::NodeKind::HighCut, "high-cut"),
         ] {
@@ -1331,9 +1350,16 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
                 authored.nodes[0].bank, bank,
                 "{hint} at {width}px must retain its selected bank"
             );
-            if kind != hex_devices::eq::NodeKind::Bell {
+            if matches!(
+                kind,
+                hex_devices::eq::NodeKind::LowCut
+                    | hex_devices::eq::NodeKind::HighCut
+                    | hex_devices::eq::NodeKind::Notch
+            ) {
                 assert_eq!(authored.nodes[0].gain_db, 0.0);
                 assert!((authored.nodes[0].q - 0.1 * 180.0_f32.powf(y)).abs() < 0.001);
+            } else {
+                assert!((authored.nodes[0].gain_db - (y * 48.0 - 24.0)).abs() < 0.001);
             }
             visual.simulate_mouse_move(start, None, Modifiers::default());
             visual.run_until_parked();

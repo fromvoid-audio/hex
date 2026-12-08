@@ -254,12 +254,28 @@ mod tests {
         );
         assert_eq!(
             creation_kind([node_geometry::CUT_CREATION_EDGE + 0.001, 0.5]),
+            eq::NodeKind::LowShelf
+        );
+        assert_eq!(
+            creation_kind([node_geometry::SHELF_CREATION_EDGE, 0.5]),
+            eq::NodeKind::LowShelf
+        );
+        assert_eq!(
+            creation_kind([node_geometry::SHELF_CREATION_EDGE + 0.001, 0.5]),
             eq::NodeKind::Bell
         );
         assert_eq!(creation_kind([0.5, 0.5]), eq::NodeKind::Bell);
         assert_eq!(
-            creation_kind([1.0 - node_geometry::CUT_CREATION_EDGE - 0.001, 0.5]),
+            creation_kind([1.0 - node_geometry::SHELF_CREATION_EDGE - 0.001, 0.5]),
             eq::NodeKind::Bell
+        );
+        assert_eq!(
+            creation_kind([1.0 - node_geometry::SHELF_CREATION_EDGE, 0.5]),
+            eq::NodeKind::HighShelf
+        );
+        assert_eq!(
+            creation_kind([1.0 - node_geometry::CUT_CREATION_EDGE - 0.001, 0.5]),
+            eq::NodeKind::HighShelf
         );
         assert_eq!(
             creation_kind([1.0 - node_geometry::CUT_CREATION_EDGE, 0.5]),
@@ -272,15 +288,25 @@ mod tests {
         for x in [1.0 - node_geometry::CUT_CREATION_EDGE, 1.0] {
             assert_eq!(creation_kind([x, 0.0]), eq::NodeKind::HighCut);
         }
-        for y in [0.0, node_geometry::CUT_CREATION_EDGE] {
-            assert_eq!(creation_kind([0.5, y]), eq::NodeKind::Notch);
-            assert_eq!(node_geometry::creation_hint([0.5, y]).id, "notch");
+        for x in [node_geometry::SHELF_CREATION_EDGE, 0.5] {
+            for y in [0.0, node_geometry::CUT_CREATION_EDGE] {
+                assert_eq!(creation_kind([x, y]), eq::NodeKind::Notch);
+                assert_eq!(node_geometry::creation_hint([x, y]).id, "notch");
+            }
         }
         assert_eq!(
             creation_kind([0.5, node_geometry::CUT_CREATION_EDGE + 0.001]),
             eq::NodeKind::Bell
         );
         assert_eq!(node_geometry::creation_hint([0.0, 0.0]).id, "low-cut");
+        assert_eq!(
+            node_geometry::creation_hint([node_geometry::SHELF_CREATION_EDGE, 0.5]).id,
+            "low-shelf"
+        );
+        assert_eq!(
+            node_geometry::creation_hint([1.0 - node_geometry::SHELF_CREATION_EDGE, 0.5]).id,
+            "high-shelf"
+        );
         assert_eq!(node_geometry::creation_hint([1.0, 0.0]).id, "high-cut");
         assert_eq!(node_geometry::creation_hint([0.5, 0.5]).id, "bell");
         assert_eq!(q_from_y(-1.0), 0.1);
