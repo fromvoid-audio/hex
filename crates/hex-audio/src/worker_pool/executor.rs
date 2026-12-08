@@ -15,7 +15,7 @@ impl AudioWorkerPool {
         }
     }
 
-    fn apply_plan_for_wave(&mut self, total: usize, threads: usize) {
+    pub(super) fn apply_plan_for_wave(&mut self, total: usize, threads: usize) {
         if !self.lpt_plan_dirty
             && let Some(hit) = self
                 .lpt_cache
@@ -40,18 +40,27 @@ impl AudioWorkerPool {
 
         if self.lpt_plan_dirty {
             self.lpt_plan_dirty = false;
-            self.lpt_cache[0].total = 0;
-            self.lpt_cache[1].total = 0;
+            for entry in &mut self.lpt_cache {
+                entry.total = 0;
+            }
+            self.lpt_cache_next = 0;
             self.lpt_last_hit = None;
         }
         self.build_lpt_plans(total, threads);
-        // Keep the largest (primary) wave in slot 0 and secondary waves (e.g.,
-        // return/group waves or shrunk post-deletion waves) in slot 1 so
-        // multi-wave topologies hit the cache without thrashing.
-        let slot = if self.lpt_cache[0].total == 0 || total >= self.lpt_cache[0].total {
+        // Fill empty cache slots first; once full, evict round-robin while
+        // preserving slot 0 (largest primary wave) and the immediately preceding hit.
+        let slot = if self.lpt_cache[0].total == 0 || total > self.lpt_cache[0].total {
             0
+        } else if let Some(empty) = self.lpt_cache.iter().position(|entry| entry.total == 0) {
+            empty
         } else {
-            1
+            let mut candidate = 1 + (self.lpt_cache_next % (LPT_CACHE_SIZE - 1));
+            self.lpt_cache_next = self.lpt_cache_next.wrapping_add(1);
+            if Some(candidate) == self.lpt_last_hit && LPT_CACHE_SIZE > 2 {
+                candidate = 1 + (self.lpt_cache_next % (LPT_CACHE_SIZE - 1));
+                self.lpt_cache_next = self.lpt_cache_next.wrapping_add(1);
+            }
+            candidate
         };
         let entry = &mut self.lpt_cache[slot];
         entry.total = total;

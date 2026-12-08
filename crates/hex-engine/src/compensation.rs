@@ -279,14 +279,16 @@ impl StampStreak {
         let Ok(count) = u32::try_from(run.len) else {
             return;
         };
-        let first_frame = run.start_frame;
-        let last_frame = run.start_frame + (run.len - 1) as u64;
+        let first_arr = run.start_frame;
+        let last_arr = run.start_frame + (run.len - 1) as u64;
+        let first_perf = run.start_perf_frame;
+        let last_perf = run.start_perf_frame + (run.len - 1) as u64;
         if run.transport_is_running {
             self.running_streak = self.running_streak.saturating_add(count);
             self.stopped_streak = 0;
             let continues = self.contiguous_running_streak > 0
-                && self.last_arr_frame.checked_add(1) == Some(first_frame)
-                && self.last_perf_frame.checked_add(1) == Some(first_frame);
+                && self.last_arr_frame.checked_add(1) == Some(first_arr)
+                && self.last_perf_frame.checked_add(1) == Some(first_perf);
             self.contiguous_running_streak = if continues {
                 self.contiguous_running_streak
                     .saturating_add(count)
@@ -294,8 +296,8 @@ impl StampStreak {
             } else {
                 count.min(cap)
             };
-            self.last_arr_frame = last_frame;
-            self.last_perf_frame = last_frame;
+            self.last_arr_frame = last_arr;
+            self.last_perf_frame = last_perf;
         } else {
             self.running_streak = 0;
             self.stopped_streak = self.stopped_streak.saturating_add(count);

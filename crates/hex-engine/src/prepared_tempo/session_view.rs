@@ -188,6 +188,65 @@ impl<'a> SessionTimingView<'a> {
         }
     }
 
+    /// Return an exact O(1) Euclidean beat formula for `[start_frame, start_frame + count)`
+    /// when the timing view stays inside a single constant-tempo segment (and inside
+    /// a single periodic loop cycle when looping).
+    pub(crate) fn single_constant_tempo_beat_formula(
+        self,
+        start_frame: u64,
+        count: usize,
+    ) -> Option<(u32, crate::compensation::UniformBeatFormula)> {
+        if count == 0 {
+            return None;
+        }
+        match self {
+            Self::Canonical(map) => map.single_constant_tempo_beat_formula(start_frame, count),
+            Self::Periodic(view) => {
+                if start_frame < view.cycle.start_frame {
+                    let end_frame = start_frame.checked_add((count - 1) as u64)?;
+                    if end_frame >= view.cycle.start_frame {
+                        return None;
+                    }
+                    return view
+                        .canonical
+                        .single_constant_tempo_beat_formula(start_frame, count);
+                }
+                let elapsed = start_frame - view.cycle.start_frame;
+                let cycles = elapsed / view.cycle.frame_period;
+                let local_offset = elapsed % view.cycle.frame_period;
+                if local_offset.checked_add(count as u64)? > view.cycle.frame_period {
+                    return None;
+                }
+                let local_start = view.cycle.start_frame.checked_add(local_offset)?;
+                let (micro_bpm, mut formula) = view
+                    .canonical
+                    .single_constant_tempo_beat_formula(local_start, count)?;
+                let first_local = formula.beat_raw_at(0);
+                let last_local = formula.beat_raw_at(count - 1);
+                if first_local < view.cycle.start_beat.raw()
+                    || last_local >= view.cycle.end_beat.raw()
+                    || (local_offset == 0 && first_local != view.cycle.start_beat.raw())
+                {
+                    return None;
+                }
+                if cycles > 0 {
+                    let lift =
+                        u128::from(cycles).checked_mul(u128::from(view.cycle.beat_period))?;
+                    let max_raw = u128::from(last_local)
+                        .checked_add(lift)?
+                        .checked_add(u128::from(formula.step_q) + 1)?;
+                    if max_raw > u128::from(u64::MAX) {
+                        return None;
+                    }
+                    let lift = u64::try_from(lift).ok()?;
+                    formula.base_q = formula.base_q.checked_add(lift)?;
+                }
+                Some((micro_bpm, formula))
+            }
+            Self::Anchored(_) => None,
+        }
+    }
+
     /// Fill `out` with exact `frame_to_beat(start_frame + i)` values and return
     /// the constant local `micro_bpm` when the entire range stays inside one
     /// tempo segment (and one periodic cycle, if looping). Returns `None` to

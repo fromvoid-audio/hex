@@ -1171,6 +1171,39 @@ fn lpt_affinity_caches_steady_state_plan_and_matches_serial() {
     );
 }
 
+#[test]
+fn lpt_cache_retains_three_distinct_wave_topologies_without_thrashing() {
+    let mut pool = AudioWorkerPool::new(3, 48_000).unwrap();
+    pool.lpt_plan_dirty = false;
+    for (i, ewma) in pool.owner_ewma_ns.iter_mut().enumerate().take(32) {
+        *ewma = 5_000 + (i as u32) * 200;
+    }
+
+    let pass0: Vec<usize> = (0..22).collect();
+    let pass1: Vec<usize> = (22..36).collect();
+    let pass2: Vec<usize> = (36..44).collect();
+    let waves = [&pass0[..], &pass1[..], &pass2[..]];
+
+    // Populate all 3 passes on the first callback cycle.
+    for owners in waves {
+        pool.slot_owners[..owners.len()].copy_from_slice(owners);
+        pool.apply_plan_for_wave(owners.len(), 4);
+    }
+    assert_eq!(pool.lpt_cache[0].total, 22);
+    assert_eq!(pool.lpt_cache[1].total, 14);
+    assert_eq!(pool.lpt_cache[2].total, 8);
+
+    // Subsequent cycles must hit their existing cache slots without overwriting any entry.
+    let expected_slots = [0usize, 1, 2];
+    for _ in 0..5 {
+        for (owners, &expected_slot) in waves.iter().zip(expected_slots.iter()) {
+            pool.slot_owners[..owners.len()].copy_from_slice(owners);
+            pool.apply_plan_for_wave(owners.len(), 4);
+            assert_eq!(pool.lpt_last_hit, Some(expected_slot));
+        }
+    }
+}
+
 struct TempStreamWav {
     path: std::path::PathBuf,
     frames: u64,

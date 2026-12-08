@@ -598,12 +598,7 @@ impl SessionPlayback {
                     self.main_serial_latency_frames(),
                 );
             }
-            if !upstream_frame_routing
-                && chunk_frames > 1
-                && self.compensation.as_ref().is_some_and(|runtime| {
-                    runtime.delays.running_stamp_streak() >= runtime.horizon()
-                })
-            {
+            if !upstream_frame_routing && chunk_frames > 1 && self.compensation.is_some() {
                 let (stamps, stamp_summary) = self.fill_compensated_stamps_incoming(
                     performance_frame,
                     arrangement_frame,

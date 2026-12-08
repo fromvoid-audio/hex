@@ -24,6 +24,7 @@ pub(crate) struct OriginWindow<'a> {
     pub(crate) incoming: IncomingStamps<'a>,
     pub(crate) delay: u32,
     pub(crate) incoming_summary: Option<IncomingStampSummary>,
+    pub(crate) base_offset: usize,
 }
 
 impl<'a> OriginWindow<'a> {
@@ -38,6 +39,7 @@ impl<'a> OriginWindow<'a> {
             incoming: IncomingStamps::Slice(incoming),
             delay,
             incoming_summary: None,
+            base_offset: 0,
         }
     }
 
@@ -53,7 +55,43 @@ impl<'a> OriginWindow<'a> {
             incoming,
             delay,
             incoming_summary,
+            base_offset: 0,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn subwindow(&self, start: usize) -> Self {
+        Self {
+            history: self.history,
+            incoming: self.incoming,
+            delay: self.delay,
+            incoming_summary: self.incoming_summary,
+            base_offset: self.base_offset + start,
+        }
+    }
+
+    /// Return the exclusive end index (`> start`, `<= count`) of the maximal
+    /// contiguous sub-run starting at `start` where `input` and `output` keep
+    /// constant running state and authored clock epoch.
+    pub(crate) fn next_clock_subrun_end(
+        input: &Self,
+        output: &Self,
+        start: usize,
+        count: usize,
+    ) -> usize {
+        let key_at = |i: usize| {
+            (
+                input.transport_is_running_at(i),
+                output.transport_is_running_at(i),
+                input.authored_clock_epoch_at_offset(i),
+            )
+        };
+        let key_start = key_at(start);
+        let mut end = start + 1;
+        while end < count && key_at(end) == key_start {
+            end += 1;
+        }
+        end
     }
 
     #[cfg(test)]
@@ -74,149 +112,168 @@ impl<'a> OriginWindow<'a> {
 
     #[inline]
     pub(crate) fn stamp(&self, offset: usize) -> Option<TransportStamp> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.stamp(upcoming)
         } else {
-            self.history.stamp_at_delay((delay - offset - 1) as u32)
+            self.history.stamp_at_delay((delay - abs - 1) as u32)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn transport_is_running_at(&self, offset: usize) -> Option<bool> {
+        let abs = self.base_offset.checked_add(offset)?;
+        let delay = self.delay as usize;
+        if let Some(upcoming) = abs.checked_sub(delay) {
+            self.incoming.transport_is_running(upcoming)
+        } else {
+            self.history
+                .transport_is_running_at_delay((delay - abs - 1) as u32)
         }
     }
 
     #[inline]
     pub(crate) fn arrangement_frame_and_running(&self, offset: usize) -> Option<(u64, bool)> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             let arr = self.incoming.arrangement_frame(upcoming)?;
             let running = self.incoming.transport_is_running(upcoming)?;
             Some((arr, running))
         } else {
             self.history
-                .arrangement_frame_and_running_at_delay((delay - offset - 1) as u32)
+                .arrangement_frame_and_running_at_delay((delay - abs - 1) as u32)
         }
     }
 
     #[inline]
-    fn running_frames(&self, offset: usize) -> Option<(u64, u64)> {
+    fn running_frames_abs(&self, abs: usize) -> Option<(u64, u64)> {
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.running_frames(upcoming)
         } else {
             self.history
-                .running_frames_at_delay((delay - offset - 1) as u32)
+                .running_frames_at_delay((delay - abs - 1) as u32)
         }
     }
 }
 
 impl NativeInstrumentClock for OriginWindow<'_> {
     fn arrangement_meter_at_offset(&self, offset: usize) -> Option<(u8, u8)> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.meter(upcoming)
         } else {
-            self.history.meter_at_delay((delay - offset - 1) as u32)
+            self.history.meter_at_delay((delay - abs - 1) as u32)
         }
     }
     fn arrangement_cycle_at_offset(&self, offset: usize) -> Option<(u64, u64)> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.cycle_beats_raw(upcoming)
         } else {
             self.history
-                .cycle_beats_raw_at_delay((delay - offset - 1) as u32)
+                .cycle_beats_raw_at_delay((delay - abs - 1) as u32)
         }
     }
     fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.performance_beat_raw(upcoming)
         } else {
             self.history
-                .performance_beat_raw_at_delay((delay - offset - 1) as u32)
+                .performance_beat_raw_at_delay((delay - abs - 1) as u32)
         }
     }
     fn tempo_micro_bpm_at_offset(&self, offset: usize) -> Option<u32> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.tempo_micro_bpm(upcoming)
         } else {
             self.history
-                .tempo_micro_bpm_at_delay((delay - offset - 1) as u32)
+                .tempo_micro_bpm_at_delay((delay - abs - 1) as u32)
         }
     }
     fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.arrangement_beat_raw(upcoming)
         } else {
             self.history
-                .arrangement_beat_raw_at_delay((delay - offset - 1) as u32)
+                .arrangement_beat_raw_at_delay((delay - abs - 1) as u32)
         }
     }
     fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.arrangement_frame(upcoming)
         } else {
             self.history
-                .arrangement_frame_at_delay((delay - offset - 1) as u32)
+                .arrangement_frame_at_delay((delay - abs - 1) as u32)
         }
     }
     fn authored_clock_epoch_at_offset(&self, offset: usize) -> Option<std::num::NonZeroU64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.authored_clock_epoch(upcoming)
         } else {
             self.history
-                .authored_clock_epoch_at_delay((delay - offset - 1) as u32)
+                .authored_clock_epoch_at_delay((delay - abs - 1) as u32)
         }
     }
     fn authored_arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.running_arrangement_frame(upcoming)
         } else {
             self.history
-                .running_arrangement_frame_at_delay((delay - offset - 1) as u32)
+                .running_arrangement_frame_at_delay((delay - abs - 1) as u32)
         }
     }
     fn loop_pass_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.loop_pass(upcoming)
         } else {
-            self.history.loop_pass_at_delay((delay - offset - 1) as u32)
+            self.history.loop_pass_at_delay((delay - abs - 1) as u32)
         }
     }
     fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let abs = self.base_offset.checked_add(offset)?;
         let delay = self.delay as usize;
-        if let Some(upcoming) = offset.checked_sub(delay) {
+        if let Some(upcoming) = abs.checked_sub(delay) {
             self.incoming.running_performance_frame(upcoming)
         } else {
             self.history
-                .running_performance_frame_at_delay((delay - offset - 1) as u32)
+                .running_performance_frame_at_delay((delay - abs - 1) as u32)
         }
     }
     fn transport_is_running(&self) -> Option<bool> {
-        let delay = self.delay as usize;
-        if delay == 0 {
-            self.incoming.transport_is_running(0)
-        } else {
-            self.history
-                .transport_is_running_at_delay((delay - 1) as u32)
-        }
+        self.transport_is_running_at(0)
     }
     fn contiguous_running_frames(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
         if len == 0 || !self.transport_is_running()? {
             return None;
         }
-        let (arr0, perf0) = self.running_frames(first_offset)?;
+        let abs_first = self.base_offset.checked_add(first_offset)?;
+        let (arr0, perf0) = self.running_frames_abs(abs_first)?;
         arr0.checked_add((len - 1) as u64)?;
         perf0.checked_add((len - 1) as u64)?;
         let delay = self.delay as usize;
-        let end = first_offset.checked_add(len)?;
+        let end = abs_first.checked_add(len)?;
         // O(1) sufficient proof using history streak + certified incoming summary;
         // falls back to the exact scan whenever any portion is non-uniform.
-        let hist_needed = delay.saturating_sub(first_offset);
+        let hist_needed = delay.saturating_sub(abs_first);
         let streak = self.history.stamp_streak();
         let hist_ok =
             hist_needed == 0 || (streak.contiguous_running_streak as usize) >= hist_needed;
@@ -239,19 +296,19 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             }
         }
         let hist_end = end.min(delay);
-        for offset in (first_offset + 1)..hist_end {
+        for offset in (abs_first + 1)..hist_end {
             let (arr, perf) = self
                 .history
                 .running_frames_at_delay((delay - offset - 1) as u32)?;
-            let delta = (offset - first_offset) as u64;
+            let delta = (offset - abs_first) as u64;
             if arr != arr0 + delta || perf != perf0 + delta {
                 return None;
             }
         }
         if end > delay {
-            let inc_start = (first_offset + 1).max(delay);
-            let mut expected_arr = arr0 + (inc_start - first_offset) as u64;
-            let mut expected_perf = perf0 + (inc_start - first_offset) as u64;
+            let inc_start = (abs_first + 1).max(delay);
+            let mut expected_arr = arr0 + (inc_start - abs_first) as u64;
+            let mut expected_perf = perf0 + (inc_start - abs_first) as u64;
             for upcoming in (inc_start - delay)..(end - delay) {
                 let (arr, perf) = self.incoming.running_frames(upcoming)?;
                 if arr != expected_arr || perf != expected_perf {
@@ -268,9 +325,10 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             return None;
         }
         let tempo = self.tempo_micro_bpm_at_offset(first_offset)?;
+        let abs_first = self.base_offset.checked_add(first_offset)?;
         let delay = self.delay as usize;
-        let end = first_offset.checked_add(len)?;
-        let hist_needed = delay.saturating_sub(first_offset);
+        let end = abs_first.checked_add(len)?;
+        let hist_needed = delay.saturating_sub(abs_first);
         let streak = self.history.stamp_streak();
         let hist_ok = hist_needed == 0
             || (streak.last_tempo == Some(tempo)
@@ -285,7 +343,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             return Some(tempo);
         }
         let hist_end = end.min(delay);
-        for offset in (first_offset + 1)..hist_end {
+        for offset in (abs_first + 1)..hist_end {
             if self
                 .history
                 .tempo_micro_bpm_at_delay((delay - offset - 1) as u32)
@@ -295,7 +353,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             }
         }
         if end > delay {
-            let inc_start = (first_offset + 1).max(delay);
+            let inc_start = (abs_first + 1).max(delay);
             for upcoming in (inc_start - delay)..(end - delay) {
                 if self.incoming.tempo_micro_bpm(upcoming) != Some(tempo) {
                     return None;
@@ -309,9 +367,10 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             return None;
         }
         let first = self.arrangement_beat_at_offset(first_offset)?;
+        let abs_first = self.base_offset.checked_add(first_offset)?;
         let delay = self.delay as usize;
-        let end = first_offset.checked_add(len)?;
-        let hist_needed = delay.saturating_sub(first_offset);
+        let end = abs_first.checked_add(len)?;
+        let hist_needed = delay.saturating_sub(abs_first);
         let streak = self.history.stamp_streak();
         let hist_ok =
             hist_needed == 0 || (streak.monotonic_arr_beat_streak as usize) >= hist_needed;
@@ -328,13 +387,13 @@ impl NativeInstrumentClock for OriginWindow<'_> {
                     .incoming
                     .arrangement_beat_raw(0)
                     .is_some_and(|inc0_beat| inc0_beat >= streak.last_arr_beat);
-            if seam_ok && let Some(last) = self.arrangement_beat_at_offset(end - 1) {
+            if seam_ok && let Some(last) = self.arrangement_beat_at_offset(first_offset + len - 1) {
                 return Some((first, last));
             }
         }
         let mut prev = first;
         let hist_end = end.min(delay);
-        for offset in (first_offset + 1)..hist_end {
+        for offset in (abs_first + 1)..hist_end {
             let beat = self
                 .history
                 .arrangement_beat_raw_at_delay((delay - offset - 1) as u32)?;
@@ -344,7 +403,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
             prev = beat;
         }
         if end > delay {
-            let inc_start = (first_offset + 1).max(delay);
+            let inc_start = (abs_first + 1).max(delay);
             for upcoming in (inc_start - delay)..(end - delay) {
                 let beat = self.incoming.arrangement_beat_raw(upcoming)?;
                 if beat < prev {

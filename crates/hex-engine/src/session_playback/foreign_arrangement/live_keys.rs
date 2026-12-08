@@ -46,6 +46,10 @@ impl Gates {
         self.audition.advance(1);
     }
 
+    pub(super) fn advance_audition_by(&mut self, frames: u64) {
+        self.audition.advance(frames);
+    }
+
     pub(super) fn commit_audition(&self, input: &Input) {
         self.audition.commit(&input.root);
     }

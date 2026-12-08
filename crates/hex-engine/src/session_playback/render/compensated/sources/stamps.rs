@@ -102,29 +102,41 @@ impl SessionPlayback {
         let cycle_last = self
             .periodic_tempo_at(arrangement_frame + (count - 1) as u64)
             .map(|cycle| cycle.beat_range_raw());
-        if cycle_first == cycle_last
-            && self.periodic_tempo().is_none()
-            && self.clocks.anchor.is_none()
-            && performance_frame == arrangement_frame
-        {
+        if cycle_first == cycle_last && self.clocks.anchor.is_none() {
             let meter_map = session.meter_map();
             if meter_map.points().len() <= 1
-                && let Some((micro_bpm, beats)) = session
+                && let Some((arr_micro_bpm, beats)) = session
                     .timing()
                     .single_constant_tempo_beat_formula(arrangement_frame, count)
             {
-                let meter = meter_map.meter_at(hex_project::BeatTime::ZERO);
-                return Ok(Some(UniformStampRun {
-                    len: count,
-                    authored_clock_epoch: Some(self.clocks.authored_epoch),
-                    tempo_micro_bpm: micro_bpm,
-                    transport_is_running: self.clocks.playing,
-                    meter,
-                    cycle_beats_raw: cycle_first,
-                    loop_pass,
-                    start_frame: arrangement_frame,
-                    beats,
-                }));
+                let timing = timing_view_for(session, self.periodic_tempo(), self.clocks.anchor);
+                let perf =
+                    if self.periodic_tempo().is_none() && performance_frame == arrangement_frame {
+                        Some((arr_micro_bpm, beats))
+                    } else {
+                        timing.single_constant_tempo_beat_formula(performance_frame, count)
+                    };
+                if let Some((micro_bpm, perf_beats)) = perf
+                    && perf_beats.factor_u64 == beats.factor_u64
+                    && perf_beats.step_q == beats.step_q
+                    && perf_beats.step_r == beats.step_r
+                {
+                    let meter = meter_map.meter_at(hex_project::BeatTime::ZERO);
+                    return Ok(Some(UniformStampRun {
+                        len: count,
+                        authored_clock_epoch: Some(self.clocks.authored_epoch),
+                        tempo_micro_bpm: micro_bpm,
+                        transport_is_running: self.clocks.playing,
+                        meter,
+                        cycle_beats_raw: cycle_first,
+                        loop_pass,
+                        start_frame: arrangement_frame,
+                        beats,
+                        start_perf_frame: performance_frame,
+                        perf_base_q: perf_beats.base_q,
+                        perf_base_r: perf_beats.base_r,
+                    }));
+                }
             }
         }
         Ok(None)

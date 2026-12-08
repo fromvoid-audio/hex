@@ -907,6 +907,9 @@ fn closed_stream_demand_refuses_unbound_return(feed: bool) {
 fn foreign_late_failure_silences_whole_callback_and_revokes_instead_of_replaying() {
     let (revision, mut foreign, _) = prepared(2, false);
     let mut runtime = SessionPlayback::new(revision).unwrap();
+    // Partition the 5-frame callback at frame 2 so the first segment `[0..2)`
+    // commits speculative foreign work before `[2..4)` fails mid-callback.
+    runtime.handoff_policy.transient_loop = Some(hex_project::LoopRegion::new(0, 2, true).unwrap());
     runtime.apply(SessionPlaybackCommand::Play).unwrap();
     foreign.fail_at = Some(2);
     let mut output = [[9.0; 2]; 5];
@@ -4051,4 +4054,194 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
     );
     assert!((ramp_up[299][0] - 0.1875).abs() < 1e-5);
     assert!((ramp_up[299][1] + 0.1875).abs() < 1e-5);
+}
+
+#[test]
+fn foreign_preroll_and_pause_transitions_batch_and_match_scalar_bit_for_bit() {
+    struct CountingForeign {
+        ring: [Frame; 19],
+        cursor: usize,
+        next_offset: usize,
+        segments: usize,
+    }
+    impl CountingForeign {
+        fn new() -> Self {
+            Self {
+                ring: [[0.0; 2]; 19],
+                cursor: 0,
+                next_offset: 0,
+                segments: 0,
+            }
+        }
+    }
+    impl ForeignProcessors for CountingForeign {
+        fn process_segment(
+            &mut self,
+            node: ForeignProcessorNode<'_>,
+            offset: usize,
+            frames: &mut [Frame],
+            _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        ) -> Result<(), DeviceContractError> {
+            assert_eq!(offset, self.next_offset);
+            assert!(!frames.is_empty());
+            self.segments += 1;
+            self.next_offset += frames.len();
+            for frame in frames {
+                let gain = if node.bypassed {
+                    1.0
+                } else {
+                    node.input_gain * 0.5
+                };
+                let mut copied = [frame[0] * gain, frame[1] * gain];
+                std::mem::swap(&mut copied, &mut self.ring[self.cursor]);
+                self.cursor = (self.cursor + 1) % self.ring.len();
+                *frame = copied;
+            }
+            Ok(())
+        }
+        fn reject_callback(&mut self) {}
+    }
+
+    // Track 0 has a lookahead Limiter (non-block-aligned latency) followed by a
+    // 19-frame foreign VST3 effect; Track 1 is a dry compensated sibling track.
+    let mut f = fixture(&[&[], &[]], 4096);
+    let track0 = f.tracks[0];
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track0,
+            before: None,
+            state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+        }))
+        .unwrap();
+    let Created::Device(foreign_dev) = f
+        .editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track0,
+            before: None,
+            state: state(19).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected foreign processor");
+    };
+    let owner = ProcessorChainOwner::Track(track0.value());
+    let definition = BorrowedDefinition {
+        binding_epoch: Some(1),
+        instances: vec![(
+            ProcessorInstanceIdentity::new(owner, foreign_dev.value()).unwrap(),
+            3,
+        )],
+        unbounded_tail: false,
+    };
+    let definitions: [&dyn NativeDeviceDefinition; 2] =
+        [&definition, &hex_devices::limiter::DEFINITION];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_effect_registry(
+            f.editor.project(),
+            &f.media,
+            Arc::new(SineTable::new()),
+            None,
+            &registry,
+        )
+        .unwrap(),
+    );
+    let horizon = revision.arrangement().main_latency_frames() as usize;
+    assert!(horizon > 32, "expected multi-block compensation horizon");
+
+    let mut block_rt = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar_rt = SessionPlayback::new(revision).unwrap();
+    let mut block_fx = CountingForeign::new();
+    let mut scalar_fx = CountingForeign::new();
+
+    const QUANTUM: usize = 32;
+    let blocks_per_phase = horizon / QUANTUM + 4;
+
+    let run_phase = |block_rt: &mut SessionPlayback,
+                     scalar_rt: &mut SessionPlayback,
+                     block_fx: &mut CountingForeign,
+                     scalar_fx: &mut CountingForeign,
+                     phase: &str| {
+        for cb in 0..blocks_per_phase {
+            let mut block_out = [[0.0_f32; 2]; QUANTUM];
+            block_fx.next_offset = 0;
+            block_fx.segments = 0;
+            block_rt
+                .render_with_foreign_processors(&mut block_out, None, None, None, block_fx)
+                .unwrap();
+            assert!(
+                block_fx.segments <= 3,
+                "{phase} cb={cb}: expected batched foreign segments (<=3), got {}",
+                block_fx.segments
+            );
+            if cb + 1 == blocks_per_phase {
+                if phase == "play_to_pause" {
+                    assert!(
+                        block_fx.segments <= 1,
+                        "{phase} cb={cb}: settled pause must dispatch at most 1 segment, got {}",
+                        block_fx.segments
+                    );
+                } else {
+                    assert_eq!(
+                        block_fx.segments, 1,
+                        "{phase} cb={cb}: steady state must dispatch 1 full-block segment"
+                    );
+                }
+            }
+
+            let mut scalar_out = [[0.0_f32; 2]; QUANTUM];
+            for sample in &mut scalar_out {
+                scalar_fx.next_offset = 0;
+                scalar_rt
+                    .render_with_foreign_processors(
+                        std::slice::from_mut(sample),
+                        None,
+                        None,
+                        None,
+                        scalar_fx,
+                    )
+                    .unwrap();
+            }
+            for i in 0..QUANTUM {
+                assert_eq!(
+                    [block_out[i][0].to_bits(), block_out[i][1].to_bits()],
+                    [scalar_out[i][0].to_bits(), scalar_out[i][1].to_bits()],
+                    "{phase} cb={cb} frame={i}: block output diverged from scalar"
+                );
+            }
+        }
+    };
+
+    // 1. Play startup pre-roll across the full compensation horizon.
+    block_rt.apply(SessionPlaybackCommand::Play).unwrap();
+    scalar_rt.apply(SessionPlaybackCommand::Play).unwrap();
+    run_phase(
+        &mut block_rt,
+        &mut scalar_rt,
+        &mut block_fx,
+        &mut scalar_fx,
+        "play_preroll",
+    );
+
+    // 2. Play-to-Pause transition across the full compensation horizon.
+    block_rt.apply(SessionPlaybackCommand::Pause).unwrap();
+    scalar_rt.apply(SessionPlaybackCommand::Pause).unwrap();
+    run_phase(
+        &mut block_rt,
+        &mut scalar_rt,
+        &mut block_fx,
+        &mut scalar_fx,
+        "play_to_pause",
+    );
+
+    // 3. Pause-to-Play resume across the full compensation horizon.
+    block_rt.apply(SessionPlaybackCommand::Play).unwrap();
+    scalar_rt.apply(SessionPlaybackCommand::Play).unwrap();
+    run_phase(
+        &mut block_rt,
+        &mut scalar_rt,
+        &mut block_fx,
+        &mut scalar_fx,
+        "pause_to_play",
+    );
 }

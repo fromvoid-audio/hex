@@ -77,6 +77,9 @@ impl SessionPlayback {
                 return Ok(None);
             }
             let horizon = compensation.horizon();
+            if compensation.delays.running_stamp_streak() < horizon {
+                return Ok(None);
+            }
             let horizon_usize = usize::try_from(horizon).unwrap_or(usize::MAX);
             let Some(hist) = compensation
                 .delays

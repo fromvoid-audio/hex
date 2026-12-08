@@ -212,7 +212,7 @@ impl CompensationRuntime {
     pub(crate) fn performance_beat_raw_at_delay(&self, delay_frames: u32) -> Option<u64> {
         self.query_delay(
             delay_frames,
-            |run, d| run.beat_raw_at_delay(d),
+            |run, d| run.perf_beat_raw_at_delay(d),
             |stamp| Some(stamp.performance_beat_raw),
         )
     }
@@ -276,7 +276,7 @@ impl CompensationRuntime {
             delay_frames,
             |run, d| {
                 run.transport_is_running
-                    .then(|| run.frame_at_delay(d))
+                    .then(|| run.perf_frame_at_delay(d))
                     .flatten()
             },
             |stamp| {
@@ -311,7 +311,7 @@ impl CompensationRuntime {
             delay_frames,
             |run, d| {
                 run.transport_is_running
-                    .then(|| run.frame_at_delay(d).map(|f| (f, f)))
+                    .then(|| run.frames_at_delay(d))
                     .flatten()
             },
             |stamp| {
@@ -334,16 +334,21 @@ impl CompensationRuntime {
         )
     }
 
-    /// Oldest already-staged frame the input can still see after a compatible
-    /// handoff. At the next render one new stamp is pushed before this read.
-    pub(crate) fn oldest_pending_stage_clock(&self, input_delay: u32) -> Option<NonZeroU64> {
-        let valid_len = match self.history_state().mode {
+    #[inline]
+    pub(crate) fn valid_stamp_len(&self) -> usize {
+        match self.history_state().mode {
             StampStorageMode::PureUniform(run) => run.len,
             StampStorageMode::Ring => self.stamps.valid_len(),
             StampStorageMode::RingWithBg(bg) => {
                 (self.stamps.valid_len() + bg.len).min(self.stamps.capacity())
             }
-        };
+        }
+    }
+
+    /// Oldest already-staged frame the input can still see after a compatible
+    /// handoff. At the next render one new stamp is pushed before this read.
+    pub(crate) fn oldest_pending_stage_clock(&self, input_delay: u32) -> Option<NonZeroU64> {
+        let valid_len = self.valid_stamp_len();
         let index = valid_len.min(input_delay as usize).checked_sub(1)?;
         self.authored_clock_epoch_at_delay(index as u32)
     }
