@@ -441,17 +441,13 @@ impl LiveNoteInput {
         let Some(word) = event.encode() else {
             return Err(self.fault_activation(activation, LiveNotePublishError::InvalidEvent));
         };
-        if self
-            .writer
-            .compare_exchange(
-                WRITER_IDLE,
-                WRITER_PRODUCER,
-                Ordering::Acquire,
-                Ordering::Relaxed,
-            )
-            .is_err()
-        {
-            if self.writer.load(Ordering::Acquire) == WRITER_CONTROL {
+        if let Err(observed) = self.writer.compare_exchange(
+            WRITER_IDLE,
+            WRITER_PRODUCER,
+            Ordering::Acquire,
+            Ordering::Acquire,
+        ) {
+            if observed == WRITER_CONTROL {
                 return Err(LiveNotePublishError::Busy);
             }
             return Err(self.fault_activation(activation, LiveNotePublishError::ConcurrentProducer));
@@ -884,6 +880,69 @@ mod tests {
         input.writer.store(WRITER_IDLE, Ordering::Relaxed);
         let fresh = input.begin_activation_on_control().unwrap();
         assert_eq!(fresh.epoch(), current.epoch() + 1);
+    }
+
+    #[test]
+    fn control_contention_during_publish_never_faults_as_concurrent_producer() {
+        let input = std::sync::Arc::new(LiveNoteInput::default());
+        let token = input.current_activation_on_control().unwrap();
+
+        // Direct deterministic check while WRITER_CONTROL is held.
+        input.writer.store(WRITER_CONTROL, Ordering::Release);
+        assert_eq!(
+            input.publish_at(token, on(60, 100), 1_000),
+            Err(LiveNotePublishError::Busy)
+        );
+        assert!(!input.rejected());
+        assert!(!input.is_cancelled());
+        assert!(input.same_current_activation(token));
+        input.writer.store(WRITER_IDLE, Ordering::Release);
+
+        // Concurrent toggling of WRITER_CONTROL <-> WRITER_IDLE against a single
+        // producer must only yield Ok, Full, or Busy — never ConcurrentProducer.
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let control_input = std::sync::Arc::clone(&input);
+        let control_stop = std::sync::Arc::clone(&stop);
+        let control = std::thread::spawn(move || {
+            while !control_stop.load(Ordering::Relaxed) {
+                if control_input
+                    .writer
+                    .compare_exchange(
+                        WRITER_IDLE,
+                        WRITER_CONTROL,
+                        Ordering::Acquire,
+                        Ordering::Relaxed,
+                    )
+                    .is_ok()
+                {
+                    control_input.writer.store(WRITER_IDLE, Ordering::Release);
+                }
+            }
+        });
+
+        let mut published = 0usize;
+        for i in 0..5_000_u64 {
+            match input.publish_at(token, on(60, 100), i) {
+                Ok(()) => {
+                    published += 1;
+                    if published >= 64 {
+                        let batch = input.snapshot().unwrap();
+                        let count = batch.events().len();
+                        input.commit(&batch, count).unwrap();
+                        published = 0;
+                    }
+                }
+                Err(LiveNotePublishError::Busy) => {}
+                Err(other) => {
+                    panic!("unexpected publish error under control contention: {other:?}")
+                }
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        control.join().unwrap();
+        assert!(!input.rejected());
+        assert!(!input.is_cancelled());
+        assert!(input.same_current_activation(token));
     }
 
     #[test]
