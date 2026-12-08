@@ -323,6 +323,18 @@ fn sync_parent_directory(parent: &Path) -> io::Result<()> {
     }
 }
 
+fn reject_symlink_target(target: &Path) -> io::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "outbox target must not be a symlink",
+        ));
+    }
+    Ok(())
+}
+
 fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
         return Err(io::Error::new(
@@ -330,31 +342,29 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
             "report exceeds outbox file size limit",
         ));
     }
-    if let Ok(meta) = fs::symlink_metadata(target)
-        && meta.file_type().is_symlink()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "outbox target must not be a symlink",
-        ));
-    }
+    reject_symlink_target(target)?;
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid outbox target"))?;
     let parent = target
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid outbox target"))?;
     ensure_private_dir(parent)?;
-    let mut stage = tempfile::NamedTempFile::new_in(parent)?;
+    // Canonicalize the parent directory before staging so legitimate symlinked
+    // parent directories resolve to a real directory whose `O_DIRECTORY | O_NOFOLLOW`
+    // fsync succeeds, while symlinked leaf targets remain rejected.
+    let canonical_parent = fs::canonicalize(parent)?;
+    let canonical_target = canonical_parent.join(file_name);
+    reject_symlink_target(&canonical_target)?;
+    let mut stage = tempfile::NamedTempFile::new_in(&canonical_parent)?;
     stage.write_all(bytes)?;
     stage.as_file().sync_all()?;
-    if let Ok(meta) = fs::symlink_metadata(target)
-        && meta.file_type().is_symlink()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "outbox target must not be a symlink",
-        ));
-    }
-    stage.persist(target).map_err(|error| error.error)?;
-    sync_parent_directory(parent)?;
+    reject_symlink_target(&canonical_target)?;
+    stage
+        .persist(&canonical_target)
+        .map_err(|error| error.error)?;
+    sync_parent_directory(&canonical_parent)?;
     Ok(())
 }
 
@@ -709,6 +719,68 @@ mod tests {
         assert_eq!(fs::read(&referent).unwrap(), b"original-bytes");
         assert!(
             fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn outbox_enqueue_and_retry_succeed_through_symlinked_parent_directory() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real-outbox");
+        fs::create_dir_all(&real_dir).unwrap();
+        let linked_dir = dir.path().join("linked-outbox");
+        symlink(&real_dir, &linked_dir).unwrap();
+
+        let outbox = ReportOutbox::new(linked_dir);
+        let request_id = "22222222-2222-4222-8222-222222222222";
+        let env = ReportEnvelope::with_request_id(
+            request_id.into(),
+            2,
+            ReportKind::Bug,
+            "symlinked parent".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+
+        outbox.enqueue(&env).unwrap();
+        assert!(real_dir.join(format!("{request_id}.json")).is_file());
+        let pending = outbox.list_pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].attempts, 0);
+
+        outbox.record_failure(request_id, "transient").unwrap();
+        let pending = outbox.list_pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].attempts, 1);
+        assert_eq!(pending[0].last_error.as_deref(), Some("transient"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_refuses_symlink_leaf_inside_symlinked_parent() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real-outbox");
+        fs::create_dir_all(&real_dir).unwrap();
+        let linked_dir = dir.path().join("linked-outbox");
+        symlink(&real_dir, &linked_dir).unwrap();
+
+        let referent = dir.path().join("referent.json");
+        fs::write(&referent, b"original-bytes").unwrap();
+        let leaf = real_dir.join("target.json");
+        symlink(&referent, &leaf).unwrap();
+
+        let err = atomic_write(&linked_dir.join("target.json"), b"replacement").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&referent).unwrap(), b"original-bytes");
+        assert!(
+            fs::symlink_metadata(&leaf)
                 .unwrap()
                 .file_type()
                 .is_symlink()

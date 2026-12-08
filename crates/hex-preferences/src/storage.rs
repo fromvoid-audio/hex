@@ -239,36 +239,45 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
     Ok(Some(bytes))
 }
 
-pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> Result<(), PreferencesError> {
+fn reject_symlink_target(path: &Path) -> io::Result<()> {
     if let Ok(meta) = fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "preferences target must not be a symlink",
-        )
-        .into());
+        ));
     }
+    Ok(())
+}
+
+pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> Result<(), PreferencesError> {
+    reject_symlink_target(path)?;
+    let file_name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "preferences path must include a file name",
+        )
+    })?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let (temporary_path, mut temporary_file) = create_temporary(parent, path.file_name())?;
+    // Canonicalize the parent directory before staging so legitimate symlinked
+    // parent directories resolve to a real directory whose `O_DIRECTORY | O_NOFOLLOW`
+    // fsync succeeds, while symlinked leaf targets remain rejected.
+    let canonical_parent = fs::canonicalize(parent)?;
+    let canonical_target = canonical_parent.join(file_name);
+    reject_symlink_target(&canonical_target)?;
+    let (temporary_path, mut temporary_file) = create_temporary(&canonical_parent, file_name)?;
     let result = (|| {
         temporary_file.write_all(bytes)?;
         temporary_file.sync_all()?;
         drop(temporary_file);
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && meta.file_type().is_symlink()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "preferences target must not be a symlink",
-            ));
-        }
-        fs::rename(&temporary_path, path)?;
-        sync_directory(parent)?;
+        reject_symlink_target(&canonical_target)?;
+        fs::rename(&temporary_path, &canonical_target)?;
+        sync_directory(&canonical_parent)?;
         Ok::<(), io::Error>(())
     })();
     if result.is_err() {
@@ -324,9 +333,8 @@ pub(crate) fn total_native_path_bytes(paths: &[PathBuf]) -> usize {
 
 fn create_temporary(
     parent: &Path,
-    target_name: Option<&std::ffi::OsStr>,
+    target_name: &std::ffi::OsStr,
 ) -> Result<(PathBuf, File), PreferencesError> {
-    let target_name = target_name.unwrap_or_else(|| std::ffi::OsStr::new("preferences"));
     for _ in 0..TEMPORARY_ATTEMPTS {
         let sequence = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
         let mut name = OsString::from(".");
@@ -441,5 +449,65 @@ impl TestDirectory {
 impl Drop for TestDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn atomic_save_succeeds_through_symlinked_parent_directory() {
+        let root = TestDirectory::new("hex-prefs-symlink-parent");
+        let real_dir = root.0.join("real");
+        fs::create_dir_all(&real_dir).unwrap();
+        let linked_dir = root.0.join("linked");
+        symlink(&real_dir, &linked_dir).unwrap();
+
+        let target = linked_dir.join("prefs.json");
+        atomic_save(&target, br#"{"version":1}"#).unwrap();
+        assert_eq!(
+            fs::read(real_dir.join("prefs.json")).unwrap(),
+            br#"{"version":1}"#
+        );
+        assert_eq!(
+            read_document(&target).unwrap().as_deref(),
+            Some(&br#"{"version":1}"#[..])
+        );
+
+        // Overwriting an existing file through the symlinked parent also succeeds.
+        atomic_save(&target, br#"{"version":2}"#).unwrap();
+        assert_eq!(
+            fs::read(real_dir.join("prefs.json")).unwrap(),
+            br#"{"version":2}"#
+        );
+    }
+
+    #[test]
+    fn atomic_save_refuses_symlink_leaf_inside_symlinked_parent() {
+        let root = TestDirectory::new("hex-prefs-symlink-leaf");
+        let real_dir = root.0.join("real");
+        fs::create_dir_all(&real_dir).unwrap();
+        let linked_dir = root.0.join("linked");
+        symlink(&real_dir, &linked_dir).unwrap();
+
+        let referent = root.0.join("referent.json");
+        fs::write(&referent, b"original").unwrap();
+        let leaf = real_dir.join("prefs.json");
+        symlink(&referent, &leaf).unwrap();
+
+        let err = atomic_save(&linked_dir.join("prefs.json"), b"replacement").unwrap_err();
+        assert!(matches!(
+            err,
+            PreferencesError::Io(io_err) if io_err.kind() == io::ErrorKind::InvalidInput
+        ));
+        assert_eq!(fs::read(&referent).unwrap(), b"original");
+        assert!(
+            fs::symlink_metadata(&leaf)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }
