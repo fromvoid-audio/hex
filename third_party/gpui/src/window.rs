@@ -4479,7 +4479,9 @@ impl Window {
             if let Some(mut listener) = listener {
                 listener(event, self, cx);
                 if let Some(capture) = &mut self.pointer_capture {
-                    capture.listener = Some(listener);
+                    if capture.listener.is_none() {
+                        capture.listener = Some(listener);
+                    }
                 }
             }
             // No underlying action, wheel, raw listener or trailing click can

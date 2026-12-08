@@ -104,7 +104,7 @@ where
                 child = parent;
             }
         }
-        let order = reserved.unwrap_or_else(|| order + 1);
+        let order = reserved.unwrap_or_else(|| order.saturating_add(1));
         let nonempty = bounds.intersects(&bounds);
         let target_leaf = if let Node::Leaf {
             bounds: old,
