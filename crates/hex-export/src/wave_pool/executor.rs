@@ -183,16 +183,25 @@ impl WaveExecutor for OfflineWaveExecutor {
         }
 
         // Wait for each dispatched worker and immediately reclaim its slot pointers.
+        // Bound active spinning before yielding so oversubscribed exports do not
+        // starve workers competing for the same CPU cores.
+        const COORDINATOR_SPIN_BUDGET: u32 = 256;
         let mut degraded = false;
         for w in 0..active_workers {
             let target = self.worker_epochs[w];
             let ch = &self.shared.channels[w];
+            let mut spins = 0_u32;
             while ch.done_epoch.0.load(Acquire) != target {
                 if self.shared.degraded.load(Acquire) {
                     degraded = true;
                     break;
                 }
-                std::hint::spin_loop();
+                if spins < COORDINATOR_SPIN_BUDGET {
+                    spins += 1;
+                    std::hint::spin_loop();
+                } else {
+                    std::thread::yield_now();
+                }
             }
             let mut batch = lock_unpoison(&ch.batch);
             let count = batch.len;

@@ -766,3 +766,82 @@ fn changed_render_never_replaces_a_confirmed_destination() {
         }
     }
 }
+
+#[test]
+fn digest_contents_retries_interrupted_reads_on_full_and_sampled_paths() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    struct InterruptingReader {
+        len: u64,
+        pos: u64,
+        interrupt_every: usize,
+        calls: usize,
+    }
+    impl Read for InterruptingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.calls.is_multiple_of(self.interrupt_every) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "simulated EINTR",
+                ));
+            }
+            if self.pos >= self.len {
+                return Ok(0);
+            }
+            let remaining = (self.len - self.pos) as usize;
+            let n = buf.len().min(remaining).min(1024);
+            for (i, slot) in buf[..n].iter_mut().enumerate() {
+                *slot = ((self.pos + i as u64) & 0xff) as u8;
+            }
+            self.pos += n as u64;
+            Ok(n)
+        }
+    }
+    impl Seek for InterruptingReader {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            let next = match pos {
+                SeekFrom::Start(offset) => offset,
+                SeekFrom::End(delta) => self.len.saturating_add_signed(delta),
+                SeekFrom::Current(delta) => self.pos.saturating_add_signed(delta),
+            };
+            self.pos = next;
+            Ok(next)
+        }
+    }
+
+    // Full-file digest path (<= 64 MiB)
+    let mut clean_small = InterruptingReader {
+        len: 4096,
+        pos: 0,
+        interrupt_every: usize::MAX,
+        calls: 0,
+    };
+    let mut interrupted_small = InterruptingReader {
+        len: 4096,
+        pos: 0,
+        interrupt_every: 2,
+        calls: 0,
+    };
+    let expected_small = publication::digest_contents(&mut clean_small, 4096).unwrap();
+    let actual_small = publication::digest_contents(&mut interrupted_small, 4096).unwrap();
+    assert_eq!(actual_small, expected_small);
+
+    // Sampled-window digest path (> 64 MiB)
+    let big_len = 70 * 1024 * 1024_u64;
+    let mut clean_big = InterruptingReader {
+        len: big_len,
+        pos: 0,
+        interrupt_every: usize::MAX,
+        calls: 0,
+    };
+    let mut interrupted_big = InterruptingReader {
+        len: big_len,
+        pos: 0,
+        interrupt_every: 3,
+        calls: 0,
+    };
+    let expected_big = publication::digest_contents(&mut clean_big, big_len).unwrap();
+    let actual_big = publication::digest_contents(&mut interrupted_big, big_len).unwrap();
+    assert_eq!(actual_big, expected_big);
+}

@@ -67,6 +67,8 @@ pub struct PreparedReplacement<'a> {
     target: &'a Path,
     expected: &'a FileToken,
     bytes: Vec<u8>,
+    version: u32,
+    capabilities: Option<Vec<String>>,
     requires_confirmation: bool,
 }
 
@@ -79,12 +81,15 @@ pub fn prepare_replacement_within<'a>(
     limit: usize,
 ) -> Result<PreparedReplacement<'a>, StorageError> {
     let bytes = encode(project)?;
+    let (version, capabilities) = FileToken::encoded_metadata(project);
     let requires_confirmation = expected.requires_schema_upgrade_for(project)
         || (expected.byte_len() <= limit && bytes.len() > limit);
     Ok(PreparedReplacement {
         target,
         expected,
         bytes,
+        version,
+        capabilities,
         requires_confirmation,
     })
 }
@@ -101,7 +106,7 @@ impl PreparedReplacement<'_> {
         replace_encoded_with_hooks(
             self.target,
             self.expected,
-            || Ok(self.bytes),
+            || Ok((self.bytes, self.version, self.capabilities)),
             sync_parent,
             sync_parent,
             || Ok(()),
@@ -205,7 +210,11 @@ fn replace_with_hooks(
     replace_encoded_with_hooks(
         target,
         expected,
-        || encode(project),
+        || {
+            let bytes = encode(project)?;
+            let (version, capabilities) = FileToken::encoded_metadata(project);
+            Ok((bytes, version, capabilities))
+        },
         sync_recovery_directory,
         sync_project_directory,
         before_project_rename,
@@ -213,10 +222,12 @@ fn replace_with_hooks(
     )
 }
 
+type EncodedReplacement = (Vec<u8>, u32, Option<Vec<String>>);
+
 fn replace_encoded_with_hooks(
     target: &Path,
     expected: &FileToken,
-    encode_project: impl FnOnce() -> Result<Vec<u8>, StorageError>,
+    encode_project: impl FnOnce() -> Result<EncodedReplacement, StorageError>,
     sync_recovery_directory: impl FnOnce(&Path) -> io::Result<()>,
     sync_project_directory: impl FnOnce(&Path) -> io::Result<()>,
     before_project_rename: impl FnOnce() -> io::Result<()>,
@@ -236,7 +247,7 @@ fn replace_encoded_with_hooks(
             None
         }
     };
-    let new_bytes = encode_project()?;
+    let (new_bytes, version, capabilities) = encode_project()?;
     let header = envelope_header(&basename, expected.byte_len())?;
 
     let mut project_temp = prepare_temp(&parent, &new_bytes, Some(target_permissions.clone()))?;
@@ -338,7 +349,7 @@ fn replace_encoded_with_hooks(
     })?;
     project_temp.disarm();
 
-    let token = FileToken::from_validated_bytes(new_bytes.into());
+    let token = FileToken::from_decoded(new_bytes.into(), 0, version, capabilities);
     let warning = sync_project_directory(&parent)
         .err()
         .map(|source| ReplaceWarning {
@@ -1124,6 +1135,58 @@ mod tests {
         assert_eq!(load(&target).expect("latest project"), third);
         assert_eq!(load_recovery(&target).expect("recovery").project, second);
         third_outcome.token.check_unchanged(&target).unwrap();
+    }
+
+    #[test]
+    fn modern_manifest_replacement_skips_json_reparse() {
+        let dir = TestDir::new();
+        let target = dir.0.join("manifest.hex");
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "lead".into(),
+                },
+            ))
+            .unwrap();
+        // Force a schema >= 126 capability-manifest project via arrangement locator.
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 0 },
+            ))
+            .unwrap();
+        let first = editor.project().clone();
+        assert!(
+            crate::schema_version_for(&first) >= crate::CAPABILITY_MANIFEST_SCHEMA_VERSION,
+            "fixture must encode as a >= 126 capability-manifest document"
+        );
+        save_new(&target, &first).expect("initial save");
+        let (_, first_token) = load_with_token(&target).expect("load token");
+
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+            ))
+            .unwrap();
+        let second = editor.project().clone();
+
+        crate::reset_json_parse_count();
+        let replaced = replace_existing(&target, &first_token, &second).expect("replace_existing");
+        assert_eq!(
+            crate::json_parse_count(),
+            0,
+            "replace_existing must build FileToken without re-parsing freshly encoded JSON"
+        );
+
+        let prepared = prepare_replacement_within(&target, &replaced.token, &second, usize::MAX)
+            .expect("prepare replacement");
+        crate::reset_json_parse_count();
+        let _ = prepared.publish().expect("publish prepared replacement");
+        assert_eq!(
+            crate::json_parse_count(),
+            0,
+            "PreparedReplacement::publish must not re-parse freshly encoded JSON"
+        );
     }
 }
 

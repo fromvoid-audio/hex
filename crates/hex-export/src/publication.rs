@@ -18,7 +18,7 @@ const FULL_DIGEST_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const SAMPLED_WINDOW_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ContentDigest {
+pub(super) struct ContentDigest {
     sha256: [u8; 32],
     full_file: bool,
 }
@@ -279,7 +279,19 @@ thread_local! {
     pub(super) static DIGEST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn digest_contents(file: &mut File, expected_len: u64) -> io::Result<ContentDigest> {
+fn read_retry_eintr(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
+pub(super) fn digest_contents<R: Read + Seek>(
+    file: &mut R,
+    expected_len: u64,
+) -> io::Result<ContentDigest> {
     #[cfg(test)]
     DIGEST_READS.with(|n| n.set(n.get() + 1));
     let mut hasher = Sha256::new();
@@ -288,7 +300,7 @@ fn digest_contents(file: &mut File, expected_len: u64) -> io::Result<ContentDige
     if expected_len <= FULL_DIGEST_LIMIT_BYTES {
         let mut total = 0_u64;
         loop {
-            let n = file.read(&mut buf)?;
+            let n = read_retry_eintr(file, &mut buf)?;
             if n == 0 {
                 break;
             }
@@ -317,7 +329,7 @@ fn digest_contents(file: &mut File, expected_len: u64) -> io::Result<ContentDige
         let mut remaining = SAMPLED_WINDOW_BYTES;
         while remaining > 0 {
             let to_read = remaining.min(buf.len());
-            let n = file.read(&mut buf[..to_read])?;
+            let n = read_retry_eintr(file, &mut buf[..to_read])?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,

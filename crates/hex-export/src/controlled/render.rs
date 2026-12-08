@@ -260,7 +260,7 @@ pub fn render_prepared_with_options(
 
     let output_frames = processed.len() as u64;
     let output_start = if target_rate == source_rate { start } else { 0 };
-    publish_encoded_with_gain(
+    publish_encoded_preflighted_with_gain(
         path,
         crate::StagedRenderSpec {
             sample_rate: target_rate,
