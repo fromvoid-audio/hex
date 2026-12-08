@@ -4,10 +4,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
-    },
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -65,294 +62,13 @@ pub fn same_existing_file(left: &Path, right: &Path) -> bool {
     )
 }
 
-/// Maximum raw document size retained inline inside [`FileToken`].
-/// Larger documents (up to 512 MiB) retain only their exact byte length, SHA-256
-/// digest, and schema/capability metadata so opening a large project never pins
-/// hundreds of megabytes of raw JSON bytes in RAM for the session lifetime.
-pub(crate) const INLINE_TOKEN_BYTES_LIMIT: usize = 256 * 1024;
+mod token;
 
-/// Opaque exact-content snapshot, shared cheaply between owners.
-/// This is a content check, not a filesystem lock, identity or overwrite permit.
-#[derive(Clone)]
-pub struct FileToken(pub(super) Arc<TokenData>);
-
-struct InlineTokenBytes {
-    bytes: Box<[u8]>,
-    payload_start: usize,
-}
-
-pub(super) struct TokenData {
-    byte_len: usize,
-    sha256: [u8; 32],
-    inline_bytes: Option<InlineTokenBytes>,
-    version: Option<u32>,
-    capabilities: Option<Vec<String>>,
-}
-
-impl std::fmt::Debug for FileToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileToken")
-            .field("byte_count", &self.byte_len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl FileToken {
-    pub(super) fn byte_len(&self) -> usize {
-        self.0.byte_len
-    }
-
-    pub(super) fn sha256(&self) -> [u8; 32] {
-        self.0.sha256
-    }
-
-    pub(super) fn inline_bytes(&self) -> Option<&[u8]> {
-        self.0
-            .inline_bytes
-            .as_ref()
-            .map(|inline| &inline.bytes[inline.payload_start..])
-    }
-
-    /// Compare an in-memory encoded document against this token without requiring
-    /// raw bytes to be retained inline for large documents.
-    pub(super) fn matches_slice(&self, bytes: &[u8]) -> bool {
-        if bytes.len() != self.byte_len() {
-            return false;
-        }
-        match self.inline_bytes() {
-            Some(inline) => inline == bytes,
-            None => {
-                use sha2::{Digest, Sha256};
-                let digest: [u8; 32] = Sha256::digest(bytes).into();
-                digest == self.sha256()
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn bytes(&self) -> &[u8] {
-        self.inline_bytes()
-            .expect("inline bytes retained only for documents <= INLINE_TOKEN_BYTES_LIMIT")
-    }
-
-    #[cfg(test)]
-    pub(super) fn retained_inline_bytes(&self) -> usize {
-        self.0
-            .inline_bytes
-            .as_ref()
-            .map_or(0, |inline| inline.bytes.len())
-    }
-
-    /// True when the file is older than [`crate::CURRENT_SCHEMA_VERSION`], so
-    /// saving any project over it writes a format older readers cannot open.
-    /// Tokens are constructed only after validated decoding or current encoding;
-    /// an unexpected header conservatively requires confirmation too.
-    pub fn requires_format_upgrade(&self) -> bool {
-        self.0.version.is_none_or(|version| {
-            !(crate::CURRENT_SCHEMA_VERSION..=crate::NEWEST_SCHEMA_VERSION).contains(&version)
-        })
-    }
-
-    /// True when saving `project` writes a newer schema or requires capabilities
-    /// absent from this file's saved format, for example adding sinc v2 media to
-    /// a schema63 file or adding a new capability to a schema126 manifest.
-    /// Compares the actual saved formats, not application versions.
-    pub fn requires_schema_upgrade_for(&self, project: &Project) -> bool {
-        if self.requires_format_upgrade() {
-            return true;
-        }
-        let Some(version) = self.0.version else {
-            return true;
-        };
-        if version < crate::schema_version_for(project) {
-            return true;
-        }
-        if crate::is_capability_manifest_schema(version) {
-            let Some(existing) = self.0.capabilities.as_deref() else {
-                return true;
-            };
-            return crate::capabilities_for(project).into_iter().any(|cap| {
-                existing
-                    .binary_search_by(|item| item.as_str().cmp(cap))
-                    .is_err()
-            });
-        }
-        false
-    }
-
-    /// Control-side preflight for replacing a file an older reader could open.
-    /// The saved layout is unchanged, but crossing its former byte ceiling loses
-    /// reader compatibility just as a schema upgrade does. Already-large files
-    /// do not acquire a new compatibility loss on subsequent saves.
-    pub fn requires_save_confirmation(&self, project: &Project) -> Result<bool, StorageError> {
-        self.requires_save_confirmation_within(project, crate::LEGACY_READER_DOCUMENT_BYTES)
-    }
-
-    /// The same preflight against an explicit older-reader ceiling. Production
-    /// uses [`crate::LEGACY_READER_DOCUMENT_BYTES`]; callers may pass a smaller
-    /// ceiling to exercise their consent flow without encoding 8 MiB documents.
-    pub fn requires_save_confirmation_within(
-        &self,
-        project: &Project,
-        limit: usize,
-    ) -> Result<bool, StorageError> {
-        Ok(self.requires_schema_upgrade_for(project)
-            || (self.byte_len() <= limit && encode(project)?.len() > limit))
-    }
-
-    /// Construct a token from an already-decoded document without re-parsing JSON.
-    /// Documents exceeding [`INLINE_TOKEN_BYTES_LIMIT`] drop their raw byte buffer
-    /// immediately after hashing so RAM usage stays bounded.
-    pub(super) fn from_decoded(
-        bytes: Box<[u8]>,
-        payload_start: usize,
-        version: u32,
-        capabilities: Option<Vec<String>>,
-    ) -> Self {
-        Self::build(bytes, payload_start, Some(version), capabilities)
-    }
-
-    /// Construct a token from bytes freshly encoded from `project` without re-parsing JSON.
-    pub(super) fn from_encoded(bytes: Box<[u8]>, project: &Project) -> Self {
-        let (version, capabilities) = Self::encoded_metadata(project);
-        Self::build(bytes, 0, Some(version), capabilities)
-    }
-
-    /// Capture canonical schema version and capability manifest for `project`
-    /// without re-parsing the encoded JSON document.
-    pub(super) fn encoded_metadata(project: &Project) -> (u32, Option<Vec<String>>) {
-        let version = crate::schema_version_for(project);
-        let capabilities = (version >= crate::CAPABILITY_MANIFEST_SCHEMA_VERSION).then(|| {
-            crate::capabilities_for(project)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        });
-        (version, capabilities)
-    }
-
-    fn build(
-        bytes: Box<[u8]>,
-        payload_start: usize,
-        version: Option<u32>,
-        capabilities: Option<Vec<String>>,
-    ) -> Self {
-        use sha2::{Digest, Sha256};
-        let payload = &bytes[payload_start..];
-        let byte_len = payload.len();
-        let sha256: [u8; 32] = Sha256::digest(payload).into();
-        let inline_bytes = (byte_len <= INLINE_TOKEN_BYTES_LIMIT).then_some(InlineTokenBytes {
-            bytes,
-            payload_start,
-        });
-        Self(Arc::new(TokenData {
-            byte_len,
-            sha256,
-            inline_bytes,
-            version,
-            capabilities,
-        }))
-    }
-
-    #[cfg(test)]
-    pub(super) fn from_validated_bytes(bytes: Box<[u8]>) -> Self {
-        Self::from_validated_suffix(bytes, 0)
-    }
-
-    /// Recovery payloads are the complete suffix of a validated sidecar.
-    /// Keeping its small header avoids copying the whole project.
-    #[cfg(test)]
-    pub(super) fn from_validated_suffix(bytes: Box<[u8]>, payload_start: usize) -> Self {
-        let payload = &bytes[payload_start..];
-        if let Some((_, version)) = crate::inspect_document_header(payload)
-            && version < crate::CAPABILITY_MANIFEST_SCHEMA_VERSION
-        {
-            return Self::build(bytes, payload_start, Some(version), None);
-        }
-        #[derive(serde::Deserialize)]
-        struct Header {
-            version: u32,
-            #[serde(default)]
-            capabilities: Option<Vec<String>>,
-        }
-        crate::record_json_parse();
-        let parsed = serde_json::from_slice::<Header>(payload).ok();
-        let version = parsed.as_ref().map(|header| header.version);
-        let capabilities = parsed.and_then(|header| header.capabilities);
-        Self::build(bytes, payload_start, version, capabilities)
-    }
-
-    /// Compare the current document with the captured content without modifying it.
-    /// Byte-identical replacement is accepted. A later noncooperating write can
-    /// still race any future publication; this method is not a compare-and-swap.
-    pub fn check_unchanged(&self, path: impl AsRef<Path>) -> Result<(), StorageError> {
-        let path = path.as_ref();
-        let (file, metadata) = open_document(path)?;
-        let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM;
-        if metadata.len() > limit as u64 {
-            return Err(document_too_large(path, limit).into());
-        }
-        let content_matches = if metadata.len() == self.byte_len() as u64 {
-            match self.inline_bytes() {
-                Some(bytes) => matches_bytes(&file, bytes)?,
-                None => matches_digest(&file, self.byte_len(), self.sha256())?,
-            }
-        } else {
-            false
-        };
-        if content_matches && read_still_current(path, &file, &metadata)? {
-            Ok(())
-        } else {
-            Err(StorageError::Conflict {
-                path: path.to_path_buf(),
-            })
-        }
-    }
-
-    /// True when the captured document contains the non-empty byte slice `needle`.
-    ///
-    /// Inline tokens (`<= INLINE_TOKEN_BYTES_LIMIT`) are searched directly in
-    /// memory. Larger tokens stream `path` in bounded chunks while verifying its
-    /// exact byte length and SHA-256 digest against the token, returning
-    /// [`StorageError::Conflict`] if the file at `path` no longer matches the
-    /// captured snapshot.
-    pub fn contains_bytes(
-        &self,
-        path: impl AsRef<Path>,
-        needle: &[u8],
-    ) -> Result<bool, StorageError> {
-        if needle.is_empty() || needle.len() > self.byte_len() {
-            return Ok(false);
-        }
-        if let Some(bytes) = self.inline_bytes() {
-            return Ok(slice_contains(bytes, needle));
-        }
-        let path = path.as_ref();
-        let (file, metadata) = open_document(path)?;
-        let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM;
-        if metadata.len() > limit as u64 {
-            return Err(document_too_large(path, limit).into());
-        }
-        if metadata.len() != self.byte_len() as u64 {
-            return Err(StorageError::Conflict {
-                path: path.to_path_buf(),
-            });
-        }
-        let Some(found) = stream_contains_verified(&file, self.byte_len(), self.sha256(), needle)?
-        else {
-            return Err(StorageError::Conflict {
-                path: path.to_path_buf(),
-            });
-        };
-        if read_still_current(path, &file, &metadata)? {
-            Ok(found)
-        } else {
-            Err(StorageError::Conflict {
-                path: path.to_path_buf(),
-            })
-        }
-    }
-}
+pub use token::FileToken;
+#[cfg(test)]
+pub(crate) use token::INLINE_TOKEN_BYTES_LIMIT;
+#[cfg(test)]
+pub(super) use token::TokenData;
 
 /// Decode and capture the same single read in a single JSON parse pass,
 /// preserving exact-content verification without pinning large files in RAM.
@@ -367,6 +83,17 @@ pub fn load_with_token(path: impl AsRef<Path>) -> Result<(Project, FileToken), S
 /// [`crate::MAX_PROJECT_DOCUMENT_BYTES`] plus [`ENVELOPE_HEADROOM`].
 pub(super) fn read_document(path: &Path) -> Result<Vec<u8>, StorageError> {
     read_bounded(path, crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM)
+}
+
+/// Read a recovery or staging document without following a final-component
+/// symbolic link or blocking on a FIFO/named pipe.
+pub(super) fn read_document_nofollow(path: &Path) -> Result<Vec<u8>, StorageError> {
+    read_bounded_with(
+        path,
+        crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM,
+        open_regular_nofollow,
+        read_still_current_nofollow,
+    )
 }
 
 /// Recovery sidecars frame a document with a header and its target file name.
@@ -395,12 +122,21 @@ pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)
 
 /// Refuse oversized documents before reserving memory.
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
-    let (file, metadata) = open_document(path)?;
+    read_bounded_with(path, limit, open_document, read_still_current)
+}
+
+fn read_bounded_with(
+    path: &Path,
+    limit: usize,
+    open: fn(&Path) -> std::io::Result<(File, fs::Metadata)>,
+    still_current: fn(&Path, &File, &fs::Metadata) -> std::io::Result<bool>,
+) -> Result<Vec<u8>, StorageError> {
+    let (file, metadata) = open(path)?;
     if metadata.len() > limit as u64 {
         return Err(document_too_large(path, limit).into());
     }
     let bytes = read_sized(&file, metadata.len() as usize)?;
-    if !read_still_current(path, &file, &metadata)? {
+    if !still_current(path, &file, &metadata)? {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
@@ -420,6 +156,23 @@ pub(super) fn read_still_current(
     Ok(
         FileFingerprint::from_metadata(&file.metadata()?) == expected
             && FileFingerprint::from_metadata(&fs::metadata(path)?) == expected,
+    )
+}
+
+fn read_still_current_nofollow(
+    path: &Path,
+    file: &File,
+    opened: &fs::Metadata,
+) -> std::io::Result<bool> {
+    use crate::replacement::FileFingerprint;
+    let expected = FileFingerprint::from_metadata(opened);
+    let path_meta = fs::symlink_metadata(path)?;
+    if path_meta.file_type().is_symlink() || !path_meta.is_file() {
+        return Ok(false);
+    }
+    Ok(
+        FileFingerprint::from_metadata(&file.metadata()?) == expected
+            && FileFingerprint::from_metadata(&path_meta) == expected,
     )
 }
 
@@ -767,21 +520,25 @@ pub fn open_regular_nofollow(path: &Path) -> std::io::Result<(File, fs::Metadata
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, open};
-        let fd = open(
-            path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|errno| {
-            if errno == rustix::io::Errno::LOOP {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "symbolic links are not permitted",
-                )
-            } else {
-                std::io::Error::from_raw_os_error(errno.raw_os_error())
+        let fd = loop {
+            match open(
+                path,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(fd) => break fd,
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(rustix::io::Errno::LOOP) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "symbolic links are not permitted",
+                    ));
+                }
+                Err(errno) => {
+                    return Err(std::io::Error::from_raw_os_error(errno.raw_os_error()));
+                }
             }
-        })?;
+        };
         File::from(fd)
     };
     #[cfg(not(unix))]
@@ -810,12 +567,19 @@ pub fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags, open};
-        let fd = open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
+        let fd = loop {
+            match open(
+                path,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(fd) => break fd,
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(errno) => {
+                    return Err(std::io::Error::from_raw_os_error(errno.raw_os_error()));
+                }
+            }
+        };
         File::from(fd).sync_all()
     }
     #[cfg(not(unix))]
@@ -844,6 +608,7 @@ pub(crate) fn finish_publication(_temporary: &Path, path: &Path) -> Result<(), F
 mod tests {
     use super::*;
     use std::error::Error;
+    use std::sync::Arc;
 
     struct TestDir(PathBuf);
     impl TestDir {
@@ -1922,5 +1687,22 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_document_nofollow_reads_regular_file_and_rejects_symlink() {
+        let dir = TestDir::new();
+        let regular = dir.0.join("regular.hex");
+        let link = dir.0.join("link.hex");
+        fs::write(&regular, b"hello-hex").unwrap();
+        std::os::unix::fs::symlink(&regular, &link).unwrap();
+
+        assert_eq!(read_document_nofollow(&regular).unwrap(), b"hello-hex");
+        let err = read_document_nofollow(&link).unwrap_err();
+        assert!(matches!(
+            err,
+            StorageError::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::InvalidInput
+        ));
     }
 }

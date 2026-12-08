@@ -215,7 +215,7 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     // descriptor in replace_known_analysis validates any file we change.
     #[cfg(unix)]
     match fs::symlink_metadata(path).and_then(|_| replace_known_analysis(path, bytes)) {
-        Ok(file) => return Ok(SidecarLockGuard(file)),
+        Ok(guard) => return Ok(guard),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
@@ -235,7 +235,7 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     match side.persist_noclobber(path) {
         Ok(file) => Ok(SidecarLockGuard(file)),
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            replace_known_analysis(path, bytes).map(SidecarLockGuard)
+            replace_known_analysis(path, bytes)
         }
         Err(e) => Err(e.error),
     }
@@ -245,31 +245,32 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
 // checked. A concurrent rename must never clobber the replacement at this path.
 // A crash during an update results in a checksum miss on the next import.
 #[cfg(unix)]
-fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<File> {
+fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)?;
     file.try_lock().map_err(io::Error::from)?;
-    let info = file.metadata()?;
+    let mut guard = SidecarLockGuard(file);
+    let info = guard.0.metadata()?;
     if !info.is_file() || info.nlink() != 1 || info.len() > (MAX_BYTES + MAGIC.len()) as u64 {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let mut prefix = [0; 8];
-    file.read_exact(&mut prefix)?;
+    guard.0.read_exact(&mut prefix)?;
     if &prefix != MAGIC {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    file.write_all(bytes)?;
-    file.set_len((MAGIC.len() + bytes.len()) as u64)?;
-    file.flush()?;
-    Ok(file)
+    guard.0.write_all(bytes)?;
+    guard.0.set_len((MAGIC.len() + bytes.len()) as u64)?;
+    guard.0.flush()?;
+    Ok(guard)
 }
 
 #[cfg(not(unix))]
-fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<File> {
+fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 

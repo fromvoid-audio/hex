@@ -63,7 +63,7 @@ pub(crate) fn copy(source: &Path, destination: &Path, limits: Limits) -> Vec<Met
 mod platform {
     use super::{Limits, MetadataWarning};
     use rustix::{fs::XattrFlags, io::Errno};
-    use std::{ffi::OsStr, fs::File, io, os::unix::ffi::OsStrExt, path::Path};
+    use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt, path::Path};
 
     const INITIAL_BUFFER_BYTES: usize = 4096;
     /// Kernel-assigned to files this process writes; never transplanted.
@@ -123,7 +123,9 @@ mod platform {
                 }),
             }
         }
-        if copied_any && let Err(source) = File::open(destination).and_then(|file| file.sync_all())
+        if copied_any
+            && let Err(source) = crate::files::open_regular_nofollow(destination)
+                .and_then(|(file, _)| file.sync_all())
         {
             warnings.push(MetadataWarning {
                 attribute: None,

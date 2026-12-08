@@ -97,7 +97,7 @@ pub fn inspect_abandoned_stages(
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             continue;
         }
-        let Ok(bytes) = crate::files::read_document(&path) else {
+        let Ok(bytes) = crate::files::read_document_nofollow(&path) else {
             continue;
         };
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
@@ -130,7 +130,15 @@ pub fn recover_abandoned_stage_as(
             "abandoned stage must be a regular file, not a symbolic link or directory",
         ));
     }
-    let bytes = crate::files::read_document(stage_path)?;
+    let bytes = match crate::files::read_document_nofollow(stage_path) {
+        Ok(bytes) => bytes,
+        Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput => {
+            return Err(StorageError::Invalid(
+                "abandoned stage must be a regular file, not a symbolic link or directory",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let project = match crate::decode(&bytes) {
         Ok(project) => project,
         Err(_) => {
@@ -162,7 +170,15 @@ pub fn discard_verified_stage(
             "refusing to discard non-regular or symbolic-link staging entry",
         ));
     }
-    let bytes = crate::files::read_document(stage_path)?;
+    let bytes = match crate::files::read_document_nofollow(stage_path) {
+        Ok(bytes) => bytes,
+        Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput => {
+            return Err(StorageError::Invalid(
+                "refusing to discard non-regular or symbolic-link staging entry",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let actual: [u8; 32] = Sha256::digest(&bytes).into();
     if &actual != expected_sha256 {
         return Err(StorageError::Conflict {

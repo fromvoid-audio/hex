@@ -159,7 +159,7 @@ impl DraftWriter {
             prefix[16..24].copy_from_slice(&(source.len() as u64).to_le_bytes());
             prefix[24..32].copy_from_slice(&(meta.len() as u64).to_le_bytes());
             let chain = header_digest(&prefix, &source, &meta);
-            let temporary = replacement::prepare_temp_with(parent(path), None, |file| {
+            let mut temporary = replacement::prepare_temp_with(parent(path), None, |file| {
                 file.write_all(&prefix)?;
                 file.write_all(&source)?;
                 file.write_all(&meta)?;
@@ -192,8 +192,18 @@ impl DraftWriter {
             file.seek(SeekFrom::End(0))?;
             // The open locked handle must stay bound to the published draft,
             // so a non-atomic copy is not an acceptable fallback here.
-            crate::publication::publish_new_atomic(&temporary.path, path)?;
+            let publish_mode = crate::publication::publish_new_atomic(&temporary.path, path)?;
             published = true;
+            if publish_mode.staging_remains() {
+                temporary.remove_if_unsubstituted().map_err(|source| {
+                    StorageError::PublishedButNotDurable {
+                        path: path.to_path_buf(),
+                        operation: "remove the automation draft staging file",
+                        source,
+                    }
+                })?;
+            }
+            temporary.disarm();
             finish(&temporary.path, path).map_err(|(operation, source)| {
                 StorageError::PublishedButNotDurable {
                     path: path.to_path_buf(),
@@ -416,4 +426,55 @@ fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
+}
+
+#[cfg(test)]
+mod staging_cleanup_tests {
+    use super::*;
+    use hex_project::{Command, Created, Editor, Project};
+
+    #[test]
+    fn create_unlinks_staging_before_finish_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft_path = dir.path().join("capture.hexadft");
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let provenance = DraftProvenance {
+            sample_rate: 48_000,
+            output_identity: 1,
+            project_generation: 1,
+            editor_revision: 1,
+            audio_revision: 1,
+            transport_epoch: 1,
+            gesture_serial: 1,
+        };
+        let mut saw_finish = false;
+        let writer = DraftWriter::create_with_clock_and_finish(
+            &draft_path,
+            editor.project(),
+            DraftTarget::TrackGain { track },
+            provenance,
+            None,
+            None,
+            |temp_path, published_path| {
+                saw_finish = true;
+                assert!(published_path.is_file());
+                assert!(
+                    !temp_path.exists(),
+                    "hard-link staging file must be unlinked before directory sync"
+                );
+                crate::files::finish_publication(temp_path, published_path)
+            },
+        )
+        .unwrap();
+        assert!(saw_finish);
+        drop(writer);
+    }
 }

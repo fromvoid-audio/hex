@@ -71,7 +71,15 @@ impl DraftReader {
                 "automation draft must be a regular non-symbolic file",
             ));
         }
-        let (mut file, opened) = crate::files::open_document(path)?;
+        let (mut file, opened) = match crate::files::open_regular_nofollow(path) {
+            Ok(pair) => pair,
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                return Err(StorageError::Invalid(
+                    "automation draft must be a regular non-symbolic file",
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        };
         if replacement::FileFingerprint::from_metadata(&metadata)
             != replacement::FileFingerprint::from_metadata(&opened)
         {
