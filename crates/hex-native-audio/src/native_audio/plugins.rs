@@ -360,7 +360,13 @@ impl Plugins {
         let preferences = match hex_preferences::load_vst3_editor_preferences(&path) {
             Ok(preferences) => preferences,
             Err(error) => {
-                eprintln!("could not load vst3 editor preferences: {error}");
+                if let Some(log) = &self.diagnostics {
+                    let _ = log.record_typed(
+                        hex_diagnostics::Level::Warn,
+                        hex_diagnostics::Category::Audio,
+                        &format!("vst3_preferences v=1 stage=load_failed reason={error}"),
+                    );
+                }
                 hex_preferences::Vst3EditorPreferences::default()
             }
         };
