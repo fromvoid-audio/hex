@@ -37,7 +37,7 @@ impl DomainSources {
         input: &hex_session::service::ResidentFileInput<'_>,
         config: hex_stream::StreamConfig,
         policy: GranularPolicy,
-        cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> bool,
     ) -> Result<
         (
             Vec<hex_stream::SourceDefinition>,
@@ -45,6 +45,9 @@ impl DomainSources {
         ),
         String,
     > {
+        if cancelled() {
+            return Err("source preparation cancelled".into());
+        }
         let definitions = self.definitions_for_files(input, config.max_kernel_table_bytes)?;
         // A lazy independent root copy coexists with at most one admitted bank.
         // Reserve its complete payload before cloning; the common constructor
@@ -60,8 +63,13 @@ impl DomainSources {
         }) {
             return Err("granular root copy reservation exceeded".into());
         }
+        let cancelled = std::cell::RefCell::new(cancelled);
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let roots = input.granulars.iter().map(|requirement| {
+            if (cancelled.borrow_mut())() {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+                return Err("source preparation cancelled".into());
+            }
             let (file, _) = Self::granular_for(input, requirement, self.catalog_generation)?;
             let raw = file
                 .source_metadata(requirement.asset(), self.catalog_generation)
@@ -69,9 +77,14 @@ impl DomainSources {
             let root = requirement
                 .try_owned_root(&raw, &cancel)
                 .map_err(|e| e.to_string())?;
+            if (cancelled.borrow_mut())() {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+                return Err("source preparation cancelled".into());
+            }
             Ok((file, root))
         });
-        let bank = self.prepare_granular_bank(roots, config, policy, cancelled)?;
+        let bank =
+            self.prepare_granular_bank(roots, config, policy, || (cancelled.borrow_mut())())?;
         Ok((definitions, bank))
     }
     fn prepare_granular_bank<'a>(

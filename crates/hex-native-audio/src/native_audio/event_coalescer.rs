@@ -148,7 +148,8 @@ impl EventCoalescer {
     }
 
     pub(super) fn is_quiescent(&self) -> bool {
-        self.pending_open.is_none()
+        self.pending_release.is_none()
+            && self.pending_open.is_none()
             && self.pending_observation.is_none()
             && self.pending_status_observation.is_none()
             && self.pending_route.is_none()
@@ -312,6 +313,37 @@ mod tests {
         assert!(matches!(
             coalescer.pending_parameter,
             Some(EditorAudioEvent::PluginEditorRetirementIssue { .. })
+        ));
+    }
+
+    #[test]
+    fn is_quiescent_is_false_while_pending_release_is_queued_on_full_channel() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(EditorAudioEvent::OutputRouteChanged { output_identity: 1 })
+            .unwrap();
+        let mut coalescer = EventCoalescer::new(tx);
+        coalescer.pending_release = Some(EditorAudioEvent::Unavailable {
+            project_generation: 2,
+            restart_request: None,
+            error: "release".into(),
+        });
+
+        // Channel is full: pending_release cannot flush yet, so coalescer is not quiescent.
+        assert!(!coalescer.flush());
+        assert!(coalescer.pending_release.is_some());
+        assert!(!coalescer.is_quiescent());
+
+        // Drain channel and flush again: pending_release delivers and coalescer goes quiescent.
+        let _ = rx.try_recv().unwrap();
+        assert!(!coalescer.flush());
+        assert!(coalescer.pending_release.is_none());
+        assert!(coalescer.is_quiescent());
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            EditorAudioEvent::Unavailable {
+                project_generation: 2,
+                ..
+            }
         ));
     }
 }

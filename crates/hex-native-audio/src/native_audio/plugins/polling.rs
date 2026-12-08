@@ -47,19 +47,24 @@ impl Plugins {
                 .is_some_and(restore::Restore::is_returning_epoch)
         {
             let generation = context.project_generation;
-            let active_devices: Option<Vec<u64>> = desired
-                .filter(|snapshot| snapshot.context().project_generation == generation)
-                .map(|snapshot| {
-                    let prep = snapshot.effect_preparation();
-                    let mut active = Vec::new();
-                    let _ = prep.visit_plugin_devices(|_, id, _| {
-                        if prep.plugin_device_bypassed(id) == Some(false) {
-                            active.push(id);
-                        }
-                        Ok(())
-                    });
-                    active
-                });
+            let active_devices: Option<Vec<u64>> =
+                if self.sources.is_empty() && !self.degraded.has_active_entries() {
+                    None
+                } else {
+                    desired
+                        .filter(|snapshot| snapshot.context().project_generation == generation)
+                        .map(|snapshot| {
+                            let prep = snapshot.effect_preparation();
+                            let mut active = Vec::new();
+                            let _ = prep.visit_plugin_devices(|_, id, _| {
+                                if prep.plugin_device_bypassed(id) == Some(false) {
+                                    active.push(id);
+                                }
+                                Ok(())
+                            });
+                            active
+                        })
+                };
             let endpoints = self
                 .sources
                 .iter_mut()
