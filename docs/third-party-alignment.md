@@ -2,12 +2,12 @@
 
 This guide records the current patch inventory, upstream-alignment plan,
 excluded-crate CI coverage, and `Cargo.lock` duplication audit for Hex's
-excluded `third_party/*` crates (snapshot: 5 December 2026).
+excluded `third_party/*` crates (snapshot: 8 December 2026).
 
 ## 1. Excluded `third_party/*` CI coverage
 
 Root `Cargo.toml` excludes `third_party/*` from workspace membership so Hex's
-39 workspace crates retain `unsafe_code = "forbid"`. Because `cargo test --workspace`
+40 workspace crates retain `unsafe_code = "forbid"`. Because `cargo test --workspace`
 and `cargo clippy --workspace` skip excluded crates, Hex verifies them explicitly:
 
 - Run `python3 scripts/check-third-party.py` (or `--crate <name>`) to execute
