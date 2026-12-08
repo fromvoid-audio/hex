@@ -271,16 +271,18 @@ pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> Result<(), PreferencesEr
     let canonical_target = canonical_parent.join(file_name);
     reject_symlink_target(&canonical_target)?;
     let (temporary_path, mut temporary_file) = create_temporary(&canonical_parent, file_name)?;
+    let mut renamed = false;
     let result = (|| {
         temporary_file.write_all(bytes)?;
         temporary_file.sync_all()?;
         drop(temporary_file);
         reject_symlink_target(&canonical_target)?;
         fs::rename(&temporary_path, &canonical_target)?;
+        renamed = true;
         sync_directory(&canonical_parent)?;
         Ok::<(), io::Error>(())
     })();
-    if result.is_err() {
+    if result.is_err() && !renamed {
         let _ = fs::remove_file(&temporary_path);
     }
     result.map_err(PreferencesError::Io)
@@ -357,11 +359,24 @@ fn create_temporary(
 #[cfg(unix)]
 pub(crate) fn sync_directory(directory: &Path) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
+    let mut options = OpenOptions::new();
+    options
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-        .open(directory)?
-        .sync_all()
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    let file = loop {
+        match options.open(directory) {
+            Ok(file) => break file,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    loop {
+        match file.sync_all() {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(not(unix))]
