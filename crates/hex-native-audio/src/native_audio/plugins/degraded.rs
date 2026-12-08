@@ -105,6 +105,11 @@ impl<K: Copy + PartialEq> DegradedReport<K> {
         self.output == Some(output) && self.devices.iter().any(|(id, _)| *id == device)
     }
 
+    /// Whether any devices are currently tracked as degraded.
+    pub(super) fn has_active_entries(&self) -> bool {
+        !self.devices.is_empty()
+    }
+
     /// Explicitly isolate a single binding/device after a control-side fault
     /// (for example during stopped epoch renewal) without disturbing other
     /// healthy plugins on `output`.
