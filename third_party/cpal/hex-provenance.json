@@ -198,7 +198,7 @@
       "original": "d9a686b9d17ba6161b86e5d0a58df2eeef6d016cb9b369f606b19fa80d11d0c0"
     },
     "src/host/coreaudio/macos/device.rs": {
-      "current": "3449df77e33e65b1116e5c5848c29100b7eb30a835db280a440d84232c3ed7f1",
+      "current": "b30a87e69cab7b2fc4cdd6255abc2bdb5b64e0b3aa240d21bb971b10e0e01547",
       "original": "ce2ef6ebf1beb54f357053b3e655ce8940fca76de4584fb089650047996aca77"
     },
     "src/host/coreaudio/macos/enumerate.rs": {
@@ -323,7 +323,7 @@
     }
   },
   "package": "cpal",
-  "patch_sha256": "6d489f3e958fc798e0586d5b4b21a243c717f1097cb6aabcb307e6b35662364d",
+  "patch_sha256": "251f97c13779c59eef68ec910fff226c9e6393ee96dec7d8d3cc967900c4bf2f",
   "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
   "version": "0.18.2"
 }
