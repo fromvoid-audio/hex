@@ -28,10 +28,8 @@ impl super::EditorView {
                 .disk_overload
                 .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now)
         });
-        let section_focus_changed = self.follow_section_focus_to_playback(frame);
         self.diagnostics.redraw_gate.should_redraw(
             visible_change
-                || section_focus_changed
                 || main_changed
                 || availability_changed
                 || overload_changed
@@ -76,14 +74,9 @@ impl super::EditorView {
                 .disk_overload
                 .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now)
         });
-        let section_focus_changed = self.follow_section_focus_to_playback(frame);
         let profiler_needs_redraw = self.diagnostics.cpu_profiler.is_open() && cpu_changed;
         let decision = self.diagnostics.redraw_gate.evaluate(
-            visible_change
-                || section_focus_changed
-                || availability_changed
-                || overload_changed
-                || profiler_needs_redraw,
+            visible_change || availability_changed || overload_changed || profiler_needs_redraw,
             frame,
             now,
         );

@@ -12,9 +12,11 @@
 //! Exiting focus and returning on the same section selection seeds any newly selected
 //! previously-hidden tracks into retention (peek-and-grab). Smart Q sweeps unmatched
 //! retained tracks when any are visible, and turns focus off once the view is clean.
-//! While Arrangement section focus is active, entering another section during playback
-//! promotes that section to the selected focused section without clearing track/clip
-//! selection or overriding manual clicks inside the current playing section.
+//! While Arrangement section focus is active, moving the Arrangement cursor
+//! (edit cursor, time selection, or locked play-start marker) into another
+//! section promotes that section to the selected focused section without
+//! clearing track/clip selection or overriding manual section clicks.
+//! Playback playhead movement does not change section focus.
 //!
 //! Fold state is view-only: collapsed groups retain their row while hiding all
 //! descendants. Nested folds persist when an outer group is opened; document
@@ -32,16 +34,25 @@ struct PeekContext {
     previously_visible: BTreeSet<TrackId>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CursorFollowKey {
+    generation: u64,
+    frame: u64,
+    /// Placement timestamp from `locked_play_start` or `edit_cursor`, so placing
+    /// a fresh cursor at the same frame re-engages follow after a manual section click.
+    placed_at: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) projection: visibility::Projection,
     restore_scroll: Option<(TrackId, gpui::Pixels)>,
     pub(super) pending_restore: Option<(TrackId, gpui::Pixels)>,
     peek: Option<PeekContext>,
-    /// Last `(project_generation, section_at_playhead)` observed while playing
-    /// with Arrangement section focus active, so manual section clicks are not
-    /// overridden until playback enters a different section or restarts.
-    last_playing_section: Option<(u64, Option<SectionId>)>,
+    /// Last Arrangement cursor state observed by section-focus follow or
+    /// checkpointed on a manual section selection, so manual section clicks are
+    /// not overridden until the user places or moves the cursor again.
+    last_cursor: Option<CursorFollowKey>,
     toggle: Option<Entity<Toggle>>,
     toggle_subscription: Option<Subscription>,
 }
@@ -57,7 +68,7 @@ impl State {
         self.restore_scroll = None;
         self.pending_restore = None;
         self.peek = None;
-        self.last_playing_section = None;
+        self.last_cursor = None;
     }
     pub(super) fn reveal_created_track(&mut self, track: TrackId) {
         self.projection.reveal_created_track(track);
@@ -77,7 +88,7 @@ impl State {
             self.restore_scroll = None;
             self.pending_restore = None;
             self.peek = None;
-            self.last_playing_section = None;
+            self.last_cursor = None;
         }
         if !self.projection.enabled
             && self.peek.as_ref().is_some_and(|peek| {
@@ -255,15 +266,18 @@ impl EditorView {
         Some((row, track.id(), clip))
     }
     pub(super) fn reconcile_arrangement_focus(&mut self) {
-        if let Some(state) = &self.state {
+        if self.state.is_some() {
+            self.follow_section_focus_to_cursor();
             let armed = self.arrangement_focus_armed_tracks();
-            if self.timeline_nav.arrangement_focus.rebuild(
-                self.project_generation,
-                state.revision,
-                &state.project,
-                self.timeline_nav.sections.selected_ids(),
-                &armed,
-            ) {
+            if let Some(state) = &self.state
+                && self.timeline_nav.arrangement_focus.rebuild(
+                    self.project_generation,
+                    state.revision,
+                    &state.project,
+                    self.timeline_nav.sections.selected_ids(),
+                    &armed,
+                )
+            {
                 self.invalidate_arrangement_track_layout();
             }
         } else {
@@ -271,50 +285,79 @@ impl EditorView {
         }
     }
 
-    /// When Arrangement section focus is active and playback enters a section
-    /// outside the current selection, promote that section to the selected
-    /// focused section without disturbing track/clip/time selections.
-    pub(super) fn follow_section_focus_to_playback(
-        &mut self,
-        frame: Option<super::refresh::AudioFrame>,
-    ) -> bool {
-        let Some(frame) = frame.filter(|f| f.playing && !f.shutdown_complete && !f.device_fault)
-        else {
-            self.timeline_nav.arrangement_focus.last_playing_section = None;
-            return false;
-        };
+    /// Snapshot the current Arrangement cursor so a manual section click is not
+    /// immediately overridden by an earlier cursor position.
+    pub(super) fn sync_section_focus_cursor_checkpoint(&mut self) {
+        self.timeline_nav.arrangement_focus.last_cursor = self.arrangement_cursor_follow_key();
+    }
+
+    fn arrangement_cursor_follow_key(&self) -> Option<CursorFollowKey> {
+        if let Some(cursor) = self.valid_locked_play_start() {
+            return Some(CursorFollowKey {
+                generation: self.project_generation,
+                frame: cursor.frame,
+                placed_at: Some(cursor.pulse_started),
+            });
+        }
+        if self.tracks.automation_view.enabled
+            && let Some(cursor) = self.project_point_cursor()
+        {
+            return Some(CursorFollowKey {
+                generation: self.project_generation,
+                frame: cursor.frame,
+                placed_at: Some(cursor.pulse_started),
+            });
+        }
+        let edit_cursor = self
+            .interaction
+            .edit_cursor
+            .filter(|cursor| cursor.generation == self.project_generation);
+        if let Some(selection) = self.normalized_time_selection() {
+            return Some(CursorFollowKey {
+                generation: self.project_generation,
+                frame: selection.start(),
+                placed_at: edit_cursor.map(|cursor| cursor.pulse_started),
+            });
+        }
+        edit_cursor.map(|cursor| CursorFollowKey {
+            generation: self.project_generation,
+            frame: cursor.frame,
+            placed_at: Some(cursor.pulse_started),
+        })
+    }
+
+    /// When Arrangement section focus is active and the Arrangement cursor moves
+    /// into a section outside the current selection, promote that section to the
+    /// selected focused section without disturbing track/clip/time selections.
+    fn follow_section_focus_to_cursor(&mut self) {
         if self.mode != super::EditorMode::Arrangement
             || !self.timeline_nav.arrangement_focus.projection.enabled
         {
-            self.timeline_nav.arrangement_focus.last_playing_section = None;
-            return false;
+            return;
         }
         if self.timeline_nav.sections.held()
             || self.timeline_nav.sections.naming()
             || self.section_install_pending()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.locked_play_start_drag_active()
         {
-            return false;
+            return;
         }
-        let position = if self.audio_status().is_some() {
-            self.audible_cursor_position()
-        } else {
-            frame.position
+        let Some(current) = self.arrangement_cursor_follow_key() else {
+            self.timeline_nav.arrangement_focus.last_cursor = None;
+            return;
         };
-        let Some(section) = self
+        if self.timeline_nav.arrangement_focus.last_cursor == Some(current) {
+            return;
+        }
+        self.timeline_nav.arrangement_focus.last_cursor = Some(current);
+        let Some(section_id) = self
             .state
             .as_ref()
-            .map(|state| arrangement_section_at_frame(&state.project, position))
+            .and_then(|state| arrangement_section_at_frame(&state.project, current.frame))
         else {
-            self.timeline_nav.arrangement_focus.last_playing_section = None;
-            return false;
-        };
-        let current = Some((self.project_generation, section));
-        if self.timeline_nav.arrangement_focus.last_playing_section == current {
-            return false;
-        }
-        self.timeline_nav.arrangement_focus.last_playing_section = current;
-        let Some(section_id) = section else {
-            return false;
+            return;
         };
         if self
             .timeline_nav
@@ -322,11 +365,9 @@ impl EditorView {
             .selected_ids()
             .contains(&section_id)
         {
-            return false;
+            return;
         }
         self.timeline_nav.sections.select_single(section_id);
-        self.reconcile_arrangement_focus();
-        true
     }
     /// Enable section focus strictly from loop auto-focus without peek-and-grab.
     pub(super) fn enable_arrangement_focus_strict(&mut self) {
@@ -378,7 +419,6 @@ impl EditorView {
                     .clone(),
             });
             self.timeline_nav.arrangement_focus.projection.enabled = false;
-            self.timeline_nav.arrangement_focus.last_playing_section = None;
             self.timeline_nav.arrangement_focus.pending_restore =
                 self.timeline_nav.arrangement_focus.restore_scroll.take();
             self.status = "section focus off · q focuses selected sections".into();
@@ -411,16 +451,13 @@ impl EditorView {
                 })
                 .unwrap_or_default();
             self.timeline_nav.arrangement_focus.projection.enabled = true;
-            self.timeline_nav.arrangement_focus.last_playing_section = None;
             if !grabbed.is_empty() {
                 self.timeline_nav
                     .arrangement_focus
                     .projection
                     .seed_retained_tracks(&grabbed);
             }
-            if !self.follow_section_focus_to_playback(self.diagnostics.output_meter_frame) {
-                self.reconcile_arrangement_focus();
-            }
+            self.reconcile_arrangement_focus();
             let retained = self.arrangement_focus_sweepable_count();
             self.status = if retained == 1 {
                 "section focus on · kept 1 selected track · q refreshes".into()
