@@ -443,6 +443,27 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            // Same unmounted-focus recovery for the primary `\` track-mute
+            // hotkey so muting the selected track(s) always works even after a
+            // drag or transient popup leaves no mounted editor surface focused.
+            if event.keystroke.key == "\\"
+                && event.keystroke.modifiers == gpui::Modifiers::default()
+                && let Some(entity) = keyboard_entity.upgrade()
+                && !entity.read(cx).contains_focused_surface(window, cx)
+                && !entity.read(cx).has_blocking_overlay()
+                && !entity.read(cx).persistence.close_prompt_open
+                && !entity.read(cx).is_free_text_naming()
+                && !super::render::mute_key_blocked_by_context(&event.context_stack)
+            {
+                entity.update(cx, |view, cx| {
+                    view.focus.focus(window);
+                    let _scope = crate::diagnostics::action_scope(cx, "hex_editor::ToggleMute");
+                    view.toggle_selected_tracks_mute();
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                return;
+            }
             if window.window_handle().window_id() == keyboard_window_id
                 && let Some(entity) = keyboard_entity.upgrade()
                 && (entity.read(cx).tuning_audition_accepts(

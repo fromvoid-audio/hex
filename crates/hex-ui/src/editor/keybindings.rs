@@ -34,11 +34,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
         KeyBinding::new("s", ToggleSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("shift-s", AdditiveSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        KeyBinding::new(
-            "\\",
-            ToggleMute,
-            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
-        ),
+        // `\` (mute/unmute selected track(s) or focused Return) is a primary
+        // capture-phase hotkey handled in `EditorView::handle_mute_key_down`,
+        // `DeviceOverlaysView`, and `intercept_keystrokes` so it works from
+        // anywhere (including device parameter adjustments), yielding only to
+        // free-text inputs and blocking modals.
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new(
@@ -407,6 +407,72 @@ mod tests {
 
         let binding = KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
         assert_eq!(binding.keystrokes().len(), 1);
+    }
+
+    #[test]
+    fn mute_key_context_allows_device_and_workspace_surfaces_but_blocks_free_text_and_modals() {
+        let blocked = |stack: &[&str]| {
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            super::super::render::mute_key_blocked_by_context(&contexts)
+        };
+
+        for allowed in [
+            &["hex_editor"][..],
+            &["hex_editor", "hex_numeric_control"],
+            &["hex_editor", "hex_device_selection", "hex_numeric_control"],
+            &[
+                "hex_editor",
+                "hex_device_selection",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &["hex_gain_numeric_editor", "hex_numeric_control"],
+            &[
+                "hex_gain_numeric_editor",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &[
+                "hex_project_tempo_editor hex_text_editing",
+                "hex_numeric_control hex_text_editing",
+            ],
+            &["hex_response_graph_remove"],
+            &["hex_response_graph"],
+            &["hex_editor", "hex_device_selection", "hex_bar_editor"],
+            &["hex_editor", "hex_device_selection", "hex_selector_open"],
+            &["hex_editor", "hex_device_selection", "hex_modulator_slot"],
+            &["hex_browser"],
+            &["hex_tuning"],
+            &["hex_theme_settings"],
+            &["hex_cpu_profiler"],
+            &["hex_controller_input"],
+        ] {
+            assert!(
+                !blocked(allowed),
+                "primary `\\` mute shortcut must work in context stack {allowed:?}"
+            );
+        }
+
+        for disallowed in [
+            &["hex_editor", "hex_text_input"][..],
+            &["hex_browser_search"],
+            &["hex_browser_inline_edit hex_text_editing"],
+            &["hex_track_name hex_text_editing"],
+            &["hex_clip_name hex_text_editing"],
+            &["hex_source_name hex_text_editing"],
+            &["hex_tuning_name hex_text_editing"],
+            &["hex_device_picker hex_text_editing"],
+            &["hex_update_preparing"],
+            &["hex_device_confirmation"],
+            &["hex_missing_media"],
+            &["hex_issue_report"],
+        ] {
+            assert!(
+                blocked(disallowed),
+                "primary `\\` mute shortcut must yield in context stack {disallowed:?}"
+            );
+        }
     }
 }
 

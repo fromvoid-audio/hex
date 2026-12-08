@@ -414,6 +414,8 @@ impl EditorView {
     pub(super) fn toggle_selected_tracks_mute(&mut self) {
         if self.persistence.opening_project
             || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
             || self.device_panel.preset_dialog_open
         {
             return;
