@@ -248,6 +248,7 @@ pub(crate) fn apply_gain_into(src: &[Frame], dst: &mut [Frame], linear: f64) {
 }
 
 /// Apply exact `f64` linear gain in-place across stereo frames.
+#[cfg(test)]
 #[inline]
 fn apply_gain_in_place(frames: &mut [Frame], linear: f64) {
     let samples = frames.as_flattened_mut();
@@ -342,7 +343,7 @@ pub(crate) fn compute_normalization_gain_with_peak(
 
 /// Compute and apply explicit opt-in normalization in-place, returning the
 /// exact applied gain. Digital silence is left untouched with unity gain.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn apply_normalization(
     frames: &mut [Frame],
     sample_rate: u32,

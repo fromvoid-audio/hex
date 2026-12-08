@@ -247,11 +247,11 @@ fn digest_regular_file(path: &Path, expected: &fs::Metadata) -> io::Result<Conte
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let mut file = {
         use rustix::fs::{Mode, OFlags};
-        File::from(rustix::fs::open(
+        crate::staging::open_retry_eintr(
             path,
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW,
             Mode::empty(),
-        )?)
+        )?
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut file = {
