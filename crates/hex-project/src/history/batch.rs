@@ -281,7 +281,7 @@ impl Editor {
                             stopped_bounce: false,
                         },
                     );
-                    if self.undo.len() > self.capacity {
+                    while self.undo.len() > self.capacity {
                         self.undo.pop_front();
                     }
                 }

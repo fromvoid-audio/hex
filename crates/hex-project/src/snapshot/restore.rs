@@ -505,7 +505,7 @@ impl Project {
     }
 }
 
-fn validate_out_section_boundaries(project: &Project) -> Result<(), Invalid> {
+pub(super) fn validate_out_section_boundaries(project: &Project) -> Result<(), Invalid> {
     if project.main_out_device_count > 0 {
         let split = project.main_out_section_start();
         if project.main_devices[split].parent().is_some() {

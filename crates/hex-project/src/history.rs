@@ -273,7 +273,7 @@ impl Editor {
         section_publication: bool,
         stopped_bounce: bool,
     ) {
-        if self.undo.len() == self.capacity {
+        while self.undo.len() >= self.capacity {
             self.undo.pop_front();
         }
         self.undo.push_back(HistoryEntry {

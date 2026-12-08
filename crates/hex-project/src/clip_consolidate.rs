@@ -485,8 +485,7 @@ fn validate_grouped_placements(project: &mut Project) -> Result<(), Invalid> {
     // The retained audio roots own content, while alias membership names live
     // placements. Reconcile the consumed IDs before validating the snapshot.
     crate::clip_alias_commands::prune(project);
-    project.validate_arrangement_occupancy()?;
-    Project::from_snapshot(project.snapshot())?;
+    project.validate_in_place()?;
     Ok(())
 }
 
@@ -575,7 +574,7 @@ pub(crate) fn event_range(
     let row = project.track_mut(track)?;
     row.content.audio_clips.retain(|c| c.id() != clip);
     row.content.audio_clips.extend(fragments);
-    Project::from_snapshot(project.snapshot())?;
+    project.validate_in_place()?;
     Ok(Created::Clip(result))
 }
 

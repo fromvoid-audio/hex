@@ -580,6 +580,83 @@ mod prepared_capacity_tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn progressive_grouped_import_undo_redo_and_edits_never_exceed_undo_capacity() {
+        let capacity = 2;
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), capacity).unwrap();
+        let import_cmd = |name: &str, path: &str| {
+            Command::from(crate::ClipCommand::ImportPreparedAudioTrackAt {
+                before_track: None,
+                name: name.into(),
+                path: path.into(),
+                source_sample_rate: 48_000,
+                source_frames: 48_000,
+                playback_frames: 48_000,
+                conversion_version: 0,
+                start: 0,
+            })
+        };
+
+        // First progressive import chunk in group 1: undo = [0].
+        editor
+            .execute_grouped_audio_imports_prepared(
+                vec![import_cmd("a", "a.wav")],
+                crate::AudioImportWarp::Off,
+                None,
+                Some(1),
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .unwrap();
+        // Second unrelated edit fills undo capacity (undo = 2).
+        editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap();
+        // Undo once so redo is non-empty while undo holds the group-1 entry.
+        assert!(editor.undo());
+        assert!(editor.can_redo());
+
+        // Second chunk of group 1 inserts into history while redo is preserved.
+        editor
+            .execute_grouped_audio_imports_prepared(
+                vec![import_cmd("b", "b.wav")],
+                crate::AudioImportWarp::Off,
+                None,
+                Some(1),
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .unwrap();
+        assert!(editor.undo.len() <= capacity);
+
+        // Redo must never push undo past capacity.
+        assert!(editor.redo());
+        assert!(
+            editor.undo.len() <= capacity,
+            "undo len {} exceeded capacity {capacity} after redo",
+            editor.undo.len()
+        );
+
+        // Subsequent edits must continue obeying capacity rather than leaking past it.
+        for i in 0..4 {
+            editor
+                .execute(Command::from(crate::TrackCommand::AddTrack {
+                    name: format!("extra-{i}"),
+                }))
+                .unwrap();
+            assert!(
+                editor.undo.len() <= capacity,
+                "undo len {} exceeded capacity {capacity} on edit {i}",
+                editor.undo.len()
+            );
+        }
+        let mut undo_count = 0;
+        while editor.undo() {
+            undo_count += 1;
+        }
+        assert_eq!(undo_count, capacity);
+    }
 }
 
 mod gain_touch_epoch_tests {

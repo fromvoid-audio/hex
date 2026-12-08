@@ -40,7 +40,7 @@ impl Project {
         }
         candidate.loop_region =
             retime_loop_region(candidate.loop_region, &old, &candidate.tempo_map)?;
-        Project::from_snapshot(candidate.snapshot())?;
+        candidate.validate_in_place()?;
         *self = candidate;
         Ok(())
     }
@@ -78,7 +78,7 @@ impl Project {
             retime_loop_region(candidate.loop_region, &old, &candidate.tempo_map)?;
         // Includes combined audio/MIDI occupancy and every current-format
         // invariant. Refusal leaves source, IDs, history and the old map intact.
-        Project::from_snapshot(candidate.snapshot())?;
+        candidate.validate_in_place()?;
         *self = candidate;
         Ok(())
     }

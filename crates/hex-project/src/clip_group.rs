@@ -95,7 +95,7 @@ pub(crate) fn place_linked_copy(
 /// overwrite can already have removed a linked placement from the rows.
 pub(crate) fn validate_replacement(project: &mut Project) -> Result<(), Invalid> {
     crate::clip_alias_commands::prune(project);
-    Project::from_snapshot(project.snapshot())?;
+    project.validate_in_place()?;
     Ok(())
 }
 

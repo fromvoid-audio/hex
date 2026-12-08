@@ -56,6 +56,9 @@ impl Editor {
             project.next_id = project.next_id.max(self.project.next_id);
             project.retain_gain_touch_epochs_from(&self.project);
         }
+        while self.undo.len() >= self.capacity {
+            self.undo.pop_front();
+        }
         self.undo.push_back(HistoryEntry {
             track_import: next.track_import,
             project: std::mem::replace(&mut self.project, next.project),
@@ -214,7 +217,7 @@ impl Editor {
             ..edge
         };
         if history.redo {
-            if self.undo.len() == self.capacity {
+            while self.undo.len() >= self.capacity {
                 self.undo.pop_front();
             }
             self.undo.push_back(inverse);
