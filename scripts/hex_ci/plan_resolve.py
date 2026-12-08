@@ -191,7 +191,11 @@ def classify(paths: list[str], inventory: list[dict]) -> tuple[str, list[str], l
     for path in paths:
         if metadata_path(path):
             continue
-        if (path in TOOLING or path.startswith("scripts/tests/test_") and path.endswith(".py")):
+        if (
+            path in TOOLING
+            or (path.startswith(TOOLING_PREFIXES) and path.endswith(".py"))
+            or (path.startswith("scripts/tests/test_") and path.endswith(".py"))
+        ):
             scopes.add("tooling")
             continue
         owners = [p for p in inventory if path.startswith(str(Path(p["manifest"]).parent) + "/")]
