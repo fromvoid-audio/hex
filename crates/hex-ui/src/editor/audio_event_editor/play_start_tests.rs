@@ -1320,3 +1320,149 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         "redo restores the realigned grid",
     );
 }
+
+#[gpui::test]
+fn looped_audio_without_placement_drags_play_start_with_delayed_ack_and_undo(
+    cx: &mut TestAppContext,
+) {
+    for warped in [false, true] {
+        let cx = &mut cx.new_app();
+        let (_files, mut visual, editor, clip) = open(cx);
+        if warped {
+            editor.update(&mut visual, |v, _| {
+                let state = v.state.as_ref().unwrap();
+                let settings = hex_project::default_audio_warp(
+                    state.project.clip(clip).unwrap(),
+                    state.project.tempo_map(),
+                    hex_project::WarpMode::RePitch,
+                )
+                .unwrap();
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings),
+                    },
+                ))));
+            });
+            pump(&editor, &mut visual);
+        }
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: true,
+                },
+            ))));
+        });
+        pump(&editor, &mut visual);
+
+        let (before, span, source_pcm) = editor.update(&mut visual, |v, cx| {
+            v.audio_detail.event.grid = super::super::SnapGrid::Off;
+            let state = v.state.as_ref().unwrap();
+            let source = state.project.clip(clip).unwrap();
+            assert!(source.looping(), "loop should be enabled (warped={warped})");
+            assert!(
+                source
+                    .audio_edit()
+                    .and_then(|edit| edit.placement)
+                    .is_none(),
+                "fixture must exercise looped clip without an existing placement (warped={warped})",
+            );
+            let pcm = (!warped).then(|| render_accepted_event(v, clip));
+            cx.notify();
+            (
+                state.project.snapshot(),
+                (source.start(), source.duration()),
+                pcm,
+            )
+        });
+        visual.run_until_parked();
+
+        assert!(
+            visual.debug_bounds("audio-play-start-readonly").is_none(),
+            "looped clip play start must be editable (warped={warped})",
+        );
+        let handle = visual
+            .debug_bounds("audio-play-start-handle")
+            .unwrap()
+            .center();
+        let body = visual.debug_bounds("audio-events-waveform").unwrap();
+        visual.simulate_mouse_move(handle, None, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::ResizeLeftRight),
+        );
+
+        let moved = point(handle.x + body.size.width * 0.25, handle.y);
+        visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let target = editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+            v.audio_play_start_position().unwrap()
+        });
+        assert!(
+            target > 0,
+            "dragged play start should advance (warped={warped})"
+        );
+        let dragged_fraction = marker_fraction(&mut visual);
+
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        let event = terminal(&mut visual, &editor);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        for _ in 0..2 {
+            repaint(&mut visual, &editor);
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(v.audio_play_start_position(), Some(target));
+            });
+            assert!(
+                (marker_fraction(&mut visual) - dragged_fraction).abs() < 0.004,
+                "pending receipt must hold dragged play start without release flicker (warped={warped})",
+            );
+        }
+
+        editor.update(&mut visual, |v, cx| {
+            v.receive(event);
+            cx.notify();
+        });
+        repaint(&mut visual, &editor);
+        let after = editor.read_with(&visual, |v, _| {
+            let state = v.state.as_ref().unwrap();
+            let source = state.project.clip(clip).unwrap();
+            assert_region_fixed(span, source);
+            assert!(
+                source.looping(),
+                "looping must stay enabled (warped={warped})"
+            );
+            let placement = source.audio_edit().unwrap().placement.unwrap();
+            assert_eq!(placement.mode, hex_project::AudioViewMode::Repeat);
+            assert_eq!(placement.cycle_phase, target);
+            assert_eq!(v.audio_play_start_position(), Some(target));
+            if let Some(source_pcm) = source_pcm.as_ref() {
+                let pcm = render_accepted_event(v, clip);
+                assert_eq!(pcm.len(), source_pcm.len());
+                for (elapsed, frame) in pcm.iter().enumerate() {
+                    let expected = source_pcm[(target as usize + elapsed) % source_pcm.len()];
+                    assert_eq!(*frame, expected, "looped play-start PCM frame {elapsed}");
+                }
+            }
+            state.project.snapshot()
+        });
+        assert!(
+            (marker_fraction(&mut visual) - dragged_fraction).abs() < 0.004,
+            "accepted play start must remain aligned with released preview (warped={warped})",
+        );
+
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), after);
+        });
+    }
+}
