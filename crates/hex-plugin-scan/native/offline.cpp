@@ -1,6 +1,7 @@
 // ORIGINAL one-request non-realtime controlled VST3 processing helper.
 #include "offline_host.hpp"
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <cerrno>
@@ -10,10 +11,25 @@
 #include <thread>
 #include <exception>
 using namespace Controlled;
+static int g_proto_fd=-1;
+static int isolate_protocol_fd() {
+  int fd=fcntl(STDIN_FILENO,F_DUPFD_CLOEXEC,3);
+  if(fd<0)return -1;
+  int devnull=open("/dev/null",O_RDONLY|O_CLOEXEC);
+  if(devnull>=0) {
+    if(devnull!=STDIN_FILENO) {
+      while(dup2(devnull,STDIN_FILENO)<0&&errno==EINTR) {}
+      close(devnull);
+    }
+  } else {
+    close(STDIN_FILENO);
+  }
+  return fd;
+}
 static void read_all(void* p,size_t n) {
   auto b=static_cast<uint8_t*>(p);
   while(n) {
-    auto k=read(0,b,n);
+    auto k=read(g_proto_fd,b,n);
     if(k<0&&errno==EINTR)continue;
     check(k>0,"request read failed");
     b+=k;
@@ -23,7 +39,7 @@ static void read_all(void* p,size_t n) {
 static void write_all(const std::vector<uint8_t>& b) {
   size_t at=0;
   while(at<b.size()) {
-    auto n=write(0,b.data()+at,b.size()-at);
+    auto n=write(g_proto_fd,b.data()+at,b.size()-at);
     if(n<0&&errno==EINTR)continue;
     check(n>0,"response write failed");
     at+=size_t(n);
@@ -53,7 +69,7 @@ static Request read_request(uint64 expected) {
   read_all(b.data(),b.size());
   uint8_t extra;
   ssize_t tail_read=0;
-  do { tail_read=read(0,&extra,1); } while(tail_read<0&&errno==EINTR);
+  do { tail_read=read(g_proto_fd,&extra,1); } while(tail_read<0&&errno==EINTR);
   check(tail_read==0,"request trailing bytes");
   Reader r {
     b
@@ -412,6 +428,8 @@ int main(int argc,char** argv) {
   if(argc!=3)return 2;
   rlimit core {};
   if(setrlimit(RLIMIT_CORE,&core)!=0)return 2;
+  g_proto_fd=isolate_protocol_fd();
+  if(g_proto_fd<0)return 2;
   Owner owner;
   try {
     auto id=parse_nonzero_u64(argv[2],"request ID");
@@ -458,6 +476,7 @@ int main(int argc,char** argv) {
     packet.u(w.b.size(),4);
     packet.raw(w.b.data(),w.b.size());
     write_all(packet.b);
+    close(g_proto_fd);
     return 0;
   }catch(const std::exception& e) {
     std::fprintf(stderr,"offline helper: %s\n",e.what());
@@ -467,13 +486,13 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"offline cleanup: %s\n",cleanup.what());
     }catch(...) {
       std::fputs("offline cleanup: unknown exception\n",stderr);
-    }return 2;
+    }close(g_proto_fd);return 2;
   }catch(...) {
     std::fputs("offline helper: unknown exception\n",stderr);
     try {
       owner.cleanup();
     }catch(...) {
       std::fputs("offline cleanup: unknown exception\n",stderr);
-    }return 2;
+    }close(g_proto_fd);return 2;
   }
 }

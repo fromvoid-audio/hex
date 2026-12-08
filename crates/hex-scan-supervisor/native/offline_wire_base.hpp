@@ -16,6 +16,7 @@ namespace Controlled {
     std::vector<uint8_t> b;
     void u(uint64_t v, unsigned n) {
       constexpr size_t kMaxBytes = 1024 * 1024;
+      check(n <= 8, "writer width");
       check(b.size() <= kMaxBytes && size_t(n) <= kMaxBytes - b.size(), "writer capacity");
       for (unsigned i = 0; i < n; ++i) b.push_back(uint8_t(v >> (8 * i)));
     }

@@ -447,7 +447,7 @@ fn drain(reader: &mut UnixStream, output: &mut Vec<u8>, limit: usize) -> Result<
     .map(|outcome| outcome.eof)
 }
 
-pub use hex_scan_supervisor::unix::stdin_cancelled;
+pub use hex_scan_supervisor::unix::stdin_cancellation_status;
 
 pub fn run_with_cancel_fd(
     build: Build,
@@ -456,7 +456,7 @@ pub fn run_with_cancel_fd(
     deadline: Duration,
     wait_for_plugin: bool,
     mut cancel_fd: Option<BorrowedFd<'_>>,
-    mut cancelled: impl FnMut() -> Result<bool, String>,
+    mut cancel_status: impl FnMut() -> Result<(bool, bool), String>,
 ) -> Result<(Report, Option<Pending>), String> {
     if deadline.is_zero() || deadline > Duration::from_secs(30) {
         return Err("scan deadline must be 1..30000 milliseconds".into());
@@ -466,7 +466,20 @@ pub fn run_with_cancel_fd(
     build.unchanged()?;
     bundle.unchanged()?;
     let (signal, signal_cancelled) = SignalGuard::register_sigchld_and_cancel()?;
-    let mut cancelled = || Ok(signal_cancelled.load(Ordering::Relaxed) || cancelled()?);
+    let cancel_disconnected = std::cell::Cell::new(false);
+    let mut cancelled = || {
+        if signal_cancelled.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        if cancel_disconnected.get() && !wait_for_plugin {
+            return Ok(false);
+        }
+        let (is_cancelled, disconnected) = cancel_status()?;
+        if disconnected {
+            cancel_disconnected.set(true);
+        }
+        Ok(is_cancelled)
+    };
     let (mut channel, peer) =
         UnixStream::pair().map_err(|e| format!("scan protocol unavailable: {e}"))?;
     let (mut stdout, out_peer) =
@@ -633,7 +646,10 @@ pub fn run_with_cancel_fd(
                 cancel_fd.is_some(),
                 remaining,
             );
-            let cancel_disconnected = wait_scan_io_event(ScanIoWait {
+            if cancel_disconnected.get() && !wait_for_plugin {
+                cancel_fd = None;
+            }
+            let poll_disconnected = wait_scan_io_event(ScanIoWait {
                 channel: &channel,
                 read_channel: !channel_eof,
                 write_channel: sent < outgoing.len(),
@@ -644,7 +660,8 @@ pub fn run_with_cancel_fd(
                 cancel_fd,
                 timeout: wait_slice,
             });
-            if cancel_disconnected && !wait_for_plugin {
+            if poll_disconnected && !wait_for_plugin {
+                cancel_disconnected.set(true);
                 cancel_fd = None;
             }
         }
