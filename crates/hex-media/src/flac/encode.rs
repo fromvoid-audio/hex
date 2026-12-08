@@ -21,7 +21,6 @@ pub const FLAC_DEFAULT_BLOCK_SIZE: usize = 4096;
 /// `VERBATIM` so output is always lossless and never expands past verbatim.
 pub struct FlacStreamWriter<W: Write + Seek> {
     writer: W,
-    channels: u16,
     bits_per_sample: u16,
     block_size: usize,
     total_samples: u64,
@@ -85,10 +84,8 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
             return Err(ImportError::Invalid("unsupported FLAC sample rate"));
         }
-        if channels != 1 && channels != 2 {
-            return Err(ImportError::Invalid(
-                "FLAC encoder supports mono or stereo only",
-            ));
+        if channels != 2 {
+            return Err(ImportError::Invalid("FLAC encoder supports stereo only"));
         }
         if bits_per_sample != 16 && bits_per_sample != 24 {
             return Err(ImportError::Invalid(
@@ -168,16 +165,14 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         left.try_reserve_exact(samples)
             .map_err(|_| ImportError::AllocationFailed)?;
         let mut right = Vec::new();
-        if channels == 2 {
-            right
-                .try_reserve_exact(samples)
-                .map_err(|_| ImportError::AllocationFailed)?;
-        }
+        right
+            .try_reserve_exact(samples)
+            .map_err(|_| ImportError::AllocationFailed)?;
         let mut folded_scratch = Vec::new();
         folded_scratch
             .try_reserve_exact(samples)
             .map_err(|_| ImportError::AllocationFailed)?;
-        let frame_cap = frame_capacity(samples, channels, bits_per_sample);
+        let frame_cap = frame_capacity(samples, 2, bits_per_sample);
         let mut frame_buf = Vec::new();
         frame_buf
             .try_reserve_exact(frame_cap)
@@ -185,7 +180,6 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
 
         Ok(Self {
             writer,
-            channels,
             bits_per_sample,
             block_size,
             total_samples,
@@ -214,11 +208,6 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
     /// Validates every sample against the configured `bits_per_sample` range
     /// before mutating writer state so out-of-range inputs are rejected cleanly.
     pub fn write_stereo_frames(&mut self, frames: &[[i32; 2]]) -> Result<(), ImportError> {
-        if self.channels != 2 {
-            return Err(ImportError::Invalid(
-                "stereo write on non-stereo FLAC stream",
-            ));
-        }
         let count = u64::try_from(frames.len())
             .map_err(|_| ImportError::Invalid("FLAC frame count overflow"))?;
         let pending = self
@@ -319,16 +308,11 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
             &mut self.frame_buf,
             &mut self.folded_scratch,
             FlacFrameSpec {
-                channels: self.channels,
                 bits_per_sample: self.bits_per_sample,
                 sample_index,
             },
             &self.left,
-            if self.channels == 2 {
-                Some(&self.right)
-            } else {
-                None
-            },
+            &self.right,
         )?;
         self.writer.write_all(&self.frame_buf)?;
         if self
@@ -664,7 +648,6 @@ fn encode_subframe(
 
 #[derive(Clone, Copy)]
 struct FlacFrameSpec {
-    channels: u16,
     bits_per_sample: u16,
     sample_index: u64,
 }
@@ -674,7 +657,7 @@ fn encode_flac_frame_into(
     folded_scratch: &mut Vec<u32>,
     spec: FlacFrameSpec,
     left: &[i32],
-    right: Option<&[i32]>,
+    right: &[i32],
 ) -> Result<(), ImportError> {
     let bs = left.len();
     if bs == 0 || bs > MAX_BLOCK_SIZE {
@@ -686,8 +669,8 @@ fn encode_flac_frame_into(
     w.push_byte(0xF9);
     // bs_code = 7 (16-bit explicit block size - 1), sr_code = 0 (from STREAMINFO)
     w.push_byte(0x70);
-    let ch_assign: u8 = if spec.channels == 1 { 0 } else { 1 };
-    w.push_byte(ch_assign << 4); // ss_code = 0 (from STREAMINFO)
+    // Stereo independent channel assignment (1 << 4), ss_code = 0 (from STREAMINFO).
+    w.push_byte(1_u8 << 4);
     push_utf8_coded_number(&mut w, spec.sample_index)?;
     let bs_minus_1 = (bs - 1) as u16;
     w.push_byte((bs_minus_1 >> 8) as u8);
@@ -707,9 +690,7 @@ fn encode_flac_frame_into(
     };
 
     encode_subframe(&mut w, folded_scratch, left, bps, mask);
-    if let Some(right) = right {
-        encode_subframe(&mut w, folded_scratch, right, bps, mask);
-    }
+    encode_subframe(&mut w, folded_scratch, right, bps, mask);
     w.align();
 
     let crc16 = crc16_slice(0, w.bytes);
