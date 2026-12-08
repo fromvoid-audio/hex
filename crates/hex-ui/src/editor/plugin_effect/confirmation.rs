@@ -267,11 +267,18 @@ impl EditorView {
                 )
                 .on_key_down(
                     cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                        let modifiers = &event.keystroke.modifiers;
+                        let plain = !modifiers.modified();
+                        let tab_modifiers = !modifiers.control
+                            && !modifiers.alt
+                            && !modifiers.platform
+                            && !modifiers.function;
                         match event.keystroke.key.as_str() {
-                            "escape" => {
+                            "escape" if plain => {
+                                cx.stop_propagation();
                                 view.answer_device_confirmation(submission, false, window, cx);
                             }
-                            "tab" => {
+                            "tab" if tab_modifiers => {
                                 if key_cancel_focus.is_focused(window) {
                                     key_proceed_focus.focus(window);
                                 } else {
@@ -280,13 +287,12 @@ impl EditorView {
                                 cx.notify();
                                 cx.stop_propagation();
                             }
-                            "enter" | "space" => {
+                            "enter" | "space" if plain => {
+                                cx.stop_propagation();
                                 if key_proceed_focus.is_focused(window) {
                                     view.answer_device_confirmation(submission, true, window, cx);
                                 } else if key_cancel_focus.is_focused(window) {
                                     view.answer_device_confirmation(submission, false, window, cx);
-                                } else {
-                                    cx.stop_propagation();
                                 }
                             }
                             _ => {

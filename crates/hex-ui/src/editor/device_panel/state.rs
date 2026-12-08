@@ -439,6 +439,31 @@ impl DevicePanelState {
                 .is_some_and(|owner| state.is_some_and(|state| owner_exists(state, owner)))
     }
 
+    pub(in crate::editor) fn close_add_menu(&mut self) {
+        self.add_menu_open = false;
+        self.add_menu_target = None;
+        self.leading_add.reset();
+    }
+
+    pub(in crate::editor) fn clear_source_name(&mut self) {
+        self.source_manager.clear_name();
+    }
+
+    pub(in crate::editor) fn reconcile_source_name(&mut self, generation: u64, state: &ViewState) {
+        self.source_manager.reconcile_name(generation, state);
+    }
+
+    pub(in crate::editor) fn reconcile_add_menu(&mut self, generation: u64, state: &ViewState) {
+        if self.add_menu_open
+            && (self.owner.is_some_and(|owner| !owner_exists(state, owner))
+                || self
+                    .add_menu_target
+                    .is_some_and(|target| !target.is_valid(generation, state)))
+        {
+            self.close_add_menu();
+        }
+    }
+
     /// A sidebar pointer action leaves descendant editors on its owning card.
     pub(in crate::editor) fn focus_action_card(
         &mut self,

@@ -672,7 +672,9 @@ impl RenderOnce for Housing {
                         other_focus.focus(window);
                         cx.stop_propagation();
                     }
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        && !event.keystroke.modifiers.modified()
+                    {
                         cx.stop_propagation();
                         if !event.is_held {
                             key_state.update(cx, |panels, cx| {

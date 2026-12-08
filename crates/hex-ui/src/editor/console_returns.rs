@@ -716,11 +716,13 @@ mod ui_tests {
         visual.simulate_click(field, Modifiers::default());
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_input("+100 db");
-        let next = visual.debug_bounds("console-return-next").unwrap().center();
-        visual.simulate_click(next, Modifiers::default());
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
-            assert_eq!(view.session_grid.console_returns.start, 0)
+        editor.update(&mut visual, |view, cx| {
+            assert!(
+                !view.track_view_change_available(cx),
+                "an active return numeric draft must block return paging"
+            );
+            assert_eq!(view.session_grid.console_returns.start, 0);
         });
         visual.simulate_resize(size(px(640.0), px(800.0)));
         visual.run_until_parked();
@@ -740,18 +742,14 @@ mod ui_tests {
             main.right() <= panel.right() - px(4.0),
             "main={main:?}, panel={panel:?}"
         );
-        let field = visual
-            .debug_bounds(selector("return-volume", ids[1], "-value"))
-            .unwrap()
-            .center();
-        visual.simulate_click(field, Modifiers::default());
-        visual.simulate_keystrokes("escape");
-        visual.run_until_parked();
+        // Blurring an out-of-range return gain draft reverts it (#6578) so
+        // clicking Next is no longer trapped by an invalid draft.
         let next = visual.debug_bounds("console-return-next").unwrap().center();
         visual.simulate_click(next, Modifiers::default());
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
-            assert_eq!(view.session_grid.console_returns.start, 2)
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.track_view_change_available(cx));
+            assert_eq!(view.session_grid.console_returns.start, 2);
         });
     }
     #[gpui::test]

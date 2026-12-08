@@ -181,11 +181,13 @@ fn pointer_gesture_identity_survives_owner_finalization_and_distinguishes_later_
     );
     events.borrow_mut().clear();
     control.update(cx, |control, cx| {
-        assert!(control.emit_accessible_value(80.0, cx))
+        assert!(
+            !control.emit_accessible_value(80.0, cx),
+            "accessibility value updates must not bypass an active pointer drag"
+        );
     });
     visual.run_until_parked();
-    assert_eq!(events.borrow().len(), 3);
-    assert!(events.borrow().iter().all(|event| event.gesture.is_none()));
+    assert!(events.borrow().is_empty());
     let final_value = control.update(cx, |control, cx| {
         control.prepare_finish_edit_for_owner(cx).unwrap().unwrap()
     });
@@ -200,6 +202,12 @@ fn pointer_gesture_identity_survives_owner_finalization_and_distinguishes_later_
         count,
         "owner finalization does not emit events"
     );
+    control.update(cx, |control, cx| {
+        assert!(control.emit_accessible_value(80.0, cx))
+    });
+    visual.run_until_parked();
+    assert_eq!(events.borrow().len(), 3);
+    assert!(events.borrow().iter().all(|event| event.gesture.is_none()));
 
     events.borrow_mut().clear();
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
