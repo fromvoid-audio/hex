@@ -714,3 +714,358 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
         assert!(row.instrument().is_none());
     }
 }
+
+#[test]
+fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
+    for is_playing in [false, true] {
+        let files = sampler_export::tests::Files::new(true);
+        let observed = Arc::new(Observed::default());
+        let playing = Arc::new(AtomicBool::new(is_playing));
+        let mut sink = FenceSink {
+            inner: OfflineSink {
+                observed: observed.clone(),
+                pending: None,
+            },
+            playing: playing.clone(),
+        };
+        let mut session = Session::new(48_000, 16, 2_000_000)
+            .unwrap()
+            .with_native_reservation(crate::ResidentNativeReservation {
+                storage: hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 512,
+                    handle_rows: 128,
+                    root_rows: 128,
+                    max_retained_bytes: hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 4,
+                    max_construction_peak_bytes: hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+                        * 6,
+                },
+                max_scan_frames: 2_000_000,
+            })
+            .unwrap();
+        let ctx = |rev| hex_engine::AudioSourceContext {
+            project_generation: 3,
+            editor_revision: rev,
+        };
+        let mut rev = 1u64;
+        let mut current = None;
+
+        let operator_state = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
+        )
+        .unwrap();
+
+        // Track 1: instrument track to bounce in place.
+        let (Created::Track(track1), next) = session
+            .command_resident_snapshot(
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "bounce-me".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: operator_state.clone(),
+                }),
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("track1");
+        };
+        current = Some(next);
+        rev += 1;
+
+        let length = hex_project::BeatTime::ONE;
+        let (Created::Clip(clip1), next) = session
+            .command_resident_snapshot(
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                    track: track1,
+                    start: hex_project::BeatTime::ZERO,
+                    length,
+                }),
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("clip1");
+        };
+        current = Some(next);
+        rev += 1;
+
+        let (_, next) = session
+            .command_resident_snapshot(
+                Command::from(hex_project::MidiCommand::AddMidiNote {
+                    clip: clip1,
+                    start: hex_project::BeatTime::ZERO,
+                    duration: hex_project::BeatTime::from_raw(length.raw() / 2),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }),
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap();
+        current = Some(next);
+        rev += 1;
+
+        // Track 2: separate instrument track that keeps live MIDI input while track 1 bounces.
+        let (Created::Track(track2), next) = session
+            .command_resident_snapshot(
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "live-midi".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: operator_state,
+                }),
+                ctx(rev),
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("track2");
+        };
+        current = Some(next);
+        rev += 1;
+
+        let track1_inst = session
+            .project()
+            .track(track1)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let track2_inst = session
+            .project()
+            .track(track2)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+
+        // Capture pure authored synthesis before attaching live MIDI/audition so we
+        // can prove the offline bounce never captures live keys or reference tones.
+        let render_authored = |snapshot: &Snapshot| -> Vec<[f32; 2]> {
+            let mut runtime = Playback::try_from_prepared_with_device_resources(
+                Arc::clone(&snapshot.prepared),
+                &snapshot.resources,
+            )
+            .unwrap();
+            runtime.apply(hex_engine::PlaybackCommand::Play);
+            let mut pcm = vec![[0.0; 2]; 4_096];
+            runtime.render(&mut pcm).unwrap();
+            pcm
+        };
+        let expected_authored = render_authored(current.as_ref().unwrap());
+        assert!(
+            expected_authored.iter().flatten().any(|v| v.abs() > 0.001),
+            "authored track1 MIDI clip must produce audible synthesis"
+        );
+
+        // Subtest A: live MIDI keyboard + controller expression on track2, plus tuning audition.
+        let kb_t2 = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+        let expr_t2 = Arc::new(hex_engine::live_expression::LiveExpressionInput::new(
+            3,
+            track2,
+            track2_inst,
+        ));
+        let audition = Arc::new(hex_engine::tuning_audition::TuningAuditionInput::new(3));
+        kb_t2.set_key(0, Some((64, 100, 1))).unwrap();
+        audition.set_key(0, Some((67, 100, 1))).unwrap();
+        {
+            let snap = current.as_mut().unwrap();
+            snap.inputs.keyboard = Some((track2, Arc::clone(&kb_t2)));
+            snap.inputs.expression = Some(Arc::clone(&expr_t2));
+            snap.inputs.audition = Some(Arc::clone(&audition));
+        }
+
+        let control = hex_export::ExportControl::default();
+        let cancellation = crate::service::RequestCancellation::new(
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            0,
+        );
+        super::super::bounce::bounce_arrangement(
+            &mut session,
+            super::super::bounce::ResidentBounceContext {
+                target: hex_project::BounceTarget::Track(track1),
+                in_place: true,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                directory: files.source().parent().unwrap(),
+                control: &control,
+                cancellation: &cancellation,
+                context: ctx(rev),
+                admission: sampler_export::Admission::default(),
+            },
+            &mut sink,
+            &mut current,
+        )
+        .unwrap_or_else(|err| {
+            panic!("in-place bounce failed with live inputs (playing={is_playing}): {err}")
+        });
+        rev += 1;
+
+        assert!(
+            session
+                .project()
+                .track(track1)
+                .unwrap()
+                .instrument()
+                .is_none()
+        );
+        let snap = current.as_ref().unwrap();
+        assert!(snap.inputs.keyboard.is_some());
+        assert!(snap.inputs.expression.is_some());
+        assert!(snap.inputs.audition.is_some());
+        assert!(!kb_t2.is_cancelled());
+        assert!(!expr_t2.is_cancelled());
+        assert!(!audition.is_cancelled());
+
+        // Undo and Redo of in-place bounce succeed while all live inputs stay active.
+        super::super::bounce::bounce_history(
+            &mut session,
+            false,
+            ctx(rev),
+            &mut sink,
+            sampler_export::Admission::default(),
+            &mut current,
+            None,
+        )
+        .unwrap_or_else(|err| {
+            panic!("bounce undo failed with live inputs (playing={is_playing}): {err}")
+        });
+        rev += 1;
+        assert!(
+            session
+                .project()
+                .track(track1)
+                .unwrap()
+                .instrument()
+                .is_some()
+        );
+        assert!(!kb_t2.is_cancelled());
+        assert!(!expr_t2.is_cancelled());
+        assert!(!audition.is_cancelled());
+
+        super::super::bounce::bounce_history(
+            &mut session,
+            true,
+            ctx(rev),
+            &mut sink,
+            sampler_export::Admission::default(),
+            &mut current,
+            None,
+        )
+        .unwrap_or_else(|err| {
+            panic!("bounce redo failed with live inputs (playing={is_playing}): {err}")
+        });
+        rev += 1;
+        assert!(
+            session
+                .project()
+                .track(track1)
+                .unwrap()
+                .instrument()
+                .is_none()
+        );
+        assert!(!kb_t2.is_cancelled());
+        assert!(!expr_t2.is_cancelled());
+        assert!(!audition.is_cancelled());
+
+        // Subtest B: live MIDI keyboard + expression bound to track1 itself (the bounced track).
+        super::super::bounce::bounce_history(
+            &mut session,
+            false,
+            ctx(rev),
+            &mut sink,
+            sampler_export::Admission::default(),
+            &mut current,
+            None,
+        )
+        .unwrap();
+        rev += 1;
+
+        let kb_t1 = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+        let expr_t1 = Arc::new(hex_engine::live_expression::LiveExpressionInput::new(
+            3,
+            track1,
+            track1_inst,
+        ));
+        kb_t1.set_key(0, Some((72, 127, 1))).unwrap();
+        {
+            let snap = current.as_mut().unwrap();
+            snap.inputs.keyboard = Some((track1, Arc::clone(&kb_t1)));
+            snap.inputs.expression = Some(Arc::clone(&expr_t1));
+            snap.inputs.audition = Some(Arc::clone(&audition));
+        }
+
+        let control_b = hex_export::ExportControl::default();
+        super::super::bounce::bounce_arrangement(
+            &mut session,
+            super::super::bounce::ResidentBounceContext {
+                target: hex_project::BounceTarget::Track(track1),
+                in_place: true,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                directory: files.source().parent().unwrap(),
+                control: &control_b,
+                cancellation: &cancellation,
+                context: ctx(rev),
+                admission: sampler_export::Admission::default(),
+            },
+            &mut sink,
+            &mut current,
+        )
+        .unwrap_or_else(|err| {
+            panic!("in-place bounce of live-armed track failed (playing={is_playing}): {err}")
+        });
+        rev += 1;
+
+        let snap = current.as_ref().unwrap();
+        assert!(snap.inputs.keyboard.is_none());
+        assert!(snap.inputs.expression.is_none());
+        assert!(snap.inputs.audition.is_some());
+        assert!(kb_t1.is_cancelled());
+        assert!(expr_t1.is_cancelled());
+        assert!(!audition.is_cancelled());
+        let baked_pcm = render_authored(snap);
+        let max_diff = baked_pcm
+            .iter()
+            .flatten()
+            .zip(expected_authored.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_diff < 1e-6,
+            "baked PCM must match pure authored synthesis despite held live MIDI/audition: {max_diff}"
+        );
+
+        // Undo restores track1's instrument cleanly with audition still active.
+        super::super::bounce::bounce_history(
+            &mut session,
+            false,
+            ctx(rev),
+            &mut sink,
+            sampler_export::Admission::default(),
+            &mut current,
+            None,
+        )
+        .unwrap();
+        assert!(
+            session
+                .project()
+                .track(track1)
+                .unwrap()
+                .instrument()
+                .is_some()
+        );
+        assert!(!audition.is_cancelled());
+    }
+}
