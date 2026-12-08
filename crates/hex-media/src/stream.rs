@@ -327,7 +327,13 @@ fn read_pcm_window(
         let byte_count = count
             .checked_mul(spec.block_align)
             .ok_or(ImportError::Invalid("window byte count overflow"))?;
-        file.read_exact(&mut scratch[..byte_count])?;
+        file.read_exact(&mut scratch[..byte_count]).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::UnexpectedEof {
+                ImportError::SourceChanged
+            } else {
+                ImportError::Io(err)
+            }
+        })?;
         decode_chunk(
             &scratch[..byte_count],
             &mut output[decoded..decoded + count],
@@ -835,6 +841,41 @@ mod tests {
                 [0.0, 0.0],
                 [0.0, 0.0],
             ]
+        );
+    }
+
+    #[test]
+    fn read_pcm_window_maps_concurrent_truncation_to_source_changed() {
+        let file = TempFile::create(&[0_u8; 256]);
+        let mut raw = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        let captured_len = raw.metadata().unwrap().len();
+        raw.set_len(captured_len - 16).unwrap();
+        let spec = PcmWindowSpec {
+            captured_len,
+            total_frames: 64,
+            data_offset: 0,
+            block_align: 4,
+            start_frame: 0,
+            requested: 64,
+        };
+        let mut scratch = [0_u8; 128];
+        let mut out = [[0.0_f32; 2]; 64];
+        let err = read_pcm_window(
+            &mut raw,
+            &mut scratch,
+            spec,
+            &mut out,
+            || false,
+            |_, _| Ok(()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ImportError::SourceChanged),
+            "expected ImportError::SourceChanged on truncation, got: {err:?}"
         );
     }
 }

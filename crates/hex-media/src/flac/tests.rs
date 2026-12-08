@@ -323,6 +323,7 @@ mod writer_tests {
 
         // Invalid parameters are rejected cleanly.
         assert!(FlacStreamWriter::new(Cursor::new(Vec::new()), 1_000, 2, 16, 10).is_err());
+        assert!(FlacStreamWriter::new(Cursor::new(Vec::new()), 48_000, 1, 16, 10).is_err());
         assert!(FlacStreamWriter::new(Cursor::new(Vec::new()), 48_000, 3, 16, 10).is_err());
         assert!(FlacStreamWriter::new(Cursor::new(Vec::new()), 48_000, 2, 32, 10).is_err());
         assert!(FlacStreamWriter::new(Cursor::new(Vec::new()), 48_000, 2, 16, 0).is_err());
