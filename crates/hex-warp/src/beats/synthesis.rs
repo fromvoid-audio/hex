@@ -533,8 +533,9 @@ pub(crate) fn step_bed<S: BeatsSource, O: OverlapSink, B: BeatsBudget>(
             let grain_f = *grain as f64;
             let span_start = i128::from(span.start);
             let continuation_val = *continuation;
-            let weight_at = |i: usize, at: i128| {
-                let mut weight = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / grain_f).cos();
+            let mut hann = crate::granular::HannStepper::new(i_start, grain_f);
+            let mut next_weight = |at: i128| {
+                let mut weight = hann.next_weight();
                 if let Some(c) = continuation_val {
                     let x = ((at - span_start) as f64 / c.fade.max(1) as f64).clamp(0.0, 1.0);
                     weight *= smooth_cubic(x);
@@ -574,7 +575,7 @@ pub(crate) fn step_bed<S: BeatsSource, O: OverlapSink, B: BeatsBudget>(
                         *upper,
                         |pos| lookup.frame(pos),
                     )?;
-                    sink.add_correlated(at, sample, weight_at(i, at), corr)
+                    sink.add_correlated(at, sample, next_weight(at), corr)
                         .map_err(S::Error::from)?;
                 }
             } else {
@@ -585,7 +586,7 @@ pub(crate) fn step_bed<S: BeatsSource, O: OverlapSink, B: BeatsBudget>(
                     let samples =
                         source.sample_batch4_segment(ctx.bank, positions, *lower, *upper)?;
                     let weights: [f64; 4] =
-                        std::array::from_fn(|k| weight_at(i + k, *out + (i + k) as i128));
+                        std::array::from_fn(|k| next_weight(*out + (i + k) as i128));
                     sink.add_correlated_contiguous(
                         (*out + i as i128) as usize,
                         &samples,
@@ -603,7 +604,7 @@ pub(crate) fn step_bed<S: BeatsSource, O: OverlapSink, B: BeatsBudget>(
                         *lower,
                         *upper,
                     )?;
-                    sink.add_correlated(at, sample, weight_at(i, at), corr)
+                    sink.add_correlated(at, sample, next_weight(at), corr)
                         .map_err(S::Error::from)?;
                     i += 1;
                 }

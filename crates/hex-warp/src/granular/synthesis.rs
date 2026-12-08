@@ -16,10 +16,58 @@ pub(crate) fn pitch_ratio(pitch_cents: i16) -> Result<f64, Error> {
     Ok(2.0_f64.powf(f64::from(pitch_cents) / 1_200.0))
 }
 
-/// Evaluate one Hann window weight for `offset` with `denom = (length - 1) as f64`.
-#[inline(always)]
-pub(crate) fn hann_weight(offset: usize, denom: f64) -> f64 {
-    0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos()
+/// Periodic-resync quadrature stepper evaluating `0.5 - 0.5 * cos(TAU * i / denom)`
+/// without per-sample `cos()` calls.
+pub(crate) struct HannStepper {
+    denom: f64,
+    step_sin: f64,
+    step_cos: f64,
+    sin: f64,
+    cos: f64,
+    index: usize,
+    steps_since_sync: u32,
+}
+
+impl HannStepper {
+    const RESYNC_PERIOD: u32 = 256;
+
+    #[inline]
+    pub(crate) fn new(start_index: usize, denom: f64) -> Self {
+        let (sin, cos) = if start_index == 0 {
+            (0.0, 1.0)
+        } else {
+            (std::f64::consts::TAU * start_index as f64 / denom).sin_cos()
+        };
+        let (step_sin, step_cos) = (std::f64::consts::TAU / denom).sin_cos();
+        Self {
+            denom,
+            step_sin,
+            step_cos,
+            sin,
+            cos,
+            index: start_index,
+            steps_since_sync: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn next_weight(&mut self) -> f64 {
+        let weight = 0.5 - 0.5 * self.cos;
+        self.index += 1;
+        self.steps_since_sync += 1;
+        if self.steps_since_sync >= Self::RESYNC_PERIOD {
+            self.steps_since_sync = 0;
+            let (s, c) = (std::f64::consts::TAU * self.index as f64 / self.denom).sin_cos();
+            self.sin = s;
+            self.cos = c;
+        } else {
+            let next_sin = self.sin * self.step_cos + self.cos * self.step_sin;
+            let next_cos = self.cos * self.step_cos - self.sin * self.step_sin;
+            self.sin = next_sin;
+            self.cos = next_cos;
+        }
+        weight
+    }
 }
 
 /// Optional reusable Hann window buffer bounded by the granular scratch ceiling.
@@ -49,14 +97,14 @@ impl HannWindowCache {
 
     pub(super) fn window_for(&mut self, length: usize) -> Option<&[f64]> {
         let buf = self.values.as_mut()?;
-        if length > buf.capacity() {
+        if length < 2 || length > buf.capacity() {
             return None;
         }
         if buf.len() != length {
             buf.clear();
-            let denom = (length - 1) as f64;
-            for offset in 0..length {
-                buf.push(hann_weight(offset, denom));
+            let mut hann = HannStepper::new(0, (length - 1) as f64);
+            for _ in 0..length {
+                buf.push(hann.next_weight());
             }
         }
         Some(buf.as_slice())
@@ -169,19 +217,32 @@ impl GrainSynthesis {
         if cancel() {
             return Err(Error::Cancelled);
         }
-        let mut produced = 0_usize;
-        synthesize_with_window(
-            center,
-            anchor,
+        let first = center - (length / 2) as i128;
+        let rel_base = (first - center) as i64;
+        overlap.try_add_contiguous_batch4(
+            first,
             length,
-            self.pitch,
             None,
-            overlap,
-            |position| {
-                if produced > 0 && produced.is_multiple_of(1_024) && cancel() {
+            |offset| {
+                if offset > 0 && offset.is_multiple_of(1_024) && cancel() {
                     return Err(Error::Cancelled);
                 }
-                produced += 1;
+                Ok(())
+            },
+            |offset| {
+                let off = rel_base + offset as i64;
+                let positions_q32 = [
+                    f64_to_q32(anchor + off as f64 * self.pitch),
+                    f64_to_q32(anchor + (off + 1) as f64 * self.pitch),
+                    f64_to_q32(anchor + (off + 2) as f64 * self.pitch),
+                    f64_to_q32(anchor + (off + 3) as f64 * self.pitch),
+                ];
+                self.bank
+                    .sample_batch4_slice_f64(positions_q32, source_start, source)
+                    .ok_or(Error::Invalid("granular source window missed a filter tap"))
+            },
+            |offset| {
+                let position = anchor + (rel_base + offset as i64) as f64 * self.pitch;
                 self.bank
                     .sample_slice_f64(f64_to_q32(position), source_start, source)
                     .ok_or(Error::Invalid("granular source window missed a filter tap"))
@@ -247,14 +308,45 @@ fn synthesize_with_window(
     mut sample: impl FnMut(f64) -> Result<[f64; 2], Error>,
 ) -> Result<(), Error> {
     let first = center - (length / 2) as i128;
-    let denom = (length - 1) as f64;
+    let mut hann = window.is_none().then(|| {
+        let denom = length.saturating_sub(1).max(1) as f64;
+        HannStepper::new(0, denom)
+    });
     overlap.add_contiguous(first, length, |offset| {
         let frame = first + offset as i128;
-        let w = match window {
-            Some(buf) => buf[offset],
-            None => hann_weight(offset, denom),
+        let w = match (window, hann.as_mut()) {
+            (Some(buf), _) => buf[offset],
+            (None, Some(stepper)) => stepper.next_weight(),
+            (None, None) => 0.0,
         };
         let position = anchor + (frame - center) as f64 * pitch;
         Ok((sample(position)?, w))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hann_window_cache_rejects_lengths_below_two_and_matches_exact_hann() {
+        let mut cache = HannWindowCache::try_new(1024, |_| true);
+        assert!(cache.window_for(0).is_none());
+        assert!(cache.window_for(1).is_none());
+
+        let w2 = cache.window_for(2).expect("length 2 is valid");
+        assert_eq!(w2.len(), 2);
+        assert!(w2[0].abs() < 1e-15);
+        assert!(w2[1].abs() < 1e-15);
+
+        let len = 1024;
+        let cached = cache.window_for(len).expect("length 1024 fits");
+        let denom = (len - 1) as f64;
+        let mut max_err = 0.0_f64;
+        for (i, &w) in cached.iter().enumerate() {
+            let exact = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / denom).cos();
+            max_err = max_err.max((w - exact).abs());
+        }
+        assert!(max_err < 1e-12, "max HannStepper error {max_err}");
+    }
 }

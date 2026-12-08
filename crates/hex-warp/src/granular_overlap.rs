@@ -1,5 +1,5 @@
 //! Bounded overlap-normalization state for granular, beats, and spectral output.
-use crate::granular::hann_weight;
+use crate::granular::HannStepper;
 use crate::{Error, Frame, MAX_SCRATCH_BYTES, MAX_STREAMED_OUTPUT_FRAMES, buffer, finite};
 
 fn ring_backing_bytes(samples: &Vec<[f64; 2]>, weights: &Vec<f64>) -> Option<usize> {
@@ -304,6 +304,68 @@ impl GranularOverlap {
         Ok(())
     }
 
+    /// Accumulate a contiguous grain span in 4-frame batches with fallible
+    /// resampler callbacks, eliminating per-sample modulo on interior grains and
+    /// saturating batched resamplers.
+    pub(crate) fn try_add_contiguous_batch4(
+        &mut self,
+        first: i128,
+        length: usize,
+        window: Option<&[f64]>,
+        mut on_offset: impl FnMut(usize) -> Result<(), Error>,
+        mut batch4: impl FnMut(usize) -> Result<[[f64; 2]; 4], Error>,
+        mut single: impl FnMut(usize) -> Result<[f64; 2], Error>,
+    ) -> Result<(), Error> {
+        if length == 0 {
+            return Ok(());
+        }
+        let mut hann = window.is_none().then(|| {
+            let denom = length.saturating_sub(1).max(1) as f64;
+            HannStepper::new(0, denom)
+        });
+        let mut next_weight = |offset: usize| match (window, hann.as_mut()) {
+            (Some(buf), _) => buf[offset],
+            (None, Some(stepper)) => stepper.next_weight(),
+            (None, None) => 0.0,
+        };
+        if let Some(mut ring_idx) = self.interior_ring_start(first, length) {
+            let mut offset = 0_usize;
+            while offset + 4 <= length {
+                on_offset(offset)?;
+                for (k, sample) in batch4(offset)?.into_iter().enumerate() {
+                    let weight = next_weight(offset + k);
+                    self.push_ring_slot(&mut ring_idx, sample, weight);
+                }
+                offset += 4;
+            }
+            while offset < length {
+                on_offset(offset)?;
+                let sample = single(offset)?;
+                let weight = next_weight(offset);
+                self.push_ring_slot(&mut ring_idx, sample, weight);
+                offset += 1;
+            }
+            return Ok(());
+        }
+        let mut offset = 0_usize;
+        while offset + 4 <= length {
+            on_offset(offset)?;
+            for (k, sample) in batch4(offset)?.into_iter().enumerate() {
+                let weight = next_weight(offset + k);
+                self.add(first + (offset + k) as i128, sample, weight)?;
+            }
+            offset += 4;
+        }
+        while offset < length {
+            on_offset(offset)?;
+            let sample = single(offset)?;
+            let weight = next_weight(offset);
+            self.add(first + offset as i128, sample, weight)?;
+            offset += 1;
+        }
+        Ok(())
+    }
+
     /// Accumulate a contiguous grain span in 4-frame batches when fully inside
     /// the ring window, eliminating per-sample modulo and saturating batched resamplers.
     pub(crate) fn add_contiguous_batch4(
@@ -314,37 +376,14 @@ impl GranularOverlap {
         mut batch4: impl FnMut(usize) -> [[f64; 2]; 4],
         mut single: impl FnMut(usize) -> [f64; 2],
     ) -> Result<(), Error> {
-        if length == 0 {
-            return Ok(());
-        }
-        let denom = (length - 1) as f64;
-        let weight_at = |offset: usize| match window {
-            Some(buf) => buf[offset],
-            None => hann_weight(offset, denom),
-        };
-        if let Some(mut ring_idx) = self.interior_ring_start(first, length) {
-            let mut offset = 0_usize;
-            while offset + 4 <= length {
-                for (k, sample) in batch4(offset).into_iter().enumerate() {
-                    let weight = weight_at(offset + k);
-                    self.push_ring_slot(&mut ring_idx, sample, weight);
-                }
-                offset += 4;
-            }
-            while offset < length {
-                let sample = single(offset);
-                let weight = weight_at(offset);
-                self.push_ring_slot(&mut ring_idx, sample, weight);
-                offset += 1;
-            }
-            return Ok(());
-        }
-        for offset in 0..length {
-            let sample = single(offset);
-            let weight = weight_at(offset);
-            self.add(first + offset as i128, sample, weight)?;
-        }
-        Ok(())
+        self.try_add_contiguous_batch4(
+            first,
+            length,
+            window,
+            |_| Ok(()),
+            |offset| Ok(batch4(offset)),
+            |offset| Ok(single(offset)),
+        )
     }
 
     /// Drain consecutive normalized frames into caller-owned storage.

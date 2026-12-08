@@ -12,7 +12,7 @@ mod tests;
 
 pub use analysis::{GrainAnalysis, GrainDecision, analyze_grain};
 pub use synthesis::GrainSynthesis;
-pub(crate) use synthesis::{hann_weight, pitch_ratio};
+pub(crate) use synthesis::{HannStepper, pitch_ratio};
 
 use self::analysis::{PERIOD_SCRATCH_BYTES, analyze_with_work, validate_cursor_and_desired};
 use self::synthesis::HannWindowCache;
