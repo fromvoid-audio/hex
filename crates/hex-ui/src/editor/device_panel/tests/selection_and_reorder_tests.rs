@@ -1602,7 +1602,7 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
     );
     // Keep the narrow-window geometry checks above, then expose the right rail
     // before testing a mouse click on the wider companion inspector.
-    visual.simulate_resize(size(px(1440.0), px(540.0)));
+    visual.simulate_resize(size(px(1440.0), px(640.0)));
     visual.run_until_parked();
     let route_link = Box::leak(
         format!("operator-preview-{}-route-link", instrument_id.value()).into_boxed_str(),
@@ -1640,7 +1640,7 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
     let envelope_bounds = visual.debug_bounds(envelope_tab).expect("amp envelope tab");
     visual.simulate_click(envelope_bounds.center(), Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_resize(size(px(1440.0), px(540.0)));
+    visual.simulate_resize(size(px(1440.0), px(640.0)));
     visual.run_until_parked();
     editor.update(cx, |view, cx| {
         view.selected_track = Some(second_track);
@@ -2952,6 +2952,8 @@ fn operator_shell_fixed_rows_fit_without_shrinking_controls(cx: &mut TestAppCont
                 <= lfo_row.origin.x + lfo_row.size.width - px(4.0)
         );
     }
+    visual.simulate_resize(size(px(1280.0), px(640.0)));
+    visual.run_until_parked();
     open_operator_options(&mut visual, instrument_id);
     // Fixed frequency and multiplier have distinct IDs from ratio controls.
     // A keyboard edit must follow the focused fixed-frequency field too.

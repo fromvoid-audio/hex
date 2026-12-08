@@ -15,18 +15,107 @@ pub(in crate::editor) use vst3::{
     audible_vst3_processor, trace_vst3_track_panel, vst3_status_body,
 };
 
-pub(in crate::editor) fn view(
+enum OwnerResolution {
+    Loading,
+    CancelingRemoved,
+    Ready(Arc<ViewState>, Option<DevicePanelOwner>),
+}
+
+/// Reconcile the active device-panel owner and project generation before
+/// root overlays or the child `DevicePanelSurfaceView` render.
+pub(in crate::editor) fn reconcile_owner(
     view: &mut EditorView,
     hovered_meter: &mut Option<DeviceId>,
-    window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
-) -> Stateful<Div> {
+) {
+    let _ = reconcile_owner_inner(view, hovered_meter, cx);
+}
+
+fn reconcile_owner_inner(
+    view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
+    cx: &mut Context<EditorView>,
+) -> OwnerResolution {
     retire_removed_send_controls(view, cx);
     if view.device_panel.generation != view.project_generation {
         // Project replacement retires the worker gesture. Drop old subscriptions
         // before stale controls can send events into the replacement project.
         clear_owner_state(view, hovered_meter, cx, true, None);
     }
+    let Some(state) = view.state.as_ref().cloned() else {
+        return OwnerResolution::Loading;
+    };
+    if view.selected_track.is_some() || view.session_grid.focused_return.is_some() {
+        view.device_panel.main_selected = None;
+    }
+    if let Some((generation, source, anchor)) = view.device_panel.source_manager.source_view
+        && (generation != view.project_generation
+            || anchor != effect_bus::selected_track_owner(view, &state)
+            || !state
+                .project
+                .native_source(source)
+                .is_some_and(|definition| {
+                    matches!(
+                        definition.instrument().state().type_id().as_str(),
+                        Ok("hex.instrument.fm4"
+                            | "hex.instrument.operator"
+                            | "hex.instrument.sampler")
+                    )
+                })
+            || state
+                .project
+                .tracks()
+                .iter()
+                .any(|track| track.source_id() == Some(source)))
+    {
+        view.device_panel.source_manager.source_view = None;
+    }
+    let desired_owner = selected_owner(view, &state);
+    if desired_owner != view.device_panel.owner {
+        if let Some(audio) = view.audio.as_mut() {
+            let _ = audio.control.audition_cancel();
+        }
+        if let Some(previous) = view.device_panel.owner {
+            if !owner_exists(&state, previous) {
+                // A history restore or external project replacement can remove
+                // an owner while its view is focused. Cancel its drafts before
+                // switching; never commit an edit against a stale device ID.
+                cancel_all_controls(view, cx);
+                if view.device_panel.gesture.snapshot().is_some() {
+                    let _ = view.cancel_device_gesture();
+                    view.device_panel.message = Some("canceling removed device edit".into());
+                    return OwnerResolution::CancelingRemoved;
+                }
+            } else if view.device_panel.gesture.snapshot().is_some() {
+                // Keep live graph/control pointer captures intact until mouse-up
+                // or Escape ends the active gesture; calling `finalize_controls`
+                // first would strip graph captures without finishing the gesture.
+                view.device_panel.message = Some("finishing device edit".into());
+                return OwnerResolution::Ready(state, Some(previous));
+            } else if !finalize_controls(view, cx) {
+                view.device_panel.message = Some("finish the active device value first".into());
+                return OwnerResolution::Ready(state, Some(previous));
+            } else if view.device_panel.gesture.snapshot().is_some() {
+                view.device_panel.message = Some("finishing device edit".into());
+                return OwnerResolution::Ready(state, Some(previous));
+            }
+        }
+        if let Some(audio) = view.audio.as_mut() {
+            let _ = audio.control.spectrum_clear();
+        }
+        clear_owner_state(view, hovered_meter, cx, false, desired_owner);
+    }
+    let owner = view.device_panel.owner;
+    OwnerResolution::Ready(state, owner)
+}
+
+pub(in crate::editor) fn view(
+    view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
+    window: Option<&mut Window>,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    let resolution = reconcile_owner_inner(view, hovered_meter, cx);
     reconcile_eq_spectrum(view);
     sampler_overview::reconcile_cursor(view);
     if window
@@ -35,8 +124,12 @@ pub(in crate::editor) fn view(
     {
         cancel_sampler_boundary(view);
     }
-    let Some(state) = view.state.as_ref().cloned() else {
-        return empty_panel(&*cx, "project is still loading");
+    let (state, owner) = match resolution {
+        OwnerResolution::Loading => return empty_panel(&*cx, "project is still loading"),
+        OwnerResolution::CancelingRemoved => {
+            return empty_panel(&*cx, "canceling removed device edit");
+        }
+        OwnerResolution::Ready(state, owner) => (state, owner),
     };
     let inventory_is_current = view
         .device_panel
@@ -77,61 +170,7 @@ pub(in crate::editor) fn view(
             |inventory| Arc::clone(&inventory.devices),
         );
     operator_panel::preview::retire_removed(view, cx, alive_operator.as_ref());
-    if view.selected_track.is_some() || view.session_grid.focused_return.is_some() {
-        view.device_panel.main_selected = None;
-    }
-    if let Some((generation, source, anchor)) = view.device_panel.source_manager.source_view
-        && (generation != view.project_generation
-            || anchor != effect_bus::selected_track_owner(view, &state)
-            || !state
-                .project
-                .native_source(source)
-                .is_some_and(|definition| {
-                    matches!(
-                        definition.instrument().state().type_id().as_str(),
-                        Ok("hex.instrument.fm4"
-                            | "hex.instrument.operator"
-                            | "hex.instrument.sampler")
-                    )
-                })
-            || state
-                .project
-                .tracks()
-                .iter()
-                .any(|track| track.source_id() == Some(source)))
-    {
-        view.device_panel.source_manager.source_view = None;
-    }
-    let desired_owner = selected_owner(view, &state);
-    if desired_owner != view.device_panel.owner {
-        if let Some(audio) = view.audio.as_mut() {
-            let _ = audio.control.audition_cancel();
-        }
-        if let Some(previous) = view.device_panel.owner {
-            if !owner_exists(&state, previous) {
-                // A history restore or external project replacement can remove
-                // an owner while its view is focused. Cancel its drafts before
-                // switching; never commit an edit against a stale device ID.
-                cancel_all_controls(view, cx);
-                if view.device_panel.gesture.snapshot().is_some() {
-                    let _ = view.cancel_device_gesture();
-                    view.device_panel.message = Some("canceling removed device edit".into());
-                    return empty_panel(&*cx, "canceling removed device edit");
-                }
-            } else if !finalize_controls(view, cx) {
-                view.device_panel.message = Some("finish the active device value first".into());
-                return render_owner(view, hovered_meter, window, cx, &state, previous);
-            } else if view.device_panel.gesture.snapshot().is_some() {
-                view.device_panel.message = Some("finishing device edit".into());
-                return render_owner(view, hovered_meter, window, cx, &state, previous);
-            }
-        }
-        if let Some(audio) = view.audio.as_mut() {
-            let _ = audio.control.spectrum_clear();
-        }
-        clear_owner_state(view, hovered_meter, cx, false, desired_owner);
-    }
-    match view.device_panel.owner {
+    match owner {
         Some(owner) => render_owner(view, hovered_meter, window, cx, &state, owner),
         None => {
             let manager = source_manager::button(view, window.as_deref(), cx);

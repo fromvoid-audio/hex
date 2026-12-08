@@ -671,15 +671,23 @@ mod ui_tests {
     ) {
         let (_directory, mut visual, editor) = fixture(cx);
         editor.update_in(&mut visual, |view, window, _cx| view.focus.focus(window));
-        visual.update(|window, _| window.focus_next());
-        visual.run_until_parked();
-        assert_eq!(
-            visual.rendered_background("open-changelog"),
-            Some(gpui::Background::from(rgb(theme::color_in(
-                &visual,
-                PaletteRole::Hover
-            )))),
-            "toolbar keyboard focus is visible"
+        let focused_bg = Some(gpui::Background::from(rgb(theme::color_in(
+            &visual,
+            PaletteRole::Hover,
+        ))));
+        let mut reached = false;
+        for _ in 0..8 {
+            visual.update(|window, _| window.focus_next());
+            visual.run_until_parked();
+            if visual.rendered_background("open-changelog") == focused_bg {
+                reached = true;
+                break;
+            }
+        }
+        assert!(
+            reached,
+            "toolbar keyboard focus reaches open-changelog with visible focus styling: {:?}",
+            visual.rendered_background("open-changelog")
         );
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();

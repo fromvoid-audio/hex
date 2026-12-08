@@ -2400,6 +2400,8 @@ fn move_tracks_to_group_menu_lists_all_groups_and_moves_multi_selection_with_sin
     use hex_project::{TrackCommand, TrackSelectionIds};
 
     let (mut visual, editor, ids) = live_tracks(cx, 5, false);
+    // Keep all 8 rows (5 tracks + 3 group tracks) visible in the arrangement viewport.
+    visual.simulate_resize(gpui::size(px(1320.0), px(960.0)));
     pump(&editor, &mut visual);
     let [t1, t2, t3, t4, t5] = [ids[0], ids[1], ids[2], ids[3], ids[4]];
     let apply = |visual: &mut VisualTestContext, command: TrackCommand| {

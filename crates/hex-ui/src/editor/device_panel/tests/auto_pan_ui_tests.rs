@@ -57,7 +57,7 @@ fn auto_pan_compact_controls_fit_track_and_return_and_share_edit_lifecycle(
     let return_device = state.project.return_tracks()[0].devices()[0].id();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(880.0), px(540.0)));
+    visual.simulate_resize(size(px(880.0), px(680.0)));
     visual.run_until_parked();
 
     let assert_panel = |visual: &mut VisualTestContext, device: DeviceId| {
@@ -356,7 +356,7 @@ fn auto_pan_waveform_menu_track_return_cancel_commit_preview_history_and_reopen(
     let device = state.project.track(track).unwrap().devices()[0].id();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(880.0), px(540.0)));
+    visual.simulate_resize(size(px(880.0), px(680.0)));
     for (owner, device) in [(None, device), (Some(return_track), return_device)] {
         editor.update(cx, |view, cx| {
             view.session_grid.focused_return = owner;

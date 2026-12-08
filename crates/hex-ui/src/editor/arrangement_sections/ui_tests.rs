@@ -1169,6 +1169,17 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
+    // Start playback so clicking an already-matching section loop prepares a
+    // quantized QuarterTriplet seek (stopped clocks launch immediately).
+    editor.update(cx, |view, _| {
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(hex_engine::PlaybackCommand::Play)
+            .unwrap();
+    });
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
     let clicked = editor.read_with(cx, |view, _| position(view, 1));
     visual.simulate_mouse_down(clicked, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(clicked, MouseButton::Left, Modifiers::default());
@@ -1199,15 +1210,6 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
     });
     // Turning autoplay off must still leave ordinary section dragging
     // available on an actually playing output.
-    editor.update(cx, |view, _| {
-        view.audio
-            .as_mut()
-            .unwrap()
-            .control
-            .command(hex_engine::PlaybackCommand::Play)
-            .unwrap();
-    });
-    backend.render(&mut [[0.0; 2]; 64]).unwrap();
     let end = editor.read_with(cx, |view, _| position(view, 12));
     visual.simulate_mouse_down(clicked, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());

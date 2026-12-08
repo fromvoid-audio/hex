@@ -20,7 +20,7 @@ fn optional_oscillator_controls_resize_the_real_rail_and_commit_native_history(
     let next = state.project.track(track).unwrap().devices()[0].id();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1760.0), px(540.0)));
+    visual.simulate_resize(size(px(1760.0), px(640.0)));
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let closed = bounds(&mut visual, "device-drop-card", device);
@@ -130,7 +130,7 @@ fn invalid_option_drafts_refuse_hiding_and_stale_owners_cannot_toggle(cx: &mut T
     let original = state.project.clone();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1760.0), px(540.0)));
+    visual.simulate_resize(size(px(1760.0), px(640.0)));
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     open_operator_options(&mut visual, device);

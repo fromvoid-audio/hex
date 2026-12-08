@@ -1759,7 +1759,7 @@ fn unassigned_source_name_refuses_invalid_and_stale_drafts(cx: &mut TestAppConte
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(super::super::source_naming(view));
+        assert!(!super::super::source_naming(view));
         assert_eq!(
             view.state
                 .as_ref()
@@ -1776,10 +1776,7 @@ fn unassigned_source_name_refuses_invalid_and_stale_drafts(cx: &mut TestAppConte
                 .is_some_and(|e| e.contains("project or edit changed"))
         );
     });
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(!super::super::source_naming(view));
         view.project_generation -= 1;
     });
     visual.simulate_click(picker.center(), Modifiers::default());

@@ -284,7 +284,7 @@ fn operator_section_navigation_keeps_rendered_bounds_and_owner_fields(cx: &mut T
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
-    visual.simulate_resize(size(px(1440.0), px(540.0)));
+    visual.simulate_resize(size(px(1440.0), px(640.0)));
     visual.run_until_parked();
     open_operator_options(&mut visual, device);
     let envelope = tab_bounds(&mut visual, device, "envelope", "amp env");
