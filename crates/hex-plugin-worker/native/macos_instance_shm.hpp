@@ -163,7 +163,7 @@ public:
         while (true) {
             msg.msg_controllen = sizeof(cmsg_buf);
             msg.msg_flags = 0;
-            received = ::recvmsg(socket_fd, &msg, 0);
+            received = ::recvmsg(socket_fd, &msg, MSG_DONTWAIT);
             if (received < 0 && errno == EINTR) continue;
             if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 const auto now = std::chrono::steady_clock::now();
