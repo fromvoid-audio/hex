@@ -330,16 +330,9 @@ fn emit_cleanup<B: OutputBackend>(
     if batch.is_empty() {
         return;
     }
-    let mut offset = 0;
-    while offset < batch.len() {
-        match backend.send_batch(&mut active.endpoint, &batch[offset..]) {
-            Ok(()) => break,
-            Err((_, OutputSendError::Disconnected(_))) => break,
-            Err((sent, OutputSendError::Transient(_))) => {
-                offset = offset.saturating_add(sent).saturating_add(1);
-            }
-        }
-    }
+    // Single bounded send attempt: retrying suffixes on `Transient` causes an
+    // O(N^2) CoreMIDI IPC storm when a destination is congested or stalled.
+    let _ = backend.send_batch(&mut active.endpoint, batch);
     batch.clear();
 }
 
@@ -548,29 +541,25 @@ fn run_output_worker<B: OutputBackend>(
                 }
                 if !preempted_by_stop && !batch.is_empty() {
                     backoff.record_activity();
-                    let mut offset = 0;
-                    while offset < batch.len() {
-                        match backend.send_batch(&mut current.endpoint, &batch[offset..]) {
-                            Ok(()) => {
-                                for &(_, message) in &batch[offset..] {
-                                    current.ledger.observe_sent(message);
-                                }
-                                break;
+                    match backend.send_batch(&mut current.endpoint, &batch) {
+                        Ok(()) => {
+                            for &(_, message) in &batch {
+                                current.ledger.observe_sent(message);
                             }
-                            Err((sent, OutputSendError::Disconnected(reason))) => {
-                                let delivered_end = offset.saturating_add(sent).min(batch.len());
-                                for &(_, message) in &batch[offset..delivered_end] {
-                                    current.ledger.observe_sent(message);
-                                }
-                                lost_endpoint = Some((current.activation, reason));
-                                break;
+                        }
+                        Err((sent, OutputSendError::Disconnected(reason))) => {
+                            let delivered_end = sent.min(batch.len());
+                            for &(_, message) in &batch[..delivered_end] {
+                                current.ledger.observe_sent(message);
                             }
-                            Err((sent, OutputSendError::Transient(_))) => {
-                                let delivered_end = offset.saturating_add(sent).min(batch.len());
-                                for &(_, message) in &batch[offset..delivered_end] {
-                                    current.ledger.observe_sent(message);
-                                }
-                                offset = delivered_end.saturating_add(1);
+                            lost_endpoint = Some((current.activation, reason));
+                        }
+                        Err((sent, OutputSendError::Transient(_))) => {
+                            // Record any confirmed prefix and stop immediately
+                            // rather than re-submitting O(N^2) suffixes.
+                            let delivered_end = sent.min(batch.len());
+                            for &(_, message) in &batch[..delivered_end] {
+                                current.ledger.observe_sent(message);
                             }
                         }
                     }

@@ -52,14 +52,15 @@ fn run_input_pump(
         INPUT_PUMP_IDLE_BACKOFF_SCHEDULE,
     );
     let mut seen_epoch = 0_u64;
-    if aggregator.drain_queued_ports() > 0 {
+    let mut drain_scratch = crate::aggregator::DrainScratch::new();
+    if aggregator.drain_queued_ports_with(&mut drain_scratch) > 0 {
         backoff.record_activity();
     }
     while !pump_stop.load(Ordering::SeqCst) && !notes.is_cancelled() {
         let current_epoch = signal_epoch.load(Ordering::Acquire);
         if current_epoch != seen_epoch {
             seen_epoch = current_epoch;
-            if aggregator.drain_queued_ports() > 0 {
+            if aggregator.drain_queued_ports_with(&mut drain_scratch) > 0 {
                 backoff.record_activity();
             }
             continue;

@@ -182,6 +182,30 @@ struct DeliveryCallbacks {
     note: Box<dyn Fn(TimestampedNoteEvent) + Send>,
 }
 
+/// Reusable consumer-owned scratch buffers for [`MultiPortAggregator::drain_queued_ports_with`].
+///
+/// Allocated once per input pump thread so hot port-drain passes avoid 17 KiB of
+/// per-call stack zero-initialization.
+pub struct DrainScratch {
+    packet_buf: Box<[[u8; PORT_PACKET_MAX_BYTES]; PORT_QUEUE_CAPACITY]>,
+    packet_meta: Box<[(u64, usize); PORT_QUEUE_CAPACITY]>,
+}
+
+impl DrainScratch {
+    pub fn new() -> Self {
+        Self {
+            packet_buf: Box::new([[0_u8; PORT_PACKET_MAX_BYTES]; PORT_QUEUE_CAPACITY]),
+            packet_meta: Box::new([(0_u64, 0_usize); PORT_QUEUE_CAPACITY]),
+        }
+    }
+}
+
+impl Default for DrainScratch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Bounded multi-port MIDI input aggregator (up to [`MAX_AGGREGATED_PORTS`] ports).
 ///
 /// Each port retains its own isolated [`Decoder`] (and optional [`MpeDecoder`])
@@ -314,32 +338,39 @@ impl MultiPortAggregator {
             .is_some_and(|queue| queue.enqueue_packet(timestamp_ticks, bytes))
     }
 
-    /// Drain all queued per-port lock-free queues on the consumer thread and
-    /// deliver decoded updates. Each port is bounded to `PORT_QUEUE_CAPACITY`
-    /// packets per pass so no single port can starve siblings or delay stop,
-    /// and each port's batch is delivered under one lock acquisition.
+    /// Reusable consumer-owned scratch buffers for [`Self::drain_queued_ports_with`],
+    /// avoiding 17 KiB of per-call stack zero-initialization in the input pump loop.
     pub fn drain_queued_ports(&self) -> usize {
+        let mut scratch = DrainScratch::new();
+        self.drain_queued_ports_with(&mut scratch)
+    }
+
+    /// Drain all queued per-port lock-free queues on the consumer thread using
+    /// caller-owned `scratch` buffers and deliver decoded updates. Each port is
+    /// bounded to `PORT_QUEUE_CAPACITY` packets per pass so no single port can
+    /// starve siblings or delay stop, and each port's batch is delivered under
+    /// one lock acquisition.
+    pub fn drain_queued_ports_with(&self, scratch: &mut DrainScratch) -> usize {
         if self.notes.is_cancelled() {
             return 0;
         }
         let mut drained = 0usize;
-        let mut packet_buf = [[0_u8; PORT_PACKET_MAX_BYTES]; PORT_QUEUE_CAPACITY];
-        let mut packet_meta = [(0_u64, 0_usize); PORT_QUEUE_CAPACITY];
         for (port_index, queue) in self.port_queues.iter().enumerate() {
             let mut count = 0usize;
             while count < PORT_QUEUE_CAPACITY {
-                let Some((timestamp_ticks, len)) = queue.pop_packet(&mut packet_buf[count]) else {
+                let Some((timestamp_ticks, len)) = queue.pop_packet(&mut scratch.packet_buf[count])
+                else {
                     break;
                 };
-                packet_meta[count] = (timestamp_ticks, len);
+                scratch.packet_meta[count] = (timestamp_ticks, len);
                 count += 1;
             }
             if count > 0 {
                 self.deliver_timed_packets(
                     port_index,
                     (0..count).map(|i| TimedPacket {
-                        timestamp_ticks: packet_meta[i].0,
-                        data: &packet_buf[i][..packet_meta[i].1],
+                        timestamp_ticks: scratch.packet_meta[i].0,
+                        data: &scratch.packet_buf[i][..scratch.packet_meta[i].1],
                     }),
                 );
                 drained += count;
