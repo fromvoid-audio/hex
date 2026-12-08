@@ -63,6 +63,9 @@ impl EditorView {
                     }
                 },
                 move |bounds, _, window, cx| {
+                    let mask = window.content_mask().bounds;
+                    let visible_bounds = clip_bounds_to_mask(bounds, mask);
+                    let hit_bounds = clip_timeline_hit_bounds(bounds, mask);
                     measure_entity.update(cx, |view, cx| {
                         if view.clip_paint_held() && view.focus.is_focused(window) {
                             window.renew_pointer_capture(cx.entity_id(), gpui::CursorStyle::Arrow);
@@ -75,10 +78,10 @@ impl EditorView {
                         }
                         view.timeline_caches.arrangement_bounds =
                             Some(crate::editor::drag::LaneBounds {
-                                left: f32::from(bounds.origin.x),
-                                width: f32::from(bounds.size.width),
-                                top: f32::from(bounds.origin.y),
-                                height: f32::from(bounds.size.height),
+                                left: f32::from(visible_bounds.origin.x),
+                                width: f32::from(visible_bounds.size.width).max(0.0),
+                                top: f32::from(visible_bounds.origin.y),
+                                height: f32::from(visible_bounds.size.height).max(0.0),
                             });
                         view.timeline_caches.arrangement_bounds_epoch =
                             view.timeline_caches.drag_layout_generation;
@@ -87,7 +90,7 @@ impl EditorView {
                     let zoom_entity = measure_entity.clone();
                     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, _window, cx| {
                         if !phase.capture()
-                            || !bounds_or_leading_buffer_contains(bounds, event.position)
+                            || !bounds_or_leading_buffer_contains(hit_bounds, event.position)
                         {
                             return;
                         }
@@ -96,8 +99,8 @@ impl EditorView {
                             return;
                         }
                         if f32::from(event.position.x)
-                            >= f32::from(bounds.origin.x)
-                                + (f32::from(bounds.size.width) - header_width).max(0.0)
+                            >= f32::from(hit_bounds.origin.x)
+                                + (f32::from(hit_bounds.size.width) - header_width).max(0.0)
                         {
                             return;
                         }
@@ -116,8 +119,8 @@ impl EditorView {
                             }
                             if view.zoom_timeline_wheel_at(
                                 event.position.x,
-                                f32::from(bounds.origin.x),
-                                (f32::from(bounds.size.width) - header_width).max(0.0),
+                                f32::from(hit_bounds.origin.x),
+                                (f32::from(hit_bounds.size.width) - header_width).max(0.0),
                                 delta_y,
                             ) {
                                 cx.notify();
@@ -125,7 +128,7 @@ impl EditorView {
                         });
                     });
                     let start_entity = measure_entity.clone();
-                    let pan_bounds = bounds;
+                    let pan_bounds = hit_bounds;
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                         if !phase.capture()
                             || event.button != MouseButton::Middle

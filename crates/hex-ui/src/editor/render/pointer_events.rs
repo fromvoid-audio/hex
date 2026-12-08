@@ -292,6 +292,7 @@ impl EditorView {
                     let px_x = f32::from(pos.x);
                     let px_y = f32::from(pos.y);
                     let over_track_lane = view.mode == super::super::EditorMode::Arrangement
+                        && view.arrangement_body_contains_y(px_y)
                         && view.timeline_caches.drag_lanes.values().any(|lane| {
                             px_x >= lane.left
                                 && px_x < lane.left + lane.width

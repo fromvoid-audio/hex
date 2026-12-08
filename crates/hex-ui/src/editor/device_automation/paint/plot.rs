@@ -66,6 +66,10 @@ pub(super) fn plot(
                     if rect[2] <= 0.0 || rect[3] <= 0.0 {
                         return;
                     }
+                    let hit_bounds = crate::editor::arrangement::clip_timeline_hit_bounds(
+                        bounds,
+                        window.content_mask().bounds,
+                    );
                     let tempo = project.tempo_map();
                     let frame = |beat| tempo.beat_to_frame(beat).ok();
                     let x = |frame: u64| {
@@ -322,7 +326,7 @@ pub(super) fn plot(
                             }
                             let highlighted = if let Some(draft) = active_transform {
                                 Some(draft.handle)
-                            } else if bounds.contains(&mouse)
+                            } else if hit_bounds.contains(&mouse)
                                 && !alt_held
                                 && !view.edit_pending()
                                 && !lanes.pointer_active()
@@ -370,7 +374,7 @@ pub(super) fn plot(
                                 ));
                             }
                         }
-                        if bounds.contains(&mouse)
+                        if hit_bounds.contains(&mouse)
                             && recorded.is_empty()
                             && !view.edit_pending()
                             && !lanes.pointer_active()
@@ -511,9 +515,9 @@ pub(super) fn plot(
                             );
                         }
                     }
-                    let hovered = bounds.contains(&window.mouse_position());
+                    let hovered = hit_bounds.contains(&window.mouse_position());
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-                        if phase.capture() && (hovered || bounds.contains(&event.position)) {
+                        if phase.capture() && (hovered || hit_bounds.contains(&event.position)) {
                             window.refresh();
                         }
                     });
@@ -523,7 +527,7 @@ pub(super) fn plot(
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         if !phase.capture()
                             || !crate::editor::arrangement::bounds_or_leading_buffer_contains(
-                                bounds,
+                                hit_bounds,
                                 event.position,
                             )
                         {

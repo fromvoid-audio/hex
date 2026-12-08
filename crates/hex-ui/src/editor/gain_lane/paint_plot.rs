@@ -216,12 +216,16 @@ pub(super) fn plot(
                             window,
                         );
                     }
+                    let hit_bounds = super::super::arrangement::clip_timeline_hit_bounds(
+                        bounds,
+                        window.content_mask().bounds,
+                    );
                     let down = entity.clone();
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         if !phase.capture()
                             || event.button != MouseButton::Left
                             || !super::super::arrangement::bounds_or_leading_buffer_contains(
-                                bounds,
+                                hit_bounds,
                                 event.position,
                             )
                         {

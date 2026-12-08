@@ -24,6 +24,52 @@ pub(super) fn timeline_x_in_bounds_or_buffer(x: f32, left: f32, width: f32) -> b
         && x < left + width
 }
 
+/// Clip `bounds` to the active GPUI `content_mask`, returning `bounds` verbatim
+/// when already contained so unclipped layout geometry retains bit-exact edges.
+pub(super) fn clip_bounds_to_mask(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    mask: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    if bounds.left() >= mask.left()
+        && bounds.top() >= mask.top()
+        && bounds.right() <= mask.right()
+        && bounds.bottom() <= mask.bottom()
+    {
+        return bounds;
+    }
+    bounds.intersect(&mask)
+}
+
+/// Intersect `bounds` vertically and on the right with the active GPUI
+/// `content_mask`, preserving the left edge so
+/// `bounds_or_leading_buffer_contains` still admits the adjacent leading buffer
+/// for visible rows while rejecting anything clipped outside a scrollable
+/// `list` or `overflow_hidden` panel viewport.
+pub(super) fn clip_timeline_hit_bounds(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    mask: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    if bounds.top() >= mask.top()
+        && bounds.bottom() <= mask.bottom()
+        && bounds.right() <= mask.right()
+        && bounds.right() > mask.left()
+    {
+        return bounds;
+    }
+    let top = bounds.top().max(mask.top());
+    let bottom = bounds.bottom().min(mask.bottom());
+    let right = bounds.right().min(mask.right());
+    let width = if right <= mask.left() {
+        px(0.0)
+    } else {
+        (right - bounds.left()).max(px(0.0))
+    };
+    gpui::Bounds::new(
+        point(bounds.left(), top),
+        gpui::size(width, (bottom - top).max(px(0.0))),
+    )
+}
+
 /// True when `position` lies inside `bounds` or its immediately adjacent leading buffer on the left.
 pub(super) fn bounds_or_leading_buffer_contains(
     bounds: gpui::Bounds<gpui::Pixels>,
