@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+mod managed_worker;
 mod nofile_limit;
 mod report_worker;
 mod screenshot_showcase;
@@ -156,7 +157,7 @@ fn main() -> ExitCode {
             .and_then(|executable| {
                 let target = executable.ancestors().nth(3)?.to_path_buf();
                 let (client, worker) = hex_ui::update_channel();
-                match update_supervisor::start(target, worker) {
+                match update_supervisor::start(target, client.clone(), worker) {
                     Ok(handle) => Some((client, handle)),
                     Err(error) => {
                         record_startup_warning(
@@ -176,7 +177,7 @@ fn main() -> ExitCode {
     };
     let (report_client, report_worker_handle) = {
         let (client, worker) = hex_ui::report_channel();
-        match report_worker::start(worker) {
+        match report_worker::start(client.clone(), worker) {
             Ok(handle) => (Some(client), Some(handle)),
             Err(error) => {
                 record_startup_warning(
@@ -574,7 +575,7 @@ mod startup_exit_tests {
         assert!(fs2::FileExt::try_lock_exclusive(&installer).is_err());
 
         let (client, worker) = hex_ui::update_channel();
-        let supervisor = update_supervisor::start(target, worker).unwrap();
+        let supervisor = update_supervisor::start(target, client.clone(), worker).unwrap();
         let log = hex_diagnostics::SessionLog::start(dir.join("logs"));
         let exit = StartupExit::new(log);
         exit.opened.set(true);
@@ -620,7 +621,7 @@ mod startup_exit_tests {
             .unwrap();
 
         let (client, worker) = hex_ui::update_channel();
-        let supervisor = update_supervisor::start(target, worker).unwrap();
+        let supervisor = update_supervisor::start(target, client.clone(), worker).unwrap();
         let mts = hex_mts::Worker::start().ok();
         let midi = hex_midi::Worker::start().ok();
         let had_mts = mts.is_some();
@@ -679,7 +680,7 @@ mod startup_exit_tests {
         assert!(fs2::FileExt::try_lock_exclusive(&installer).is_err());
 
         let (client, worker) = hex_ui::update_channel();
-        let supervisor = update_supervisor::start(target, worker).unwrap();
+        let supervisor = update_supervisor::start(target, client.clone(), worker).unwrap();
         let log = hex_diagnostics::SessionLog::start(dir.join("logs")).unwrap();
         let log_path = log.path().to_path_buf();
         let exit = StartupExit::new(Ok(log));

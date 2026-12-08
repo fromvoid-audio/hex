@@ -5,92 +5,24 @@
 //! payloads, persists atomically to the offline outbox, flushes pending items
 //! on startup, and publishes non-blocking status back to `hex-ui`.
 
+use crate::managed_worker::ManagedWorker;
 use hex_diagnostics::report::{ReportSliceConfig, build_report_bundle};
 use hex_report::{
     CurlTransport, DEFAULT_PROJECT_ID, IntakeConfig, RedactionContext, ReportEnvelope,
     ReportOutbox, ReportTransport, default_outbox_dir, redact_envelope,
 };
-use hex_ui::{ReportCommand, ReportPreview, ReportStatus, ReportWorker};
-use std::{
-    io,
-    path::PathBuf,
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread::JoinHandle,
-    time::{Duration, Instant},
-};
-
-const POLL_SLICE: Duration = Duration::from_millis(50);
-const DEFAULT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
-
-struct ExitSignal(Arc<(Mutex<bool>, Condvar)>);
-
-impl Drop for ExitSignal {
-    fn drop(&mut self) {
-        let (lock, condvar) = &*self.0;
-        let mut finished = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        *finished = true;
-        condvar.notify_all();
-    }
-}
+use hex_ui::{ReportClient, ReportCommand, ReportPreview, ReportStatus, ReportWorker};
+use std::{io, path::PathBuf, sync::atomic::Ordering};
 
 /// Owned handle for the desktop issue-report background worker.
-pub(super) struct ReportWorkerHandle {
-    stop: Arc<AtomicBool>,
-    done: Arc<(Mutex<bool>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
-    join_timeout: Duration,
-}
-
-impl ReportWorkerHandle {
-    pub(super) fn shutdown(&mut self) -> bool {
-        let Some(thread) = self.thread.take() else {
-            return true;
-        };
-        self.stop.store(true, Ordering::Release);
-        let (lock, condvar) = &*self.done;
-        let deadline = Instant::now() + self.join_timeout;
-        let mut finished = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        while !*finished {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            if remaining.is_zero() {
-                break;
-            }
-            let (guard, result) = condvar
-                .wait_timeout(finished, remaining)
-                .unwrap_or_else(|poison| poison.into_inner());
-            finished = guard;
-            if result.timed_out() {
-                break;
-            }
-        }
-        let exited = *finished;
-        drop(finished);
-        if exited {
-            let _ = thread.join();
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl Drop for ReportWorkerHandle {
-    fn drop(&mut self) {
-        let _ = self.shutdown();
-    }
-}
+pub(super) type ReportWorkerHandle = ManagedWorker;
 
 /// Start the default desktop-owned report worker.
-pub(super) fn start(worker: ReportWorker) -> io::Result<ReportWorkerHandle> {
+pub(super) fn start(client: ReportClient, worker: ReportWorker) -> io::Result<ReportWorkerHandle> {
     let outbox_dir = default_outbox_dir().map_err(io::Error::other)?;
     let redaction = RedactionContext::from_env();
     start_with(
+        client,
         worker,
         ReportOutbox::new(outbox_dir),
         redaction,
@@ -109,21 +41,18 @@ type TransportFactory =
     Box<dyn Fn() -> Result<(u64, Box<dyn ReportTransport>), String> + Send + 'static>;
 
 fn start_with(
+    client: ReportClient,
     worker: ReportWorker,
     outbox: ReportOutbox,
     redaction: RedactionContext,
     transport_factory: TransportFactory,
 ) -> io::Result<ReportWorkerHandle> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let done = Arc::new((Mutex::new(false), Condvar::new()));
-    let worker_stop = Arc::clone(&stop);
-    let worker_done = Arc::clone(&done);
-
-    let thread = std::thread::Builder::new()
-        .name("hex-report-control".into())
-        .spawn(move || {
-            let _exit = ExitSignal(worker_done);
-
+    ManagedWorker::spawn(
+        "hex-report-control",
+        move || {
+            let _ = client.send(ReportCommand::DismissStatus);
+        },
+        move |worker_stop| {
             // Best-effort startup outbox flush when intake credentials are configured.
             if !worker_stop.load(Ordering::Acquire)
                 && let Ok((_, transport)) = transport_factory()
@@ -135,10 +64,8 @@ fn start_with(
                 if worker_stop.load(Ordering::Acquire) {
                     break;
                 }
-                let command = match worker.commands.recv_timeout(POLL_SLICE) {
-                    Ok(cmd) => cmd,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                let Ok(command) = worker.commands.recv() else {
+                    break;
                 };
                 if worker_stop.load(Ordering::Acquire) {
                     break;
@@ -231,14 +158,8 @@ fn start_with(
                     }
                 }
             }
-        })?;
-
-    Ok(ReportWorkerHandle {
-        stop,
-        done,
-        thread: Some(thread),
-        join_timeout: DEFAULT_JOIN_TIMEOUT,
-    })
+        },
+    )
 }
 
 fn slice_optional_bundle(
@@ -259,7 +180,11 @@ mod tests {
     use crate::test_temp::TestTempDir;
     use hex_report::{IntakeReceipt, ReportKind, RuntimeSnapshot, TransportError};
     use hex_ui::{ReportPreviewRequest, ReportRequest};
-    use std::fs;
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
 
     struct MockTransport {
         fail: bool,
@@ -321,6 +246,7 @@ mod tests {
         let captured_clone = Arc::clone(&captured_offline);
         let (client, worker) = hex_ui::report_channel();
         let mut handle = start_with(
+            client.clone(),
             worker,
             ReportOutbox::new(outbox_dir.clone()),
             redaction.clone(),
@@ -392,8 +318,9 @@ mod tests {
         // 2. Restart worker with online transport -> startup flushes outbox!
         let captured_online = Arc::new(Mutex::new(Vec::new()));
         let captured_online_clone = Arc::clone(&captured_online);
-        let (_client2, worker2) = hex_ui::report_channel();
+        let (client2, worker2) = hex_ui::report_channel();
         let mut handle2 = start_with(
+            client2.clone(),
             worker2,
             ReportOutbox::new(outbox_dir.clone()),
             redaction,

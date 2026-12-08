@@ -600,7 +600,8 @@ pub(super) fn prepare_with_stop(
             cancel_child_group(&mut child);
             return Err(invalid("update helper did not become ready"));
         };
-        match receiver.recv_timeout(remaining.min(POLL_SLICE)) {
+        const HELPER_WAIT_POLL_SLICE: Duration = Duration::from_millis(50);
+        match receiver.recv_timeout(remaining.min(HELPER_WAIT_POLL_SLICE)) {
             Ok(Ok(line)) if line == READY => {
                 return Ok(Prepared {
                     child: Some(child),

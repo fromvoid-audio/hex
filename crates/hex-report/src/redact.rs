@@ -8,6 +8,7 @@ use crate::model::ReportEnvelope;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use std::{
+    borrow::Cow,
     env,
     io::{Read, Write},
     path::Path,
@@ -84,28 +85,28 @@ fn os_hostname() -> Option<String> {
 
 /// Deterministically scrub sensitive paths, identifiers, and tokens from `input`.
 pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
-    let mut text = input.to_owned();
+    let mut text = Cow::Borrowed(input);
 
     // 1. Scrub exact $HOME paths (and common macOS/Linux user-home patterns) -> ~
     if let Some(home) = &ctx.home_dir {
-        text = replace_path_prefix_case_insensitive(&text, home.as_str(), "~");
+        text = replace_path_prefix_case_insensitive(text, home.as_str(), "~");
         // Also handle escaped backslashes/JSON strings if any
         if home.contains('\\') {
             let escaped = home.replace('\\', "\\\\");
-            text = replace_path_prefix_case_insensitive(&text, &escaped, "~");
+            text = replace_path_prefix_case_insensitive(text, &escaped, "~");
         }
     }
     if let Some(user) = &ctx.username {
         for prefix in ["/Users/", "/home/"] {
             let needle = format!("{prefix}{user}");
-            text = replace_path_prefix_case_insensitive(&text, &needle, "~");
+            text = replace_path_prefix_case_insensitive(text, &needle, "~");
         }
     }
 
     // 2. Scrub tokens (`plsr_...`, `Bearer ...`, `Authorization: ...`)
     text = scrub_plsr_tokens(text);
     text = scrub_bearer_tokens(text);
-    text = scrub_authorization_headers(&text);
+    text = scrub_authorization_headers(text);
 
     // 3. Scrub hostname occurrences (including `<host>.local`, case-insensitively)
     if let Some(host) = &ctx.hostname
@@ -126,13 +127,13 @@ pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
             None => format!("{host}.local"),
         };
         if host.len() >= local_variant.len() {
-            text = replace_bounded_identifier(&text, host, "<host>");
+            text = replace_bounded_identifier(text, host, "<host>");
             if local_variant.len() >= 3 {
-                text = replace_bounded_identifier(&text, &local_variant, "<host>");
+                text = replace_bounded_identifier(text, &local_variant, "<host>");
             }
         } else {
-            text = replace_bounded_identifier(&text, &local_variant, "<host>");
-            text = replace_bounded_identifier(&text, host, "<host>");
+            text = replace_bounded_identifier(text, &local_variant, "<host>");
+            text = replace_bounded_identifier(text, host, "<host>");
         }
     }
 
@@ -140,10 +141,10 @@ pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
     if let Some(user) = &ctx.username
         && user.len() >= 3
     {
-        text = replace_bounded_identifier(&text, user, "<user>");
+        text = replace_bounded_identifier(text, user, "<user>");
     }
 
-    text
+    text.into_owned()
 }
 
 /// Produce a fully redacted copy of `envelope` (including gzipped session log).
@@ -328,23 +329,23 @@ fn token_len(bytes: &[u8]) -> usize {
         .count()
 }
 
-fn scrub_plsr_tokens(input: String) -> String {
+fn scrub_plsr_tokens<'a>(input: Cow<'a, str>) -> Cow<'a, str> {
     const PREFIX: &str = "plsr_";
     if !input.contains(PREFIX) {
         return input;
     }
     let mut out = String::with_capacity(input.len());
-    let mut remaining = input.as_str();
+    let mut remaining = input.as_ref();
     while let Some((before, after)) = remaining.split_once(PREFIX) {
         out.push_str(before);
         out.push_str("[redacted-token]");
         remaining = &after[token_len(after.as_bytes())..];
     }
     out.push_str(remaining);
-    out
+    Cow::Owned(out)
 }
 
-fn scrub_bearer_tokens(input: String) -> String {
+fn scrub_bearer_tokens<'a>(input: Cow<'a, str>) -> Cow<'a, str> {
     let bytes = input.as_bytes();
     let mut out = String::new();
     let mut copied = 0;
@@ -363,6 +364,9 @@ fn scrub_bearer_tokens(input: String) -> String {
         }
         let len = token_len(&bytes[token..]);
         if len != 0 {
+            if copied == 0 {
+                out.reserve(input.len());
+            }
             out.push_str(&input[copied..token]);
             out.push_str("[redacted-token]");
             copied = token + len;
@@ -372,101 +376,137 @@ fn scrub_bearer_tokens(input: String) -> String {
         return input;
     }
     out.push_str(&input[copied..]);
-    out
+    Cow::Owned(out)
 }
 
-fn replace_path_prefix_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+fn for_each_ascii_ci_candidate(input: &str, needle: &str, mut visit: impl FnMut(usize)) {
+    let Some(first_char) = needle.chars().next() else {
+        return;
+    };
+    if first_char.is_ascii_alphabetic() {
+        let lower = first_char.to_ascii_lowercase();
+        let upper = first_char.to_ascii_uppercase();
+        for (start, _) in input.match_indices([lower, upper]) {
+            visit(start);
+        }
+    } else {
+        for (start, _) in input.match_indices(first_char) {
+            visit(start);
+        }
+    }
+}
+
+fn replace_path_prefix_case_insensitive<'a>(
+    input: Cow<'a, str>,
+    needle: &str,
+    replacement: &str,
+) -> Cow<'a, str> {
     if needle.is_empty() || needle.len() > input.len() {
-        return input.to_owned();
+        return input;
     }
     let bytes = input.as_bytes();
+    let needle_bytes = needle.as_bytes();
     let needle_len = needle.len();
-    let mut out = String::with_capacity(input.len());
+    let mut out = String::new();
     let mut copied = 0;
-    for (start, _) in input.char_indices() {
+    for_each_ascii_ci_candidate(&input, needle, |start| {
         if start < copied {
-            continue;
+            return;
         }
         let end = start + needle_len;
-        if end > input.len() || !input.is_char_boundary(end) {
-            continue;
+        if end > bytes.len() || !input.is_char_boundary(end) {
+            return;
         }
-        if input[start..end].eq_ignore_ascii_case(needle)
+        if bytes[start..end].eq_ignore_ascii_case(needle_bytes)
             && (end == bytes.len() || !is_ident_char(bytes[end]))
         {
+            if copied == 0 {
+                out.reserve(input.len());
+            }
             out.push_str(&input[copied..start]);
             out.push_str(replacement);
             copied = end;
         }
-    }
+    });
     if copied == 0 {
-        return input.to_owned();
+        return input;
     }
     out.push_str(&input[copied..]);
-    out
+    Cow::Owned(out)
 }
 
-fn scrub_authorization_headers(input: &str) -> String {
-    const HEADER: &str = "Authorization:";
-    let mut out = String::with_capacity(input.len());
-    let mut first = true;
-    for line in input.split('\n') {
-        if !first {
-            out.push('\n');
+fn scrub_authorization_headers<'a>(input: Cow<'a, str>) -> Cow<'a, str> {
+    const HEADER: &[u8] = b"Authorization:";
+    let bytes = input.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, _) in input.match_indices(['a', 'A']) {
+        if start < copied {
+            continue;
         }
-        first = false;
-        let bytes = line.as_bytes();
-        let mut found = None;
-        for (start, _) in line.match_indices(['a', 'A']) {
-            let end = start + HEADER.len();
-            if end <= bytes.len()
-                && bytes[start..end].eq_ignore_ascii_case(HEADER.as_bytes())
-                && (start == 0 || !is_ident_char(bytes[start - 1]))
-            {
-                found = Some(start);
-                break;
+        let end = start + HEADER.len();
+        if end <= bytes.len()
+            && bytes[start..end].eq_ignore_ascii_case(HEADER)
+            && (start == 0 || !is_ident_char(bytes[start - 1]))
+        {
+            if copied == 0 {
+                out.reserve(input.len());
             }
-        }
-        if let Some(start) = found {
-            out.push_str(&line[..start]);
+            let line_end = input[start..]
+                .find('\n')
+                .map_or(input.len(), |offset| start + offset);
+            out.push_str(&input[copied..start]);
             out.push_str("Authorization: [redacted]");
-        } else {
-            out.push_str(line);
+            copied = line_end;
         }
     }
-    out
+    if copied == 0 {
+        return input;
+    }
+    out.push_str(&input[copied..]);
+    Cow::Owned(out)
 }
 
-fn replace_bounded_identifier(input: &str, needle: &str, replacement: &str) -> String {
+fn replace_bounded_identifier<'a>(
+    input: Cow<'a, str>,
+    needle: &str,
+    replacement: &str,
+) -> Cow<'a, str> {
     if needle.is_empty() || input.len() < needle.len() {
-        return input.to_owned();
-    }
-    let lower_input = input.to_ascii_lowercase();
-    let lower_needle = needle.to_ascii_lowercase();
-    if !lower_input.contains(&lower_needle) {
-        return input.to_owned();
+        return input;
     }
     let bytes = input.as_bytes();
+    let needle_bytes = needle.as_bytes();
     let needle_len = needle.len();
-    let mut out = String::with_capacity(input.len());
-    let mut pos = 0;
-    while let Some(offset) = lower_input[pos..].find(&lower_needle) {
-        let start = pos + offset;
+    let mut out = String::new();
+    let mut copied = 0;
+    for_each_ascii_ci_candidate(&input, needle, |start| {
+        if start < copied {
+            return;
+        }
         let end = start + needle_len;
+        if end > bytes.len() || !input.is_char_boundary(end) {
+            return;
+        }
+        if !bytes[start..end].eq_ignore_ascii_case(needle_bytes) {
+            return;
+        }
         let left_ok = start == 0 || !is_ident_char(bytes[start - 1]);
         let right_ok = end == bytes.len() || !is_ident_char(bytes[end]);
-        out.push_str(&input[pos..start]);
         if left_ok && right_ok {
+            if copied == 0 {
+                out.reserve(input.len());
+            }
+            out.push_str(&input[copied..start]);
             out.push_str(replacement);
-            pos = end;
-        } else {
-            let step = input[start..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&input[start..start + step]);
-            pos = start + step;
+            copied = end;
         }
+    });
+    if copied == 0 {
+        return input;
     }
-    out.push_str(&input[pos..]);
-    out
+    out.push_str(&input[copied..]);
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -719,5 +759,30 @@ mod tests {
         // Multi-byte UTF-8 safe advance on overlapping non-ASCII identifier.
         let ctx_utf8 = RedactionContext::new(None, None, Some("音-音".into()));
         assert_eq!(redact_text("x音-音-音", &ctx_utf8), "x音-<host>");
+    }
+
+    #[test]
+    fn zero_match_redaction_passes_stay_borrowed_without_allocating() {
+        let clean = "audio callback ok: 48000 hz, 256 frames, no secrets here";
+        assert!(matches!(
+            replace_path_prefix_case_insensitive(Cow::Borrowed(clean), "/Users/alice", "~"),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(
+            scrub_plsr_tokens(Cow::Borrowed(clean)),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(
+            scrub_bearer_tokens(Cow::Borrowed(clean)),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(
+            scrub_authorization_headers(Cow::Borrowed(clean)),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(
+            replace_bounded_identifier(Cow::Borrowed(clean), "studio-mac.local", "<host>"),
+            Cow::Borrowed(_)
+        ));
     }
 }
