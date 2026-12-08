@@ -1,5 +1,6 @@
 // Original signed observation profile only; never included by normal helpers.
 #pragma once
+#include <cerrno>
 #include <charconv>
 
 // One processing-lane record, read only after join. No worker allocation,
@@ -60,7 +61,10 @@ public:
         std::memcpy(bytes.data(),"HXMC0001",8);
         for(size_t n=0;n<record_.size();++n) for(size_t byte=0;byte<8;++byte)
             bytes[8+n*8+byte]=static_cast<uint8_t>((n==16?1:record_[n])>>(byte*8));
-        const int file=::open(path_.data(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        int file=-1;
+        do {
+            file=::open(path_.data(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        } while(file<0 && errno==EINTR);
         if(file<0) return;
         const bool written=hex_instance_wire::write_exact(file,bytes.data(),bytes.size());
         const bool closed=::close(file)==0;

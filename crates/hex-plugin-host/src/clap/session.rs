@@ -249,6 +249,7 @@ impl ClapComponentSession {
             return Err(ClapSessionError::ClockMismatch);
         }
         let note_input_ports = self.layout.as_ref().map_or(0, |l| l.note_inputs.len());
+        let note_output_ports = self.layout.as_ref().map_or(0, |l| l.note_outputs.len());
         let frames = block.validate(self.max_block_frames, note_input_ports)?;
 
         let mut speculative_ledger = self.drain_ledger;
@@ -278,7 +279,18 @@ impl ClapComponentSession {
                     }
                     sample_offset
                 }
-                ClapOutputEvent::NoteOut { sample_offset, .. } => sample_offset,
+                ClapOutputEvent::NoteOut {
+                    sample_offset,
+                    port_index,
+                    channel,
+                    key,
+                    ..
+                } => {
+                    if usize::from(port_index) >= note_output_ports || channel > 15 || key > 127 {
+                        return Err(ClapSessionError::InvalidEventValue);
+                    }
+                    sample_offset
+                }
             };
             if (offset as usize) >= frames {
                 return Err(ClapSessionError::EventOffsetOutOfBounds);
@@ -456,5 +468,79 @@ mod overflow_tests {
         assert_eq!(err, ClapSessionError::ClockMismatch);
         assert_eq!(frame_session.remaining_tail_frames(), 16);
         assert_eq!(frame_session.next_sequence, 1);
+    }
+
+    #[test]
+    fn process_block_validates_note_out_port_channel_and_key() {
+        let block = ClapPcmBlock {
+            left: vec![0.0; 4],
+            right: vec![0.0; 4],
+            events: Vec::new(),
+            drain: false,
+        };
+        let mut session = processing_session_with_tail(0);
+        // Zero declared note_outputs: any NoteOut port_index is out of bounds.
+        let err = session
+            .process_block(ClapThreadRole::AudioThread, 1, 0, &block, |_, l, r, out| {
+                l.fill(0.0);
+                r.fill(0.0);
+                out.push(ClapOutputEvent::NoteOut {
+                    sample_offset: 0,
+                    port_index: 0,
+                    channel: 0,
+                    key: 60,
+                    note_id: 1,
+                    is_note_on: true,
+                });
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err, ClapSessionError::InvalidEventValue);
+
+        // Configure 1 note output port and reject channel > 15 or key > 127.
+        session
+            .layout
+            .as_mut()
+            .unwrap()
+            .note_outputs
+            .push(crate::clap::ClapNotePort {
+                id: 1,
+                supported_dialects: crate::clap::ClapNotePort::DIALECT_CLAP,
+                preferred_dialect: crate::clap::ClapNoteDialect::Clap,
+            });
+        for (channel, key) in [(16_u8, 60_u8), (0_u8, 128_u8)] {
+            let err = session
+                .process_block(ClapThreadRole::AudioThread, 1, 0, &block, |_, l, r, out| {
+                    l.fill(0.0);
+                    r.fill(0.0);
+                    out.push(ClapOutputEvent::NoteOut {
+                        sample_offset: 0,
+                        port_index: 0,
+                        channel,
+                        key,
+                        note_id: 1,
+                        is_note_on: true,
+                    });
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(err, ClapSessionError::InvalidEventValue);
+        }
+        let ok = session
+            .process_block(ClapThreadRole::AudioThread, 1, 0, &block, |_, l, r, out| {
+                l.fill(0.0);
+                r.fill(0.0);
+                out.push(ClapOutputEvent::NoteOut {
+                    sample_offset: 0,
+                    port_index: 0,
+                    channel: 15,
+                    key: 127,
+                    note_id: 1,
+                    is_note_on: true,
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(ok.events.len(), 1);
     }
 }

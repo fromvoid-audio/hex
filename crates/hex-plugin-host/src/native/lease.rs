@@ -308,22 +308,30 @@ impl Drop for Lease {
         #[cfg(unix)]
         let reaped = {
             use std::os::fd::AsFd;
-            // Drain any stale nonblocking shortcut bytes queued before drop so
-            // `PollFlags::IN` on the cancellation socket wakes on child exit EOF.
+            // Bound draining of stale nonblocking shortcut bytes queued before drop
+            // so an adversarial peer streaming continuously cannot stall `Drop` or
+            // bypass bounded SIGKILL. On overflow, fall back to `exit_fd = None`.
+            const MAX_CANCEL_DRAIN_READS: usize = 64;
             let mut drain = [0_u8; 16];
-            loop {
+            let mut drained_cleanly = false;
+            for _ in 0..MAX_CANCEL_DRAIN_READS {
                 match self.cancellation.stream.as_ref().read(&mut drain) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        drained_cleanly = true;
+                        break;
+                    }
                     Ok(_) => continue,
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        drained_cleanly = true;
+                        break;
+                    }
                     Err(_) => break,
                 }
             }
-            self.child.reap_bounded_with_grace_and_exit_fd(
-                limit,
-                kill_grace,
-                Some(self.cancellation.stream.as_fd()),
-            )
+            let exit_fd = drained_cleanly.then(|| self.cancellation.stream.as_fd());
+            self.child
+                .reap_bounded_with_grace_and_exit_fd(limit, kill_grace, exit_fd)
         };
         #[cfg(not(unix))]
         let reaped = self.child.reap_bounded_with_grace(limit, kill_grace);
@@ -446,5 +454,20 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn lease_drop_completes_promptly_when_cancellation_peer_floods_stream() {
+        let (lease, _peer_channel, mut cancel_peer) = dummy_lease();
+        // Queue more than MAX_CANCEL_DRAIN_READS * 16 bytes into the peer stream
+        // so the drain cap triggers instead of looping unboundedly.
+        let payload = [0xAA_u8; 4096];
+        let _ = cancel_peer.write(&payload);
+        let started = Instant::now();
+        drop(lease);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "Lease::drop must remain bounded when cancellation socket is flooded"
+        );
     }
 }

@@ -188,7 +188,8 @@ public:
         const auto* ctrl_end = ctrl_base + msg.msg_controllen;
         for (cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
             const auto* cmsg_base = reinterpret_cast<const uint8_t*>(cmsg);
-            if (cmsg_base < ctrl_base || static_cast<size_t>(ctrl_end - cmsg_base) < sizeof(cmsghdr)) {
+            if (cmsg_base < ctrl_base || cmsg_base >= ctrl_end ||
+                static_cast<size_t>(ctrl_end - cmsg_base) < sizeof(cmsghdr)) {
                 malformed_cmsg = true;
                 break;
             }
