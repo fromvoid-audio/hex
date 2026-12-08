@@ -78,9 +78,7 @@ impl Drag {
             && view.interaction.clip_paint_gesture.is_none()
             && !view.persistence.save_dialog_open
             && !view.persistence.export_dialog_open
-            && !view.settings.theme.open
-            && !view.settings.tuning.open
-            && view.interaction.context_menu.is_none()
+            && !view.has_blocking_overlay()
             && view.state.as_ref().is_some_and(|s| {
                 s.revision == self.revision
                     && view.visible_viewport(s.timeline_frames) == self.viewport

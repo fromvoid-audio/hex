@@ -163,9 +163,7 @@ impl EditorView {
     }
 
     fn edit_blocked_outside_request_queue_except_device_gesture(&self) -> bool {
-        self.recording.gain.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-            || self.recording.audio.blocks_edits()
+        self.any_recording_blocks_edits()
             || self.tracks.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
