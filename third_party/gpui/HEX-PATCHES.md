@@ -638,3 +638,12 @@ so `synthetic_drag` stays active after external file drops. Confined to
   negative `NSModalResponse` values (`-1000`/`-1001`/`-1002`) cancel cleanly
   instead of panicking across Objective-C FFI.
 Confined to `src/platform/mac/window.rs`.
+
+8 December `modal_mouse` scope ordering & single-dispatch fix:
+- `Window::with_modal_mouse_scope` pushes `ModalMouseScope` pre-order and
+  finalizes `listeners` / `capture_owners` at `scope_index` after `paint(self)`,
+  so directly nested `.modal_mouse()` scopes keep the innermost modal topmost.
+- `Window::paint_in_topmost_modal_mouse_scope` only appends `extra_listeners` /
+  `extra_capture_owners` when `modal_mouse_scopes.len() == existing_scopes`,
+  preventing double-dispatch when a prompt paints its own `.modal_mouse()` scope.
+Confined to `src/window.rs`.

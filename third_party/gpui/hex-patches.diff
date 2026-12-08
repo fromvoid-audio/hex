@@ -7341,7 +7341,7 @@ index 2179717..0b9d92e 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..55fc3dc 100644
+index 6d74a0e..1edf3f9 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -53,6 +53,9 @@ use util::post_inc;
@@ -8177,7 +8177,7 @@ index 6d74a0e..55fc3dc 100644
              });
          }
          Ok(())
-@@ -3413,6 +3825,57 @@ impl Window {
+@@ -3413,6 +3825,67 @@ impl Window {
          }
      }
  
@@ -8201,26 +8201,36 @@ index 6d74a0e..55fc3dc 100644
 +        paint: impl FnOnce(&mut Self),
 +    ) {
 +        if let Some(hitbox) = modal_hitbox {
++            let scope_index = self.next_frame.modal_mouse_scopes.len();
 +            let first_listener = self.next_frame.mouse_listeners.len();
 +            let first_owner = self.next_frame.pointer_capture_owners.len();
-+            paint(self);
 +            self.next_frame.modal_mouse_scopes.push(ModalMouseScope {
 +                hitbox,
-+                listeners: first_listener..self.next_frame.mouse_listeners.len(),
-+                capture_owners: first_owner..self.next_frame.pointer_capture_owners.len(),
++                listeners: first_listener..first_listener,
++                capture_owners: first_owner..first_owner,
 +                extra_listeners: SmallVec::new(),
 +                extra_capture_owners: SmallVec::new(),
 +            });
++            paint(self);
++            let listener_end = self.next_frame.mouse_listeners.len();
++            let owner_end = self.next_frame.pointer_capture_owners.len();
++            if let Some(scope) = self.next_frame.modal_mouse_scopes.get_mut(scope_index) {
++                scope.listeners = first_listener..listener_end;
++                scope.capture_owners = first_owner..owner_end;
++            }
 +        } else {
 +            paint(self);
 +        }
 +    }
 +
 +    fn paint_in_topmost_modal_mouse_scope(&mut self, paint: impl FnOnce(&mut Self)) {
++        let existing_scopes = self.next_frame.modal_mouse_scopes.len();
 +        let first_listener = self.next_frame.mouse_listeners.len();
 +        let first_owner = self.next_frame.pointer_capture_owners.len();
 +        paint(self);
-+        if let Some(scope) = self.next_frame.modal_mouse_scopes.last_mut() {
++        if self.next_frame.modal_mouse_scopes.len() == existing_scopes
++            && let Some(scope) = self.next_frame.modal_mouse_scopes.last_mut()
++        {
 +            let listener_range = first_listener..self.next_frame.mouse_listeners.len();
 +            let owner_range = first_owner..self.next_frame.pointer_capture_owners.len();
 +            if !listener_range.is_empty() {
@@ -8235,7 +8245,7 @@ index 6d74a0e..55fc3dc 100644
      /// Register a mouse event listener on the window for the next frame. The type of event
      /// is determined by the first parameter of the given listener. When the next frame is rendered
      /// the listener will be cleared.
-@@ -3524,14 +3987,28 @@ impl Window {
+@@ -3524,14 +3997,28 @@ impl Window {
          subscription
      }
  
@@ -8271,7 +8281,7 @@ index 6d74a0e..55fc3dc 100644
          }
      }
  
-@@ -3576,6 +4053,188 @@ impl Window {
+@@ -3576,6 +4063,188 @@ impl Window {
              .unwrap_or_else(|| action.name().to_string())
      }
  
@@ -8460,7 +8470,7 @@ index 6d74a0e..55fc3dc 100644
      /// Dispatch a mouse or keyboard event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -3585,6 +4244,63 @@ impl Window {
+@@ -3585,6 +4254,63 @@ impl Window {
          // Handlers may set this to true by calling `prevent_default`.
          self.default_prevented = false;
  
@@ -8524,7 +8534,7 @@ index 6d74a0e..55fc3dc 100644
          let event = match event {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
-@@ -3633,7 +4349,7 @@ impl Window {
+@@ -3633,7 +4359,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -8533,7 +8543,7 @@ index 6d74a0e..55fc3dc 100644
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -3641,7 +4357,7 @@ impl Window {
+@@ -3641,7 +4367,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -8542,7 +8552,7 @@ index 6d74a0e..55fc3dc 100644
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -3650,37 +4366,100 @@ impl Window {
+@@ -3650,37 +4376,100 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -8646,7 +8656,7 @@ index 6d74a0e..55fc3dc 100644
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
              self.handle_inspector_mouse_event(event, cx);
-@@ -3688,25 +4467,59 @@ impl Window {
+@@ -3688,25 +4477,59 @@ impl Window {
              return;
          }
  
@@ -8716,7 +8726,7 @@ index 6d74a0e..55fc3dc 100644
                  }
              }
          }
-@@ -4448,6 +5261,12 @@ impl Window {
+@@ -4448,6 +5271,12 @@ impl Window {
          false
      }
  
@@ -8729,7 +8739,7 @@ index 6d74a0e..55fc3dc 100644
      /// Executes the provided function with mutable access to an inspector state.
      #[cfg(any(feature = "inspector", debug_assertions))]
      pub fn with_inspector_state<T: 'static, R>(
-@@ -5101,3 +5920,45 @@ pub fn outline(
+@@ -5101,3 +5930,45 @@ pub fn outline(
          border_style,
      }
  }

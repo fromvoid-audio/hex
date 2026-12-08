@@ -3845,26 +3845,36 @@ impl Window {
         paint: impl FnOnce(&mut Self),
     ) {
         if let Some(hitbox) = modal_hitbox {
+            let scope_index = self.next_frame.modal_mouse_scopes.len();
             let first_listener = self.next_frame.mouse_listeners.len();
             let first_owner = self.next_frame.pointer_capture_owners.len();
-            paint(self);
             self.next_frame.modal_mouse_scopes.push(ModalMouseScope {
                 hitbox,
-                listeners: first_listener..self.next_frame.mouse_listeners.len(),
-                capture_owners: first_owner..self.next_frame.pointer_capture_owners.len(),
+                listeners: first_listener..first_listener,
+                capture_owners: first_owner..first_owner,
                 extra_listeners: SmallVec::new(),
                 extra_capture_owners: SmallVec::new(),
             });
+            paint(self);
+            let listener_end = self.next_frame.mouse_listeners.len();
+            let owner_end = self.next_frame.pointer_capture_owners.len();
+            if let Some(scope) = self.next_frame.modal_mouse_scopes.get_mut(scope_index) {
+                scope.listeners = first_listener..listener_end;
+                scope.capture_owners = first_owner..owner_end;
+            }
         } else {
             paint(self);
         }
     }
 
     fn paint_in_topmost_modal_mouse_scope(&mut self, paint: impl FnOnce(&mut Self)) {
+        let existing_scopes = self.next_frame.modal_mouse_scopes.len();
         let first_listener = self.next_frame.mouse_listeners.len();
         let first_owner = self.next_frame.pointer_capture_owners.len();
         paint(self);
-        if let Some(scope) = self.next_frame.modal_mouse_scopes.last_mut() {
+        if self.next_frame.modal_mouse_scopes.len() == existing_scopes
+            && let Some(scope) = self.next_frame.modal_mouse_scopes.last_mut()
+        {
             let listener_range = first_listener..self.next_frame.mouse_listeners.len();
             let owner_range = first_owner..self.next_frame.pointer_capture_owners.len();
             if !listener_range.is_empty() {
