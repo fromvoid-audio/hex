@@ -690,6 +690,11 @@ impl NativeAudioSink {
     /// Any doubt keeps the busy cadence; transport commands reach the
     /// callback through the UI client, so stopped playback cannot be starved.
     pub(super) fn sink_worker_idle(&mut self) -> bool {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let pending_paused_notes_idle = self.resident.pending_paused_notes.is_none();
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let pending_paused_notes_idle = true;
+
         let quiescent = self.lifecycle.is_quiescent()
             && self.events.is_quiescent()
             && self.verified.is_quiescent_for(self.desired.as_ref())
@@ -697,8 +702,11 @@ impl NativeAudioSink {
             && self.sampler_parameter.is_none()
             && self.sampler_budget_wait.is_none()
             && self.section_edit.is_none()
+            && self.offline_section_edit.is_none()
             && self.resident.pending.is_none()
             && self.resident.retired.is_none()
+            && self.resident.active_live_preview.is_none()
+            && pending_paused_notes_idle
             && self.plugins.idle();
         let Some(output) = self.output.as_mut() else {
             return quiescent;

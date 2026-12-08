@@ -76,6 +76,53 @@ fn only_a_delivered_stopped_quiescent_output_reports_worker_idle() {
             .any(|event| matches!(event, EditorAudioEvent::OutputRouteChanged { .. }))
     );
     assert!(sink.worker_idle(), "flushed events restore idleness");
+
+    sink.offline_section_edit =
+        Some(hex_session::service::ArrangementEditPosition::from_frames(0, false, None).unwrap());
+    assert!(
+        !sink.worker_idle(),
+        "an in-flight offline section edit keeps the busy cadence"
+    );
+    sink.offline_section_edit = None;
+    assert!(sink.worker_idle());
+
+    let applied_source = hex_audio::prepared::AppliedAudioSource {
+        context: AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 1,
+        },
+        audio_revision: 1,
+        output_identity,
+    };
+    sink.resident.active_live_preview = Some((
+        hex_session::device_gesture::GestureKey {
+            generation: 1,
+            token: 1,
+        },
+        hex_audio::live_parameter_preview::Target {
+            source: applied_source,
+            gesture_serial: 1,
+        },
+    ));
+    assert!(
+        !sink.worker_idle(),
+        "an active live parameter preview keeps the busy cadence"
+    );
+    sink.resident.active_live_preview = None;
+    assert!(sink.worker_idle());
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        sink.resident.pending_paused_notes =
+            Some(resident::PendingPausedNotes::test_stub(applied_source));
+        assert!(
+            !sink.worker_idle(),
+            "pending paused-note monitor preparation keeps the busy cadence"
+        );
+        sink.resident.pending_paused_notes = None;
+        assert!(sink.worker_idle());
+    }
+
     drop(opened);
     sink.close();
     drop(backend);
