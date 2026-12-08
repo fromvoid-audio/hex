@@ -13,12 +13,9 @@ pub struct FilterDelayRuntime {
     settings: Settings,
     rate: u32,
     tail_limit: u32,
-    committed: Vec<[f32; 3]>,
-    scratch: Vec<[f32; 3]>,
+    ring: crate::transactional_ring::TransactionalRing<[f32; 3]>,
     primary: FilterDelayScalar,
     speculative: FilterDelayScalar,
-    dirty_start: usize,
-    dirty_len: usize,
     open: bool,
     direct_commit: bool,
 }
@@ -28,54 +25,29 @@ impl FilterDelayRuntime {
         settings: Settings,
         rate: u32,
         tail_limit: u32,
-        committed: Vec<[f32; 3]>,
-        scratch: Vec<[f32; 3]>,
+        ring: crate::transactional_ring::TransactionalRing<[f32; 3]>,
         scalar: FilterDelayScalar,
     ) -> Self {
         Self {
             settings,
             rate,
             tail_limit,
-            committed,
-            scratch,
+            ring,
             primary: scalar,
             speculative: scalar,
-            dirty_start: 0,
-            dirty_len: 0,
             open: false,
             direct_commit: false,
         }
     }
 
     pub fn control_storage(&self) -> Option<(usize, [usize; 2])> {
-        Some((
-            size_of::<Self>(),
-            [
-                self.committed
-                    .capacity()
-                    .checked_mul(size_of::<[f32; 3]>())?,
-                self.scratch.capacity().checked_mul(size_of::<[f32; 3]>())?,
-            ],
-        ))
-    }
-
-    fn copy_interval(src: &[[f32; 3]], dst: &mut [[f32; 3]], start: usize, len: usize) {
-        let cap = dst.len();
-        if cap == 0 || len == 0 {
-            return;
-        }
-        let count = len.min(cap);
-        let first = count.min(cap - start);
-        dst[start..start + first].copy_from_slice(&src[start..start + first]);
-        let rem = count - first;
-        if rem > 0 {
-            dst[..rem].copy_from_slice(&src[..rem]);
-        }
+        Some((size_of::<Self>(), self.ring.storage_bytes()?))
     }
 
     #[inline(always)]
     fn read_tap(&self, tap: usize, delay_frames: f64) -> f64 {
-        let len = self.scratch.len();
+        let scratch = self.ring.scratch();
+        let len = scratch.len();
         let valid = self.speculative.valid;
         if valid == 0 {
             return 0.0;
@@ -85,13 +57,13 @@ impl FilterDelayRuntime {
         let frac = clamped - whole as f64;
         let s0 = if whole <= valid {
             let idx = (self.speculative.next + len - whole) % len;
-            f64::from(self.scratch[idx][tap])
+            f64::from(scratch[idx][tap])
         } else {
             0.0
         };
         let s1 = if whole < valid {
             let idx = (self.speculative.next + len - (whole + 1)) % len;
-            f64::from(self.scratch[idx][tap])
+            f64::from(scratch[idx][tap])
         } else {
             0.0
         };
@@ -133,8 +105,18 @@ impl FilterDelayRuntime {
                 self.speculative.taps[tap].bp = tap_bandpass(freq_hz, width, self.rate);
             }
             let vol = self.speculative.taps[tap].volume.advance();
+            let pan_moving = !self.speculative.taps[tap].pan.is_settled();
             let pan = self.speculative.taps[tap].pan.advance();
+            if pan_moving {
+                let (pl, pr) = pan_gains(pan);
+                self.speculative.taps[tap].pan_l = pl;
+                self.speculative.taps[tap].pan_r = pr;
+            }
             let bp = self.speculative.taps[tap].bp;
+            let (pl, pr) = (
+                self.speculative.taps[tap].pan_l,
+                self.speculative.taps[tap].pan_r,
+            );
 
             let delayed = self.read_tap(tap, delay_ms * samples_per_ms);
             let filtered_in = self.speculative.taps[tap].filter.process(inputs[tap], bp);
@@ -150,7 +132,6 @@ impl FilterDelayRuntime {
             write_entry[tap] = stored_clean as f32;
             max_tap_energy = max_tap_energy.max(delayed.abs()).max(stored_clean.abs());
 
-            let (pl, pr) = pan_gains(pan);
             wet_l += delayed * vol * pl;
             wet_r += delayed * vol * pr;
         }
@@ -185,16 +166,14 @@ impl FilterDelayRuntime {
                 tap.filter = super::dsp::BiquadState::default();
             }
         } else if !silent_input || had_active_history || max_tap_energy > 0.0 {
-            let len = self.scratch.len();
+            let len = self.ring.len();
             let pos = self.speculative.next;
-            self.scratch[pos] = write_entry;
+            self.ring.scratch_mut()[pos] = write_entry;
             self.speculative.next = (pos + 1) % len;
             if self.speculative.valid < len {
                 self.speculative.valid += 1;
             }
-            if self.dirty_len < len {
-                self.dirty_len += 1;
-            }
+            self.ring.mark_written_one();
         }
 
         if !bypassed {
@@ -289,8 +268,7 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
         if self.open {
             self.rollback_block();
         }
-        self.dirty_start = self.speculative.next;
-        self.dirty_len = 0;
+        self.ring.begin_block(self.speculative.next);
         self.open = true;
     }
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
@@ -322,28 +300,16 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.scratch,
-            &mut self.committed,
-            self.dirty_start,
-            self.dirty_len,
-        );
+        self.ring.commit();
         self.primary = self.speculative;
-        self.dirty_len = 0;
         self.open = false;
     }
     fn rollback_block(&mut self) {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.committed,
-            &mut self.scratch,
-            self.dirty_start,
-            self.dirty_len,
-        );
+        self.ring.rollback();
         self.speculative = self.primary;
-        self.dirty_len = 0;
         self.open = false;
     }
     fn set_direct_commit(&mut self, enabled: bool) -> bool {
@@ -357,14 +323,8 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
         } else if self.direct_commit {
             self.direct_commit = false;
             if self.open {
-                Self::copy_interval(
-                    &self.scratch,
-                    &mut self.committed,
-                    self.dirty_start,
-                    self.dirty_len,
-                );
+                self.ring.commit();
                 self.primary = self.speculative;
-                self.dirty_len = 0;
                 self.open = false;
             }
         }
@@ -377,8 +337,7 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
             self.primary = fresh;
             self.speculative = fresh;
         }
-        self.dirty_start = 0;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(0);
         self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
@@ -401,15 +360,10 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
             return;
         }
         if let Some(old) = old.as_any().downcast_ref::<Self>() {
-            let len = old.committed.len();
+            let len = old.ring.len();
             let start = (old.primary.next + len - old.primary.valid) % len;
-            Self::copy_interval(
-                &old.committed,
-                &mut self.committed,
-                start,
-                old.primary.valid,
-            );
-            Self::copy_interval(&old.committed, &mut self.scratch, start, old.primary.valid);
+            self.ring
+                .copy_committed_range_from(&old.ring, start, old.primary.valid);
             self.primary.next = old.primary.next;
             self.primary.valid = old.primary.valid;
             self.primary.silent_frames = old.primary.silent_frames;
@@ -423,11 +377,13 @@ impl OwnedProcessorRuntime for FilterDelayRuntime {
                 dst.width.inherit_value(&src.width);
                 dst.volume.inherit_value(&src.volume);
                 dst.pan.inherit_value(&src.pan);
+                let (pl, pr) = pan_gains(dst.pan.value());
+                dst.pan_l = pl;
+                dst.pan_r = pr;
                 dst.bp = tap_bandpass(dst.freq_hz.value(), dst.width.value(), self.rate);
             }
             self.speculative = self.primary;
-            self.dirty_start = self.primary.next;
-            self.dirty_len = 0;
+            self.ring.reset_tracking(self.primary.next);
         }
     }
     fn as_any(&self) -> &dyn Any {

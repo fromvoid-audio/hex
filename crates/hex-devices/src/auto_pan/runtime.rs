@@ -185,28 +185,28 @@ impl AutoPanDspState {
         let mut processed_any = false;
 
         if bypassed || (self.active_ramps == 0 && self.amount.value() == 0.0) {
-            if self.active_ramps == 0 {
+            if !bypassed {
                 let (all_finite, _) = scan_frames_finite_and_nonzero(frames);
-                if all_finite && !frames.is_empty() {
-                    processed_any = true;
-                    advance_phase_n_all_finite(&mut phase, &mut cycle, phase_step, frames.len());
-                } else {
-                    for frame in frames.iter() {
-                        if !frame[0].is_finite() || !frame[1].is_finite() {
-                            continue;
+                if !all_finite {
+                    for frame in frames.iter_mut() {
+                        if !frame[0].is_finite() {
+                            frame[0] = 0.0;
                         }
-                        processed_any = true;
-                        advance_phase_step(&mut phase, &mut cycle, phase_step);
+                        if !frame[1].is_finite() {
+                            frame[1] = 0.0;
+                        }
                     }
                 }
-            } else {
-                for frame in frames.iter() {
-                    if !frame[0].is_finite() || !frame[1].is_finite() {
-                        continue;
+            }
+            if !frames.is_empty() {
+                processed_any = true;
+                if self.active_ramps == 0 {
+                    advance_phase_n_all_finite(&mut phase, &mut cycle, phase_step, frames.len());
+                } else {
+                    for _ in 0..frames.len() {
+                        advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
+                        advance_phase_step(&mut phase, &mut cycle, phase_step);
                     }
-                    processed_any = true;
-                    advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
-                    advance_phase_step(&mut phase, &mut cycle, phase_step);
                 }
             }
             self.phase_cycles = phase;
@@ -250,15 +250,18 @@ impl AutoPanDspState {
 
         if waveform == Waveform::Sine {
             for frame in frames {
-                let left = f64::from(frame[0]);
-                let right = f64::from(frame[1]);
-                if !left.is_finite() || !right.is_finite() {
-                    continue;
+                if !frame[0].is_finite() {
+                    frame[0] = 0.0;
+                }
+                if !frame[1].is_finite() {
+                    frame[1] = 0.0;
                 }
                 processed_any = true;
                 let amount =
                     advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
                 if amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
                     let left_lfo = sine_lfo(phase);
                     let right_lfo = if right_phase_offset == 0.5 {
                         1.0 - left_lfo
@@ -284,14 +287,17 @@ impl AutoPanDspState {
 
         let edge = rate_hz * EDGE_SECONDS;
         for frame in frames {
-            let left = f64::from(frame[0]);
-            let right = f64::from(frame[1]);
-            if !left.is_finite() || !right.is_finite() {
-                continue;
+            if !frame[0].is_finite() {
+                frame[0] = 0.0;
+            }
+            if !frame[1].is_finite() {
+                frame[1] = 0.0;
             }
             processed_any = true;
             let amount = advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
             if amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
                 let left_lfo = waveform.lfo_with_edge(phase, cycle, edge);
                 let (right_phase, right_carry) = wrap_unit_phase(phase + right_phase_offset);
                 let right_lfo = waveform.lfo_with_edge(
@@ -318,11 +324,14 @@ impl AutoPanDspState {
         tempo_bpm: f64,
         clock_beat: Option<f64>,
     ) {
+        if !frame[0].is_finite() {
+            frame[0] = 0.0;
+        }
+        if !frame[1].is_finite() {
+            frame[1] = 0.0;
+        }
         let left = f64::from(frame[0]);
         let right = f64::from(frame[1]);
-        if !left.is_finite() || !right.is_finite() {
-            return;
-        }
 
         // Edits advance before this sample; phase is sampled before its clock advances.
         let (

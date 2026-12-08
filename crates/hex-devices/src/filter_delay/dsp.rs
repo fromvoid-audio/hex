@@ -58,6 +58,8 @@ pub(super) struct TapScalar {
     pub(super) width: OnePoleSmoother,
     pub(super) volume: OnePoleSmoother,
     pub(super) pan: OnePoleSmoother,
+    pub(super) pan_l: f64,
+    pub(super) pan_r: f64,
     pub(super) bp: BiquadCoefficients,
     pub(super) filter: BiquadState,
 }
@@ -73,6 +75,7 @@ impl TapScalar {
                 .and_then(|s| s.with_snap_epsilon(1.0e-6))
                 .map_err(|_| DeviceContractError::InvalidParameterValue)
         };
+        let (pan_l, pan_r) = pan_gains(f64::from(tap.pan));
         Ok(Self {
             time_ms: mk(f64::from(tap.time_ms))?,
             feedback: mk(f64::from(tap.feedback))?,
@@ -80,6 +83,8 @@ impl TapScalar {
             width: mk(f64::from(tap.filter_width))?,
             volume: mk(level_linear(tap.volume_db, tap.on))?,
             pan: mk(f64::from(tap.pan))?,
+            pan_l,
+            pan_r,
             bp: tap_bandpass(
                 f64::from(tap.filter_freq_hz),
                 f64::from(tap.filter_width),

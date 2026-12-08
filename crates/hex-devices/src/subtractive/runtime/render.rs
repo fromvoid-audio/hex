@@ -203,7 +203,7 @@ impl Runtime {
 
         while span_start < total_frames {
             while let Some(&event) = events.get(cursor)
-                && event.frame_offset() == span_start
+                && event.frame_offset() <= span_start
             {
                 let _ = Self::apply_event(
                     &self.config,

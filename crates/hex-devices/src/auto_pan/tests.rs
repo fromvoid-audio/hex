@@ -206,7 +206,7 @@ fn zero_offset_tremolo_reset_and_block_partition_are_deterministic() {
 }
 
 #[test]
-fn bypass_advances_clock_and_nonfinite_frames_skip_clock_and_ramps() {
+fn bypass_advances_clock_and_nonfinite_frames_sanitize_without_skipping_clock() {
     let state = registry()
         .default_state(AUTO_PAN_TYPE_ID)
         .expect("defaults");
@@ -230,11 +230,10 @@ fn bypass_advances_clock_and_nonfinite_frames_skip_clock_and_ramps() {
     let mut untouched = runtime(&state, 8_000);
     let mut bad = [[f32::NAN, 0.25], [1.0, 1.0]];
     with_bad.process_block(&mut bad, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    let mut baseline = [[1.0, 1.0]];
+    let mut baseline = [[0.0, 0.25], [1.0, 1.0]];
     untouched.process_block(&mut baseline, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert!(bad[0][0].is_nan());
-    assert_eq!(bad[0][1], 0.25);
-    assert_eq!(bad[1], baseline[0]);
+    assert_eq!(bad[0], baseline[0]);
+    assert_eq!(bad[1], baseline[1]);
 }
 
 #[test]
@@ -1485,4 +1484,27 @@ fn settled_sine_chunked_linear_silent_and_wrap_paths_match_oracle_bit_for_bit() 
             );
         }
     }
+}
+
+#[test]
+fn auto_pan_sanitizes_non_finite_inputs_and_advances_lfo_clock() {
+    let state = patch(
+        &AUTO_PAN_DEFINITION.default_state().unwrap(),
+        parameter::AMOUNT,
+        1.0,
+    );
+    let mut rt = runtime(&state, 48_000);
+    let mut frames = [[f32::NAN, f32::INFINITY], [0.5, f32::NEG_INFINITY]];
+    rt.process_block(&mut frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    for frame in frames {
+        assert!(
+            frame[0].is_finite() && frame[1].is_finite(),
+            "non-finite output: {frame:?}"
+        );
+    }
+    let inspected = rt.as_any().downcast_ref::<AutoPanRuntime>().unwrap();
+    assert!(
+        inspected.dsp.phase_cycles > 0.0,
+        "LFO phase must still advance on non-finite frames"
+    );
 }
