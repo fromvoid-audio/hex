@@ -138,6 +138,34 @@ impl<K: Copy + Ord> PendingReceiptRegistry<K> {
         receipt.submitted(pending)
     }
 
+    /// Advance every active receipt against one ordered session event,
+    /// invoking `on_event` in key order for each terminal or invalidated receipt
+    /// without allocating a result vector when none retire.
+    pub fn observe_with(
+        &mut self,
+        generation: u64,
+        project_replaced: bool,
+        request_complete: bool,
+        mut on_event: impl FnMut(ReceiptKeyEvent<K>),
+    ) {
+        self.entries.retain(|&key, receipts| {
+            receipts.retain_mut(|receipt| {
+                match receipt.observe(generation, project_replaced, request_complete) {
+                    Disposition::Waiting => true,
+                    Disposition::Terminal => {
+                        on_event(ReceiptKeyEvent::Terminal(key));
+                        false
+                    }
+                    Disposition::Invalidated => {
+                        on_event(ReceiptKeyEvent::Invalidated(key));
+                        false
+                    }
+                }
+            });
+            !receipts.is_empty()
+        });
+    }
+
     /// Advance every active receipt against one ordered session event.
     /// Completed and invalidated receipts are removed atomically and reported in key order.
     pub fn observe(
@@ -147,28 +175,9 @@ impl<K: Copy + Ord> PendingReceiptRegistry<K> {
         request_complete: bool,
     ) -> Vec<ReceiptKeyEvent<K>> {
         let mut events = Vec::new();
-        let mut empty_keys = Vec::new();
-        for (&key, receipts) in &mut self.entries {
-            receipts.retain_mut(|receipt| {
-                match receipt.observe(generation, project_replaced, request_complete) {
-                    Disposition::Waiting => true,
-                    Disposition::Terminal => {
-                        events.push(ReceiptKeyEvent::Terminal(key));
-                        false
-                    }
-                    Disposition::Invalidated => {
-                        events.push(ReceiptKeyEvent::Invalidated(key));
-                        false
-                    }
-                }
-            });
-            if receipts.is_empty() {
-                empty_keys.push(key);
-            }
-        }
-        for key in empty_keys {
-            self.entries.remove(&key);
-        }
+        self.observe_with(generation, project_replaced, request_complete, |event| {
+            events.push(event);
+        });
         events
     }
 

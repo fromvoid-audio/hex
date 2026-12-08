@@ -233,7 +233,10 @@ pub fn cached_section_rows(
         if let Some(current) = slot.as_ref().filter(|data| {
             data.generation == generation
                 && data.revision == revision
-                && data.project.as_ptr() == Arc::as_ptr(project)
+                && data
+                    .project
+                    .upgrade()
+                    .is_some_and(|existing| Arc::ptr_eq(&existing, project))
         }) {
             Rc::clone(current)
         } else {
@@ -708,5 +711,13 @@ pub mod tests {
         let preview_rows = cached_section_rows(&cache, 1, 1, &preview, 24_000, 48_000);
         assert_eq!(preview_rows.len(), 1);
         assert!(!Rc::ptr_eq(&sparse, &preview_rows));
+
+        // Dropping the cached Arc<Project> invalidates the Weak entry even if a
+        // fresh Arc<Project> is allocated at the same (generation, revision).
+        drop(preview);
+        let replacement = Arc::new(model.project().clone());
+        let rebuilt = cached_section_rows(&cache, 1, 1, &replacement, 24_000, 48_000);
+        assert_eq!(rebuilt.len(), 2);
+        assert!(!Rc::ptr_eq(&preview_rows, &rebuilt));
     }
 }
