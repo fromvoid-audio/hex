@@ -348,6 +348,16 @@ impl SignalGraph {
                     ));
                 }
             }
+            // Frozen tracks play baked PCM without preparing their live device
+            // chain; their retained sidechain routes stay dormant until unfreeze.
+            if let Ok(RoutingOwner::Track(dest_track)) =
+                canonical.sidechain_destination(route.device)
+                && canonical
+                    .track(dest_track)
+                    .is_some_and(hex_project::Track::is_frozen)
+            {
+                continue;
+            }
             let source_track = tracks
                 .iter()
                 .position(|track| track.id == Some(route.source))
