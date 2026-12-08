@@ -457,6 +457,7 @@ def scan_file(rel_path: str, source: str) -> list[str]:
     # Track local bindings per lexical brace depth so inner scopes inherit outer
     # bindings without leaking into sibling functions.
     scope_stack: list[set[str]] = [set()]
+    theme_text_scope_stack: list[set[str]] = [set()]
 
     def current_raw_vars() -> set[str]:
         merged: set[str] = set()
@@ -464,17 +465,45 @@ def scan_file(rel_path: str, source: str) -> list[str]:
             merged |= scope
         return merged
 
+    def current_theme_text_vars() -> set[str]:
+        merged: set[str] = set()
+        for scope in theme_text_scope_stack:
+            merged |= scope
+        return merged
+
+    def is_tracked_theme_text(expr_tokens: list[Token], theme_vars: set[str]) -> bool:
+        if starts_with_theme_text(expr_tokens):
+            return True
+        if not expr_tokens:
+            return False
+        if len(expr_tokens) == 1 and expr_tokens[0].kind == "ident" and expr_tokens[0].text in theme_vars:
+            return True
+        if (
+            len(expr_tokens) == 5
+            and expr_tokens[0].kind == "ident"
+            and expr_tokens[0].text in theme_vars
+            and expr_tokens[1].text == "."
+            and expr_tokens[2].text == "clone"
+            and expr_tokens[3].text == "("
+            and expr_tokens[4].text == ")"
+        ):
+            return True
+        return False
+
     i = 0
     while i < n:
         tok = tokens[i]
 
         if tok.text == "{":
             scope_stack.append(set())
+            theme_text_scope_stack.append(set())
             i += 1
             continue
         if tok.text == "}":
             if len(scope_stack) > 1:
                 scope_stack.pop()
+            if len(theme_text_scope_stack) > 1:
+                theme_text_scope_stack.pop()
             i += 1
             continue
 
@@ -519,9 +548,14 @@ def scan_file(rel_path: str, source: str) -> list[str]:
                     )
                     if is_text_typed or is_raw_rhs:
                         scope_stack[-1].add(var_name)
+                        theme_text_scope_stack[-1].discard(var_name)
                     else:
                         # Shadowing a text variable with a GPUI element clears it in this scope.
                         scope_stack[-1].discard(var_name)
+                        if is_tracked_theme_text(rhs, current_theme_text_vars()):
+                            theme_text_scope_stack[-1].add(var_name)
+                        else:
+                            theme_text_scope_stack[-1].discard(var_name)
 
         # Check `.child(...)` and `.children(...)`.
         if (
@@ -555,7 +589,7 @@ def scan_file(rel_path: str, source: str) -> list[str]:
         ):
             close = find_matching(tokens, i + 1)
             args = split_top_level(tokens[i + 2 : close], ",")
-            if args and not starts_with_theme_text(args[0]):
+            if args and not is_tracked_theme_text(args[0], current_theme_text_vars()):
                 errors.append(
                     f"{rel_path}:{tok.line}: route {tok.text} text through theme::text"
                 )
@@ -582,7 +616,11 @@ def analyze(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     editor_root = root / "crates/hex-ui/src/editor"
 
-    for crate_src in (root / "crates/hex-ui/src", root / "crates/hex-ui-kit/src"):
+    for crate_src in (
+        root / "crates/hex-ui/src",
+        root / "crates/hex-ui-kit/src",
+        root / "crates/hex-sandbox/src",
+    ):
         if not crate_src.exists():
             continue
         for path in sorted(crate_src.rglob("*.rs")):
