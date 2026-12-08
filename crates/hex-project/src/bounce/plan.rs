@@ -235,10 +235,8 @@ impl Project {
         id: TrackId,
         track: &crate::Track,
     ) -> Result<(), Invalid> {
-        if track.kind() != crate::TrackKind::Ordinary || track.parent_group().is_some() {
-            return Err(Invalid(
-                "whole-track bounce requires an ordinary ungrouped track",
-            ));
+        if track.kind() != crate::TrackKind::Ordinary {
+            return Err(Invalid("whole-track bounce requires an ordinary track"));
         }
         self.validate_bounce_incoming_routing(|candidate| candidate == id)?;
         // In-place whole-track bounce replaces MIDI clips with audio and removes

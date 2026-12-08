@@ -1564,3 +1564,101 @@ fn bounce_succeeds_when_tracks_returns_and_main_have_out_section_devices() {
         1
     );
 }
+
+#[test]
+fn grouped_child_whole_track_in_place_preserves_parent_group_mix_and_undo() {
+    let folder = Folder::new();
+    let (mut session, midi, _) = fixture_at_rate(8_000);
+    let sibling = audio_track(&mut session, &folder, "sibling", [0.25, -0.15]);
+    let bus = group(&mut session, &[midi, sibling], "bus");
+    session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: midi,
+            before: None,
+            state: overdrive(),
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: bus,
+            before: None,
+            state: overdrive(),
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track: midi,
+            gain: 0.7,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track: bus,
+            gain: 0.6,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Balance {
+            track: bus,
+            balance: -0.25,
+        }))
+        .unwrap();
+
+    let before_mix = aligned_tap(&session, 8_032);
+    let captured = session.project().snapshot();
+    session
+        .bounce_arrangement(
+            BounceTarget::Track(midi),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+
+    let child = session.project().track(midi).unwrap();
+    assert_eq!(child.parent_group(), Some(bus));
+    assert!(child.devices().is_empty());
+    assert!(child.instrument().is_none());
+    assert!(child.midi_clips().is_empty());
+    assert_eq!(child.clips().len(), 1);
+    assert_eq!(child.gain(), 0.7);
+    let parent = session.project().track(bus).unwrap();
+    assert!(parent.is_group());
+    assert_eq!(parent.devices().len(), 1);
+    assert_eq!(parent.gain(), 0.6);
+    assert_eq!(parent.balance(), -0.25);
+    assert_eq!(
+        session.project().track(sibling).unwrap().parent_group(),
+        Some(bus)
+    );
+
+    let after_mix = aligned_tap(&session, 8_032);
+    let max_diff = before_mix
+        .iter()
+        .zip(&after_mix)
+        .flat_map(|(a, b)| [(a[0] - b[0]).abs(), (a[1] - b[1]).abs()])
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_diff < 1e-4,
+        "grouped child in-place bounce must match live mix through parent group (max_diff={max_diff})"
+    );
+
+    let path = folder.0.join("grouped-child-bounced.hexproj");
+    hex_storage::save_new(&path, session.project()).unwrap();
+    assert_eq!(hex_storage::load(&path).unwrap(), *session.project());
+
+    assert!(session.undo());
+    let mut restored = session.project().snapshot();
+    assert!(restored.next_id >= captured.next_id);
+    restored.next_id = captured.next_id;
+    assert_eq!(restored, captured);
+    assert_eq!(aligned_tap(&session, 8_032), before_mix);
+
+    assert!(session.redo());
+    assert!(session.project().track(midi).unwrap().devices().is_empty());
+    assert_eq!(
+        session.project().track(midi).unwrap().parent_group(),
+        Some(bus)
+    );
+}

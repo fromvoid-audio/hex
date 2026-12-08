@@ -345,6 +345,16 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     fs::remove_dir(path.parent().unwrap()).unwrap();
 }
 
+fn utility_gain_db(db: f32) -> hex_session::service::NativeDeviceState {
+    hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_engine::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap()
+    .with_output_gain_db(db)
+    .unwrap()
+}
+
 /// Bounce in place while playing (Pulse #3784): the transport keeps running
 /// and audio restarts at the cursor on the baked clip. A carried effect state
 /// or detached tail would change the constant mix, so equal PCM proves none.
@@ -362,13 +372,7 @@ fn track_bounce_in_place_and_its_history_apply_while_playing() {
     });
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        hex_engine::DeviceTypeId::from_static("hex.utility"),
-    )
-    .unwrap()
-    .with_output_gain_db(6.0)
-    .unwrap();
+    let state = utility_gain_db(6.0);
     let inserted = edit(
         &mut h,
         &mut applied,
@@ -429,6 +433,115 @@ fn track_bounce_in_place_and_its_history_apply_while_playing() {
         assert_mix(&h, step);
     }
     // Only this test's generated media is removed, never its source.
+    fs::remove_file(&baked).unwrap();
+    fs::remove_dir(baked.parent().unwrap()).unwrap();
+}
+
+/// Bounce in place on a group child track while playing: transport keeps running,
+/// the child stays in its parent group, the parent group's live effect stays
+/// intact, and the rendered mix matches across bounce, Undo, and Redo.
+#[test]
+fn grouped_child_bounce_in_place_and_its_history_apply_while_playing() {
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(2_000_000);
+    h.next();
+    let (mut applied, _) = h.applied(0);
+    let imported = h.run(Request::ImportToNewTrack {
+        path: files.wav(48_000, 48_000),
+        before_track: None,
+        start: 0,
+    });
+    (applied, _) = h.applied(applied);
+    let child = imported.state.project.tracks()[0].id();
+    let grouped = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "bus".into(),
+        }),
+    );
+    let group = grouped.state.project.tracks()[0].id();
+    assert!(grouped.state.project.track(group).unwrap().is_group());
+    assert_eq!(
+        grouped.state.project.track(child).unwrap().parent_group(),
+        Some(group)
+    );
+    let _ = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: child,
+            before: None,
+            state: utility_gain_db(6.0),
+        }),
+    );
+    let ready = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: group,
+            before: None,
+            state: utility_gain_db(-3.0),
+        }),
+    );
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let mix = h.render()[63];
+    assert!(
+        mix[0] > 0.3,
+        "child + group utility gains are audible: {mix:?}"
+    );
+    let playing = |h: &ResidentHarness| {
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .playing
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+    let assert_mix = |h: &ResidentHarness, step: &str| {
+        assert!(playing(h), "{step}: transport keeps running");
+        for frame in h.render() {
+            assert!((frame[0] - mix[0]).abs() < 1e-5, "{step}: {frame:?}");
+        }
+    };
+    let bounced = super::resident_sections::run_callback(
+        &mut h,
+        Request::BounceArrangement {
+            project_generation: 0,
+            revision: ready.state.revision,
+            target: hex_project::BounceTarget::Track(child),
+            in_place: true,
+            adoption: hex_project::BounceAdoption::NewTracks,
+            control: hex_export::ExportControl::default(),
+        },
+    );
+    assert!(bounced.error.is_none(), "{:?}", bounced.error);
+    let project = &bounced.state.project;
+    assert_eq!(project.track(child).unwrap().parent_group(), Some(group));
+    assert!(project.track(child).unwrap().devices().is_empty());
+    assert!(project.track(group).unwrap().is_group());
+    assert_eq!(project.track(group).unwrap().devices().len(), 1);
+    let baked = project
+        .asset(project.track(child).unwrap().clips()[0].asset())
+        .unwrap()
+        .path()
+        .to_owned();
+    (applied, _) = h.applied(applied);
+    assert_mix(&h, "bounce");
+    for (request, step) in [(Request::Undo, "undo"), (Request::Redo, "redo")] {
+        let event = super::resident_sections::run_callback(&mut h, request);
+        assert!(event.error.is_none(), "{step}: {:?}", event.error);
+        (applied, _) = h.applied(applied);
+        assert_mix(&h, step);
+    }
     fs::remove_file(&baked).unwrap();
     fs::remove_dir(baked.parent().unwrap()).unwrap();
 }
