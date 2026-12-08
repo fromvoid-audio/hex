@@ -185,6 +185,18 @@ impl InstalledInstrumentRuntime {
         if events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
+        let deferred_reset = self.deferred_reset_event_count();
+        if deferred_reset > 0 {
+            let sample_zero_events = events
+                .iter()
+                .take_while(|ev| ev.frame_offset() == 0)
+                .count();
+            if sample_zero_events.saturating_add(deferred_reset)
+                > PACKAGE_ABI_MAX_NOTE_EVENTS as usize
+            {
+                return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+            }
+        }
         if self.faulted {
             let mut last_offset = 0usize;
             for &ev in events {

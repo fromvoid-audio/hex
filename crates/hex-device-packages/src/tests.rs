@@ -1513,16 +1513,26 @@ static int32_t d(HexAbiDescriptor* o) {
     o->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
     o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
     o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
-    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY | HEX_CAP_BORROWED_RESOURCES;
+    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY | HEX_CAP_BORROWED_RESOURCES;
     o->tail_frames = 16u;
-    o->parameter_count = 0u;
+    o->parameter_count = 1u;
     o->max_state_bytes = 0u;
     const char* s = "hex.pkg.resreset";
     memcpy(o->type_id, s, strlen(s));
     o->type_id_len = (uint32_t)strlen(s);
     return HEX_ABI_OK;
 }
-static int32_t pd(uint32_t i, HexAbiParameterDescriptor* o) { (void)i; (void)o; return HEX_ABI_INVALID_ARG; }
+static int32_t pd(uint32_t i, HexAbiParameterDescriptor* o) {
+    if (i != 0u) return HEX_ABI_INVALID_ARG;
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o);
+    o->id = 1u;
+    const char* lbl = "gain";
+    memcpy(o->name, lbl, strlen(lbl));
+    o->name_len = (uint32_t)strlen(lbl);
+    o->min = 0.0f; o->max = 1.0f; o->default_value = 1.0f;
+    return HEX_ABI_OK;
+}
 static int32_t c(uint32_t sr, void** out) { (void)sr; *out = calloc(1, sizeof(ResResetInst)); return *out ? HEX_ABI_OK : HEX_ABI_ALLOCATION_FAILED; }
 static void x(void* i) { free(i); }
 static int32_t ss(void* i, const uint8_t* b, uint32_t n) { (void)i; (void)b; (void)n; return HEX_ABI_OK; }
@@ -1602,8 +1612,39 @@ int32_t hex_device_abi_v1_resources_entry(uint32_t v, HexAbiResourceVtableV1* vt
     rt.process_block(&[], &mut after_reset, &resources);
     assert_eq!(after_reset[0], [0.0, 0.0]);
 
+    // Control-side parameter edit on a borrowed-resource package without
+    // CAP_STATE_PERSISTENCE must succeed without invoking resource-less process().
+    let patched = def
+        .patch_parameter(
+            &state,
+            ParameterId::from_static(1),
+            ParameterValue::Float(0.25),
+        )
+        .expect("patch_parameter must skip resource-less process when CAP_STATE_PERSISTENCE == 0");
+    assert_eq!(
+        def.read_parameter(&patched, ParameterId::from_static(1))
+            .unwrap(),
+        ParameterValue::Float(0.25)
+    );
+
     // Subsequent note-on still works (proves instance was NOT permanently bricked by reset).
     let mut retriggered = [[0.0_f32; 2]; 4];
     rt.process_block(&note_on, &mut retriggered, &resources);
     assert_eq!(retriggered[0], [0.5, 0.5]);
+
+    // After deferred reset, preflight must reject a full 64-event sample-0 batch
+    // rather than silently dropping the 64th event behind the deferred reset note-off.
+    rt.reset();
+    let full_batch: Vec<_> = (0..PACKAGE_ABI_MAX_NOTE_EVENTS)
+        .map(|idx| NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: (idx + 100) as u64,
+            pitch: 60,
+            velocity: 100,
+        })
+        .collect();
+    assert_eq!(
+        rt.preflight_events(&full_batch, 4, &resources),
+        Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
+    );
 }
