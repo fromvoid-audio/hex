@@ -8,7 +8,7 @@ impl EditorView {
         target: drag::ReturnDeviceDropTarget,
         window: &mut Window,
         cx: &mut Context<EditorView>,
-    ) {
+    ) -> bool {
         use drag::EffectBusDropSlot;
         let owner = target.owner;
         let section = target.section;
@@ -47,7 +47,7 @@ impl EditorView {
             self.error = Some("device drag canceled · project or source changed".into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         if self.persistence.export_pending
             || self.worker_requests_pending != 0
@@ -60,12 +60,12 @@ impl EditorView {
             self.error = Some("device edit is still applying; drag again".into());
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         if !finalize_controls(self, cx) {
             self.clear_native_device_drag(drag);
             cx.notify();
-            return;
+            return false;
         }
         let panel_owner = match owner {
             EffectBusOwner::Main => DevicePanelOwner::Main,
@@ -75,24 +75,32 @@ impl EditorView {
             && matches!(drag.source, drag::NativeDeviceDragSource::Existing { .. })
         {
             let Some(destination) = project_owner(panel_owner) else {
-                return;
+                return false;
             };
             let request = self.duplicate_device_drag_request(drag, destination, section, before);
             self.clear_native_device_drag(drag);
-            match request {
+            let admitted = match request {
                 Ok(request) => {
                     if self.enqueue_device_barrier(request) {
                         self.error = None;
                         self.status = "copying devices".into();
+                        true
+                    } else {
+                        false
                     }
                 }
-                Err(reason) => self.error = Some(reason.into()),
-            }
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    false
+                }
+            };
             cx.notify();
-            return;
+            return admitted;
         }
-        if self.reorder_selected_devices_on_drop(drag, panel_owner, section, before, cx) {
-            return;
+        if let Some(admitted) =
+            self.reorder_selected_devices_on_drop(drag, panel_owner, section, before, cx)
+        {
+            return admitted;
         }
         let request = match drag.source {
             drag::NativeDeviceDragSource::Browser {
@@ -137,15 +145,19 @@ impl EditorView {
                     }
                 };
                 self.clear_native_device_drag(drag);
+                self.error = None;
                 self.insert_plugin_effect(selection, destination, before, cx);
+                let admitted = self.error.is_none()
+                    && (self.device_panel.pending_plugin_effect.is_some()
+                        || self.device_panel.insert_confirmation.is_some());
                 cx.notify();
-                return;
+                return admitted;
             }
             drag::NativeDeviceDragSource::Existing { device, .. } => {
                 let Some(project_chain_owner) = project_owner(panel_owner) else {
                     self.clear_native_device_drag(drag);
                     cx.notify();
-                    return;
+                    return false;
                 };
                 let devices = self
                     .state
@@ -175,7 +187,7 @@ impl EditorView {
                         self.status = "device order unchanged".into();
                         self.clear_native_device_drag(drag);
                         cx.notify();
-                        return;
+                        return false;
                     }
                     if section == hex_project::DeviceChainSection::Out
                         || current_section == Some(hex_project::DeviceChainSection::Out)
@@ -199,19 +211,24 @@ impl EditorView {
             }
         };
         self.clear_native_device_drag(drag);
-        match request {
+        let admitted = match request {
             Ok(request) => {
                 if self.enqueue_catalog_device(request) {
                     self.error = None;
                     self.device_panel.message = None;
                     self.status = "updating effects".into();
+                    true
+                } else {
+                    false
                 }
             }
             Err(reason) => {
                 self.error = Some(reason.clone().into());
                 self.device_panel.message = Some(reason);
+                false
             }
-        }
+        };
         cx.notify();
+        admitted
     }
 }

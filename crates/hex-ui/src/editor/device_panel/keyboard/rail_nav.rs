@@ -21,7 +21,11 @@ pub(super) fn select_all_devices(
     {
         return;
     }
-    let order = chain_ids(&state.project, owner);
+    let order = if view.device_panel.out_section.open {
+        chain_ids(&state.project, owner)
+    } else {
+        section_chain_ids(&state.project, owner, hex_project::DeviceChainSection::Main)
+    };
     let Some(&first) = order.first() else {
         return;
     };

@@ -462,3 +462,198 @@ fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independe
         );
     });
 }
+
+#[gpui::test]
+fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, main_dev, _, _) = actor_utility_fixture();
+    let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.0), px(720.0)));
+    visual.run_until_parked();
+
+    // Add one device into Out.
+    let (generation, rev) = editor.read_with(&visual, |view, _| {
+        (
+            view.project_generation,
+            view.state.as_ref().unwrap().revision,
+        )
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue_catalog_device(Request::LoadTrackCatalogDevice {
+                project_generation: generation,
+                revision: rev,
+                track,
+                class: NativeDeviceClass::Effect,
+                type_id: utility,
+                placement: hex_session::service::TrackCatalogPlacement::InsertInOut {
+                    before: None,
+                },
+                control: Arc::new(hex_session::service::PluginEffectControl::default()),
+            })
+        );
+    });
+    pump(&editor, &mut visual);
+    let out_dev = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .out_devices()[0]
+            .id()
+    });
+
+    // 1. Collapsed Out: Cmd+A selects only Main devices (never hidden Out).
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.out_section.open);
+    });
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.device_panel.select_only(Some(main_dev));
+        view.device_panel.focus_device(main_dev, cx).focus(window);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.is_selected(main_dev));
+        assert!(
+            !view.device_panel.is_selected(out_dev),
+            "Cmd+A while out section is collapsed must not select hidden out devices"
+        );
+    });
+
+    // 2. Duplicating the last Main effect (before: None) must NOT select hidden Out devices.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.device_panel.select_only(Some(main_dev));
+        view.device_panel.focus_device(main_dev, cx).focus(window);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(track_ref.main_devices().len(), 2);
+        let duplicated = track_ref.main_devices()[1].id();
+        assert_eq!(view.device_panel.selected_device, Some(duplicated));
+        assert!(
+            !view.device_panel.is_selected(out_dev),
+            "duplicating last Main device must never pull hidden Out devices into selection"
+        );
+    });
+
+    // 3. Open Out, select + focus Out device, duplicate inside Out (DuplicateInSection),
+    //    open OutEnd picker, then collapse Out: must clear out selection, close OutEnd picker,
+    //    empty out chain_window, and move focus.
+    click_selector(&mut visual, "device-out-collapsed");
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.device_panel.select_only(Some(out_dev));
+        view.device_panel.focus_action_card(out_dev, window, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update_in(&mut visual, |view, window, cx| {
+        assert!(view.device_panel.out_section.chain_window.contains(out_dev));
+        assert_eq!(
+            view.device_panel.focused_device(window, cx),
+            Some(out_dev),
+            "focused_device must resolve focused Out devices"
+        );
+    });
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(track_ref.out_devices().len(), 2);
+        let dup_out = track_ref.out_devices()[1].id();
+        assert_eq!(
+            view.device_panel.selected_device,
+            Some(dup_out),
+            "DuplicateInSection must select the newly duplicated Out device"
+        );
+    });
+    click_selector(&mut visual, "device-out-add-toggle");
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.add_menu_open);
+    });
+    editor.update_in(&mut visual, |view, window, cx| {
+        super::super::out_section::collapse_out_section(view, window, cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.out_section.open);
+        assert!(!view.device_panel.add_menu_open);
+        assert!(view.device_panel.add_menu_target.is_none());
+        assert!(!view.device_panel.is_selected(out_dev));
+        assert!(
+            !view.device_panel.out_section.chain_window.contains(out_dev),
+            "collapsing out must clear out_section.chain_window"
+        );
+    });
+    // Re-open and collapse via the header button directly.
+    click_selector(&mut visual, "device-out-collapsed");
+    click_selector(&mut visual, "device-out-collapse-toggle");
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.out_section.open);
+    });
+
+    // 4. Open Out, start resizing divider, verify Escape cancels and restores prior width.
+    click_selector(&mut visual, "device-out-collapsed");
+    let before_fraction = editor.read_with(&visual, |view, _| {
+        view.device_panel.out_section.width_fraction
+    });
+    let divider = visual
+        .debug_bounds("device-out-resize-handle")
+        .expect("resize handle")
+        .center();
+    visual.simulate_mouse_down(divider, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(divider.x - px(120.0), divider.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.out_section.is_resizing());
+        assert!(
+            (view.device_panel.out_section.width_fraction - before_fraction).abs() > 0.01,
+            "dragging divider should change width_fraction"
+        );
+    });
+    // Tab must be blocked while resizing out section.
+    let mode_before = editor.read_with(&visual, |view, _| view.mode);
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.mode, mode_before,
+            "Tab must not switch workspace while resizing out"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.out_section.is_resizing());
+        assert!(
+            (view.device_panel.out_section.width_fraction - before_fraction).abs() < 1e-4,
+            "Escape must cancel out resize and restore prior width_fraction"
+        );
+    });
+
+    // 5. Short viewport renders #clip-detail-viewport and its scroll indicator.
+    visual.simulate_resize(size(px(880.0), px(340.0)));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-detail-viewport").is_some());
+    assert!(
+        visual
+            .debug_bounds("clip-detail-viewport-scrollbar")
+            .is_some()
+    );
+}

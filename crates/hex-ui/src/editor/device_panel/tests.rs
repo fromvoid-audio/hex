@@ -2455,7 +2455,7 @@ fn clicking_a_device_meter_clears_its_held_overload_line(cx: &mut TestAppContext
         cx.notify();
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(880.0), px(540.0)));
+    visual.simulate_resize(size(px(880.0), px(640.0)));
     let repaint = |visual: &mut VisualTestContext| {
         editor.update(visual, |_, cx| cx.notify());
         visual.run_until_parked();

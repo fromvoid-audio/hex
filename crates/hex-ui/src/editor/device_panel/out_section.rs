@@ -25,6 +25,7 @@ pub(in crate::editor) struct State {
     pub(in crate::editor) open: bool,
     pub(in crate::editor) width_fraction: f32,
     resizing: bool,
+    resize_start_fraction: Option<f32>,
     panel_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(in crate::editor) scroll: ScrollHandle,
     scroll_identity: Option<(u64, DevicePanelOwner)>,
@@ -40,6 +41,7 @@ impl Default for State {
             open: false,
             width_fraction: DEFAULT_WIDTH_FRACTION,
             resizing: false,
+            resize_start_fraction: None,
             panel_bounds: Rc::new(Cell::new(None)),
             scroll,
             scroll_identity: None,
@@ -49,6 +51,20 @@ impl Default for State {
 }
 
 impl State {
+    pub(in crate::editor) fn is_resizing(&self) -> bool {
+        self.resizing
+    }
+
+    pub(in crate::editor) fn cancel_resize(&mut self) -> bool {
+        if !self.resizing {
+            return false;
+        }
+        self.resizing = false;
+        if let Some(previous) = self.resize_start_fraction.take() {
+            self.width_fraction = previous;
+        }
+        true
+    }
     pub(super) fn sync(&mut self, generation: u64, owner: Option<DevicePanelOwner>) {
         let identity = owner.map(|owner| (generation, owner));
         if self.scroll_identity != identity {
@@ -80,11 +96,85 @@ impl State {
 
     pub(super) fn reset_owner_window(&mut self) {
         self.resizing = false;
+        self.resize_start_fraction = None;
         self.scroll_identity = None;
         self.scroll = ScrollHandle::new();
         self.chain_window = chain_window::ChainWindow::default();
         self.chain_window.scroll = self.scroll.clone();
     }
+}
+
+pub(super) fn collapse_out_section(
+    view: &mut EditorView,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    let focused_in_out = view
+        .device_panel
+        .out_section
+        .chain_window
+        .focused_device(window, cx)
+        .is_some();
+    let out_ids: HashSet<DeviceId> = match (view.state.as_ref(), view.device_panel.owner) {
+        (Some(state), Some(owner)) => {
+            section_chain_ids(&state.project, owner, DeviceChainSection::Out)
+                .into_iter()
+                .collect()
+        }
+        _ => HashSet::new(),
+    };
+    let has_out_draft = !out_ids.is_empty()
+        && (view.device_panel.controls.iter().any(|(key, control)| {
+            out_ids.contains(&key.device)
+                && matches!(control, ParameterControl::Float { entity, .. }
+                    if entity.read_with(cx, |c, _| c.is_interacting() || c.is_editing()))
+        }) || view.device_panel.vst3_parameters.has_pending_draft(cx));
+    if has_out_draft {
+        finalize_or_cancel_controls(view, cx);
+    }
+    view.device_panel.out_section.open = false;
+    let _ = view.device_panel.out_section.cancel_resize();
+    view.device_panel
+        .out_section
+        .chain_window
+        .prepare(&[], None);
+    if matches!(
+        view.device_panel.add_menu_target,
+        Some(device_add::Target::OutEnd { .. })
+    ) {
+        view.device_panel.add_menu_open = false;
+        view.device_panel.add_menu_target = None;
+    }
+    if !out_ids.is_empty() {
+        let mut remaining: HashSet<DeviceId> = view.device_panel.selected_others.clone();
+        if let Some(selected) = view.device_panel.selected_device {
+            remaining.insert(selected);
+        }
+        remaining.retain(|id| !out_ids.contains(id));
+        if view
+            .device_panel
+            .selected_device
+            .is_some_and(|id| out_ids.contains(&id))
+            || view
+                .device_panel
+                .selected_others
+                .iter()
+                .any(|id| out_ids.contains(id))
+        {
+            view.device_panel.reconcile_selection(&remaining);
+        }
+    }
+    if view
+        .device_panel
+        .insertion
+        .is_some_and(|point| point.section == DeviceChainSection::Out)
+    {
+        view.device_panel.insertion = None;
+    }
+    if focused_in_out {
+        view.focus.focus(window);
+    }
+    cx.notify();
 }
 
 /// Invisible zero-hit-test canvas placed on `#device-panel` to keep the panel's
@@ -133,7 +223,7 @@ fn begin_resize(
                     return;
                 }
                 if !view.device_panel.out_section.open || !f32::from(position.x).is_finite() {
-                    view.device_panel.out_section.resizing = false;
+                    view.device_panel.out_section.cancel_resize();
                     cx.notify();
                     return;
                 }
@@ -159,14 +249,14 @@ fn begin_resize(
                     }
                 } else {
                     view.device_panel.out_section.resizing = false;
+                    view.device_panel.out_section.resize_start_fraction = None;
                 }
                 cx.notify();
             });
         },
         move |_, cx| {
             let _ = cancelled.update(cx, |view, cx| {
-                if view.device_panel.out_section.resizing {
-                    view.device_panel.out_section.resizing = false;
+                if view.device_panel.out_section.cancel_resize() {
                     cx.notify();
                 }
             });
@@ -175,6 +265,8 @@ fn begin_resize(
     ) {
         return;
     }
+    view.device_panel.out_section.resize_start_fraction =
+        Some(view.device_panel.out_section.width_fraction);
     view.device_panel.out_section.resizing = true;
     cx.notify();
 }
@@ -306,20 +398,7 @@ fn render_collapsed_strip(
         }))
         .on_drop(
             cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
-                let is_effect = matches!(
-                    payload.source,
-                    drag::NativeDeviceDragSource::Browser {
-                        class: NativeDeviceClass::Effect,
-                        ..
-                    } | drag::NativeDeviceDragSource::Existing {
-                        class: NativeDeviceClass::Effect,
-                        ..
-                    }
-                ) || payload.source.is_catalog_vst3_effect();
-                if is_effect {
-                    view.device_panel.out_section.open = true;
-                }
-                match owner {
+                let admitted = match owner {
                     OutOwner::Track(track) => {
                         let target = drag::NativeDeviceDropTarget {
                             track,
@@ -327,7 +406,7 @@ fn render_collapsed_strip(
                             before: None,
                             replace: None,
                         };
-                        view.drop_native_device(payload, target, window, cx);
+                        view.drop_native_device(payload, target, window, cx)
                     }
                     OutOwner::Bus(bus) => {
                         let target = drag::ReturnDeviceDropTarget {
@@ -335,8 +414,12 @@ fn render_collapsed_strip(
                             section: DeviceChainSection::Out,
                             slot: drag::EffectBusDropSlot::Before(None),
                         };
-                        view.drop_native_device_to_effect_bus(payload, target, window, cx);
+                        view.drop_native_device_to_effect_bus(payload, target, window, cx)
                     }
+                };
+                if admitted {
+                    view.device_panel.out_section.open = true;
+                    cx.notify();
                 }
             }),
         )
@@ -469,10 +552,8 @@ fn render_out_header(
             .into()
         })
         .child(theme::text("›"))
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.device_panel.out_section.open = false;
-            view.device_panel.out_section.resizing = false;
-            cx.notify();
+        .on_click(cx.listener(|view, _, window, cx| {
+            collapse_out_section(view, window, cx);
         }));
     div()
         .id("device-out-header")
@@ -693,6 +774,10 @@ pub(super) fn render_track_out(
         .out_section
         .sync(view.project_generation, Some(panel_owner));
     if !view.device_panel.out_section.open {
+        view.device_panel
+            .out_section
+            .chain_window
+            .prepare(&[], None);
         return vec![
             render_collapsed_strip(cx, OutOwner::Track(track_id), out_devices.len())
                 .into_any_element(),
@@ -839,6 +924,10 @@ pub(super) fn render_bus_out(
         .out_section
         .sync(view.project_generation, Some(panel_owner));
     if !view.device_panel.out_section.open {
+        view.device_panel
+            .out_section
+            .chain_window
+            .prepare(&[], None);
         return vec![
             render_collapsed_strip(cx, OutOwner::Bus(owner), out_devices.len()).into_any_element(),
         ];

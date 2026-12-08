@@ -131,6 +131,7 @@ pub(in crate::editor) struct AudioEventEditorState {
     pub(in crate::editor) clip_view_open: bool,
     pub(in crate::editor) detail_body_height: f32,
     pub(in crate::editor) detail_resize: clip_detail_resize::State,
+    pub(in crate::editor) detail_viewport_scroll: gpui::ScrollHandle,
     pub(in crate::editor) waveform_geometry_cache: Rc<waveform_geometry::WaveformViewCache>,
     pub(in crate::editor) detail_context: Option<detail_context::DetailContext>,
 }
@@ -152,6 +153,7 @@ impl AudioEventEditorState {
             clip_view_open: true,
             detail_body_height: clip_view::CLIP_DETAIL_BODY_HEIGHT,
             detail_resize: clip_detail_resize::State::default(),
+            detail_viewport_scroll: gpui::ScrollHandle::new(),
             waveform_geometry_cache,
             detail_context: None,
         }

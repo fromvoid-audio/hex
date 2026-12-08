@@ -425,14 +425,50 @@ impl EditorView {
                 };
                 let height = self.project_spectrum_detail_height(window, preferred, plan.chrome);
                 if height < preferred {
+                    let scroll = self.audio_detail.detail_viewport_scroll.clone();
+                    let thumb_height = ((height / preferred.max(1.0)) * height)
+                        .clamp(16.0_f32.min(height), height);
+                    let max_scroll = (preferred - height).max(1.0);
+                    let scrolled = (-f32::from(scroll.offset().y)).clamp(0.0, max_scroll);
+                    let thumb_top = (scrolled / max_scroll) * (height - thumb_height).max(0.0);
                     panel = panel.child(
                         div()
-                            .id("clip-detail-viewport")
-                            .debug_selector(|| "clip-detail-viewport".into())
+                            .relative()
+                            .w_full()
                             .h(px(height))
                             .flex_shrink_0()
-                            .overflow_y_scroll()
-                            .child(detail),
+                            .child(
+                                div()
+                                    .id("clip-detail-viewport")
+                                    .debug_selector(|| "clip-detail-viewport".into())
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&scroll)
+                                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                                    .child(detail),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "clip-detail-viewport-scrollbar".into())
+                                    .absolute()
+                                    .top_0()
+                                    .right(px(2.0))
+                                    .bottom_0()
+                                    .w(px(4.0))
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top(px(thumb_top))
+                                            .left_0()
+                                            .w(px(4.0))
+                                            .h(px(thumb_height))
+                                            .rounded(px(2.0))
+                                            .bg(rgb(theme::color_in(
+                                                active_theme,
+                                                theme::PaletteRole::Border,
+                                            ))),
+                                    ),
+                            ),
                     );
                 } else {
                     panel = panel.child(detail);

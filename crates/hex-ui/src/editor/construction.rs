@@ -468,6 +468,9 @@ impl EditorView {
                 view.cancel_project_spectrum_resize(cx);
                 view.cancel_clip_detail_resize(cx);
                 view.cancel_console_mixer_resize(cx);
+                if view.device_panel.out_section.cancel_resize() {
+                    cx.notify();
+                }
                 if view.cancel_trim_gesture(cx) {
                     cx.stop_active_drag(window);
                     // Blur runs after paint in GPUI's focus phase. Notify again
@@ -524,6 +527,9 @@ impl EditorView {
                 view.cancel_project_spectrum_resize(cx);
                 view.cancel_clip_detail_resize(cx);
                 view.cancel_console_mixer_resize(cx);
+                if view.device_panel.out_section.cancel_resize() {
+                    cx.notify();
+                }
                 if view.cancel_trim_gesture(cx) {
                     cx.stop_active_drag(window);
                 }
@@ -566,6 +572,9 @@ impl EditorView {
             view.cancel_project_spectrum_resize(cx);
             view.cancel_clip_detail_resize(cx);
             view.cancel_console_mixer_resize(cx);
+            if view.device_panel.out_section.cancel_resize() {
+                cx.notify();
+            }
             if view.cancel_trim_gesture(cx) {
                 cx.stop_active_drag(window);
             }
