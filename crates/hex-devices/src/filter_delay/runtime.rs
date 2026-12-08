@@ -124,7 +124,7 @@ impl FilterDelayRuntime {
             // C1-continuous soft knee: exact unity below 1.0, smoothly bounded in (-2.0, 2.0).
             let abs_fed = fed.abs();
             let stored = if abs_fed > 1.0 {
-                fed.signum() * (1.0 + (abs_fed - 1.0).tanh())
+                fed.signum() * (1.0 + hex_dsp::fast_tanh_f64(abs_fed - 1.0))
             } else {
                 fed
             };

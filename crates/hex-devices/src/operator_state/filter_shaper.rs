@@ -94,14 +94,14 @@ pub(super) fn apply_circuit_linear(x: f64, circuit: u32, drive: f64) -> f64 {
     let y = match circuit {
         1 => {
             let u = (x * drive).clamp(-32.0, 32.0);
-            u.tanh() / (1.0 + 0.12 * (drive - 1.0)).min(2.2)
+            hex_dsp::fast_tanh_f64(u) / (1.0 + 0.12 * (drive - 1.0)).min(2.2)
         }
         2 => {
             let u = (x * drive * 1.15).clamp(-32.0, 32.0);
             if u >= 0.0 {
                 u / (1.0 + u)
             } else {
-                (1.1 * u).tanh() * 0.92
+                hex_dsp::fast_tanh_f64(1.1 * u) * 0.92
             }
         }
         3 => {
@@ -112,7 +112,7 @@ pub(super) fn apply_circuit_linear(x: f64, circuit: u32, drive: f64) -> f64 {
         4 => {
             let u = (x * drive * 1.25).clamp(-32.0, 32.0);
             let asym = u + 0.18 * (u * u).min(4.0) / (1.0 + u.abs());
-            asym.tanh()
+            hex_dsp::fast_tanh_f64(asym)
         }
         _ => x,
     };

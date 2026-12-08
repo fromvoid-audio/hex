@@ -519,8 +519,8 @@ impl PreparedReverb {
             sum: [0.0; 2],
             previous: [0.0; 2],
             next: [0.0; 2],
-            spin_phase: 0.0,
-            chorus_phase: 0.0,
+            spin_osc: LfoQuadrature::new(),
+            chorus_osc: LfoQuadrature::new(),
         };
         let inputs = [
             RingPair::try_new(self.input_capacity)?,
@@ -645,8 +645,8 @@ impl PreparedOwnedProcessorRuntime for PreparedReverb {
 mod processor;
 mod ring;
 mod settled;
+use processor::{LfoQuadrature, Ramp, ReverbState, scatter, scatter_rotations, shaping_gains};
 pub use processor::{RUNTIME_HEAP_ALLOCATIONS, ReverbRuntime, ReverbRuntimeStorage};
-use processor::{Ramp, ReverbState, scatter, scatter_rotations, shaping_gains};
 use ring::{RingPair, clean};
 
 #[cfg(test)]

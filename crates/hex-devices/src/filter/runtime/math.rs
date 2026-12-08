@@ -191,6 +191,11 @@ pub(in crate::filter) fn vowel_formants_hz(morph: f64, cutoff_hz: f64) -> [f64; 
 }
 
 /// Apply circuit-specific drive saturation (0 = clean bypasses nonlinearity when drive == 0).
+/// Modulation threshold (octaves) below which Vowel mode reuses static cached
+/// formant coefficients across both scalar (`process.rs`) and settled
+/// (`env_modulated.rs`) paths.
+pub(in crate::filter::runtime) const VOWEL_MOD_EPSILON: f64 = 1.0e-6;
+
 #[inline]
 pub(super) fn apply_circuit_drive(sample: f64, circuit: u32, drive_lin: f64) -> f64 {
     if circuit == 0 && (drive_lin - 1.0).abs() < 1e-6 {
@@ -201,17 +206,17 @@ pub(super) fn apply_circuit_drive(sample: f64, circuit: u32, drive_lin: f64) -> 
         // clean: pure linear drive gain with gentle safety ceiling
         0 => driven,
         // osr: smooth symmetric soft saturation
-        1 => (driven * 1.15).tanh() / 1.15,
+        1 => hex_dsp::fast_tanh_f64(driven * 1.15) / 1.15,
         // ms2: asymmetric diode-style clipping
         2 => {
             if driven >= 0.0 {
-                (driven * 1.35).tanh() / 1.35
+                hex_dsp::fast_tanh_f64(driven * 1.35) / 1.35
             } else {
                 driven / (1.0 + driven.abs() * 0.65)
             }
         }
         // smp: warm even-harmonic bias + tanh coloration
-        3 => ((driven + 0.08 * driven * driven).tanh()) * 0.96,
+        3 => hex_dsp::fast_tanh_f64(driven + 0.08 * driven * driven) * 0.96,
         // prd: punchy ladder-style pre-saturation
         4 => {
             let x = driven * 1.25;

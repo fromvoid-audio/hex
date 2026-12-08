@@ -14,6 +14,133 @@ pub struct ReverbRuntimeStorage {
 }
 pub const RUNTIME_HEAP_ALLOCATIONS: usize = 14;
 
+/// Chunk-seeded `f64` quadrature oscillator shared between settled block chunks
+/// (`settled.rs`) and per-frame rendering (`processor.rs`). Re-seeding on a
+/// fixed sample cadence (`LFO_RESEED_INTERVAL`) keeps `sin^2 + cos^2 == 1` to
+/// `< 1e-13` while preserving 0-ULP parity across scalar, settled, and
+/// arbitrarily partitioned block runs.
+const LFO_RESEED_INTERVAL: u8 = 64;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LfoQuadrature {
+    phase: f32,
+    sin: f64,
+    cos: f64,
+    step_sin: f64,
+    step_cos: f64,
+    cached_step: f32,
+    remaining: u8,
+}
+
+impl LfoQuadrature {
+    pub(super) const fn new() -> Self {
+        Self {
+            phase: 0.0,
+            sin: 0.0,
+            cos: 1.0,
+            step_sin: 0.0,
+            step_cos: 1.0,
+            cached_step: f32::NAN,
+            remaining: 0,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reseed(&mut self, step: f32) {
+        let (s, c) = (std::f64::consts::TAU * f64::from(self.phase)).sin_cos();
+        self.sin = s;
+        self.cos = c;
+        if self.cached_step.to_bits() != step.to_bits() {
+            let (ds, dc) = (std::f64::consts::TAU * f64::from(step)).sin_cos();
+            self.step_sin = ds;
+            self.step_cos = dc;
+            self.cached_step = step;
+        }
+        self.remaining = LFO_RESEED_INTERVAL;
+    }
+
+    #[inline(always)]
+    pub(super) fn sample_and_step(&mut self, step: f32) -> (f32, f32) {
+        if self.remaining == 0 || self.cached_step.to_bits() != step.to_bits() {
+            self.reseed(step);
+        }
+        let out = (self.sin as f32, self.cos as f32);
+        let next_sin = self.sin * self.step_cos + self.cos * self.step_sin;
+        let next_cos = self.cos * self.step_cos - self.sin * self.step_sin;
+        self.sin = next_sin;
+        self.cos = next_cos;
+        self.remaining -= 1;
+        let next = self.phase + step;
+        self.phase = if next >= 1.0 { next - 1.0 } else { next };
+        out
+    }
+
+    #[inline(always)]
+    pub(super) fn advance_phase_only(&mut self, step: f32) {
+        let next = self.phase + step;
+        self.phase = if next >= 1.0 { next - 1.0 } else { next };
+        self.remaining = 0;
+    }
+
+    #[inline(always)]
+    pub(super) fn advance_phase_only_n(&mut self, n: usize, step: f32) {
+        let mut phase = self.phase;
+        for _ in 0..n {
+            let next = phase + step;
+            phase = if next >= 1.0 { next - 1.0 } else { next };
+        }
+        self.phase = phase;
+        self.remaining = 0;
+    }
+
+    #[inline(always)]
+    pub(super) fn fill_chunk(
+        &mut self,
+        n: usize,
+        step: f32,
+        sin_out: &mut [f32],
+        cos_out: &mut [f32],
+    ) -> ((f32, f32), (f32, f32)) {
+        let mut sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut k = 0;
+        while k < n {
+            if self.remaining == 0 || self.cached_step.to_bits() != step.to_bits() {
+                self.reseed(step);
+            }
+            let span = (n - k).min(usize::from(self.remaining));
+            let mut s = self.sin;
+            let mut c = self.cos;
+            let ds = self.step_sin;
+            let dc = self.step_cos;
+            let mut phase = self.phase;
+            for idx in k..(k + span) {
+                let si = s as f32;
+                let co = c as f32;
+                sin_out[idx] = si;
+                cos_out[idx] = co;
+                sin_bounds.0 = sin_bounds.0.min(si);
+                sin_bounds.1 = sin_bounds.1.max(si);
+                cos_bounds.0 = cos_bounds.0.min(co);
+                cos_bounds.1 = cos_bounds.1.max(co);
+                let next_s = s * dc + c * ds;
+                let next_c = c * dc - s * ds;
+                s = next_s;
+                c = next_c;
+                let next_p = phase + step;
+                phase = if next_p >= 1.0 { next_p - 1.0 } else { next_p };
+            }
+            self.sin = s;
+            self.cos = c;
+            self.phase = phase;
+            self.remaining -= span as u8;
+            k += span;
+        }
+        (sin_bounds, cos_bounds)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ReverbState {
     pub(super) automation_controls: crate::parameter_binding::Controls<AutomatedSettings, 33>,
@@ -35,8 +162,8 @@ pub(super) struct ReverbState {
     pub(super) sum: StereoFrame,
     pub(super) previous: StereoFrame,
     pub(super) next: StereoFrame,
-    pub(super) spin_phase: f32,
-    pub(super) chorus_phase: f32,
+    pub(super) spin_osc: LfoQuadrature,
+    pub(super) chorus_osc: LfoQuadrature,
 }
 impl ReverbState {
     pub(super) fn check_inline(&self) {
@@ -60,8 +187,8 @@ impl ReverbState {
             sum,
             previous,
             next,
-            spin_phase,
-            chorus_phase,
+            spin_osc,
+            chorus_osc,
         } = self;
         fn inline<T: Copy>(_: &T) {}
         automation_controls.check_inline(AutomatedSettings::check_inline);
@@ -83,8 +210,8 @@ impl ReverbState {
         inline(sum);
         inline(previous);
         inline(next);
-        inline(spin_phase);
-        inline(chorus_phase);
+        inline(spin_osc);
+        inline(chorus_osc);
     }
     pub(super) fn v(&self, id: hex_lattice_contract::ParameterId) -> f32 {
         self.parameters[(id.value() - 1) as usize].value()
@@ -116,8 +243,8 @@ impl ReverbState {
         self.sum = [0.0; 2];
         self.previous = [0.0; 2];
         self.next = [0.0; 2];
-        self.spin_phase = 0.0;
-        self.chorus_phase = 0.0;
+        self.spin_osc = LfoQuadrature::new();
+        self.chorus_osc = LfoQuadrature::new();
         self.silent_frames = 0;
         self.active = false;
     }
@@ -133,8 +260,8 @@ impl ReverbState {
         self.sum = other.sum;
         self.previous = other.previous;
         self.next = other.next;
-        self.spin_phase = other.spin_phase;
-        self.chorus_phase = other.chorus_phase;
+        self.spin_osc = other.spin_osc;
+        self.chorus_osc = other.chorus_osc;
     }
     pub(super) fn reset(&mut self, rate: u32, settings: Settings) {
         self.automation_controls.reset();
@@ -305,8 +432,8 @@ impl ReverbRuntime {
         self.primary.sum = old.sum;
         self.primary.previous = old.previous;
         self.primary.next = old.next;
-        self.primary.spin_phase = old.spin_phase;
-        self.primary.chorus_phase = old.chorus_phase;
+        self.primary.spin_osc = old.spin_osc;
+        self.primary.chorus_osc = old.chorus_osc;
         self.primary.active = old.active;
         self.primary.silent_frames = if self.settings.get(p::DECAY) != old_settings.get(p::DECAY)
             || self.settings.on(p::FREEZE) != old_settings.on(p::FREEZE)
@@ -341,7 +468,12 @@ impl ReverbRuntime {
         let mut late_input = [0.0_f32; 2];
         let mut early = [0.0_f32; 2];
         let spin_scale = tank.spin_scale;
-        let spin_sc = (spin_scale != 0.0).then(|| (std::f32::consts::TAU * s.spin_phase).sin_cos());
+        let spin_sc = if spin_scale != 0.0 {
+            Some(s.spin_osc.sample_and_step(tank.spin_step))
+        } else {
+            s.spin_osc.advance_phase_only(tank.spin_step);
+            None
+        };
         let predelay = tank.predelay;
         for c in 0..2 {
             let mut x = input[c] * tank.excitation;
@@ -379,13 +511,14 @@ impl ReverbRuntime {
         }
         let depth = tank.chorus_depth;
         let delayed: [f32; 8] = if depth != 0.0 {
-            let (si, co) = (std::f32::consts::TAU * s.chorus_phase).sin_cos();
+            let (si, co) = s.chorus_osc.sample_and_step(tank.chorus_step);
             std::array::from_fn(|i| {
                 let (tap_sin, tap_cos) = CHORUS_TAP_SIN_COS[i];
                 let modulation = (si * tap_cos + co * tap_sin) * depth;
                 self.lines[i].read::<MATURE>(tank.line_base[i] + modulation)
             })
         } else {
+            s.chorus_osc.advance_phase_only(tank.chorus_step);
             std::array::from_fn(|i| self.lines[i].read::<MATURE>(tank.line_base[i]))
         };
         let feedback = scatter(delayed, tank.rotations);
@@ -448,18 +581,6 @@ impl ReverbRuntime {
         let mid = (diffuse_ch[0] + diffuse_ch[1]) * 0.5;
         let side = (diffuse_ch[0] - diffuse_ch[1]) * 0.5 * tank.stereo * 0.01;
         s.next = [mid + side, mid - side];
-        let next_spin = s.spin_phase + tank.spin_step;
-        s.spin_phase = if next_spin >= 1.0 {
-            next_spin - 1.0
-        } else {
-            next_spin
-        };
-        let next_chorus = s.chorus_phase + tank.chorus_step;
-        s.chorus_phase = if next_chorus >= 1.0 {
-            next_chorus - 1.0
-        } else {
-            next_chorus
-        };
     }
     pub(super) fn tank<const MATURE: bool>(&mut self, input: StereoFrame, output: AutomatedValues) {
         let s = &mut self.speculative;
@@ -511,7 +632,13 @@ impl ReverbRuntime {
         let mut early = [0.0; 2];
         let spin_scale =
             output.spin.unwrap_or_else(|| s.v(p::SPIN)) * spin_amount * 0.000025 * self.tank_rate;
-        let spin_sc = (spin_scale != 0.0).then(|| (std::f32::consts::TAU * s.spin_phase).sin_cos());
+        let spin_step = spin_rate / self.tank_rate;
+        let spin_sc = if spin_scale != 0.0 {
+            Some(s.spin_osc.sample_and_step(spin_step))
+        } else {
+            s.spin_osc.advance_phase_only(spin_step);
+            None
+        };
         let tap_scale = size * (0.75 + 0.5 * shape) * self.tank_rate;
         let lo_cut = output.lo_cut.unwrap_or_else(|| s.v(p::LO_CUT));
         let hi_cut = output.hi_cut.unwrap_or_else(|| s.v(p::HI_CUT));
@@ -545,7 +672,13 @@ impl ReverbRuntime {
             * 0.001
             * self.tank_rate
             * (1.0 - freeze);
-        let chorus_sc = (depth != 0.0).then(|| (std::f32::consts::TAU * s.chorus_phase).sin_cos());
+        let chorus_step = chorus_rate / self.tank_rate;
+        let chorus_sc = if depth != 0.0 {
+            Some(s.chorus_osc.sample_and_step(chorus_step))
+        } else {
+            s.chorus_osc.advance_phase_only(chorus_step);
+            None
+        };
         let delayed = std::array::from_fn(|i| {
             let modulation = if let Some((si, co)) = chorus_sc {
                 let (tap_sin, tap_cos) = CHORUS_TAP_SIN_COS[i];
@@ -636,7 +769,5 @@ impl ReverbRuntime {
         let side =
             (s.next[0] - s.next[1]) * 0.5 * output.stereo.unwrap_or_else(|| s.v(p::STEREO)) * 0.01;
         s.next = [mid + side, mid - side];
-        s.spin_phase = (s.spin_phase + spin_rate / self.tank_rate).fract();
-        s.chorus_phase = (s.chorus_phase + chorus_rate / self.tank_rate).fract();
     }
 }
