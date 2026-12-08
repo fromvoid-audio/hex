@@ -266,7 +266,7 @@ impl Render for TimelineSurfaceView {
             let main = if view.mode == EditorMode::Session {
                 view.session_grid(timeline_state, window, cx)
             } else {
-                view.arrangement(window, cx)
+                view.arrangement(timeline_state.routing_open, window, cx)
             };
             view.sync_waveform_detail_windows(window, cx);
             hex_widgets::panel_frame(theme::workspace_panel_style(&*cx), main)

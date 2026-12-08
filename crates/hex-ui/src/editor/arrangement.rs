@@ -143,7 +143,12 @@ impl EditorView {
         true
     }
 
-    pub(super) fn arrangement(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn arrangement(
+        &mut self,
+        routing_open: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
         let available_width = self.workspace_body_width(window);
         if self
@@ -165,7 +170,7 @@ impl EditorView {
                 active_theme,
                 theme::PaletteRole::Background,
             )));
-            let main = self.main_track_row(viewport, &[], &[], window.scale_factor(), window, cx);
+            let main = self.main_track_row(viewport, &[], &[], routing_open, window, cx);
             let returns = self.return_tracks_view(cx);
             return self.arrangement_surface(upper, returns, main, None, viewport, cx);
         };
@@ -301,14 +306,7 @@ impl EditorView {
                     ),
                     cx,
                 )]);
-            let main = self.main_track_row(
-                empty_viewport,
-                &bands,
-                &grid,
-                window.scale_factor(),
-                window,
-                cx,
-            );
+            let main = self.main_track_row(empty_viewport, &bands, &grid, routing_open, window, cx);
             let returns = self.return_tracks_view(cx);
             return self.arrangement_surface(upper, returns, main, guide_line, empty_viewport, cx);
         }
@@ -434,7 +432,7 @@ impl EditorView {
                 std::rc::Rc::clone(&grid),
                 cx,
             ));
-        let main = self.main_track_row(viewport, &bands, &grid, window.scale_factor(), window, cx);
+        let main = self.main_track_row(viewport, &bands, &grid, routing_open, window, cx);
         let returns = self.return_tracks_view(cx);
         self.arrangement_surface(upper, returns, main, guide_line, viewport, cx)
     }

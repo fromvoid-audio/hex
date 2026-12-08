@@ -1,28 +1,7 @@
-//! Pure device-panel header labels, source tooltips, and drop-bounds geometry.
+//! Pure device-panel source tooltips, retained-source badges, and drop-bounds geometry.
 use super::source_summary;
 use crate::theme;
 use gpui::{Bounds, Div, Pixels, div, prelude::*, rgb};
-
-pub(super) fn title_label(theme: impl theme::ThemeSource, title: String, warning: bool) -> Div {
-    let active_theme = theme.active_theme();
-    let preferred = theme::color_in(
-        active_theme,
-        if warning {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Muted
-        },
-    );
-    div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .text_color(rgb(theme::readable_text(
-            theme::color_in(active_theme, theme::PaletteRole::Surface),
-            preferred,
-        )))
-        .child(theme::text(title))
-}
 
 pub(super) fn retained_source_path_label(track: &hex_project::Track) -> Option<&'static str> {
     track
@@ -130,40 +109,6 @@ mod tests {
             theme::text(source_summary_tooltip(&summary)).as_ref(),
             "source · A Very Long Bright Bass Name\nrole · midi contributor\nreceiver · MIDI Receiver A\nmidi tracks · 2"
         );
-    }
-
-    #[test]
-    fn device_panel_title_render_style_meets_text_contrast_without_changing_palette() {
-        let colors = hex_preferences::ThemePreferences {
-            background: hex_preferences::RgbColor::new(48, 48, 48),
-            primary: hex_preferences::RgbColor::new(121, 121, 121),
-            text: hex_preferences::RgbColor::new(255, 255, 255),
-            secondary: hex_preferences::RgbColor::new(255, 255, 255),
-            ..hex_preferences::ThemePreferences::default()
-        };
-        assert!(
-            theme::colors_are_legible(colors),
-            "valid existing palette policy"
-        );
-        let active_theme = theme::ActiveTheme::from_preferences(colors);
-        for warning in [false, true] {
-            // Inspect the actual Div style supplied to both rendered owner headers.
-            let mut label = title_label(
-                active_theme,
-                "finish the active device value first".into(),
-                warning,
-            );
-            let foreground = label.text_style().as_ref().unwrap().color.unwrap().to_rgb();
-            let background = rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
-            let first = luminance(foreground);
-            let second = luminance(background);
-            let contrast = (first.max(second) + 0.05) / (first.min(second) + 0.05);
-            assert!(
-                contrast >= 4.5,
-                "warning={warning}, actual rendered title contrast={contrast}"
-            );
-            assert_eq!(theme::preferences_in(active_theme), colors);
-        }
     }
 
     #[test]

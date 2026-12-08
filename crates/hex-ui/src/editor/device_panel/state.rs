@@ -14,7 +14,6 @@ pub(in crate::editor) const DEVICE_PANEL_HEADER_HEIGHT: f32 = 22.0;
 pub(in crate::editor) const DEVICE_CHAIN_PADDING: f32 = 3.0;
 pub(in crate::editor) const DEVICE_PANEL_HEIGHT: f32 = crate::device_composition::FRAME_HEIGHT
     + DEVICE_PANEL_BORDER_WIDTH
-    + DEVICE_PANEL_HEADER_HEIGHT
     + DEVICE_CHAIN_PADDING * 2.0;
 pub(in crate::editor) const DEVICE_FRAME_WIDTH: f32 =
     crate::device_composition::GENERIC_FRAME_WIDTH;
@@ -158,7 +157,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) add_menu_target: Option<device_add::Target>,
     pub(super) add_search: Option<device_picker::Search>,
     pub(super) leading_add: device_add::LeadingAddSlide,
-    pub(super) message: Option<String>,
+    pub(in crate::editor) message: Option<String>,
     pub(in crate::editor) active: bool,
     pub(in crate::editor) gesture: hex_session::device_gesture::GestureClient,
     pub(in crate::editor) gesture_barriers: std::collections::VecDeque<Request>,
@@ -446,6 +445,7 @@ impl DevicePanelState {
             search.clear_modal_scope();
         }
         self.leading_add.reset();
+        self.out_section.leading_add.reset();
     }
 
     pub(in crate::editor) fn clear_source_name(&mut self) {

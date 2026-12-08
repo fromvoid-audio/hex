@@ -158,7 +158,7 @@ pub(super) use send_controls::{console_return_send_dial, return_send_numeric_con
 mod header_style;
 use header_style::{
     pointer_within_visible_device_drop_bounds, retained_source_path_badge,
-    retained_source_path_label, source_summary_tooltip, title_label,
+    retained_source_path_label, source_summary_tooltip,
 };
 mod actions;
 mod chain_render;

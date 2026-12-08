@@ -147,9 +147,11 @@ mod export;
 mod external_audio_drop;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod external_audio_drop_ui_test;
+#[cfg(all(test, feature = "ui-test-support"))]
 mod fade_calculation;
 mod fade_handle_geometry;
 mod fade_handles;
+#[cfg(all(test, feature = "ui-test-support"))]
 mod fades;
 mod gain_lane;
 mod gain_recording;

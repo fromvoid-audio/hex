@@ -234,7 +234,7 @@ pub(in crate::editor) fn source_summary_card(
     div()
         .id("device-source-summary")
         .debug_selector(|| "device-source-summary".into())
-        .max_w(px(300.0))
+        .max_w(px(190.0))
         .min_w_0()
         .flex_shrink()
         .truncate()

@@ -581,7 +581,7 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
         );
         visual.run_until_parked();
         if owner == CreationOwner::Main {
-            let add = visual.debug_bounds("device-add-toggle").unwrap();
+            let add = visual.debug_bounds("device-chain-empty-add").unwrap();
             visual.simulate_click(add.center(), Modifiers::default());
             visual.run_until_parked();
             let eq = visual.debug_bounds("add-main-effect-hex.eq").unwrap();

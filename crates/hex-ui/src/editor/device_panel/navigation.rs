@@ -110,6 +110,7 @@ pub(super) fn rail(view: &mut EditorView, chain: Stateful<Div>) -> Stateful<Div>
 
 pub(in crate::editor) fn bottom_bar(
     view: &mut EditorView,
+    window: &Window,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
     let open = view.audio_detail.clip_view_open && view.device_panel.active;
@@ -198,7 +199,7 @@ pub(in crate::editor) fn bottom_bar(
     let overview = div()
         .id("device-chain-overview")
         .debug_selector(|| "device-chain-overview".into())
-        .flex_1()
+        .w(px(120.0))
         .min_w(px(24.0))
         .h(px(16.0))
         .relative()
@@ -312,18 +313,58 @@ pub(in crate::editor) fn bottom_bar(
     let trim = open
         .then(|| super::render_automation_trim(view, cx))
         .flatten();
+    let mut source_controls: Vec<gpui::AnyElement> = Vec::new();
+    if open && let Some(state) = view.state.clone() {
+        match owner {
+            Some(DevicePanelOwner::Track(track_id)) => {
+                if let Some(track) = state.project.track(track_id) {
+                    if let Some(summary) = view
+                        .device_panel
+                        .source_summary
+                        .get(&state.project, track_id)
+                    {
+                        let summary = source_summary_card(active_theme, summary);
+                        let card =
+                            source_picker::button(view, Some(window), cx, track_id, Some(summary));
+                        source_controls.push(card.into_any_element());
+                    } else if !track.is_group() && track.source_id().is_none() {
+                        let card = source_picker::button(view, Some(window), cx, track_id, None);
+                        source_controls.push(card.into_any_element());
+                    }
+                    if track.is_group() || !view.tracks.selection.only_or_empty(track_id) {
+                        source_controls.push(
+                            source_manager::button(view, Some(window), cx).into_any_element(),
+                        );
+                    }
+                    if let Some(label) = retained_source_path_label(track) {
+                        source_controls.push(
+                            retained_source_path_badge(active_theme, label).into_any_element(),
+                        );
+                    }
+                }
+            }
+            Some(DevicePanelOwner::Main | DevicePanelOwner::Return(_)) | None => {
+                source_controls
+                    .push(source_manager::button(view, Some(window), cx).into_any_element());
+            }
+            Some(DevicePanelOwner::Source(_)) => {}
+        }
+    }
     let controls = view.clip_detail_controls(cx);
+    let out_toggle = out_section::status_bar_toggle(view, owner, cx);
     div()
         .id("device-chain-bottom-bar")
         .relative()
         .flex()
         .items_center()
         .gap(px(4.0))
-        .w(px(270.0))
+        .flex_shrink()
         .min_w(px(160.0))
         .children(trim)
         .child(overview)
+        .children(source_controls)
         .child(controls)
+        .child(out_toggle)
 }
 
 /// Root capture runs before numeric fields' outside-down/blur handlers.

@@ -396,7 +396,13 @@ impl EditorView {
         let header = crate::editor::console_columns::pinned_row(
             header,
             return_width,
-            self.console_main_header(SCENE_HEADER_WIDTH, &return_page, frame, cx),
+            self.console_main_header(
+                SCENE_HEADER_WIDTH,
+                &return_page,
+                frame,
+                timeline.routing_open,
+                cx,
+            ),
             TRACK_HEADER_HEIGHT,
         )
         .child(self.console_reorder_layer(

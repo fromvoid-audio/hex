@@ -172,16 +172,13 @@ pub(in crate::editor) fn view(
     operator_panel::preview::retire_removed(view, cx, alive_operator.as_ref());
     match owner {
         Some(owner) => render_owner(view, hovered_meter, window, cx, &state, owner),
-        None => {
-            let manager = source_manager::button(view, window.as_deref(), cx);
-            empty_panel(&*cx, "select a track or return to view devices")
-                .children(std::iter::once(manager))
-                .on_drop(crate::editor::sampler_load::track_drop_listener(
-                    cx,
-                    None,
-                    hex_project::InstrumentLoadPlacement::First,
-                ))
-        }
+        None => empty_panel(&*cx, "select a track or return to view devices").on_drop(
+            crate::editor::sampler_load::track_drop_listener(
+                cx,
+                None,
+                hex_project::InstrumentLoadPlacement::First,
+            ),
+        ),
     }
 }
 

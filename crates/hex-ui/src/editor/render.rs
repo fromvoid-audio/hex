@@ -253,7 +253,7 @@ impl Render for EditorView {
         let root = root
             .children([self.surfaces.transport.clone()])
             .child(workspace)
-            .child(self.status_bar(cx))
+            .child(self.status_bar(window, cx))
             .children(self.import_progress_panel(cx))
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))

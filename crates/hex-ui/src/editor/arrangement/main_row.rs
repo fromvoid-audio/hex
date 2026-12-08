@@ -14,10 +14,11 @@ impl EditorView {
         viewport: Viewport,
         bands: &[crate::editor::musical_time::GridBand],
         lines: &[crate::editor::musical_time::GridLine],
-        scale: f32,
+        routing_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = window.scale_factor();
         let active_theme = theme::ActiveTheme::get(cx);
         let state = self.state.clone();
         let automation = state.as_ref().and_then(|state| {
@@ -211,6 +212,7 @@ impl EditorView {
                         active_theme,
                         crate::editor::track_latency::Owner::Main,
                     ))
+                    .child(self.routing_toggle_button(routing_open, cx))
                     .child(self.sample_arm_button(crate::editor::sample_recorder::Arm::Main, cx))
                     .children(
                         (self.main_track_height()

@@ -156,11 +156,6 @@ pub(super) fn render(
             ),
         );
     }
-    let catalog_unavailable = view
-        .device_panel
-        .effect_catalog
-        .as_ref()
-        .is_some_and(Result::is_err);
     let mut root = div()
         .id("device-panel")
         .debug_selector(|| "device-panel".into())
@@ -184,69 +179,6 @@ pub(super) fn render(
                 .absolute()
                 .inset_0(),
         );
-    let add_open = view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
-    let add_button = div()
-        .id("device-add-toggle")
-        .debug_selector(|| "device-add-toggle".into())
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::SecondaryText,
-        )))
-        .hover(move |style| {
-            style.bg(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Raised,
-            )))
-        })
-        .tooltip(|_, cx| {
-            cx.new(|_| super::super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text("add effect"),
-            })
-            .into()
-        })
-        .child(theme::text(if add_open { "×" } else { "+" }))
-        .on_click(cx.listener(|view, _, window, cx| {
-            let was_main_open =
-                view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
-            view.device_panel.add_menu_target = None;
-            if was_main_open {
-                device_picker::close(view, window, cx);
-            } else {
-                device_picker::open(view, window, cx);
-            }
-        }));
-    let title = view
-        .device_panel
-        .message
-        .clone()
-        .unwrap_or_else(|| owner.title(&state.project).unwrap_or_default());
-    let track_name_view = title_label(active_theme, title, view.device_panel.message.is_some());
-    let header = div()
-        .id("device-panel-header")
-        .debug_selector(|| "device-panel-header".into())
-        .h(px(DEVICE_PANEL_HEADER_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(5.0))
-        .text_xs()
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )))
-        .children(std::iter::once(source_manager::button(
-            view,
-            window.as_deref(),
-            cx,
-        )))
-        .child(track_name_view)
-        .child(add_button);
     let mut spectrum_identities = Vec::new();
     let chain = super::return_drag::render_chain(
         view,
@@ -257,17 +189,6 @@ pub(super) fn render(
         &mut spectrum_identities,
     );
     let chain = navigation::rail(view, chain);
-    let mut main_column = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(chain);
-    if catalog_unavailable {
-        main_column = main_column.child(menu_message(active_theme, "device catalog unavailable"));
-    }
     let out_elements = out_section::render_bus_out(
         view,
         window,
@@ -277,7 +198,7 @@ pub(super) fn render(
         &mut spectrum_identities,
     );
     eq_panel::sync_visible_spectra(view, &spectrum_identities);
-    root = root.child(main_column).children(out_elements);
+    root = root.child(chain).children(out_elements);
     root
 }
 

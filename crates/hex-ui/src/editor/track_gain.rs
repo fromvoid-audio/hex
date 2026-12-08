@@ -189,16 +189,6 @@ impl Controls {
             false
         }
     }
-    /// Keep an unfinished numeric draft attached to its original track when
-    /// the Console selection changes before the draft can be completed.
-    pub(super) fn pending_track_gain(&self, generation: u64, cx: &gpui::App) -> Option<TrackId> {
-        if self.generation != generation {
-            return None;
-        }
-        self.bindings
-            .iter()
-            .find_map(|(id, binding)| binding.entity.read(cx).is_interacting().then_some(*id))
-    }
     pub(super) fn pending_return_gain(&self, generation: u64, cx: &gpui::App) -> Option<ReturnId> {
         if self.generation != generation {
             return None;

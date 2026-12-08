@@ -5,6 +5,56 @@ use gpui::{Context, Div, div, prelude::*, px, rgb};
 use hex_project::{Command, RoutingOwner};
 
 impl EditorView {
+    pub(super) fn routing_toggle_button(
+        &self,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let (background, text) = if open {
+            (
+                active_theme.color(theme::PaletteRole::Secondary),
+                active_theme.color(theme::PaletteRole::Background),
+            )
+        } else {
+            super::track_gain::activator_colors(active_theme, false)
+        };
+        let tooltip = if open {
+            "hide track audio and midi routing"
+        } else {
+            "show track audio and midi routing"
+        };
+        hex_widgets::action(
+            theme::text("routing"),
+            theme::action_style(active_theme).with_state_colors(background, text),
+        )
+        .id("routing-toggle")
+        .debug_selector(|| "routing-toggle".into())
+        .h(px(14.0))
+        .px(px(4.0))
+        .text_size(px(9.0))
+        .border_1()
+        .border_color(rgb(theme::control_style(active_theme).border))
+        .flex_shrink_0()
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(tooltip),
+            })
+            .into()
+        })
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|view, _, _, cx| {
+            cx.stop_propagation();
+            view.surfaces.timeline.update(cx, |surface, cx| {
+                surface.state.routing_open = !surface.state.routing_open;
+                surface.state.routing_page = 0;
+                cx.notify();
+            });
+            cx.notify();
+        }))
+    }
+
     pub(super) fn routing_controls(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let mut panel = div().id("routing-controls").flex_shrink_0();
         if !self.surfaces.timeline.read(cx).state.routing_open {
@@ -395,5 +445,71 @@ mod tests {
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| { assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_routing()).cloned(), Some(hex_project::RoutingCommand::SetMidiSource { destination: target, source: None }) if target == destination)); });
+    }
+
+    #[gpui::test]
+    fn routing_toggle_lives_in_main_header_and_preserves_track_selection(cx: &mut TestAppContext) {
+        let (handle, entity, source, destination) = fixture(cx);
+        entity.update(cx, |view, cx| {
+            view.surfaces.timeline.update(cx, |surface, cx| {
+                surface.state.routing_open = false;
+                cx.notify();
+            });
+            view.selected_track = Some(destination);
+            cx.notify();
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.0), px(720.0)));
+        visual.run_until_parked();
+
+        // Arrangement main track header hosts the routing toggle.
+        let main_header = visual
+            .debug_bounds("main-track-header")
+            .expect("arrangement main track header");
+        let toggle = visual
+            .debug_bounds("routing-toggle")
+            .expect("routing toggle in main track header");
+        assert!(toggle.left() >= main_header.left() && toggle.right() <= main_header.right());
+        assert!(toggle.top() >= main_header.top() && toggle.bottom() <= main_header.bottom());
+
+        // Clicking routing opens the panel without selecting Main (preserving selected track).
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, cx| {
+            assert!(view.surfaces.timeline.read(cx).state.routing_open);
+            assert_eq!(view.selected_track, Some(destination));
+        });
+        let feed_up = Box::leak(
+            format!(
+                "audio-feed-track-{}-{}-up",
+                source.value(),
+                destination.value()
+            )
+            .into_boxed_str(),
+        );
+        assert!(visual.debug_bounds(feed_up).is_some());
+
+        // Session/Console main header also hosts the routing toggle and preserves selection.
+        entity.update(&mut visual, |view, cx| {
+            view.mode = crate::editor::EditorMode::Session;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let console_main = visual
+            .debug_bounds("console-main-header")
+            .expect("console main header");
+        let console_toggle = visual
+            .debug_bounds("routing-toggle")
+            .expect("routing toggle in console main header");
+        assert!(
+            console_toggle.left() >= console_main.left()
+                && console_toggle.right() <= console_main.right()
+        );
+        visual.simulate_click(console_toggle.center(), Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, cx| {
+            assert!(!view.surfaces.timeline.read(cx).state.routing_open);
+            assert_eq!(view.selected_track, Some(destination));
+        });
     }
 }

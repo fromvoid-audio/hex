@@ -439,12 +439,13 @@ fn short_chain_window_does_not_add_scroll_extent(cx: &mut TestAppContext) {
     let source = visual
         .debug_bounds("device-source-summary")
         .expect("source summary");
-    let header = visual
-        .debug_bounds("device-panel-header")
-        .expect("device header");
-    assert!(source.origin.x >= header.origin.x);
-    assert!(source.origin.y >= header.origin.y);
-    assert!(source.origin.y + source.size.height <= header.origin.y + header.size.height);
+    let status = visual
+        .debug_bounds("editor-status-bar")
+        .expect("status bar");
+    assert!(visual.debug_bounds("device-panel-header").is_none());
+    assert!(source.origin.x >= status.origin.x);
+    assert!(source.origin.y >= status.origin.y);
+    assert!(source.origin.y + source.size.height <= status.origin.y + status.size.height);
     assert_eq!(
         editor.read_with(cx, |view, _| view
             .device_panel

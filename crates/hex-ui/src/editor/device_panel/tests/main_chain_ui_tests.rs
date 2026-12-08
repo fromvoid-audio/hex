@@ -83,7 +83,10 @@ fn main_and_return_catalog_menu_and_browser_drop_reach_worker_with_one_history_s
         let before_menu = editor.read_with(&visual, |view, _| {
             view.state.as_ref().unwrap().project.clone()
         });
-        let toggle = visual.debug_bounds("device-add-toggle").unwrap().center();
+        let toggle = visual
+            .debug_bounds("device-chain-empty-add")
+            .unwrap()
+            .center();
         visual.simulate_click(toggle, Modifiers::default());
         visual.run_until_parked();
         let selector = format!("add-{}-effect-hex.utility", owner.prefix());
@@ -253,8 +256,24 @@ fn focus_bus(visual: &mut VisualTestContext, owner: EffectBusOwner) {
     visual.run_until_parked();
 }
 
-fn click_bus_add(visual: &mut VisualTestContext, owner: EffectBusOwner) {
-    let toggle = visual.debug_bounds("device-add-toggle").unwrap().center();
+fn click_bus_add(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    owner: EffectBusOwner,
+) {
+    let selector = editor
+        .read_with(&*visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            owner
+                .devices(project)
+                .and_then(|devices| devices.last())
+                .map(|device| format!("device-{}-add-after", device.id().value()))
+        })
+        .unwrap_or_else(|| "device-chain-empty-add".to_owned());
+    let toggle = visual
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .unwrap()
+        .center();
     visual.simulate_click(toggle, Modifiers::default());
     visual.run_until_parked();
     let selector = format!("add-{}-effect-hex.utility", owner.prefix());
@@ -288,7 +307,7 @@ fn main_and_return_add_after_changed_or_noop_gesture_preserves_two_history_steps
     });
     for owner in [EffectBusOwner::Main, EffectBusOwner::Return(bus)] {
         focus_bus(&mut visual, owner);
-        click_bus_add(&mut visual, owner);
+        click_bus_add(&editor, &mut visual, owner);
         pump(&editor, &mut visual);
         let device = editor.read_with(&visual, |v, _| {
             owner.devices(&v.state.as_ref().unwrap().project).unwrap()[0].id()
@@ -326,7 +345,7 @@ fn main_and_return_add_after_changed_or_noop_gesture_preserves_two_history_steps
                     "preview remains transient"
                 );
             });
-            click_bus_add(&mut visual, owner);
+            click_bus_add(&editor, &mut visual, owner);
             pump(&editor, &mut visual);
             let added = editor.read_with(&visual, |v, _| {
                 assert!(
@@ -398,7 +417,7 @@ fn main_utility_width_popup_dispatches_actual_mode_action_and_history(cx: &mut T
     visual.simulate_resize(size(px(1600.), px(900.)));
     pump(&editor, &mut visual);
     focus_bus(&mut visual, EffectBusOwner::Main);
-    click_bus_add(&mut visual, EffectBusOwner::Main);
+    click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     let device = before.main_devices()[0].id();
@@ -573,7 +592,7 @@ fn main_header_add_effect_uses_actual_main_chain_and_history(cx: &mut TestAppCon
     });
     visual.run_until_parked();
     let add = visual
-        .debug_bounds("device-add-toggle")
+        .debug_bounds("device-chain-empty-add")
         .expect("Main device add control");
     visual.simulate_click(add.center(), Modifiers::default());
     visual.run_until_parked();
@@ -614,7 +633,11 @@ fn main_header_add_effect_uses_actual_main_chain_and_history(cx: &mut TestAppCon
             changed
         )
     });
-    let add = visual.debug_bounds("device-add-toggle").unwrap();
+    let add = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-add-after", changed.value()).into_boxed_str(),
+        ))
+        .unwrap();
     visual.simulate_click(add.center(), Modifiers::default());
     visual.run_until_parked();
     let utility = visual.debug_bounds("add-main-effect-hex.utility").unwrap();
@@ -729,7 +752,7 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
         Modifiers::default(),
     );
     visual.run_until_parked();
-    let add = visual.debug_bounds("device-add-toggle").unwrap();
+    let add = visual.debug_bounds("device-chain-empty-add").unwrap();
     visual.simulate_click(add.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(

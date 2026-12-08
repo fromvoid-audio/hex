@@ -125,7 +125,7 @@ pub(super) enum Target {
         generation: u64,
         owner: DevicePanelOwner,
     },
-    OutEnd {
+    OutFirst {
         generation: u64,
         owner: DevicePanelOwner,
     },
@@ -153,7 +153,7 @@ impl Target {
     pub(super) fn is_valid(&self, generation: u64, state: &ViewState) -> bool {
         let (target_generation, owner) = match *self {
             Self::First { generation, owner }
-            | Self::OutEnd { generation, owner }
+            | Self::OutFirst { generation, owner }
             | Self::After {
                 generation, owner, ..
             }
@@ -244,16 +244,20 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
                 before: main_first,
             })
         }
-        Target::OutEnd {
+        Target::OutFirst {
             generation,
             owner: target_owner,
         } => {
             if target_owner != owner || generation != view.project_generation {
                 return None;
             }
+            let out_first =
+                section_chain_ids(&state.project, owner, hex_project::DeviceChainSection::Out)
+                    .into_iter()
+                    .next();
             Some(Destination::Chain {
                 section: hex_project::DeviceChainSection::Out,
-                before: None,
+                before: out_first,
             })
         }
         Target::After {
@@ -357,24 +361,78 @@ pub(super) fn leading_chain_section(
     cx: &mut Context<EditorView>,
     is_empty: bool,
 ) -> Stateful<Div> {
+    leading_section_for(
+        view,
+        window,
+        cx,
+        is_empty,
+        hex_project::DeviceChainSection::Main,
+    )
+}
+
+/// Leading `+` slot at the start of the `out` effects rail, matching the main chain.
+pub(super) fn leading_out_section(
+    view: &mut EditorView,
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    is_empty: bool,
+) -> Stateful<Div> {
+    leading_section_for(
+        view,
+        window,
+        cx,
+        is_empty,
+        hex_project::DeviceChainSection::Out,
+    )
+}
+
+fn leading_slide_mut(
+    view: &mut EditorView,
+    section: hex_project::DeviceChainSection,
+) -> &mut LeadingAddSlide {
+    match section {
+        hex_project::DeviceChainSection::Main => &mut view.device_panel.leading_add,
+        hex_project::DeviceChainSection::Out => &mut view.device_panel.out_section.leading_add,
+    }
+}
+
+fn leading_section_for(
+    view: &mut EditorView,
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    is_empty: bool,
+    section: hex_project::DeviceChainSection,
+) -> Stateful<Div> {
+    let (zone_id, trigger_id, slide_id) = match section {
+        hex_project::DeviceChainSection::Main => (
+            "device-chain-leading-add-zone",
+            "device-chain-leading-add-trigger",
+            "device-chain-leading-add-slide",
+        ),
+        hex_project::DeviceChainSection::Out => (
+            "device-out-leading-add-zone",
+            "device-out-leading-add-trigger",
+            "device-out-leading-add-slide",
+        ),
+    };
     if is_empty {
-        view.device_panel.leading_add.reset();
+        leading_slide_mut(view, section).reset();
         return div()
-            .id("device-chain-leading-add-zone")
-            .debug_selector(|| "device-chain-leading-add-zone".into())
+            .id(zone_id)
+            .debug_selector(move || zone_id.into())
             .h(px(DEVICE_FRAME_HEIGHT))
             .flex()
             .flex_shrink_0()
             .pl(px(DEVICE_CHAIN_PADDING))
             .pr(px(DEVICE_CHAIN_PADDING))
-            .child(empty_chain_section(view, cx));
+            .child(empty_section_for(view, cx, section));
     }
 
     let now = cx.background_executor().now();
     if view.device_panel.active_native_drag.is_some() || view.browser.active_audio_drag.is_some() {
-        view.device_panel.leading_add.set_hovered(false, now);
+        leading_slide_mut(view, section).set_hovered(false, now);
     }
-    let (progress, animating) = view.device_panel.leading_add.sample(now);
+    let (progress, animating) = leading_slide_mut(view, section).sample(now);
     if animating && let Some(window) = window {
         window.request_animation_frame();
     }
@@ -382,27 +440,27 @@ pub(super) fn leading_chain_section(
     let layout = leading_add_layout(progress);
 
     let trigger = div()
-        .id("device-chain-leading-add-trigger")
-        .debug_selector(|| "device-chain-leading-add-trigger".into())
+        .id(trigger_id)
+        .debug_selector(move || trigger_id.into())
         .absolute()
         .left_0()
         .top(px(-DEVICE_CHAIN_PADDING))
         .w(px(layout.hover_width))
         .h(px(DEVICE_FRAME_HEIGHT + DEVICE_CHAIN_PADDING * 2.0))
-        .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
             let effective = *hovered
                 && !view.device_panel.add_menu_open
                 && view.device_panel.active_native_drag.is_none()
                 && view.browser.active_audio_drag.is_none();
             let now = cx.background_executor().now();
-            if view.device_panel.leading_add.set_hovered(effective, now) {
+            if leading_slide_mut(view, section).set_hovered(effective, now) {
                 view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
             }
         }));
 
     let mut zone = div()
-        .id("device-chain-leading-add-zone")
-        .debug_selector(|| "device-chain-leading-add-zone".into())
+        .id(zone_id)
+        .debug_selector(move || zone_id.into())
         .relative()
         .h(px(DEVICE_FRAME_HEIGHT))
         .w(px(layout.total_width))
@@ -414,8 +472,8 @@ pub(super) fn leading_chain_section(
 
     if layout.revealed_width > 0.0 {
         let slide = div()
-            .id("device-chain-leading-add-slide")
-            .debug_selector(|| "device-chain-leading-add-slide".into())
+            .id(slide_id)
+            .debug_selector(move || slide_id.into())
             .w(px(layout.revealed_width))
             .h(px(DEVICE_FRAME_HEIGHT))
             .flex()
@@ -423,7 +481,7 @@ pub(super) fn leading_chain_section(
             .justify_end()
             .overflow_hidden()
             .opacity(layout.opacity)
-            .child(empty_chain_section(view, cx));
+            .child(empty_section_for(view, cx, section));
         zone = zone.child(slide);
     }
 
@@ -431,24 +489,37 @@ pub(super) fn leading_chain_section(
 }
 
 /// Compact leading-chain section with a `+` button matching the post-meter insertion control.
-pub(super) fn empty_chain_section(
+fn empty_section_for(
     view: &EditorView,
     cx: &mut Context<EditorView>,
+    section: hex_project::DeviceChainSection,
 ) -> Stateful<Div> {
+    let (section_id, button_id, tooltip_text) = match section {
+        hex_project::DeviceChainSection::Main => (
+            "device-chain-empty-section",
+            "device-chain-empty-add",
+            "insert device here",
+        ),
+        hex_project::DeviceChainSection::Out => (
+            "device-out-empty-section",
+            "device-out-empty-add",
+            "insert out effect here",
+        ),
+    };
     let active_theme = theme::ActiveTheme::get(cx);
     let owner = view.device_panel.owner;
     let generation = view.project_generation;
     let button = hex_widgets::action(theme::text("+"), theme::action_style(active_theme))
-        .id("device-chain-empty-add")
-        .debug_selector(|| "device-chain-empty-add".into())
+        .id(button_id)
+        .debug_selector(move || button_id.into())
         .size(px(14.0))
         .flex_shrink_0()
         .rounded_full()
         .text_size(px(10.0))
         .line_height(px(12.0));
     div()
-        .id("device-chain-empty-section")
-        .debug_selector(|| "device-chain-empty-section".into())
+        .id(section_id)
+        .debug_selector(move || section_id.into())
         .w(px(LEADING_ADD_WIDTH))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex()
@@ -473,10 +544,10 @@ pub(super) fn empty_chain_section(
             )))
         })
         .cursor_pointer()
-        .tooltip(|_, cx| {
+        .tooltip(move |_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: theme::text("insert device here"),
+                description: theme::text(tooltip_text),
             })
             .into()
         })
@@ -488,7 +559,10 @@ pub(super) fn empty_chain_section(
             }) else {
                 return;
             };
-            view.device_panel.add_menu_target = Some(Target::First { generation, owner });
+            view.device_panel.add_menu_target = Some(match section {
+                hex_project::DeviceChainSection::Main => Target::First { generation, owner },
+                hex_project::DeviceChainSection::Out => Target::OutFirst { generation, owner },
+            });
             device_picker::open(view, window, cx);
         }))
         .child(button)

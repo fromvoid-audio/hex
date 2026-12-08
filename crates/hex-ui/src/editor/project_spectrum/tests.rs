@@ -423,14 +423,33 @@ fn framed_workspace_keeps_compact_spectrum_and_complete_devices_at_minimum_size(
     visual.simulate_resize(size(px(880.0), px(540.0)));
     visual.run_until_parked();
     let spectrum = visual.debug_bounds("project-spectrum").unwrap();
-    assert_eq!(spectrum.size.height, px(30.0));
+    assert!(
+        spectrum.size.height >= px(72.0),
+        "removing device chain chrome leaves room for full spectrum at 880x540: {spectrum:?}"
+    );
+    assert!(
+        visual.debug_bounds("clip-detail-viewport").is_none(),
+        "full device controls fit without clipping"
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-content")
+            .unwrap()
+            .size
+            .height
+            >= px(44.0)
+    );
+    visual.simulate_resize(size(px(880.0), px(480.0)));
+    visual.run_until_parked();
+    let compact_spectrum = visual.debug_bounds("project-spectrum").unwrap();
+    assert_eq!(compact_spectrum.size.height, px(30.0));
     assert!(
         visual.debug_bounds("project-spectrum-plot").is_some(),
         "compact mode retains live master and every selected layer"
     );
     assert!(
         visual.debug_bounds("clip-detail-viewport").is_none(),
-        "full device controls fit without clipping"
+        "full device controls fit without clipping in compact mode"
     );
     assert!(
         visual

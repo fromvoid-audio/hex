@@ -64,7 +64,17 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
                 view.browser.open,
             )
         });
-        click(&mut visual, "device-add-toggle");
+        let add_selector = editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let owner = view.device_panel.owner.expect("active owner");
+            section_chain_ids(project, owner, hex_project::DeviceChainSection::Main)
+                .last()
+                .map_or_else(
+                    || "device-chain-empty-add".to_owned(),
+                    |id| format!("device-{}-add-after", id.value()),
+                )
+        });
+        click(&mut visual, Box::leak(add_selector.into_boxed_str()));
         let modal = visual.debug_bounds("device-picker-modal").unwrap();
         let card = visual.debug_bounds("device-add-menu").unwrap();
         assert!((card.center().x - modal.center().x).abs() < px(1.0));
@@ -176,15 +186,20 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
             row.top() >= list.top() && row.bottom() <= list.bottom(),
             "modal list scrolls independently: {row:?} in {list:?}"
         );
-        // Outside-click cancellation over the captured loop rail must not create a loop.
+        // Outside-click cancellation over the modal backdrop (and captured loop rail when exposed) must not create a loop.
         let rail = visual.debug_bounds("arrangement-loop-rail").unwrap();
-        let down = point(rail.right() - px(2.0), rail.center().y);
-        assert!(
-            !visual
-                .debug_bounds("device-add-menu")
-                .unwrap()
-                .contains(&down)
-        );
+        let menu = visual.debug_bounds("device-add-menu").unwrap();
+        let rail_edge = point(rail.right() - px(2.0), rail.center().y);
+        let down = if !menu.contains(&rail_edge) {
+            rail_edge
+        } else {
+            assert!(
+                dimensions.0 < 1000.0,
+                "loop rail must remain exposed outside the centered modal at wider viewports"
+            );
+            point(modal.left() + px(8.0), rail.center().y)
+        };
+        assert!(!menu.contains(&down));
         visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
             point(down.x - px(40.0), down.y),
@@ -206,10 +221,21 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
             assert!(view.interaction.loop_rail_gesture.is_none());
         });
     }
-    click(&mut visual, "device-add-toggle");
+    let add_selector = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let owner = view.device_panel.owner.expect("active owner");
+        section_chain_ids(project, owner, hex_project::DeviceChainSection::Main)
+            .last()
+            .map_or_else(
+                || "device-chain-empty-add".to_owned(),
+                |id| format!("device-{}-add-after", id.value()),
+            )
+    });
+    let add_selector: &'static str = Box::leak(add_selector.into_boxed_str());
+    click(&mut visual, add_selector);
     click(&mut visual, "device-picker-close");
     assert!(visual.debug_bounds("device-picker-modal").is_none());
-    click(&mut visual, "device-add-toggle");
+    click(&mut visual, add_selector);
     editor.update(&mut visual, |view, cx| {
         view.project_generation += 1;
         cx.notify();

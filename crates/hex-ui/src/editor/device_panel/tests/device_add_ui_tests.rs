@@ -195,17 +195,6 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
         .unwrap()
     });
     click(&mut visual, format!("device-{}-add-after", source.value()));
-    // The global action explicitly resets an earlier per-device insertion point.
-    click(&mut visual, "device-add-toggle".into());
-    click(&mut visual, "device-add-toggle".into());
-    editor.read_with(&visual, |view, _| {
-        assert_eq!(
-            device_add::before(view, DevicePanelOwner::Track(track)),
-            Some(None)
-        )
-    });
-    click(&mut visual, "device-add-toggle".into());
-    click(&mut visual, format!("device-{}-add-after", source.value()));
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::RemoveDevice(source)

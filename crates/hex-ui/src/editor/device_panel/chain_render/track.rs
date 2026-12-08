@@ -297,16 +297,6 @@ pub(in crate::editor) fn render_track(
             ),
         );
     }
-    let catalog_unavailable = view
-        .device_panel
-        .effect_catalog
-        .as_ref()
-        .is_some_and(Result::is_err)
-        || view
-            .device_panel
-            .instrument_catalog
-            .as_ref()
-            .is_some_and(Result::is_err);
 
     let mut root = div()
         .id("device-panel")
@@ -345,19 +335,14 @@ pub(in crate::editor) fn render_track(
         .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
         .debug_selector(|| "device-chain-scroll".into())
         .flex_1()
-        .min_h_0()
+        .min_w_0()
+        .h_full()
         .flex()
         .py(px(DEVICE_CHAIN_PADDING))
         .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden();
     chain = navigation::rail(view, chain);
-    if retained_source_path_label(track).is_some() {
-        chain = chain.border_t_1().border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )));
-    }
     let chain_entity = cx.entity();
     let visible_chain_bounds = std::rc::Rc::new(std::cell::RefCell::new(None));
     let chain_visible_bounds = visible_chain_bounds.clone();
@@ -642,101 +627,9 @@ pub(in crate::editor) fn render_track(
     }
     chain = chain.child(panel);
 
-    let add_open = view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
-    let add_button = div()
-        .id("device-add-toggle")
-        .debug_selector(|| "device-add-toggle".into())
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::SecondaryText,
-        )))
-        .hover(move |style| {
-            style.bg(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Raised,
-            )))
-        })
-        .tooltip(|_, cx| {
-            cx.new(|_| crate::editor::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text("add device"),
-            })
-            .into()
-        })
-        .child(theme::text(if add_open { "×" } else { "+" }))
-        .on_click(cx.listener(|view, _, window, cx| {
-            let was_main_open =
-                view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
-            view.device_panel.add_menu_target = None;
-            if was_main_open {
-                device_picker::close(view, window, cx);
-            } else {
-                device_picker::open(view, window, cx);
-            }
-        }));
-    let title = view
-        .device_panel
-        .message
-        .clone()
-        .unwrap_or_else(|| format!("{} · devices", track.name()));
-    let track_name_view = title_label(active_theme, title, view.device_panel.message.is_some());
-    let mut header = div()
-        .id("device-panel-header")
-        .debug_selector(|| "device-panel-header".into())
-        .h(px(DEVICE_PANEL_HEADER_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(5.0))
-        .text_xs()
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )));
-    if let Some(summary) = view
-        .device_panel
-        .source_summary
-        .get(&state.project, track_id)
-    {
-        let summary = source_summary_card(active_theme, summary);
-        let card = source_picker::button(view, window.as_deref(), cx, track_id, Some(summary));
-        header = header.child(card);
-    } else if !track.is_group() && track.source_id().is_none() {
-        let card = source_picker::button(view, window.as_deref(), cx, track_id, None);
-        header = header.child(card);
-    }
-    if track.is_group() || !view.tracks.selection.only_or_empty(track_id) {
-        header = header.children(std::iter::once(source_manager::button(
-            view,
-            window.as_deref(),
-            cx,
-        )));
-    }
-    header = header.child(track_name_view);
-    if let Some(label) = retained_source_path_label(track) {
-        let element = retained_source_path_badge(active_theme, label);
-        header = header.child(element);
-    }
-    header = header.child(add_button);
-    if catalog_unavailable {
-        header = header.child(menu_message(active_theme, "device catalog unavailable"));
-    }
-    let main_column = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(chain);
     let out_elements =
         out_section::render_track_out(view, window, cx, track, &mut spectrum_identities);
     eq_panel::sync_visible_spectra(view, &spectrum_identities);
-    root = root.child(main_column).children(out_elements);
+    root = root.child(chain).children(out_elements);
     root
 }
