@@ -138,6 +138,7 @@ impl Session {
                             GraphEditOperation::MoveDevice
                                 | GraphEditOperation::MoveTrack
                                 | GraphEditOperation::PowerDevice
+                                | GraphEditOperation::RouteSidechain
                         )
                 ) || proposal_control.is_some())
                     && edit.project() == session.project()
@@ -359,16 +360,30 @@ impl Session {
                         reorder_track: Some(track),
                     }));
                 }
-                Ok(
-                    move_history::stage(&mut session.editor, redo, running_resident)?.map(
-                        |staged| StagedResidentChange {
-                            edit: StagedChange::History(staged.edge),
-                            operation: Operation::ResidentMoveHistory,
-                            hosted_instrument_move: staged.hosted_instrument_move,
-                            reorder_track: None,
-                        },
-                    ),
-                )
+                if let Some(staged) =
+                    move_history::stage(&mut session.editor, redo, running_resident)?
+                {
+                    return Ok(Some(StagedResidentChange {
+                        edit: StagedChange::History(staged.edge),
+                        operation: Operation::ResidentMoveHistory,
+                        hosted_instrument_move: staged.hosted_instrument_move,
+                        reorder_track: None,
+                    }));
+                }
+                if running_resident
+                    && session.editor.inspect_history(redo, |before, after| {
+                        before.sidechains() != after.sidechains()
+                    }) == Some(true)
+                    && let Some(edge) = session.editor.stage_history(redo)?
+                {
+                    return Ok(Some(StagedResidentChange {
+                        edit: StagedChange::History(edge),
+                        operation: Operation::HostedHistory(GraphEditOperation::RouteSidechain),
+                        hosted_instrument_move: None,
+                        reorder_track: None,
+                    }));
+                }
+                Ok(None)
             },
         )
     }
@@ -421,6 +436,8 @@ impl Session {
                 .ok_or(SessionError::Invalid(
                     if matches!(operation, Operation::Device(GraphEditOperation::MoveTrack)) {
                         "track move needs the current installed audio graph"
+                    } else if operation.device() == Some(GraphEditOperation::RouteSidechain) {
+                        "sidechain edit needs the current installed audio graph"
                     } else if matches!(operation, Operation::HostedClipRange) {
                         "clip activation needs the current installed audio graph"
                     } else {

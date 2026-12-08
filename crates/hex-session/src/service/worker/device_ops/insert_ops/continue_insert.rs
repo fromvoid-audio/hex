@@ -186,6 +186,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
                         Some(GraphEditOperation::PowerDevice) => {
                             "stop playback to change device power"
                         }
+                        Some(GraphEditOperation::RouteSidechain) => {
+                            "stop playback to change sidechain routing"
+                        }
                         Some(GraphEditOperation::RemoveTrack) => {
                             "stop playback to remove this track"
                         }

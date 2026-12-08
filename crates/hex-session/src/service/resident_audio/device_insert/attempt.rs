@@ -17,6 +17,8 @@ pub enum GraphEditOperation {
     MoveTrack,
     /// One hosted power edit behind its exact graph receipt.
     PowerDevice,
+    /// A sidechain routing edit confirmed by its exact graph receipt.
+    RouteSidechain,
     RemoveTrack,
 }
 
@@ -98,6 +100,7 @@ impl Operation {
             Self::HostedClipRange => "clip activation",
             Self::Tempo => "tempo edit",
             _ if self.device() == Some(GraphEditOperation::MoveTrack) => "track move",
+            _ if self.device() == Some(GraphEditOperation::RouteSidechain) => "sidechain edit",
             _ => "device edit",
         }
     }
@@ -112,6 +115,7 @@ impl Operation {
             Self::Device(GraphEditOperation::MoveDevice) => "device moved",
             Self::Device(GraphEditOperation::MoveTrack) => "track moved",
             Self::Device(GraphEditOperation::PowerDevice) => "device power changed",
+            Self::Device(GraphEditOperation::RouteSidechain) => "sidechain updated",
             Self::Device(GraphEditOperation::RemoveTrack) => "track removed",
             Self::HostedHistory(_) | Self::ResidentMoveHistory | Self::VerifiedGroupHistory => {
                 "history committed"

@@ -272,6 +272,7 @@ fn device_confirmation_titles_cover_all_operations_in_lowercase() {
         GraphEditOperation::MoveDevice,
         GraphEditOperation::MoveTrack,
         GraphEditOperation::PowerDevice,
+        GraphEditOperation::RouteSidechain,
         GraphEditOperation::RemoveTrack,
     ];
     let mut titles = std::collections::BTreeSet::new();

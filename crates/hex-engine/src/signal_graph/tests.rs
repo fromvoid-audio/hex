@@ -2713,6 +2713,186 @@ fn empty_track_edits_retain_compensated_sidechain_history() {
 }
 
 #[test]
+fn live_sidechain_route_changes_preserve_compensated_history_when_arrivals_stay_unchanged() {
+    const DELAY: usize = 7;
+    const WARM: usize = 64;
+    const BLOCK: usize = 128;
+
+    for destination in [
+        CompressorDestination::Track,
+        CompressorDestination::Return,
+        CompressorDestination::Main,
+    ] {
+        // Track 0 carries a 7-frame latency device before the compressor (or feeds
+        // Return/Main at arrival 7). Tracks 1 and 2 have 0 latency, so routing
+        // either track into the compressor's sidechain preserves every node arrival
+        // and surviving non-key edge delay while adding a 7-frame key edge.
+        let mut f = fixture(&[&[DELAY as u32], &[], &[]], 2_048);
+        let [main, key_a, key_b] = f.tracks.as_slice() else {
+            panic!("tracks");
+        };
+        let (main, key_a, key_b) = (*main, *key_a, *key_b);
+        for (track, frame) in [
+            (main, [0.25, -0.125]),
+            (key_a, [0.0, 0.85]),
+            (key_b, [0.0, 0.0]),
+        ] {
+            let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+            f.media
+                .insert(asset, Audio::new(48_000, vec![frame; 2_048]).unwrap());
+        }
+        let device = insert_test_compressor(&mut f, destination);
+        let base_rev = prepare_with_compressor(&f);
+        assert_eq!(base_rev.arrangement().main_latency_frames(), DELAY as u32);
+
+        let mut current = SessionPlayback::new(Arc::clone(&base_rev)).unwrap();
+        current.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut warm = [[0.0; 2]; WARM];
+        current.render(&mut warm).unwrap();
+        assert_ne!(warm[WARM - 1], [0.0; 2], "{destination:?} warm audio");
+
+        // 1. Add sidechain from zero-latency `key_a`: must preserve all delay
+        // history with zero restart frames and duck once the new key ring fills.
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+                device,
+                source: Some(key_a),
+            }))
+            .unwrap();
+        let keyed_a_rev = prepare_with_compressor(&f);
+        let base_rt = SignalRuntime::new(Arc::clone(
+            base_rev.arrangement().signal_graph.as_ref().unwrap(),
+        ))
+        .unwrap();
+        let keyed_a_rt = SignalRuntime::new(Arc::clone(
+            keyed_a_rev.arrangement().signal_graph.as_ref().unwrap(),
+        ))
+        .unwrap();
+        assert!(
+            keyed_a_rt.can_copy_from(&base_rt, None),
+            "{destination:?}: adding arrival-preserving sidechain must map history"
+        );
+        let mut keyed_a = SessionPlayback::new(Arc::clone(&keyed_a_rev)).unwrap();
+        let report = keyed_a.try_inherit_state_from(&mut current).unwrap();
+        assert!(
+            !report.running_audio_restart(),
+            "{destination:?}: adding arrival-preserving sidechain must not restart"
+        );
+        let mut after_connect = [[0.0; 2]; BLOCK];
+        keyed_a.render(&mut after_connect).unwrap();
+        assert!(
+            after_connect[..DELAY].iter().all(|f| *f != [0.0; 2]),
+            "{destination:?}: retained pre-Main audio must not drop to silence across cut"
+        );
+        assert!(
+            after_connect[BLOCK - 1][0].abs() < warm[WARM - 1][0].abs(),
+            "{destination:?}: loud sidechain key must duck compressor output"
+        );
+
+        // 2. Switch sidechain to silent `key_b`: seamless handoff without restart.
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+                device,
+                source: Some(key_b),
+            }))
+            .unwrap();
+        let keyed_b_rev = prepare_with_compressor(&f);
+        let mut keyed_b = SessionPlayback::new(Arc::clone(&keyed_b_rev)).unwrap();
+        let report = keyed_b.try_inherit_state_from(&mut keyed_a).unwrap();
+        assert!(!report.running_audio_restart());
+        let mut after_switch = [[0.0; 2]; BLOCK];
+        keyed_b.render(&mut after_switch).unwrap();
+        assert!(after_switch[..DELAY].iter().all(|f| *f != [0.0; 2]));
+
+        // 3. Remove sidechain (`source: None`): seamless handoff without restart.
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+                device,
+                source: None,
+            }))
+            .unwrap();
+        let unkeyed_rev = prepare_with_compressor(&f);
+        let mut unkeyed = SessionPlayback::new(Arc::clone(&unkeyed_rev)).unwrap();
+        let report = unkeyed.try_inherit_state_from(&mut keyed_b).unwrap();
+        assert!(!report.running_audio_restart());
+        let mut after_disconnect = [[0.0; 2]; BLOCK];
+        unkeyed.render(&mut after_disconnect).unwrap();
+        assert!(after_disconnect[..DELAY].iter().all(|f| *f != [0.0; 2]));
+    }
+
+    // Negative contract 1: a sidechain source with higher latency than the
+    // compressor's input shifts the compressor's arrival and must NOT claim
+    // history compatibility.
+    let mut late = fixture(&[&[], &[DELAY as u32]], 256);
+    let device = insert_test_compressor(&mut late, CompressorDestination::Track);
+    let before = SignalRuntime::new(Arc::clone(
+        prepare_with_compressor(&late)
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .unwrap(),
+    ))
+    .unwrap();
+    late.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device,
+            source: Some(late.tracks[1]),
+        }))
+        .unwrap();
+    let after = SignalRuntime::new(Arc::clone(
+        prepare_with_compressor(&late)
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .unwrap(),
+    ))
+    .unwrap();
+    assert!(
+        !after.can_copy_from(&before, None),
+        "arrival-shifting sidechain must refuse seamless history copy"
+    );
+
+    // Negative contract 2: a SendsOnly high-latency track routed to a Main
+    // compressor shifts Main device arrival and must refuse seamless copy.
+    let mut sends_only = fixture(&[&[], &[DELAY as u32]], 256);
+    sends_only
+        .editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: sends_only.tracks[1],
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    let main_comp = insert_test_compressor(&mut sends_only, CompressorDestination::Main);
+    let before_main = SignalRuntime::new(Arc::clone(
+        prepare_with_compressor(&sends_only)
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .unwrap(),
+    ))
+    .unwrap();
+    sends_only
+        .editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: main_comp,
+            source: Some(sends_only.tracks[1]),
+        }))
+        .unwrap();
+    let after_main = SignalRuntime::new(Arc::clone(
+        prepare_with_compressor(&sends_only)
+            .arrangement()
+            .signal_graph
+            .as_ref()
+            .unwrap(),
+    ))
+    .unwrap();
+    assert!(
+        !after_main.can_copy_from(&before_main, None),
+        "SendsOnly high-latency sidechain shifting Main device arrival must refuse seamless copy"
+    );
+}
+
+#[test]
 fn vst3_sidechain_delivers_latency_compensated_key_and_main_to_foreign_endpoint() {
     use hex_lattice::{
         DevicePreparationContext, PreparedProcessorFactory, ProcessorInstanceIdentity,

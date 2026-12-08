@@ -5296,3 +5296,198 @@ fn foreign_instrument_block_render_batches_authored_notes_and_matches_scalar() {
         }
     }
 }
+
+#[test]
+fn live_compressor_sidechain_with_playing_vst3_instrument_succeeds_without_stop() {
+    let (mut editor, identity) = fixture();
+    let synth_track = editor.project().tracks()[0].id();
+
+    // Add a kick audio track carrying a loud steady signal.
+    let Created::Imported {
+        track: kick_track,
+        asset,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "kick".into(),
+                path: "kick.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 2_048,
+                playback_frames: 2_048,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("kick track");
+    };
+    let mut media = std::collections::BTreeMap::new();
+    media.insert(
+        asset,
+        crate::Audio::new(48_000, vec![[0.85, 0.85]; 2_048]).unwrap(),
+    );
+
+    // Add a latency-bearing Limiter before the Compressor on the synth track so
+    // the graph runs with active compensation (`main_latency > 0`), matching a
+    // real project with latency-bearing devices + playing VST3 instruments.
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: synth_track,
+            before: None,
+            state: hex_devices::limiter::LimiterDefinition
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap();
+    let mut comp_state = hex_devices::compressor::COMPRESSOR_DEFINITION
+        .default_state()
+        .unwrap();
+    comp_state = hex_devices::compressor::COMPRESSOR_DEFINITION
+        .patch_parameter(
+            &comp_state,
+            hex_devices::compressor::parameter::THRESHOLD,
+            ParameterValue::Float(-30.0),
+        )
+        .unwrap();
+    comp_state = hex_devices::compressor::COMPRESSOR_DEFINITION
+        .patch_parameter(
+            &comp_state,
+            hex_devices::compressor::parameter::RATIO,
+            ParameterValue::Float(10.0),
+        )
+        .unwrap();
+    comp_state = hex_devices::compressor::COMPRESSOR_DEFINITION
+        .patch_parameter(
+            &comp_state,
+            hex_devices::compressor::parameter::ATTACK,
+            ParameterValue::Float(0.1),
+        )
+        .unwrap();
+    let Created::Device(compressor) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: synth_track,
+            before: None,
+            state: comp_state,
+        }))
+        .unwrap()
+    else {
+        panic!("compressor");
+    };
+
+    let prepare_with_comp = |editor: &Editor| {
+        let definition = InstrumentDefinition {
+            identity,
+            second: None,
+            paired_move_timing: false,
+            instrument_profile: true,
+            epoch: 1,
+        };
+        let definitions: [&dyn NativeDeviceDefinition; 4] = [
+            &definition,
+            &hex_devices::delay::DelayDefinition,
+            &hex_devices::limiter::LimiterDefinition,
+            &hex_devices::compressor::COMPRESSOR_DEFINITION,
+        ];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                editor.project(),
+                &media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        )
+    };
+
+    let base_rev = prepare_with_comp(&editor);
+    assert!(base_rev.arrangement().main_latency_frames() > 0);
+    let mut current = SessionPlayback::new(Arc::clone(&base_rev)).unwrap();
+    current.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut ep = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+    let mut warm = [[0.0_f32; 2]; 128];
+    ep.render(&mut current, &mut warm).unwrap();
+
+    // Case A (arrival-preserving): kick latency (0) <= compressor input arrival.
+    // Routing the sidechain while the VST3 instrument note is actively held must
+    // apply seamlessly without INCOMPATIBLE_HANDOFF or stopping playback.
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: compressor,
+            source: Some(kick_track),
+        }))
+        .unwrap();
+    let mut keyed = SessionPlayback::new(prepare_with_comp(&editor)).unwrap();
+    let report = keyed
+        .try_inherit_state_from(&mut current)
+        .expect("arrival-preserving sidechain edit while VST3 instrument plays must succeed");
+    assert!(!report.running_audio_restart());
+    let mut post_key = [[0.0_f32; 2]; 64];
+    ep.render(&mut keyed, &mut post_key).unwrap();
+
+    // Removing the sidechain while still playing also succeeds seamlessly.
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: compressor,
+            source: None,
+        }))
+        .unwrap();
+    let mut unkeyed = SessionPlayback::new(prepare_with_comp(&editor)).unwrap();
+    let report = unkeyed
+        .try_inherit_state_from(&mut keyed)
+        .expect("removing arrival-preserving sidechain while VST3 instrument plays must succeed");
+    assert!(!report.running_audio_restart());
+
+    // Case B (arrival-shifting): put a higher-latency Limiter on the kick track
+    // while removing the Limiter from the synth track so routing kick -> compressor
+    // increases the compressor's arrival. A continuous-insert handoff must request
+    // DeviceInsertNeedsConfirmation (not INCOMPATIBLE_HANDOFF), and the confirmed
+    // cut at pause must succeed while keeping the VST3 instrument worker alive.
+    let synth_limiter = editor.project().track(synth_track).unwrap().devices()[0].id();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            synth_limiter,
+        )))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: kick_track,
+            before: None,
+            state: hex_devices::limiter::LimiterDefinition
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap();
+    let mut running = SessionPlayback::new(prepare_with_comp(&editor)).unwrap();
+    running.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut warm_b = [[0.0_f32; 2]; 128];
+    ep.render(&mut running, &mut warm_b).unwrap();
+
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: compressor,
+            source: Some(kick_track),
+        }))
+        .unwrap();
+    let shifted_rev = prepare_with_comp(&editor);
+
+    let mut attempt1 = SessionPlayback::new(Arc::clone(&shifted_rev)).unwrap();
+    attempt1.handoff_policy.require_continuous_insert = true;
+    assert_eq!(
+        attempt1.try_inherit_state_from(&mut running),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation),
+        "arrival-shifting sidechain with playing VST3 instrument must offer cut confirmation"
+    );
+
+    // After fading/pausing at the cut, the confirmed cut succeeds with VST3 intact.
+    running.apply(SessionPlaybackCommand::Pause).unwrap();
+    let mut confirmed = SessionPlayback::new(shifted_rev).unwrap();
+    confirmed
+        .try_inherit_state_at_device_insert_cut(&mut running)
+        .expect("confirmed sidechain cut with held VST3 instrument must succeed");
+}
