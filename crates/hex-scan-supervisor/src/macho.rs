@@ -417,7 +417,8 @@ pub fn validate_strict_thin_arm64(
 ///
 /// Returns `(executable_sha256, strict_thin_arm64_module)`.
 pub fn inspect_file_and_stream_sha256(path: &Path) -> Result<(String, bool), String> {
-    let mut file = File::open(path).map_err(|e| format!("mach-o executable open failed: {e}"))?;
+    let mut file = crate::common::open_regular_nofollow(path)
+        .map_err(|e| format!("mach-o executable open failed: {e}"))?;
     let meta = file
         .metadata()
         .map_err(|e| format!("mach-o executable metadata failed: {e}"))?;
@@ -721,5 +722,17 @@ mod tests {
             inspect_file(&file, bytes.len() as u64),
             Ok(Image::ThinArm64)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_file_and_stream_sha256_refuses_symlinks() {
+        let target = crate::test_temp::TestTempFile::write("hex-macho-sym-target", ".bin", b"data");
+        let link_path = target.with_extension("symlink");
+        std::os::unix::fs::symlink(&*target, &link_path).unwrap();
+        let result = inspect_file_and_stream_sha256(&link_path);
+        let _ = std::fs::remove_file(&link_path);
+        let err = result.expect_err("symlink must be refused by O_NOFOLLOW");
+        assert!(err.contains("symlink"), "unexpected error: {err}");
     }
 }

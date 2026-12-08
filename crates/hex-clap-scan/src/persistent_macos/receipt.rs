@@ -52,6 +52,10 @@ pub(super) const PERSISTENT_SOURCE_ENTRIES: &[(&str, &[u8])] = &[
         include_bytes!("../../native/offline_wire.hpp").as_slice(),
     ),
     (
+        "../../hex-scan-supervisor/native/offline_wire_base.hpp",
+        include_bytes!("../../../hex-scan-supervisor/native/offline_wire_base.hpp").as_slice(),
+    ),
+    (
         "delay_wire.hpp",
         include_bytes!("../../native/delay_wire.hpp").as_slice(),
     ),
