@@ -96,14 +96,23 @@ impl ShifterRuntime {
             s.lfo_phase[1] = next_r;
         }
 
-        let in_l = f64::from(frame[0]);
-        let in_r = f64::from(frame[1]);
-        if !in_l.is_finite() || !in_r.is_finite() {
-            return;
-        }
+        let non_finite = !frame[0].is_finite() || !frame[1].is_finite();
+        let in_l = if frame[0].is_finite() {
+            f64::from(frame[0])
+        } else {
+            0.0
+        };
+        let in_r = if frame[1].is_finite() {
+            f64::from(frame[1])
+        } else {
+            0.0
+        };
 
-        let silent = frame[0] == 0.0 && frame[1] == 0.0;
+        let silent = in_l == 0.0 && in_r == 0.0;
         if silent && s.is_quiescent() {
+            if non_finite {
+                *frame = [0.0, 0.0];
+            }
             return;
         }
         if silent {
@@ -306,7 +315,10 @@ impl ShifterRuntime {
 
         // Tone 1-pole low-pass filter on the shifted wet path (transparent at 22 kHz).
         let toned = if tone_hz >= 21_990.0 {
-            s.tone_state = [0.0; 2];
+            s.tone_state = [
+                hex_dsp::flush_quiet(shifted[0]),
+                hex_dsp::flush_quiet(shifted[1]),
+            ];
             shifted
         } else {
             let pole = s.tone_pole_for(tone_hz, sr);

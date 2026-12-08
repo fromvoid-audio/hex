@@ -191,13 +191,16 @@ fn process_settled_sine_opposite_phase_scalar(
 ) -> bool {
     let mut processed_any = false;
     for frame in frames {
-        let left = f64::from(frame[0]);
-        let right = f64::from(frame[1]);
-        if !left.is_finite() || !right.is_finite() {
-            continue;
+        if !frame[0].is_finite() {
+            frame[0] = 0.0;
+        }
+        if !frame[1].is_finite() {
+            frame[1] = 0.0;
         }
         processed_any = true;
         if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let left = f64::from(frame[0]);
+            let right = f64::from(frame[1]);
             let left_lfo = sine_lfo(*phase);
             frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
             frame[1] = (right * (base_gain + amount * (1.0 - left_lfo))) as f32;
@@ -219,13 +222,16 @@ fn process_settled_sine_in_phase_scalar(
 ) -> bool {
     let mut processed_any = false;
     for frame in frames {
-        let left = f64::from(frame[0]);
-        let right = f64::from(frame[1]);
-        if !left.is_finite() || !right.is_finite() {
-            continue;
+        if !frame[0].is_finite() {
+            frame[0] = 0.0;
+        }
+        if !frame[1].is_finite() {
+            frame[1] = 0.0;
         }
         processed_any = true;
         if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let left = f64::from(frame[0]);
+            let right = f64::from(frame[1]);
             let gain = base_gain + amount * sine_lfo(*phase);
             frame[0] = (left * gain) as f32;
             frame[1] = (right * gain) as f32;
@@ -248,13 +254,16 @@ fn process_settled_sine_general_phase_scalar(
 ) -> bool {
     let mut processed_any = false;
     for frame in frames {
-        let left = f64::from(frame[0]);
-        let right = f64::from(frame[1]);
-        if !left.is_finite() || !right.is_finite() {
-            continue;
+        if !frame[0].is_finite() {
+            frame[0] = 0.0;
+        }
+        if !frame[1].is_finite() {
+            frame[1] = 0.0;
         }
         processed_any = true;
         if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let left = f64::from(frame[0]);
+            let right = f64::from(frame[1]);
             let left_lfo = sine_lfo(*phase);
             let (right_phase, _) = wrap_unit_phase(*phase + right_phase_offset);
             let right_lfo = sine_lfo(right_phase);

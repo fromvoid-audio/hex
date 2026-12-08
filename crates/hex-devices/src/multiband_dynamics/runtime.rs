@@ -25,16 +25,29 @@ pub struct MultibandDynamicsRuntime {
     crossover: Lr4Crossover,
     channels: [CrossoverChannelState; 2],
     bands: [BandDetectorState; 3],
+    band_env_coeffs: [(f64, f64); 3],
     silent_frames: u64,
     quiescent: bool,
 }
 
 impl MultibandDynamicsRuntime {
+    fn compute_band_env_coeffs(settings: &Settings, sample_rate: u32) -> [(f64, f64); 3] {
+        let time_scale = f64::from(settings.time).clamp(0.1, 10.0);
+        std::array::from_fn(|b| {
+            let band = settings.bands[b];
+            (
+                envelope_coeff(f64::from(band.attack_ms) * time_scale, sample_rate),
+                envelope_coeff(f64::from(band.release_ms) * time_scale, sample_rate),
+            )
+        })
+    }
+
     pub(super) fn from_prepared(
         base: PreparedMultibandDynamics,
         channels: [CrossoverChannelState; 2],
         bands: [BandDetectorState; 3],
     ) -> Self {
+        let band_env_coeffs = Self::compute_band_env_coeffs(&base.settings, base.sample_rate);
         Self {
             base,
             controls: crate::parameter_binding::Controls::new(base.settings, base.admitted),
@@ -47,6 +60,7 @@ impl MultibandDynamicsRuntime {
             crossover: base.crossover,
             channels,
             bands,
+            band_env_coeffs,
             silent_frames: 0,
             quiescent: true,
         }
@@ -54,6 +68,7 @@ impl MultibandDynamicsRuntime {
 
     fn apply_targets(&mut self, next: Settings) {
         self.current = next;
+        self.band_env_coeffs = Self::compute_band_env_coeffs(&next, self.base.sample_rate);
         self.freq_low.set_target(f64::from(next.freq_low_hz));
         self.freq_high.set_target(f64::from(next.freq_high_hz));
         self.amount.set_target(f64::from(next.amount));
@@ -106,8 +121,6 @@ impl MultibandDynamicsRuntime {
 
         let use_rms = self.current.detector == 1;
         let rms_c = self.base.rms_coeff;
-        let time_scale = f64::from(self.current.time).clamp(0.1, 10.0);
-        let sr = self.base.sample_rate;
 
         let mut sum_l = 0.0;
         let mut sum_r = 0.0;
@@ -127,12 +140,8 @@ impl MultibandDynamicsRuntime {
             let target_db = band_target_gain_db(level_db, band_cfg, amount);
             let attacking = (target_db < 0.0 && target_db < det.gain_db)
                 || (target_db > 0.0 && target_db > det.gain_db);
-            let ms = if attacking {
-                f64::from(band_cfg.attack_ms) * time_scale
-            } else {
-                f64::from(band_cfg.release_ms) * time_scale
-            };
-            let c = envelope_coeff(ms, sr);
+            let (attack_c, release_c) = self.band_env_coeffs[b];
+            let c = if attacking { attack_c } else { release_c };
             det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
             let linear = db_to_linear(det.gain_db) * band_out_gains[b];
             sum_l += bl * linear;
@@ -236,6 +245,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
     fn reset(&mut self) {
         self.controls.reset();
         self.current = self.base.settings;
+        self.band_env_coeffs = Self::compute_band_env_coeffs(&self.current, self.base.sample_rate);
         self.freq_low = self.base.freq_low;
         self.freq_high = self.base.freq_high;
         self.amount = self.base.amount;
@@ -283,6 +293,8 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
             self.current = previous.current;
+            self.band_env_coeffs =
+                Self::compute_band_env_coeffs(&self.current, self.base.sample_rate);
             self.freq_low.set_target(previous.freq_low.target());
             self.freq_high.set_target(previous.freq_high.target());
             self.amount.set_target(previous.amount.target());

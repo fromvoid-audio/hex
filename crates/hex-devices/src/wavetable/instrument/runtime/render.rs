@@ -177,7 +177,7 @@ impl WavetableInstrumentRuntime {
 
         while span_start < total_frames {
             while let Some(&event) = events.get(cursor)
-                && event.frame_offset() == span_start
+                && event.frame_offset() <= span_start
             {
                 let gain_lookup = |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, span_start);
                 let _ = Self::apply_event(

@@ -468,12 +468,12 @@ fn partition_invariance_rollback_inheritance_nonfinite_and_automation_hold() {
         whole.commit_block();
         assert_eq!(first, retry, "sr={sr}: rollback retry mismatch");
 
-        // Non-finite input passes through without poisoning state.
+        // Non-finite input is sanitized to finite output without poisoning state.
         let mut bad = [[f32::NAN, f32::INFINITY], [0.25, -0.25]];
         whole.begin_block();
         whole.process_block(&mut bad, &EMPTY_DEVICE_RESOURCES);
         whole.commit_block();
-        assert!(bad[0][0].is_nan() && bad[0][1].is_infinite());
+        assert!(bad[0][0].is_finite() && bad[0][1].is_finite());
         assert!(bad[1][0].is_finite() && bad[1][1].is_finite());
     }
 
@@ -768,4 +768,57 @@ fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
             "chunk={chunk}: negative zero (-0.0) must advance shifter quiescence"
         );
     }
+}
+
+#[test]
+fn non_finite_inputs_are_sanitized_to_finite_output() {
+    let state = SHIFTER_DEFINITION.default_state().unwrap();
+    let factory = ShifterDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let mut rt = factory.create_runtime().unwrap();
+
+    // Quiescent path sanitizes NaN/Inf to zero.
+    let mut quiescent = [[f32::NAN, f32::INFINITY], [f32::NEG_INFINITY, f32::NAN]];
+    rt.begin_block();
+    rt.process_block(&mut quiescent, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert_eq!(quiescent, [[0.0, 0.0]; 2]);
+
+    // Active path sanitizes NaN/Inf without poisoning output or subsequent samples.
+    let mut active = [
+        [0.5_f32, -0.5],
+        [f32::NAN, 0.25],
+        [0.25, f32::INFINITY],
+        [0.1, -0.1],
+    ];
+    rt.begin_block();
+    rt.process_block(&mut active, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    for frame in active {
+        assert!(
+            frame[0].is_finite() && frame[1].is_finite(),
+            "non-finite output: {frame:?}"
+        );
+    }
+}
+
+#[test]
+fn tone_filter_tracks_signal_across_21990_hz_threshold_at_192khz() {
+    let state = SHIFTER_DEFINITION.default_state().unwrap();
+    let factory = ShifterDefinition::prepare_owned(&state, 192_000, &[]).unwrap();
+    let mut rt = factory.create_runtime().unwrap();
+
+    let mut block = [[0.75_f32, -0.75]; 128];
+    rt.begin_block();
+    rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+
+    // Verify tone_state tracks shifted signal instead of hard-zeroing at transparent >= 21_990 Hz.
+    let shifter = rt.as_any().downcast_ref::<super::ShifterRuntime>().unwrap();
+    let tone_mag = shifter.primary.tone_state[0]
+        .abs()
+        .max(shifter.primary.tone_state[1].abs());
+    assert!(
+        tone_mag > 0.05,
+        "tone_state must track signal at >=21990 Hz to prevent step clicks, got {tone_mag}"
+    );
 }

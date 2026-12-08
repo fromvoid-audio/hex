@@ -230,12 +230,12 @@ fn stereo_width_dry_wet_feedback_quiescence_and_irregular_partitions_hold() {
     }
     assert_eq!(whole, chunked);
 
-    // Non-finite fault boundary check.
+    // Non-finite fault boundary check: non-finite samples sanitize without poisoning state.
     let mut bad = [[f32::NAN, f32::INFINITY]];
     rt_whole.begin_block();
     rt_whole.process_block(&mut bad, &EMPTY_DEVICE_RESOURCES);
     rt_whole.commit_block();
-    assert!(bad[0][0].is_nan() && bad[0][1].is_infinite());
+    assert!(bad[0][0].is_finite() && bad[0][1].is_finite());
     let mut after = [[0.25_f32, -0.25_f32]; 32];
     rt_whole.begin_block();
     rt_whole.process_block(&mut after, &EMPTY_DEVICE_RESOURCES);
@@ -557,4 +557,33 @@ fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
         rt.committed_is_quiescent(),
         "negative zero (-0.0) must advance chorus quiescence"
     );
+}
+
+#[test]
+fn chorus_sanitizes_non_finite_inputs_to_finite_output() {
+    let state = CHORUS_DEFINITION.default_state().unwrap();
+    let factory = ChorusDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let mut rt = factory.create_runtime().unwrap();
+
+    let mut quiescent = [[f32::NAN, f32::INFINITY], [f32::NEG_INFINITY, f32::NAN]];
+    rt.begin_block();
+    rt.process_block(&mut quiescent, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert_eq!(quiescent, [[0.0, 0.0]; 2]);
+
+    let mut active = [
+        [0.5_f32, -0.5],
+        [f32::NAN, 0.25],
+        [0.25, f32::INFINITY],
+        [0.1, -0.1],
+    ];
+    rt.begin_block();
+    rt.process_block(&mut active, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    for frame in active {
+        assert!(
+            frame[0].is_finite() && frame[1].is_finite(),
+            "non-finite output: {frame:?}"
+        );
+    }
 }

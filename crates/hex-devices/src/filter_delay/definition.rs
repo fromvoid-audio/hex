@@ -220,23 +220,11 @@ impl PreparedOwnedProcessorRuntime for PreparedFilterDelay {
         size_of::<FilterDelayRuntime>() + self.ring_len() * 2 * size_of::<[f32; 3]>()
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
-        let length = self.ring_len();
-        let alloc_ring = || -> Result<Vec<[f32; 3]>, DeviceContractError> {
-            let mut ring = Vec::new();
-            ring.try_reserve_exact(length)
-                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            ring.resize(length, [0.0; 3]);
-            Ok(ring)
-        };
+        let ring =
+            crate::transactional_ring::TransactionalRing::try_new(self.ring_len(), [0.0; 3])?;
         let scalar = FilterDelayScalar::new(self.settings, self.rate, self.admitted)?;
-        let runtime = FilterDelayRuntime::new(
-            self.settings,
-            self.rate,
-            self.tail_limit(),
-            alloc_ring()?,
-            alloc_ring()?,
-            scalar,
-        );
+        let runtime =
+            FilterDelayRuntime::new(self.settings, self.rate, self.tail_limit(), ring, scalar);
         if runtime.fixed_storage_pair_bytes() != Some(self.declared_pair_bytes()) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
         }

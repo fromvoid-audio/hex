@@ -874,3 +874,38 @@ fn direct_preflight_rejects_invalid_expression_payloads() {
         );
     }
 }
+
+#[test]
+fn subtractive_process_block_terminates_on_unsorted_events() {
+    let state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    let tuning = TuningTable::default();
+    let ctx = hex_lattice::DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let mut rt = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let unsorted = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 8,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 2,
+            occurrence_id: 2,
+            pitch: 64,
+            velocity: 100,
+        },
+    ];
+    let mut frames = [[0.0_f32; 2]; 16];
+    rt.process_block(&unsorted, &mut frames, &EMPTY_DEVICE_RESOURCES);
+    assert!(frames.iter().flatten().all(|s| s.is_finite()));
+}
