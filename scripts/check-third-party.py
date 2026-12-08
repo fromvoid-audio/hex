@@ -120,6 +120,24 @@ def commands_for_crates(
                 ),
                 macos_only=True,
             ),
+            CheckCommand(
+                "cpal",
+                "test",
+                (
+                    "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
+                    "--lib", "--offline", "worker_time_constraint_regression",
+                ),
+                macos_only=True,
+            ),
+            CheckCommand(
+                "cpal",
+                "test",
+                (
+                    "cargo", "test", "--manifest-path", "third_party/cpal/Cargo.toml",
+                    "--lib", "--offline", "stream_configuration_bounds_regression",
+                ),
+                macos_only=True,
+            ),
         ),
         "gpui": (
             CheckCommand(

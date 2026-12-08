@@ -37,44 +37,70 @@ def is_test_only_panel_file(relative_to_panel: Path) -> bool:
     )
 
 
+def _cfg_attr_is_test_only(inner: list[Token]) -> bool:
+    """True for `#[cfg(test)]` and `#[cfg(all(..., test, ...))]`, false for `not(test)`."""
+    if len(inner) == 1 and inner[0].text == "test":
+        return True
+    if len(inner) >= 4 and inner[0].text == "all" and inner[1].text == "(" and inner[-1].text == ")":
+        depth = 0
+        part: list[str] = []
+        for tok in inner[2:-1]:
+            if tok.text == "," and depth == 0:
+                if part == ["test"]:
+                    return True
+                part = []
+                continue
+            if tok.text == "(":
+                depth += 1
+            elif tok.text == ")":
+                depth -= 1
+            part.append(tok.text)
+        if part == ["test"]:
+            return True
+    return False
+
+
 def strip_cfg_test_items(stream: list[Token]) -> list[Token]:
-    """Omit inline `#[cfg(test)]` items when scanning production helpers."""
+    """Omit inline `#[cfg(test)]` and `#[cfg(all(test, ...))]` items when scanning production helpers."""
     result: list[Token] = []
     i = 0
     n = len(stream)
     while i < n:
         if (
-            i + 6 < n
+            i + 4 < n
             and stream[i].text == "#"
             and stream[i + 1].text == "["
             and stream[i + 2].text == "cfg"
             and stream[i + 3].text == "("
-            and stream[i + 4].text == "test"
-            and stream[i + 5].text == ")"
-            and stream[i + 6].text == "]"
         ):
-            j = i + 7
-            while j < n and stream[j].text == "#":
-                j += 1
-                if j < n and stream[j].text == "[":
+            k = i + 4
+            pdepth = 1
+            while k < n and pdepth:
+                pdepth += (stream[k].text == "(") - (stream[k].text == ")")
+                k += 1
+            if pdepth == 0 and k < n and stream[k].text == "]" and _cfg_attr_is_test_only(stream[i + 4:k - 1]):
+                j = k + 1
+                while j < n and stream[j].text == "#":
+                    j += 1
+                    if j < n and stream[j].text == "[":
+                        depth = 1
+                        j += 1
+                        while j < n and depth:
+                            depth += (stream[j].text == "[") - (stream[j].text == "]")
+                            j += 1
+                while j < n and stream[j].text not in {"{", ";"}:
+                    j += 1
+                if j < n and stream[j].text == ";":
+                    i = j + 1
+                    continue
+                if j < n and stream[j].text == "{":
                     depth = 1
                     j += 1
                     while j < n and depth:
-                        depth += (stream[j].text == "[") - (stream[j].text == "]")
+                        depth += (stream[j].text == "{") - (stream[j].text == "}")
                         j += 1
-            while j < n and stream[j].text not in {"{", ";"}:
-                j += 1
-            if j < n and stream[j].text == ";":
-                i = j + 1
-                continue
-            if j < n and stream[j].text == "{":
-                depth = 1
-                j += 1
-                while j < n and depth:
-                    depth += (stream[j].text == "{") - (stream[j].text == "}")
-                    j += 1
-                i = j
-                continue
+                    i = j
+                    continue
         result.append(stream[i])
         i += 1
     return result

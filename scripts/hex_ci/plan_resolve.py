@@ -203,7 +203,7 @@ def classify(paths: list[str], inventory: list[dict]) -> tuple[str, list[str], l
         if (owner and path.endswith(".rs") and not path.endswith("/build.rs")
                 and Path(path).relative_to(Path(owner["manifest"]).parent).parts[0]
                 in {"src", "tests", "examples", "benches"}):
-            scopes.add("ui" if owner["name"] in UI_PACKAGES else "rust")
+            scopes.add("rust")
             changed.add(owner["name"])
         elif owner and (path == owner["manifest"] or path.endswith("/build.rs")):
             scopes.add("rust")
@@ -265,15 +265,7 @@ def classify(paths: list[str], inventory: list[dict]) -> tuple[str, list[str], l
                      if any(d["name"] in prod and d.get("kind") == "dev"
                             for d in p["dependencies"])} - prod
     affected = prod | dev_consumers
-    if scopes == {"ui"} and affected - UI_PACKAGES - {"hex-desktop"}:
-        scopes.add("rust")
-        reasons.append("UI has additional consumers: include their package configurations")
-    if scopes == {"ui"} and any(set(p["features"]) - ({"ui-test-support", "ui-unit-tier"} if p["name"] == "hex-ui" else set())
-                                for p in inventory if p["name"] in UI_PACKAGES):
-        scopes.add("rust")
-        reasons.append("additional UI features require affected-package configurations")
-    scope = ("full" if "full" in scopes else "rust" if "rust" in scopes
-             or "ui" in scopes and "tooling" in scopes else
+    scope = ("full" if "full" in scopes else "rust" if "rust" in scopes else
              "metadata" if not scopes else next(iter(scopes)))
     if not reasons:
         reasons.append("known " + scope + " inputs; prose does not widen executable scope")
@@ -294,7 +286,7 @@ def health_selection(paths: list[str], inventory: list[dict]) -> dict:
         scope = classify([path], inventory)[0]
         if scope == "tooling":
             python = True
-        elif scope in {"rust", "ui"} and owner_package(path, inventory):
+        elif scope == "rust" and owner_package(path, inventory):
             owners.add(owner_package(path, inventory))
             owners.update(PATH_RUNTIME_CONSUMERS.get(path, set()))
         else:
@@ -417,7 +409,7 @@ def _resolve_selection(root: Path, profile: str, base_sha: str, source_sha: str,
         reasons.append("profile-only root manifest change: owner suites of " + ", ".join(profile_packages)
                        + " (codegen keys only; semantics unchanged)")
     executable = [p for p in selection_paths if not metadata_path(p)]
-    if profile == "merge" and scope in {"rust", "ui"} and executable:
+    if profile == "merge" and scope == "rust" and executable:
         owners = [test_only_owner(selection_root, p, inventory) for p in executable]
         if all(owners):
             excluded = sorted(set(affected) - set(owners))
@@ -437,7 +429,7 @@ def _resolve_selection(root: Path, profile: str, base_sha: str, source_sha: str,
                   profile, [path for path in selection_paths if not metadata_path(path)],
                   inventory, UI_PACKAGES, _python_tests().available_modules(selection_root), env=env),
               "qualifies_merge": profile in {"merge", "full", "release"}}
-    if scope in {"rust", "ui"}:
+    if scope == "rust":
         result["boundary"] = boundary_selection(selection_root, selection_paths, inventory, affected)
     if profile == "health":
         result["health"] = health_selection(selection_paths, inventory)
@@ -596,7 +588,7 @@ def carry_basis(root: Path, plan: dict, evidence: dict, env=None) -> dict:
             raise ValueError("candidate's own path changed since the carried report: " + path)
         if path not in upstream or blob(plan["source"], path) != blob(plan["base"], path):
             raise ValueError("change is not a verbatim base-advance input: " + path)
-        if Path(path).name in CARRY_BLOCKING_NAMES or classify([path], inventory)[0] not in {"rust", "ui"}:
+        if Path(path).name in CARRY_BLOCKING_NAMES or classify([path], inventory)[0] != "rust":
             raise ValueError("dependency, toolchain, build, tooling or unknown input changed: " + path)
         owner = owner_package(path, inventory)
         if owner is None:

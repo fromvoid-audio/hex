@@ -1,13 +1,14 @@
 # ranked engineering index
 
-Snapshot: 8 December 2026, upstream `711de9a34` (40 workspace crates). Live linked Pulse issues own
+Snapshot: 8 December 2026, upstream `a319ad89a` (40 workspace crates). Live linked Pulse issues own
 requirements, status, priority and acceptance. Refresh them before choosing work.
 
 | rank | opportunity | evidence and benefit | effort / risk | next action |
 | --- | --- | --- | --- | --- |
-| 1 | **M100 Pass-10 Audit Polish & Regression Remediation** (`#15461`–`#15484`) | All 24 boundary-scoped audit polish tickets merged across Waves 1–4 (`#15461`–`#15484`, PRs `#7076`–`#7099`): RT publication custody/allocation-probe/third-party CPAL & GPUI fixes, CI/style script guards, DSP non-finite & per-sample hot-path optimizations, FFI/IPC/plugin-worker containment & shutdown hardening, UI `out_section` & 60 Hz hot-path polish, `hex-project`/`hex-storage`/`hex-export`/`hex-session`/`hex-stream`/`hex-desktop`/`hex-report` perf & idle-wakeup elimination, deduplication, and `< 800` prod LOC splits. | done | synced to Pass-10 M100 HEAD |
-| 2 | **M99 Pass-9 follow-up hold** (`#15455`) | 20 of 21 M99 tickets merged (`#15440`–`#15454`, `#15456`–`#15460`); `#15455` (`hex-preferences` & `hex-report` symlinked parent-directory policy) remains held for explicit user decision. | small / low | resolve user decision on `#15455` when prioritized |
-| 3 | bit-exact DSP/engine hot-path perf (`profile_dynamics` `-91.2%` Gate / `-59.8%` Compressor landed in Cycle 393) | Secondary DSP targets: `profile_shifter`, `profile_erosion_redux`, `profile_phaser_flanger`. | small–medium / low–moderate with exact hashes & unit tests | revisit when DSP perf wave resumes |
+| 1 | **M101 Pass-11 Audit Polish & Regression Remediation** (`#15485`–`#15502`) | All 18 boundary-scoped audit polish tickets merged across Waves 1–4 (`#15485`–`#15502`, PRs `#7100`–`#7117`): SHM ring/plugin-worker FFI & signal-mask safety, `hex-project` CoW/validation, `hex-lattice`/`hex-engine` RT & panic-free guards, `hex-audio`/`hex-stream` RT & teardown hardening, `hex-midi`/`hex-live-input` bounded queue & `EINTR` fixes, `hex-dsp`/`hex-devices`/`hex-warp`/`hex-media`/`hex-export` stability/quadrature/batching/`EINTR` polish, `hex-plugin-host`/`hex-plugin-catalog`/`hex-clap-scan`/`hex-plugin-scan`/`hex-scan-supervisor` FFI/containment/symlink hardening, `hex-ui`/`hex-widgets`/`hex-ui-model` overlay/recording/60 Hz zero-clone polish, `hex-diagnostics`/`hex-desktop`/`hex-session`/`hex-storage`/`hex-preferences`/`hex-library` 0 Hz idle/recovery/symlink/typed-DTO hardening, and `scripts/`/`.github/`/`.engineering/` CI guard & metadata sync. | done | synced to Pass-11 M101 HEAD |
+| 2 | **M100 Pass-10 Audit Polish & Regression Remediation** (`#15461`–`#15484`) | All 24 boundary-scoped audit polish tickets merged across Waves 1–4 (`#15461`–`#15484`, PRs `#7076`–`#7099`). | done | completed prior pass |
+| 3 | **M99 Pass-9 follow-up hold** (`#15455`) | 20 of 21 M99 tickets merged (`#15440`–`#15454`, `#15456`–`#15460`); `#15455` (`hex-preferences` & `hex-report` symlinked parent-directory policy) remains held for explicit user decision. | small / low | resolve user decision on `#15455` when prioritized |
+| 4 | bit-exact DSP/engine hot-path perf (`profile_dynamics` `-91.2%` Gate / `-59.8%` Compressor landed in Cycle 393) | Secondary DSP targets: `profile_shifter`, `profile_erosion_redux`, `profile_phaser_flanger`. | small–medium / low–moderate with exact hashes & unit tests | revisit when DSP perf wave resumes |
 
 ## preserved holds & external drafts
 

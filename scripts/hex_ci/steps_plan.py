@@ -387,20 +387,6 @@ def planned_steps(plan: dict) -> tuple[Step, ...]:
                                   "--base", plan["base"], "--source", plan["source"])),)
     elif scope == "tooling":
         steps = (*QUICK_STEPS, next(s for s in _full_steps() if s.step_id == "runner-tests"))
-    elif scope == "ui" and plan.get("boundary"):
-        # UI owners follow the same owner/module boundary as Rust packages.
-        steps = boundary_steps(plan)
-    elif scope == "ui":
-        steps = (*QUICK_STEPS, next(s for s in _full_steps() if s.step_id == "runner-tests"),
-                 Step("ui-default-tests", ("cargo", "test", "-p", "hex-ui", "-p", "hex-widgets", "--locked")),
-                 next(s for s in _full_steps() if s.step_id == "ui-feature-tests"),
-                 *UI_FEATURE_TARGET_STEPS,
-                 *UI_UNIT_STEPS,
-                 next(s for s in _full_steps() if s.step_id == "device-gallery-tests"),
-                 Step("ui-default-clippy", ("cargo", "clippy", "-p", "hex-ui", "-p", "hex-widgets", "-p", "hex-desktop", "--all-targets", "--locked", "--", "-D", "warnings")),
-                 next(s for s in _full_steps() if s.step_id == "ui-feature-clippy"),
-                 next(s for s in _full_steps() if s.step_id == "ui-unit-clippy"),
-                 next(s for s in _full_steps() if s.step_id == "desktop-build"))
     else:
         raise ValueError("unsupported resolved scope")
     return tuple(Step(s.step_id,

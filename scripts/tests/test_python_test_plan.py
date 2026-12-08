@@ -487,9 +487,9 @@ assert unittest.defaultTestLoader.loadTestsFromTestCase(instance.NativeInstanceT
         self.assertIn("FAILED", result.stderr)
 
     def test_selection_changes_only_python_command_not_rust_guards_or_ownership(self):
-        for scope in ("ui", "full", "tooling"):
+        for scope in ("full", "tooling"):
             before = existing.ci.planned_steps({"scope": scope})
-            chosen = selection(["crates/hex-ui/src/a.rs"]) if scope == "ui" else selection(["launch"])
+            chosen = selection(["launch"])
             after = existing.ci.planned_steps({"scope": scope, "python_tests": chosen})
             self.assertEqual([s for s in before if s.step_id != "runner-tests"],
                              [s for s in after if s.step_id != "runner-tests"])
@@ -529,7 +529,7 @@ assert unittest.defaultTestLoader.loadTestsFromTestCase(instance.NativeInstanceT
             git("config", "user.email", "fixture@invalid")
             git("add", ".");git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
-            for name, expected_scope in (("hex-ui", "ui"), ("hex-engine", "rust")):
+            for name, expected_scope in (("hex-ui", "rust"), ("hex-engine", "rust")):
                 (root / "crates" / name / "src/lib.rs").write_text("changed")
                 git("add", ".");git("commit", "-qm", name)
                 source = git("rev-parse", "HEAD")

@@ -41,6 +41,7 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_dependency_patches.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_third_party_ci.py' -v
           PYTHONPATH=scripts/tests python3 -m unittest \
+            test_capture_screenshots \
             test_python_test_plan \
             test_ci_plan.SingleRunFeatureTests \
             test_ci_plan.ModuleScopeTests \
@@ -52,6 +53,8 @@ jobs:
             test_hex_update_entry \
             test_manual \
             test_nightly_schedule \
+            test_pending_update_exit \
+            test_release_notes \
             test_sync_changelog \
             test_sync_manual \
             test_terminal_progress \
