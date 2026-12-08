@@ -135,42 +135,61 @@ impl SessionPlayback {
             )?;
 
             let mut wave_err: Option<SessionPlaybackError> = None;
-            let mut reclaim_fallback = [[0.0_f32; 2]; crate::wave_executor::WAVE_MAX_FRAMES];
-            let fallback_len = output.len().min(reclaim_fallback.len());
-            for (local, index) in (sub_start..sub_end).enumerate() {
-                if used_parallel_wave && let Some(slot) = staged_slots[local] {
-                    self.finish_parallel_track_slot(
-                        index,
-                        slot,
-                        ParallelTrackFinish {
-                            revision,
-                            arrangement_frame,
-                            frame_offset,
-                            output: &mut *output,
-                            fallback: &mut reclaim_fallback[..fallback_len],
-                            capture: &mut *capture,
-                            wave: &mut *wave,
-                            release_cursor: &mut release_cursor,
-                            wave_err: &mut wave_err,
-                        },
-                    );
-                    continue;
+            if used_parallel_wave {
+                let mut reclaim_fallback = [[0.0_f32; 2]; crate::wave_executor::WAVE_MAX_FRAMES];
+                let fallback_len = output.len().min(reclaim_fallback.len());
+                for (local, index) in (sub_start..sub_end).enumerate() {
+                    if let Some(slot) = staged_slots[local] {
+                        self.finish_parallel_track_slot(
+                            index,
+                            slot,
+                            ParallelTrackFinish {
+                                revision,
+                                arrangement_frame,
+                                frame_offset,
+                                output: &mut *output,
+                                fallback: &mut reclaim_fallback[..fallback_len],
+                                capture: &mut *capture,
+                                wave: &mut *wave,
+                                release_cursor: &mut release_cursor,
+                                wave_err: &mut wave_err,
+                            },
+                        );
+                        continue;
+                    }
+                    if wave_err.is_some() {
+                        continue;
+                    }
+                    let work_start = self.telemetry.render_work.track(index);
+                    let mut io = InlineTrackIo {
+                        pages: &mut pages,
+                        observer: &mut *observer,
+                        capture: &mut *capture,
+                        release_cursor: &mut release_cursor,
+                    };
+                    let inline_res =
+                        self.render_inline_track_chunk(&inline_ctx, index, output, &mut io);
+                    self.telemetry.render_work.finish(work_start);
+                    if let Err(err) = inline_res {
+                        wave_err = Some(err);
+                    }
                 }
-                if wave_err.is_some() {
-                    continue;
-                }
-                let work_start = self.telemetry.render_work.track(index);
-                let mut io = InlineTrackIo {
-                    pages: &mut pages,
-                    observer: &mut *observer,
-                    capture: &mut *capture,
-                    release_cursor: &mut release_cursor,
-                };
-                let inline_res =
-                    self.render_inline_track_chunk(&inline_ctx, index, output, &mut io);
-                self.telemetry.render_work.finish(work_start);
-                if let Err(err) = inline_res {
-                    wave_err = Some(err);
+            } else {
+                for index in sub_start..sub_end {
+                    let work_start = self.telemetry.render_work.track(index);
+                    let mut io = InlineTrackIo {
+                        pages: &mut pages,
+                        observer: &mut *observer,
+                        capture: &mut *capture,
+                        release_cursor: &mut release_cursor,
+                    };
+                    let inline_res =
+                        self.render_inline_track_chunk(&inline_ctx, index, output, &mut io);
+                    self.telemetry.render_work.finish(work_start);
+                    if let Err(err) = inline_res {
+                        wave_err = Some(err);
+                        break;
+                    }
                 }
             }
             if used_parallel_wave && let Some(exec) = wave.as_deref_mut() {
