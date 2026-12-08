@@ -29,6 +29,7 @@
 //!   `Disconnect` commands leave any currently active connection and sounding
 //!   notes untouched.
 
+mod cleanup;
 mod protocol;
 mod queue;
 #[cfg(test)]
