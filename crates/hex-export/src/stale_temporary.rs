@@ -155,15 +155,27 @@ fn open_stage(path: &Path, require_lock: bool) -> io::Result<StageFile> {
             "export stage exceeds bounded verification limit",
         ));
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32);
-    }
-    let file = options.open(path)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let file = crate::staging::open_retry_eintr(
+        path,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::NONBLOCK
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let file = {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use rustix::fs::OFlags;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32);
+        }
+        options.open(path)?
+    };
     if require_lock && !lock(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::ResourceBusy,

@@ -467,6 +467,11 @@ fn measure_integrated_lufs_with_hook(
     if frames.is_empty() || sample_rate == 0 {
         return Ok(None);
     }
+    if sample_rate < MIN_TARGET_SAMPLE_RATE {
+        return Err(ExportError::Invalid(
+            "loudness measurement requires a sample rate above the K-weighting Nyquist floor",
+        ));
+    }
     let (mut shelf, mut hp) = k_weighting_filters(sample_rate);
     let mut accumulate = |segment: &[Frame], mut sum: f64| -> Result<f64, ExportError> {
         for &[l, r] in segment {

@@ -637,7 +637,7 @@ impl Oversampler8x {
         //     vectorizable pass.
         let all_linear = linear_limit > 0.0
             && prev.abs() <= linear_limit
-            && f64::from(max_up) * scale <= linear_limit;
+            && f64::from(max_up) * scale.abs() <= linear_limit;
         if all_linear {
             shape_all_linear_to_phase_buf(
                 &scratch.up_buf,

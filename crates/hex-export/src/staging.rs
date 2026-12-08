@@ -449,7 +449,8 @@ pub(crate) fn sync_directory(dir: &Path) -> io::Result<()> {
     );
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let opened = File::open(dir);
-    match opened.and_then(|file| file.sync_all()) {
+    let file = opened?;
+    match file.sync_all() {
         Ok(()) => Ok(()),
         Err(error) if is_unsupported_directory_sync(&error) => {
             eprintln!(
