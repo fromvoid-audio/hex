@@ -8,3 +8,4 @@
 # local interpreter caches
 __pycache__/
 *.py[cod]
+/third_party/*/target/
