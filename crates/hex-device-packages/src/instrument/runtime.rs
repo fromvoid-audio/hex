@@ -19,6 +19,8 @@ pub(super) struct InstalledInstrumentRuntime {
     pub(super) applied_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
     pub(super) note_detune_cents: [f32; 128],
     pub(super) active_occurrences: [Option<(u64, u8)>; MAX_PACKAGE_VOICES],
+    pub(super) pending_reset_notes: [Option<u8>; MAX_PACKAGE_VOICES],
+    pub(super) pending_reset_all_notes_off: bool,
     pub(super) param_scratch: [AbiParamEvent; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
     pub(super) note_scratch: [AbiNoteEvent; PACKAGE_ABI_MAX_NOTE_EVENTS as usize],
     pub(super) silence_in: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
@@ -56,6 +58,8 @@ impl InstalledInstrumentRuntime {
             applied_values: [f32::NAN; PACKAGE_ABI_MAX_PARAMS as usize],
             note_detune_cents: init.note_detune_cents,
             active_occurrences: [None; MAX_PACKAGE_VOICES],
+            pending_reset_notes: [None; MAX_PACKAGE_VOICES],
+            pending_reset_all_notes_off: false,
             param_scratch: [AbiParamEvent {
                 sample_offset: 0,
                 parameter_id: 0,
@@ -118,6 +122,42 @@ impl InstalledInstrumentRuntime {
         let mut param_count = 0usize;
         let mut note_count = 0usize;
         let mut tail_start_offset_in_seg = 0usize;
+
+        // Flush any deferred reset note-offs/all-notes-off for borrowed-resource
+        // instruments now that real caller resources are available at sample 0.
+        for pending in &mut self.pending_reset_notes {
+            if let Some(pitch) = pending.take()
+                && note_count < self.note_scratch.len()
+            {
+                self.note_scratch[note_count] = AbiNoteEvent {
+                    sample_offset: 0,
+                    kind: NOTE_EVENT_OFF,
+                    note: pitch,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                };
+                note_count += 1;
+            }
+        }
+        if self.pending_reset_all_notes_off {
+            self.pending_reset_all_notes_off = false;
+            if note_count < self.note_scratch.len() {
+                self.note_scratch[note_count] = AbiNoteEvent {
+                    sample_offset: 0,
+                    kind: NOTE_EVENT_ALL_NOTES_OFF,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                };
+                note_count += 1;
+            }
+        }
 
         let supports_params = self.supports_param_events();
         let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
@@ -417,6 +457,24 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
         self.tail_frames_remaining = 0;
         self.current_values = self.base_values;
 
+        // Instruments requiring borrowed PCM resources cannot be invoked during
+        // resource-less `reset()`: leave `applied_values` untouched so drifted
+        // parameters resync at sample 0 of the next block, and defer note-offs
+        // until real resources are provided.
+        if self.supports_borrowed_resources && self.required_resource_count > 0 {
+            for slot in &mut self.active_occurrences {
+                if let Some((_, pitch)) = slot.take()
+                    && let Some(dst) = self.pending_reset_notes.iter_mut().find(|s| s.is_none())
+                {
+                    *dst = Some(pitch);
+                }
+            }
+            if self.supports_channel_expression() {
+                self.pending_reset_all_notes_off = true;
+            }
+            return;
+        }
+
         // Restore drifted parameters via RT parameter events (never control-side `set_state`).
         let mut param_count = 0usize;
         if self.supports_param_events() {
@@ -471,16 +529,26 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
         }
         if let Some(inst) = self.instance.as_mut()
             && (param_count > 0 || note_count > 0)
-            && inst
-                .process(
+        {
+            let status = if self.supports_borrowed_resources {
+                inst.process_with_resources(
+                    &self.silence_in[..1],
+                    &mut self.audio_scratch[..1],
+                    &self.param_scratch[..param_count],
+                    &self.note_scratch[..note_count],
+                    &[],
+                )
+            } else {
+                inst.process(
                     &self.silence_in[..1],
                     &mut self.audio_scratch[..1],
                     &self.param_scratch[..param_count],
                     &self.note_scratch[..note_count],
                 )
-                .is_err()
-        {
-            self.enter_faulted();
+            };
+            if status.is_err() {
+                self.enter_faulted();
+            }
         }
     }
 
