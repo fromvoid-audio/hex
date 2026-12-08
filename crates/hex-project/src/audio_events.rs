@@ -360,15 +360,37 @@ impl AudioEvents {
         let last_event = self.events[first + count - 1];
         // At most the two boundary fragments survive an overwrite. Preserve the
         // left identity and issue the right fragment's ID before changing the table.
-        let left = (first_event.start < start).then_some(AudioEvent {
-            end: start,
-            ..first_event
-        });
+        let left = if first_event.start < start {
+            let cut = start - first_event.start;
+            let fade = first_event
+                .fade
+                .map(|fade| {
+                    fade.split_at_corners(first_event.source_start, first_event.length(), cut)
+                })
+                .transpose()?
+                .and_then(|(left, _)| left);
+            Some(AudioEvent {
+                end: start,
+                fade,
+                ..first_event
+            })
+        } else {
+            None
+        };
         let right = if last_event.end > end {
+            let cut = end - last_event.start;
+            let fade = last_event
+                .fade
+                .map(|fade| {
+                    fade.split_at_corners(last_event.source_start, last_event.length(), cut)
+                })
+                .transpose()?
+                .and_then(|(_, right)| right);
             Some(AudioEvent {
                 id: self.id()?,
                 start: end,
-                source_start: last_event.source_start + (end - last_event.start),
+                source_start: last_event.source_start + cut,
+                fade,
                 ..last_event
             })
         } else {

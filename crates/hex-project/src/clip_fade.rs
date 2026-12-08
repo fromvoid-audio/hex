@@ -370,6 +370,67 @@ impl ClipFade {
                 },
             ]))
     }
+    /// Fit the visible segment `[offset, offset + duration)` of this fade strictly
+    /// to local corners (`offset == 0`, `span == duration`, `in_start == 0`,
+    /// `out_end_offset == 0`), discarding ramps and floors that lie entirely
+    /// outside that visible segment.
+    pub(crate) fn fit_segment_to_corners(self, duration: u64) -> Result<Self, Invalid> {
+        self.validate_segment(duration)?;
+        let [in_law, out_law] = self.laws;
+        let fade_in = if self.offset == 0 {
+            self.fade_in
+        } else {
+            self.in_start
+                .saturating_add(self.fade_in)
+                .saturating_sub(self.offset)
+        }
+        .min(duration);
+        let vis_end = self.offset.saturating_add(duration).min(self.span);
+        let out_end = self.span.saturating_sub(self.out_end_offset);
+        let out_start = out_end.saturating_sub(self.fade_out);
+        let fade_out = if self.offset == 0 && self.span == duration && self.out_end_offset == 0 {
+            self.fade_out
+        } else if vis_end <= out_end {
+            vis_end.saturating_sub(out_start)
+        } else {
+            self.fade_out
+        }
+        .min(duration);
+        let in_floor = if fade_in > 0 || self.offset <= self.in_start {
+            self.in_floor
+        } else {
+            0
+        };
+        let out_floor = if fade_out > 0 || vis_end >= out_end {
+            self.out_floor
+        } else {
+            0
+        };
+        Ok(Self::new(duration, 0, fade_in, fade_out)?
+            .with_shape(
+                0,
+                0,
+                if fade_in > 0 { self.in_curve } else { 0 },
+                if fade_out > 0 { self.out_curve } else { 0 },
+            )?
+            .with_curve_positions(
+                if fade_in > 0 { self.in_position } else { 500 },
+                if fade_out > 0 { self.out_position } else { 500 },
+            )?
+            .with_endpoint_floors(in_floor, out_floor)?
+            .with_curve_laws([
+                if fade_in > 0 {
+                    in_law
+                } else {
+                    FadeCurveLaw::Linear
+                },
+                if fade_out > 0 {
+                    out_law
+                } else {
+                    FadeCurveLaw::Linear
+                },
+            ]))
+    }
     /// Split a clip fade at `cut` inside `original_duration`, producing left
     /// (`cut`) and right (`original_duration - cut`) clip-local fades anchored
     /// to each half's own corners: the uncut outer fade is preserved (clamped to
@@ -383,35 +444,16 @@ impl ClipFade {
         if cut == 0 || cut >= original_duration {
             return Err(Invalid("split cursor must be inside the clip"));
         }
+        let fitted = self.fit_segment_to_corners(original_duration)?;
         let left_duration = cut;
         let right_duration = original_duration - cut;
-        let [in_law, out_law] = self.laws;
-        let left_in = if self.offset == 0 {
-            self.fade_in
-        } else {
-            self.in_start
-                .saturating_add(self.fade_in)
-                .saturating_sub(self.offset)
-        }
-        .min(left_duration);
-        let right_out =
-            if self.offset == 0 && self.span == original_duration && self.out_end_offset == 0 {
-                self.fade_out
-            } else {
-                let vis_end = self.offset.saturating_add(original_duration).min(self.span);
-                let out_end = self.span.saturating_sub(self.out_end_offset);
-                let out_start = out_end.saturating_sub(self.fade_out);
-                if vis_end <= out_end {
-                    vis_end.saturating_sub(out_start)
-                } else {
-                    self.fade_out
-                }
-            }
-            .min(right_duration);
+        let [in_law, out_law] = fitted.laws;
+        let left_in = fitted.fade_in.min(left_duration);
+        let right_out = fitted.fade_out.min(right_duration);
         let left = Self::new(left_duration, 0, left_in, 0)?
-            .with_shape(0, 0, if left_in > 0 { self.in_curve } else { 0 }, 0)?
-            .with_curve_positions(if left_in > 0 { self.in_position } else { 500 }, 500)?
-            .with_endpoint_floors(self.in_floor, 0)?
+            .with_shape(0, 0, if left_in > 0 { fitted.in_curve } else { 0 }, 0)?
+            .with_curve_positions(if left_in > 0 { fitted.in_position } else { 500 }, 500)?
+            .with_endpoint_floors(fitted.in_floor, 0)?
             .with_curve_laws([
                 if left_in > 0 {
                     in_law
@@ -421,16 +463,16 @@ impl ClipFade {
                 FadeCurveLaw::Linear,
             ]);
         let right = Self::new(right_duration, 0, 0, right_out)?
-            .with_shape(0, 0, 0, if right_out > 0 { self.out_curve } else { 0 })?
+            .with_shape(0, 0, 0, if right_out > 0 { fitted.out_curve } else { 0 })?
             .with_curve_positions(
                 500,
                 if right_out > 0 {
-                    self.out_position
+                    fitted.out_position
                 } else {
                     500
                 },
             )?
-            .with_endpoint_floors(0, self.out_floor)?
+            .with_endpoint_floors(0, fitted.out_floor)?
             .with_curve_laws([
                 FadeCurveLaw::Linear,
                 if right_out > 0 {

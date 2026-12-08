@@ -1,7 +1,9 @@
-//! Event-owned fade geometry in its retained source root's clock. A split or
-//! clipboard crop retains the same source domain; moving a placement does not
-//! move its envelope through the source. Explicit trim/edit reanchoring follows
-//! the ordinary clip law. Absence is exact unity, without an implicit ramp.
+//! Event-owned fade geometry in its retained source root's clock. Splitting,
+//! carving, cropping, or trimming an event anchors each resulting event's fade
+//! strictly to its own corners (`source_start`, `span`, `in_start == 0`,
+//! `out_end_offset == 0`) while keeping uncut outer ramps intact and newly cut
+//! edges neutral. Moving a whole placement keeps its source envelope intact.
+//! Absence is exact unity, without an implicit ramp.
 use crate::{ClipFade, Invalid};
 
 /// A typed source-clock envelope. `shape` uses root-clock distances (frames or
@@ -52,6 +54,59 @@ impl AudioEventFade {
     }
     pub fn reanchor(self, source_start: u64, length: u64) -> Result<Self, Invalid> {
         Self::new(source_start, self.shape.reanchor(length)?)
+    }
+    fn non_neutral(source_start: u64, shape: ClipFade) -> Result<Option<Self>, Invalid> {
+        (!shape.is_neutral())
+            .then(|| Self::new(source_start, shape))
+            .transpose()
+    }
+    /// Fit this fade's active segment over `[source_start, source_start + length)`
+    /// strictly to that event's own corners (`in_start == 0`, `out_end_offset == 0`).
+    /// Returns `None` when the fitted fade is neutral.
+    pub fn fit_to_corners(self, source_start: u64, length: u64) -> Result<Option<Self>, Invalid> {
+        let offset = source_start
+            .checked_sub(self.source_start)
+            .ok_or(Invalid("audio event fade does not cover its source window"))?;
+        let shape = self
+            .shape
+            .with_offset(offset, length)?
+            .fit_segment_to_corners(length)?;
+        Self::non_neutral(source_start, shape)
+    }
+    /// Reanchor an event fade strictly to `[source_start, source_start + length)`
+    /// corners (`in_start == 0`, `out_end_offset == 0`), clamping ramp lengths.
+    /// Returns `None` when the resulting fade is neutral.
+    pub fn reanchor_to_corners(
+        self,
+        source_start: u64,
+        length: u64,
+    ) -> Result<Option<Self>, Invalid> {
+        Self::non_neutral(source_start, self.shape.reanchor_to_corners(length)?)
+    }
+    /// Split an event fade at `cut` inside `[source_start, source_start + length)`,
+    /// producing left (`cut`) and right (`length - cut`) corner-anchored fades.
+    /// Each half preserves its uncut outer ramp (clamped if the cut falls inside
+    /// it), and each freshly created cut edge starts neutral (`None` when neutral).
+    pub fn split_at_corners(
+        self,
+        source_start: u64,
+        length: u64,
+        cut: u64,
+    ) -> Result<(Option<Self>, Option<Self>), Invalid> {
+        let offset = source_start
+            .checked_sub(self.source_start)
+            .ok_or(Invalid("audio event fade does not cover its source window"))?;
+        let right_source_start = source_start
+            .checked_add(cut)
+            .ok_or(Invalid("audio event split source overflow"))?;
+        let (left, right) = self
+            .shape
+            .with_offset(offset, length)?
+            .split_at_corners(length, cut)?;
+        Ok((
+            Self::non_neutral(source_start, left)?,
+            Self::non_neutral(right_source_start, right)?,
+        ))
     }
     /// Project complete source knots together, preserving bends and horizontal
     /// positions. Used for frame/beat authoring conversions and control-side

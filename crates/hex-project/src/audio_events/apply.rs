@@ -23,13 +23,7 @@ impl Clip {
             return Ok(events);
         }
         events
-            .edited_inner(
-                AudioEventEdit::SplitRange {
-                    start: root.view_start,
-                    end: root.view_end,
-                },
-                root.domain.clock.length(),
-            )
+            .split_virtual_view_bounds(root.view_start, root.view_end, root.domain.clock.length())
             .map(Cow::Owned)
     }
     /// Compute the event sequence used by both a local preview and the
