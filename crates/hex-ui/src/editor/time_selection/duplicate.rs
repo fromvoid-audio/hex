@@ -25,10 +25,12 @@ impl EditorView {
         self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
             receipt,
             source,
-            range,
+            destination: PendingTimeRangeDestination::Existing {
+                range,
+                first_index: first,
+                last_index: last,
+            },
             project_scope: self.interaction.time_selection_project_scope,
-            destination_first_index: first,
-            destination_last_index: last,
             source_revision: self.state.as_ref().unwrap().revision,
             selection_intent_epoch: self.interaction.selection_intent_epoch.unwrap(),
             copy_modifier: true,
@@ -151,10 +153,12 @@ impl EditorView {
             receipt: Receipt::new(self.project_generation),
             selection_intent_epoch,
             source: range,
-            range: destination,
+            destination: PendingTimeRangeDestination::Existing {
+                range: destination,
+                first_index: first,
+                last_index: last,
+            },
             project_scope: self.interaction.time_selection_project_scope,
-            destination_first_index: first,
-            destination_last_index: last,
             source_revision: revision,
             copy_modifier: true,
             keyboard: Some(KeyboardTimeCopy {
@@ -204,8 +208,15 @@ impl EditorView {
         let Request::Edit(command) = request else {
             return false;
         };
-        match (pending.copy_modifier, command.unwrap_locked().as_clip()) {
+        match (
+            &pending.destination,
+            pending.copy_modifier,
+            command.unwrap_locked().as_clip(),
+        ) {
             (
+                PendingTimeRangeDestination::Existing {
+                    range: dest_range, ..
+                },
                 true,
                 Some(hex_project::ClipCommand::CopyTimeRangeTo {
                     range,
@@ -214,6 +225,9 @@ impl EditorView {
                 }),
             )
             | (
+                PendingTimeRangeDestination::Existing {
+                    range: dest_range, ..
+                },
                 false,
                 Some(hex_project::ClipCommand::MoveTimeRange {
                     range,
@@ -222,8 +236,38 @@ impl EditorView {
                 }),
             ) => {
                 *range == pending.source
-                    && pending.range.tracks().first() == Some(track)
-                    && pending.range.start() == *frame
+                    && dest_range.tracks().first() == Some(track)
+                    && dest_range.start() == *frame
+            }
+            (
+                PendingTimeRangeDestination::NewTracks {
+                    before_track: dest_before,
+                    start_frame,
+                    ..
+                },
+                true,
+                Some(hex_project::ClipCommand::CopyTimeRangeToNewTracks {
+                    range,
+                    before_track,
+                    frame,
+                    ..
+                }),
+            )
+            | (
+                PendingTimeRangeDestination::NewTracks {
+                    before_track: dest_before,
+                    start_frame,
+                    ..
+                },
+                false,
+                Some(hex_project::ClipCommand::MoveTimeRangeToNewTracks {
+                    range,
+                    before_track,
+                    frame,
+                    ..
+                }),
+            ) => {
+                *range == pending.source && *before_track == *dest_before && *frame == *start_frame
             }
             _ => false,
         }
@@ -382,7 +426,15 @@ impl EditorView {
         {
             return;
         }
-        let source = pending.range.clone();
+        let PendingTimeRangeDestination::Existing {
+            range: pending_range,
+            first_index,
+            last_index,
+        } = &pending.destination
+        else {
+            return;
+        };
+        let source = pending_range.clone();
         let Some(end) = source.end().checked_add(source.duration()) else {
             self.error = Some("duplicated time range would overflow".into());
             return;
@@ -400,10 +452,12 @@ impl EditorView {
         self.interaction.ahead_time_range_move = Some(PendingTimeRangeMove {
             receipt: Receipt::new(self.project_generation),
             source,
-            range,
+            destination: PendingTimeRangeDestination::Existing {
+                range,
+                first_index: *first_index,
+                last_index: *last_index,
+            },
             project_scope: pending.project_scope,
-            destination_first_index: pending.destination_first_index,
-            destination_last_index: pending.destination_last_index,
             source_revision: view.revision,
             selection_intent_epoch: pending.selection_intent_epoch,
             copy_modifier: true,

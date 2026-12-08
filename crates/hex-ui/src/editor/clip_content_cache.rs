@@ -356,10 +356,19 @@ impl EditorView {
                 .pending_time_range_move
                 .as_ref()
                 .is_some_and(|pending| {
-                    pending.source.tracks().contains(&track_id)
-                        || pending.range.tracks().contains(&track_id)
-                        || (track_index >= pending.destination_first_index
-                            && track_index <= pending.destination_last_index)
+                    pending.source.tracks().contains(&track_id) || match &pending.destination {
+                        crate::editor::time_selection::PendingTimeRangeDestination::Existing {
+                            range,
+                            first_index,
+                            last_index,
+                        } => {
+                            range.tracks().contains(&track_id)
+                                || (track_index >= *first_index && track_index <= *last_index)
+                        }
+                        crate::editor::time_selection::PendingTimeRangeDestination::NewTracks {
+                            ..
+                        } => false,
+                    }
                 });
             if in_pending || self.interaction.time_range_move_gesture.is_some() {
                 return false;

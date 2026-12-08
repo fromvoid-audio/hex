@@ -116,6 +116,22 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::CopyTimeRangeTo { track, frame, .. } => {
             describe!("copy_time_range_to"; ["track" => track.value(), "frame" => frame]; omitted="range")
         }
+        ClipCommand::MoveTimeRangeToNewTracks {
+            before_track,
+            frame,
+            initial_gain,
+            ..
+        } => {
+            describe!("move_time_range_to_new_tracks"; ["before_track" => before_track.map(|id| id.value()), "frame" => frame, "initial_gain" => initial_gain]; omitted="range")
+        }
+        ClipCommand::CopyTimeRangeToNewTracks {
+            before_track,
+            frame,
+            initial_gain,
+            ..
+        } => {
+            describe!("copy_time_range_to_new_tracks"; ["before_track" => before_track.map(|id| id.value()), "frame" => frame, "initial_gain" => initial_gain]; omitted="range")
+        }
         ClipCommand::ImportAudioTrack {
             name,
             path,

@@ -713,6 +713,120 @@ pub(crate) fn copy_range_with_policy(
     paste_rows_with_policy(project, &clipboard, &rows, frame, policy)
 }
 
+pub(crate) fn move_range_to_new_tracks(
+    project: &mut Project,
+    range: &TimeRange,
+    before_track: Option<TrackId>,
+    frame: u64,
+    initial_gain: Option<f32>,
+) -> Result<Created, Invalid> {
+    move_range_to_new_tracks_with_policy(
+        project,
+        range,
+        before_track,
+        frame,
+        initial_gain,
+        AutomationPolicy::Follow,
+    )
+}
+
+pub(crate) fn move_range_to_new_tracks_with_policy(
+    project: &mut Project,
+    range: &TimeRange,
+    before_track: Option<TrackId>,
+    frame: u64,
+    initial_gain: Option<f32>,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
+    transfer_range_to_new_tracks(
+        project,
+        range,
+        before_track,
+        frame,
+        initial_gain,
+        Some(range),
+        policy,
+    )
+}
+
+pub(crate) fn copy_range_to_new_tracks(
+    project: &mut Project,
+    range: &TimeRange,
+    before_track: Option<TrackId>,
+    frame: u64,
+    initial_gain: Option<f32>,
+) -> Result<Created, Invalid> {
+    copy_range_to_new_tracks_with_policy(
+        project,
+        range,
+        before_track,
+        frame,
+        initial_gain,
+        AutomationPolicy::Follow,
+    )
+}
+
+pub(crate) fn copy_range_to_new_tracks_with_policy(
+    project: &mut Project,
+    range: &TimeRange,
+    before_track: Option<TrackId>,
+    frame: u64,
+    initial_gain: Option<f32>,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
+    transfer_range_to_new_tracks(
+        project,
+        range,
+        before_track,
+        frame,
+        initial_gain,
+        None,
+        policy,
+    )
+}
+
+fn transfer_range_to_new_tracks(
+    project: &mut Project,
+    range: &TimeRange,
+    before_track: Option<TrackId>,
+    frame: u64,
+    initial_gain: Option<f32>,
+    source: Option<&TimeRange>,
+    policy: AutomationPolicy,
+) -> Result<Created, Invalid> {
+    range.validate_canonical_subset(project)?;
+    let target_count = project
+        .tracks
+        .len()
+        .checked_add(range.tracks.len())
+        .ok_or(Invalid("track limit reached"))?;
+    if target_count > crate::MAX_TRACKS {
+        return Err(Invalid("track limit reached"));
+    }
+    let clipboard = project.capture_time_range(range)?;
+    frame
+        .checked_add(clipboard.duration)
+        .ok_or(Invalid("paste end overflow"))?;
+    let base_count = project.tracks.len();
+    let mut new_tracks = Vec::new();
+    reserve(&mut new_tracks, range.tracks.len())?;
+    for offset in 0..range.tracks.len() {
+        let name = format!("track {}", base_count + offset + 1);
+        let id =
+            crate::edit::insert_track_before_with_gain(project, name, before_track, initial_gain)?;
+        new_tracks.push(id);
+    }
+    paste_rows_with_source(project, &clipboard, &new_tracks, frame, source, policy)?;
+    match new_tracks.as_slice() {
+        [only] => Ok(Created::Track(*only)),
+        [first, .., last] => Ok(Created::Tracks {
+            first: *first,
+            last: *last,
+        }),
+        [] => Err(Invalid("time range must include at least one track")),
+    }
+}
+
 /// Reuse canonical ripple insertion for a complete clip clipboard's projected span.
 pub(crate) fn insert_empty_with_policy(
     project: &mut Project,
@@ -853,5 +967,294 @@ mod tests {
                 .iter()
                 .all(|clip| clip.start() != BeatTime::from_quarters(1).unwrap())
         );
+    }
+
+    #[test]
+    fn move_and_copy_time_range_to_new_tracks_handle_single_multi_group_automation_and_undo() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Asset(asset) = editor
+            .execute(Command::from(crate::ClipCommand::AddAsset {
+                path: "loop.wav".into(),
+                sample_rate: 48_000,
+                frames: 192_000,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let Created::Track(t0) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "audio".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("t0")
+        };
+        editor
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
+                track: t0,
+                asset,
+                start: 0,
+                duration: 96_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }))
+            .unwrap();
+        let Created::Track(t1) = editor
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("t1")
+        };
+        editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track: t1,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap();
+
+        // Add track gain automation on t0 to test follow vs locked policy.
+        editor
+            .execute(Command::from(
+                crate::AutomationCommand::UpsertTrackGainPoint {
+                    track: t0,
+                    point: crate::GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        gain: 0.5,
+                        outgoing: crate::GainInterpolation::Linear,
+                    },
+                },
+            ))
+            .unwrap();
+
+        let before_tracks = editor.project().tracks().to_vec();
+        // Single-track move of [24_000, 72_000) from t0 into a new track between t0 and t1.
+        let single_range = TimeRange::new(vec![t0], 24_000, 72_000).unwrap();
+        let Created::Track(created) = editor
+            .execute(Command::from(
+                crate::ClipCommand::MoveTimeRangeToNewTracks {
+                    range: single_range.clone(),
+                    before_track: Some(t1),
+                    frame: 48_000,
+                    initial_gain: Some(0.75),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("single Created::Track")
+        };
+        let ids: Vec<_> = editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect();
+        assert_eq!(ids, vec![t0, created, t1]);
+        let new_track = editor.project().track(created).unwrap();
+        assert_eq!(new_track.gain(), 0.75);
+        assert_eq!(new_track.clips().len(), 1);
+        assert_eq!(new_track.clips()[0].start(), 48_000);
+        assert_eq!(new_track.clips()[0].duration(), 48_000);
+        // Source t0 was split around [24_000, 72_000): two residual pieces remain.
+        let source_clips = editor.project().track(t0).unwrap().clips();
+        assert_eq!(source_clips.len(), 2);
+        assert_eq!(
+            (source_clips[0].start(), source_clips[0].duration()),
+            (0, 24_000)
+        );
+        assert_eq!(
+            (source_clips[1].start(), source_clips[1].duration()),
+            (72_000, 24_000)
+        );
+        // Automation followed to the newly created track.
+        assert!(!new_track.gain_envelope().is_empty());
+
+        // Single undo restores the exact pre-move project; redo reapplies atomically.
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before_tracks.as_slice());
+        assert!(editor.redo());
+        assert_eq!(
+            editor
+                .project()
+                .tracks()
+                .iter()
+                .map(crate::Track::id)
+                .collect::<Vec<_>>(),
+            vec![t0, created, t1]
+        );
+        assert!(editor.undo());
+
+        // Locked automation copy keeps source intact and does not copy automation.
+        let Created::Track(copied) = editor
+            .execute(
+                Command::from(crate::ClipCommand::CopyTimeRangeToNewTracks {
+                    range: single_range,
+                    before_track: Some(t0),
+                    frame: 0,
+                    initial_gain: None,
+                })
+                .with_locked_automation(true),
+            )
+            .unwrap()
+        else {
+            panic!("single copy Created::Track")
+        };
+        assert_eq!(
+            editor
+                .project()
+                .tracks()
+                .iter()
+                .map(crate::Track::id)
+                .collect::<Vec<_>>(),
+            vec![copied, t0, t1]
+        );
+        assert_eq!(editor.project().track(t0).unwrap().clips().len(), 1);
+        assert_eq!(editor.project().track(copied).unwrap().clips().len(), 1);
+        assert!(
+            editor
+                .project()
+                .track(copied)
+                .unwrap()
+                .gain_envelope()
+                .is_empty()
+        );
+        assert!(editor.undo());
+
+        // Multi-track copy to the end (`before_track: None`) creates 2 tracks in source order.
+        let multi_range = TimeRange::new(vec![t0, t1], 0, 48_000).unwrap();
+        let Created::Tracks { first, last } = editor
+            .execute(Command::from(
+                crate::ClipCommand::CopyTimeRangeToNewTracks {
+                    range: multi_range.clone(),
+                    before_track: None,
+                    frame: 24_000,
+                    initial_gain: Some(0.5),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("multi Created::Tracks")
+        };
+        assert_ne!(first, last);
+        assert_eq!(
+            editor
+                .project()
+                .tracks()
+                .iter()
+                .map(crate::Track::id)
+                .collect::<Vec<_>>(),
+            vec![t0, t1, first, last]
+        );
+        assert_eq!(editor.project().track(first).unwrap().clips().len(), 1);
+        assert_eq!(editor.project().track(last).unwrap().midi_clips().len(), 1);
+        assert_eq!(editor.project().track(first).unwrap().gain(), 0.5);
+        assert_eq!(editor.project().track(last).unwrap().gain(), 0.5);
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before_tracks.as_slice());
+
+        // Inserting before a track inside a group inherits that parent_group.
+        let Created::Track(group) = editor
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[t1]).unwrap(),
+                name: "grp".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+        let Created::Track(grouped) = editor
+            .execute(Command::from(
+                crate::ClipCommand::CopyTimeRangeToNewTracks {
+                    range: TimeRange::new(vec![t0], 0, 24_000).unwrap(),
+                    before_track: Some(t1),
+                    frame: 0,
+                    initial_gain: None,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("grouped track")
+        };
+        assert_eq!(
+            editor.project().track(grouped).unwrap().parent_group(),
+            Some(group)
+        );
+
+        // Invalid inputs fail atomically without mutating the project.
+        let snapshot_before_errors = editor.project().snapshot();
+        assert!(
+            editor
+                .execute(Command::from(
+                    crate::ClipCommand::MoveTimeRangeToNewTracks {
+                        range: multi_range.clone(),
+                        before_track: Some(TrackId(99_999)),
+                        frame: 0,
+                        initial_gain: None,
+                    }
+                ))
+                .is_err()
+        );
+        assert!(
+            editor
+                .execute(Command::from(
+                    crate::ClipCommand::CopyTimeRangeToNewTracks {
+                        range: multi_range.clone(),
+                        before_track: None,
+                        frame: u64::MAX,
+                        initial_gain: None,
+                    }
+                ))
+                .is_err()
+        );
+        assert!(
+            editor
+                .execute(Command::from(
+                    crate::ClipCommand::CopyTimeRangeToNewTracks {
+                        range: multi_range,
+                        before_track: None,
+                        frame: 0,
+                        initial_gain: Some(f32::NAN),
+                    }
+                ))
+                .is_err()
+        );
+        assert_eq!(editor.project().snapshot(), snapshot_before_errors);
+    }
+
+    #[test]
+    fn time_range_to_new_tracks_refuses_max_tracks_overflow() {
+        let mut project = Project::new(48_000).unwrap();
+        let mut tracks = Vec::new();
+        for idx in 0..crate::MAX_TRACKS {
+            let Created::Track(id) = project
+                .apply(Command::from(crate::TrackCommand::AddTrack {
+                    name: format!("t{idx}"),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            tracks.push(id);
+        }
+        let range = TimeRange::new(vec![tracks[0]], 0, 48_000).unwrap();
+        let before = project.snapshot();
+        assert!(
+            project
+                .apply(Command::from(
+                    crate::ClipCommand::CopyTimeRangeToNewTracks {
+                        range,
+                        before_track: None,
+                        frame: 0,
+                        initial_gain: None,
+                    }
+                ))
+                .is_err()
+        );
+        assert_eq!(project.snapshot(), before);
     }
 }

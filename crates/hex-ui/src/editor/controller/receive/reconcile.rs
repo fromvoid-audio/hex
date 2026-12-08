@@ -348,6 +348,7 @@ impl EditorView {
                 revision,
             },
         );
+        let track_clipboard_handled = track_clipboard_completion.is_some();
         if let Some(completion) = track_clipboard_completion {
             self.complete_track_clipboard(completion);
         }
@@ -425,6 +426,33 @@ impl EditorView {
                 })
             {
                 self.reveal_group_head_into_view(track);
+            }
+        } else if let Some(hex_project::Created::Tracks { first, last }) = event.created
+            && !track_clipboard_handled
+        {
+            let ids: Vec<_> = self
+                .state
+                .as_ref()
+                .map(|state| {
+                    state
+                        .project
+                        .tracks()
+                        .iter()
+                        .map(hex_project::Track::id)
+                        .filter(|id| *id >= first && *id <= last)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !ids.is_empty() {
+                self.tracks.selection.replace(&ids);
+                if self.selected_track.is_none_or(|id| !ids.contains(&id)) {
+                    self.selected_track = ids.last().copied();
+                }
+                self.reconcile_arrangement_focus();
+                self.timeline_nav
+                    .arrangement_focus
+                    .reveal_created_tracks(&ids);
+                self.reconcile_arrangement_focus();
             }
         } else if let Some(hex_project::Created::Clip(clip)) = event.created {
             let track = self.state.as_ref().and_then(|state| {

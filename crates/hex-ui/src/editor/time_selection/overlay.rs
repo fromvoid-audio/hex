@@ -381,16 +381,50 @@ impl EditorView {
         )
     }
 
+    pub(in super::super) fn time_range_move_insertion_line_y(&self) -> Option<f32> {
+        let state = self.state.as_ref()?;
+        if let Some(pending) = &self.interaction.pending_time_range_move {
+            return match pending.destination {
+                PendingTimeRangeDestination::NewTracks {
+                    before_track,
+                    insertion_line_y,
+                    ..
+                } => self
+                    .painted_track_insertion_line(before_track)
+                    .or(Some(insertion_line_y)),
+                PendingTimeRangeDestination::Existing { .. } => None,
+            };
+        }
+        let gesture = self.interaction.time_range_move_gesture.as_ref()?;
+        if gesture.generation != self.project_generation || gesture.revision != state.revision {
+            return None;
+        }
+        match gesture.preview.as_ref()?.destination {
+            TimeRangeMoveDestination::NewTracks {
+                insertion_line_y, ..
+            } => Some(insertion_line_y),
+            TimeRangeMoveDestination::ExistingTracks { .. } => None,
+        }
+    }
+
     pub(in super::super) fn time_range_move_display(&self) -> Option<TimeRangeMoveDisplay<'_>> {
         let state = self.state.as_ref()?;
         let (source, destination_first_index, destination_last_index, start, end, copy_modifier) =
             if let Some(pending) = &self.interaction.pending_time_range_move {
+                let PendingTimeRangeDestination::Existing {
+                    range,
+                    first_index,
+                    last_index,
+                } = &pending.destination
+                else {
+                    return None;
+                };
                 (
                     &pending.source,
-                    pending.destination_first_index,
-                    pending.destination_last_index,
-                    pending.range.start(),
-                    pending.range.end(),
+                    *first_index,
+                    *last_index,
+                    range.start(),
+                    range.end(),
                     pending.copy_modifier,
                 )
             } else {
@@ -401,16 +435,25 @@ impl EditorView {
                     return None;
                 }
                 let preview = gesture.preview.as_ref()?;
-                if gesture.range.tracks().first() == Some(&preview.first_track)
-                    && gesture.range.tracks().last() == Some(&preview.last_track)
+                let TimeRangeMoveDestination::ExistingTracks {
+                    first_track,
+                    last_track,
+                    first_index,
+                    last_index,
+                } = preview.destination
+                else {
+                    return None;
+                };
+                if gesture.range.tracks().first() == Some(&first_track)
+                    && gesture.range.tracks().last() == Some(&last_track)
                     && gesture.range.start() == preview.start_frame
                 {
                     return None;
                 }
                 (
                     &gesture.range,
-                    preview.first_index,
-                    preview.last_index,
+                    first_index,
+                    last_index,
                     preview.start_frame,
                     preview.end_frame,
                     gesture.copy_modifier,

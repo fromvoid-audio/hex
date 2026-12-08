@@ -492,10 +492,12 @@ fn moving_an_ordinary_selection_across_all_tracks_does_not_promote_project_scope
             Some(super::time_selection::PendingTimeRangeMove {
                 receipt,
                 source: range.clone(),
-                range,
+                destination: super::time_selection::PendingTimeRangeDestination::Existing {
+                    range,
+                    first_index: 0,
+                    last_index: track_ids.len() - 1,
+                },
                 project_scope: false,
-                destination_first_index: 0,
-                destination_last_index: track_ids.len() - 1,
                 source_revision: state.revision,
                 selection_intent_epoch: view
                     .interaction
@@ -539,10 +541,12 @@ fn moving_a_main_selection_preserves_project_scope_explicitly(cx: &mut TestAppCo
             Some(super::time_selection::PendingTimeRangeMove {
                 receipt,
                 source: range.clone(),
-                range,
+                destination: super::time_selection::PendingTimeRangeDestination::Existing {
+                    range,
+                    first_index: 0,
+                    last_index: track_ids.len() - 1,
+                },
                 project_scope: true,
-                destination_first_index: 0,
-                destination_last_index: track_ids.len() - 1,
                 source_revision: state.revision,
                 selection_intent_epoch: view
                     .interaction

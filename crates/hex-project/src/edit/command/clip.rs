@@ -152,6 +152,22 @@ pub enum ClipCommand {
         track: TrackId,
         frame: u64,
     },
+    /// Atomically insert new track(s) before `before_track` (or at the end when
+    /// `None`) and move a selected time rectangle into them at `frame`.
+    MoveTimeRangeToNewTracks {
+        range: crate::TimeRange,
+        before_track: Option<TrackId>,
+        frame: u64,
+        initial_gain: Option<f32>,
+    },
+    /// Atomically insert new track(s) before `before_track` (or at the end when
+    /// `None`) and copy a selected time rectangle into them at `frame`.
+    CopyTimeRangeToNewTracks {
+        range: crate::TimeRange,
+        before_track: Option<TrackId>,
+        frame: u64,
+        initial_gain: Option<f32>,
+    },
     /// Atomically create one track, its source asset and a full-length one-shot clip.
     ImportAudioTrack {
         name: String,
