@@ -16,8 +16,15 @@ pub(in crate::editor) struct Navigation {
     pub(in crate::editor) detail_controls_bounds: Option<Bounds<Pixels>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetRail {
+    Main,
+    Out,
+}
+
 struct Gesture {
     button: MouseButton,
+    target: TargetRail,
     pointer_x: f32,
     offset: f32,
     scale: f32,
@@ -44,10 +51,10 @@ fn current(view: &EditorView, window: &Window, cx: &App) -> bool {
                 .owner
                 .map(|owner| (view.project_generation, owner))
         && navigation.mode == Some(view.mode)
-        && navigation
-            .gesture
-            .as_ref()
-            .is_some_and(|g| g.focus == window.focused(cx))
+        && navigation.gesture.as_ref().is_some_and(|g| {
+            g.focus == window.focused(cx)
+                && (g.target != TargetRail::Out || view.device_panel.out_section.open)
+        })
 }
 
 impl Navigation {
@@ -57,6 +64,19 @@ impl Navigation {
 
     pub(in crate::editor) fn cancel(&mut self) -> bool {
         self.gesture.take().is_some()
+    }
+
+    pub(super) fn cancel_out(&mut self) -> bool {
+        if self
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.target == TargetRail::Out)
+        {
+            self.gesture = None;
+            true
+        } else {
+            false
+        }
     }
 
     fn sync(
@@ -78,19 +98,21 @@ impl Navigation {
     }
 
     fn set_offset(&self, offset: f32) {
-        let max = f32::from(self.scroll.max_offset().width).max(0.0);
-        if offset.is_finite() {
-            self.scroll
-                .set_offset(point(px(offset.clamp(-max, 0.0)), px(0.0)));
-        }
+        set_scroll_offset(&self.scroll, offset);
     }
+}
 
-    fn update(&mut self, pointer_x: f32) -> bool {
-        let Some(gesture) = &self.gesture else {
-            return false;
-        };
-        self.set_offset(gesture.offset + (pointer_x - gesture.pointer_x) * gesture.scale);
-        true
+fn set_scroll_offset(scroll: &ScrollHandle, offset: f32) {
+    let max = f32::from(scroll.max_offset().width).max(0.0);
+    if offset.is_finite() {
+        scroll.set_offset(point(px(offset.clamp(-max, 0.0)), px(0.0)));
+    }
+}
+
+fn target_scroll(view: &EditorView, target: TargetRail) -> &ScrollHandle {
+    match target {
+        TargetRail::Main => &view.device_panel.navigation.scroll,
+        TargetRail::Out => &view.device_panel.out_section.scroll,
     }
 }
 
@@ -400,10 +422,21 @@ pub(in crate::editor) fn capture_pointer_down(
     }
     let navigation = &view.device_panel.navigation;
     let mut jump = None;
-    let scale = if event.button == MouseButton::Middle
-        && navigation.scroll.bounds().contains(&event.position)
-    {
-        1.0
+    let (target, scale) = if event.button == MouseButton::Middle {
+        if navigation.scroll.bounds().contains(&event.position) {
+            (TargetRail::Main, 1.0)
+        } else if view.device_panel.out_section.open
+            && view
+                .device_panel
+                .out_section
+                .scroll
+                .bounds()
+                .contains(&event.position)
+        {
+            (TargetRail::Out, 1.0)
+        } else {
+            return;
+        }
     } else if event.button == MouseButton::Left {
         let Some(bounds) = navigation
             .overview_bounds
@@ -427,7 +460,7 @@ pub(in crate::editor) fn capture_pointer_down(
         if pointer < left || pointer > left + focus_width {
             jump = Some(-(pointer - focus_width / 2.0) / width * total);
         }
-        -total / width
+        (TargetRail::Main, -total / width)
     } else {
         return;
     };
@@ -469,12 +502,13 @@ pub(in crate::editor) fn capture_pointer_down(
                 let valid = current(view, window, cx)
                     && f32::from(position.x).is_finite()
                     && f32::from(position.y).is_finite();
-                let navigation = &mut view.device_panel.navigation;
-                if valid {
-                    navigation.update(f32::from(position.x));
+                if valid && let Some(gesture) = view.device_panel.navigation.gesture.as_ref() {
+                    let next = gesture.offset
+                        + (f32::from(position.x) - gesture.pointer_x) * gesture.scale;
+                    set_scroll_offset(target_scroll(view, gesture.target), next);
                 }
                 if !valid || released.is_some() {
-                    navigation.cancel();
+                    view.device_panel.navigation.cancel();
                 }
                 window.refresh();
             });
@@ -498,14 +532,15 @@ pub(in crate::editor) fn capture_pointer_down(
     ) {
         return;
     }
-    let navigation = &mut view.device_panel.navigation;
     if let Some(offset) = jump {
-        navigation.set_offset(offset);
+        set_scroll_offset(target_scroll(view, target), offset);
     }
-    navigation.gesture = Some(Gesture {
+    let start_offset = f32::from(target_scroll(view, target).offset().x);
+    view.device_panel.navigation.gesture = Some(Gesture {
         button: event.button,
+        target,
         pointer_x: f32::from(event.position.x),
-        offset: f32::from(navigation.scroll.offset().x),
+        offset: start_offset,
         scale,
         focus: window.focused(cx),
     });

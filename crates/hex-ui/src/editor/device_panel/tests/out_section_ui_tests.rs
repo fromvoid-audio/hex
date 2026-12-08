@@ -533,8 +533,8 @@ fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independe
         );
     });
 
-    // Independent horizontal scroll handles for Main vs Out.
-    for _ in 0..3 {
+    // Independent horizontal scroll and middle-mouse panning for Main vs Out.
+    for _ in 0..4 {
         let (generation, rev) = editor.read_with(&visual, |view, _| {
             (
                 view.project_generation,
@@ -558,24 +558,84 @@ fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independe
         });
         pump(&editor, &mut visual);
     }
-    visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
         view.device_panel
             .out_section
             .scroll
-            .set_offset(point(px(-120.0), px(0.0)));
+            .set_offset(point(px(0.0), px(0.0)));
         cx.notify();
     });
     visual.run_until_parked();
+    let out_rail = visual
+        .debug_bounds("device-out-scroll")
+        .expect("out scroll rail");
+    let second_selector: &'static str =
+        Box::leak(format!("device-drop-card-{}", second.value()).into_boxed_str());
+    let card_before = visual
+        .debug_bounds(second_selector)
+        .expect("visible out device card");
+    let pan_start = out_rail.center();
+    visual.simulate_mouse_down(pan_start, MouseButton::Middle, Modifiers::default());
+    let pan_outside = point(pan_start.x - px(120.0), out_rail.origin.y - px(20.0));
+    visual.simulate_mouse_move(pan_outside, Some(MouseButton::Middle), Modifiers::default());
+    visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(
-            f32::from(view.device_panel.out_section.scroll.offset().x) < -1.0,
-            "out scroll should move independently"
+            view.device_panel.navigation.is_active(),
+            "middle-mouse pan on out rail must hold navigation capture"
+        );
+        assert_eq!(
+            view.device_panel.out_section.scroll.offset().x,
+            px(-120.0),
+            "middle-mouse drag on out rail must pan out_section.scroll"
         );
         assert_eq!(
             view.device_panel.chain_window.scroll.offset().x,
             px(0.0),
-            "scrolling out section must not move main chain scroll"
+            "middle-mouse panning out section must not move main chain scroll"
+        );
+    });
+    let card_after = visual
+        .debug_bounds(second_selector)
+        .expect("panned out device card");
+    assert_eq!(
+        card_after.origin.x,
+        card_before.origin.x - px(120.0),
+        "out device card must shift by the middle-mouse pan delta"
+    );
+    // Pan back right before releasing to verify bidirectional middle-mouse panning.
+    let pan_back = point(pan_start.x - px(40.0), out_rail.origin.y - px(20.0));
+    visual.simulate_mouse_move(pan_back, Some(MouseButton::Middle), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.device_panel.out_section.scroll.offset().x,
+            px(-40.0),
+            "middle-mouse drag right on out rail must pan back toward start"
+        );
+    });
+    visual.simulate_mouse_up(pan_back, MouseButton::Middle, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.device_panel.navigation.is_active(),
+            "releasing middle mouse outside rail must end out pan capture"
+        );
+    });
+    // Collapsing the out section mid-pan cancels the active out navigation gesture.
+    visual.simulate_mouse_down(pan_start, MouseButton::Middle, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.navigation.is_active());
+    });
+    editor.update_in(&mut visual, |view, window, cx| {
+        super::super::out_section::collapse_out_section(view, window, cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.device_panel.navigation.is_active(),
+            "collapsing out section must cancel an active out pan gesture"
         );
     });
 }
