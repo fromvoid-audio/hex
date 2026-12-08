@@ -509,9 +509,10 @@ private:
         const bool has_room=make_edit_room(records);
         if(!has_room && !replace_standalone_edit(id)) return kResultFalse;
         const auto gesture=sequence+1;
-        requests[(first+count++)%requests.size()]={gesture,gesture,0,id,Begin,true,cohort};
-        requests[(first+count++)%requests.size()]={gesture+1,gesture,value,id,Perform,false,cohort};
-        requests[(first+count++)%requests.size()]={gesture+2,gesture,0,id,End,false,cohort};
+        const bool grouped=cohort!=0;
+        requests[(first+count++)%requests.size()]={gesture,gesture,0,id,Begin,true,cohort,1,grouped};
+        requests[(first+count++)%requests.size()]={gesture+1,gesture,value,id,Perform,false,cohort,1,grouped};
+        requests[(first+count++)%requests.size()]={gesture+2,gesture,0,id,End,false,cohort,1,grouped};
         sequence=gesture+2;
         info.editor_sequence=gesture+1;
         info.feedback_floor=gesture+2;
