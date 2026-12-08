@@ -118,8 +118,13 @@ fn sampler_cursor_clicks_original_frames_without_project_or_audio_edits(cx: &mut
         visual.run_until_parked();
         for fraction in [0.0, 0.25, 0.5, 0.98] {
             let bounds = visual.debug_bounds("sampler-source-waveform").unwrap();
+            let visible_right = visual
+                .debug_bounds("device-chain-scroll")
+                .map_or(px(width - 16.0), |rail| rail.right() - px(4.0))
+                .min(bounds.right());
+            let visible_width = (visible_right - bounds.left()).max(px(1.0));
             let click = point(
-                bounds.left() + bounds.size.width.min(px(width - 16.0) - bounds.left()) * fraction,
+                bounds.left() + visible_width * fraction,
                 bounds.top() + px(8.0),
             );
             visual.simulate_click(click, Modifiers::default());

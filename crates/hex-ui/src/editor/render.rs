@@ -95,6 +95,16 @@ impl Render for EditorView {
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
         let detail_plan = self.reconcile_clip_detail_layout(window, cx);
         self.surfaces.sync_detail_plan(detail_plan, cx);
+        if detail_plan.open && detail_plan.device_panel_active {
+            let initial_hovered_meter = self.surfaces.device_panel.read(cx).state.hovered_meter;
+            let mut hovered_meter = initial_hovered_meter;
+            super::device_panel::reconcile_owner(self, &mut hovered_meter, cx);
+            if hovered_meter != initial_hovered_meter {
+                self.surfaces.device_panel.update(cx, |surface, _| {
+                    surface.state.hovered_meter = hovered_meter;
+                });
+            }
+        }
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx);

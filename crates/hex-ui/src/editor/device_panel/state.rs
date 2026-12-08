@@ -442,6 +442,9 @@ impl DevicePanelState {
     pub(in crate::editor) fn close_add_menu(&mut self) {
         self.add_menu_open = false;
         self.add_menu_target = None;
+        if let Some(search) = &mut self.add_search {
+            search.clear_modal_scope();
+        }
         self.leading_add.reset();
     }
 

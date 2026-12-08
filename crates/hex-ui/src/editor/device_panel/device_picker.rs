@@ -18,6 +18,12 @@ pub(super) struct Search {
     _subscription: Subscription,
     modal_scope: Option<(u64, DevicePanelOwner)>,
 }
+
+impl Search {
+    pub(super) fn clear_modal_scope(&mut self) {
+        self.modal_scope = None;
+    }
+}
 #[derive(Clone)]
 enum EntryKind {
     Native {
@@ -114,8 +120,7 @@ pub(in crate::editor) fn close(
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) {
-    view.device_panel.add_menu_open = false;
-    view.device_panel.add_menu_target = None;
+    view.device_panel.close_add_menu();
     view.focus.focus(window);
     cx.notify();
 }

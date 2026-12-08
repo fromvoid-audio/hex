@@ -208,7 +208,7 @@ fn performance_dial_column_binds_time_tone_volume_and_pan_within_body_height(
     let (service, state, track, device) = operator_navigation_tests::operator_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(2000.0), px(540.0)));
+    visual.simulate_resize(size(px(2000.0), px(640.0)));
     visual.run_until_parked();
 
     let column = visual
@@ -315,7 +315,7 @@ fn compact_glide_controls_dispatch_canonical_edits_preserve_time_context_and_und
     let initial_revision = state.revision;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(2000.0), px(540.0)));
+    visual.simulate_resize(size(px(2000.0), px(640.0)));
     visual.run_until_parked();
 
     let preview = visual

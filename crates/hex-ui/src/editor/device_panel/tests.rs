@@ -2169,6 +2169,11 @@ fn clipped_overflow_card_cannot_restore_a_drop_preview_outside_the_rail(cx: &mut
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     editor.update(cx, |view, cx| {
         view.browser.section = crate::editor::browser::BrowserSection::Instruments;
+        // Filter the virtualized device list to Mix (`hex.utility`) so it stays
+        // mounted even in the compact 880x540 overflow window.
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("mix", cx));
         cx.notify();
     });
     let mut visual = VisualTestContext::from_window(handle, cx);

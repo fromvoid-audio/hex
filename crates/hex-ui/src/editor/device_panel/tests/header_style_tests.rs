@@ -199,7 +199,7 @@ fn device_shell_outline_is_visible_rounded_and_tracks_selection_across_owners(
         cx.notify();
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(960.0), px(600.0)));
+    visual.simulate_resize(size(px(960.0), px(680.0)));
     visual.run_until_parked();
     editor.update(cx, |view, cx| {
         view.device_panel.select_only(Some(device));
