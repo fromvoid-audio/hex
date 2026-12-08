@@ -192,13 +192,20 @@ impl StageFile {
     }
 }
 
-fn hash_file_bounded(mut file: &File, expected_len: u64) -> io::Result<(u64, Vec<u8>, [u8; 32])> {
+fn hash_file_bounded<R: Read>(
+    mut file: R,
+    expected_len: u64,
+) -> io::Result<(u64, Vec<u8>, [u8; 32])> {
     let mut hasher = Sha256::new();
     let mut header = Vec::with_capacity(12);
     let mut buf = [0_u8; 16 * 1024];
     let mut total = 0_u64;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
         if n == 0 {
             break;
         }
@@ -229,10 +236,13 @@ fn hash_file_bounded(mut file: &File, expected_len: u64) -> io::Result<(u64, Vec
 #[cfg(unix)]
 fn lock(file: &File) -> io::Result<bool> {
     use rustix::fs::{FlockOperation, flock};
-    match flock(file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(true),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
-        Err(error) => Err(error.into()),
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(true),
+            Err(rustix::io::Errno::WOULDBLOCK) => return Ok(false),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -390,5 +400,48 @@ mod tests {
             "released writer must not retain the lock"
         );
         drop(other);
+    }
+
+    #[test]
+    fn hash_file_bounded_retries_eintr() {
+        struct Interrupted<'a> {
+            data: &'a [u8],
+            pos: usize,
+            interrupt: bool,
+        }
+        impl Read for Interrupted<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.interrupt {
+                    self.interrupt = false;
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "simulated EINTR",
+                    ));
+                }
+                if self.pos >= self.data.len() {
+                    return Ok(0);
+                }
+                self.interrupt = true;
+                let n = buf.len().min(self.data.len() - self.pos).min(4);
+                buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+        let payload = b"RIFF\x24\x00\x00\x00WAVEfmt ";
+        let (len, header, digest) = hash_file_bounded(
+            Interrupted {
+                data: payload,
+                pos: 0,
+                interrupt: true,
+            },
+            payload.len() as u64,
+        )
+        .unwrap();
+        assert_eq!(len, payload.len() as u64);
+        assert_eq!(header, &payload[..12]);
+        let mut expected = Sha256::new();
+        expected.update(payload);
+        assert_eq!(digest, <[u8; 32]>::from(expected.finalize()));
     }
 }

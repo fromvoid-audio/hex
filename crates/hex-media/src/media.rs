@@ -99,13 +99,7 @@ pub(crate) fn scan<R: Read + Seek>(
 ) -> Result<MediaLayout, ImportError> {
     reader.seek(SeekFrom::Start(0))?;
     let mut magic = [0_u8; 4];
-    match reader.read_exact(&mut magic) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            return Err(ImportError::Invalid("truncated RIFF/WAVE header"));
-        }
-        Err(error) => return Err(ImportError::Io(error)),
-    }
+    read_exact_invalid(reader, &mut magic, "truncated RIFF/WAVE header")?;
     match &magic {
         b"RIFF" | b"RF64" | b"BW64" => {
             wav::scan(reader, file_len, header_limit).map(MediaLayout::Wav)
@@ -150,6 +144,21 @@ pub(crate) fn decode_recoverable(
             flac::decode(bytes, max_frames, max_frames, cancel).map(|decoded| (decoded, None))
         }
         _ => Err(ImportError::Invalid("missing RIFF/WAVE header")),
+    }
+}
+
+/// Read `bytes.len()` bytes or map unexpected EOF to [`ImportError::Invalid`].
+pub(crate) fn read_exact_invalid<R: Read>(
+    reader: &mut R,
+    bytes: &mut [u8],
+    reason: &'static str,
+) -> Result<(), ImportError> {
+    match reader.read_exact(bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Err(ImportError::Invalid(reason))
+        }
+        Err(error) => Err(ImportError::Io(error)),
     }
 }
 
