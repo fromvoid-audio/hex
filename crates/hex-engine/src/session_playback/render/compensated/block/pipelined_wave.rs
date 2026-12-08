@@ -38,6 +38,12 @@ struct PipelinedTrackMix<'a> {
     main_accum: &'a mut [Frame],
 }
 
+struct WideScratch<'a> {
+    returns: &'a mut [[[f32; 2]; OFFLINE_WIDE_WAVE_FRAMES]; MAX_WIDE_RETURNS],
+    fallback: &'a mut [[f32; 2]; OFFLINE_WIDE_WAVE_FRAMES],
+    send: &'a mut [[f32; 2]; OFFLINE_WIDE_WAVE_FRAMES],
+}
+
 pub(in crate::session_playback::render) struct PipelinedBlocksCall<'a, 'p, P: MediaPages + ?Sized> {
     pub(in crate::session_playback::render) revision: &'a PreparedRevision,
     pub(in crate::session_playback::render) timing: RouteChunkTiming,
@@ -75,15 +81,38 @@ impl SessionPlayback {
                 && call.max_span / OFFLINE_WIDE_WAVE_FRAMES >= MIN_PIPELINED_BLOCKS
         });
         if try_wide
-            && let Some(rendered) = self
-                .try_render_pipelined_compensated_blocks_width::<OFFLINE_WIDE_WAVE_FRAMES, true, P>(
-                    output, call, sinks,
-                )?
+            && let Some(rendered) =
+                self.try_render_pipelined_compensated_blocks_wide(output, call, sinks)?
         {
             return Ok(Some(rendered));
         }
         self.try_render_pipelined_compensated_blocks_width::<WAVE_MAX_FRAMES, false, P>(
-            output, call, sinks,
+            output, call, sinks, None,
+        )
+    }
+
+    /// Offline-only wide-block entry point. Kept `#[inline(never)]` so LLVM
+    /// never hoists the 64 KiB wide scratch frame onto CoreAudio's RT stack.
+    #[inline(never)]
+    fn try_render_pipelined_compensated_blocks_wide<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        call: &mut PipelinedBlocksCall<'_, '_, P>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
+    ) -> Result<Option<usize>, SessionPlaybackError> {
+        let mut wide_returns = [[[0.0_f32; 2]; OFFLINE_WIDE_WAVE_FRAMES]; MAX_WIDE_RETURNS];
+        let mut wide_fallback = [[0.0_f32; 2]; OFFLINE_WIDE_WAVE_FRAMES];
+        let mut wide_send = [[0.0_f32; 2]; OFFLINE_WIDE_WAVE_FRAMES];
+        let mut wide = WideScratch {
+            returns: &mut wide_returns,
+            fallback: &mut wide_fallback,
+            send: &mut wide_send,
+        };
+        self.try_render_pipelined_compensated_blocks_width::<OFFLINE_WIDE_WAVE_FRAMES, true, P>(
+            output,
+            call,
+            sinks,
+            Some(&mut wide),
         )
     }
 
@@ -96,6 +125,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         call: &mut PipelinedBlocksCall<'_, '_, P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
+        mut wide: Option<&mut WideScratch<'_>>,
     ) -> Result<Option<usize>, SessionPlaybackError> {
         let PipelinedBlocksCall {
             revision,
@@ -161,12 +191,6 @@ impl SessionPlayback {
         let scratch = &mut render_scratch.route;
 
         let mut pending_main_in = [[[0.0_f32; 2]; BLOCK_FRAMES]; 2];
-        // Wide mode uses stack-resident return accumulators + fallback/send scratch
-        // so `self.return_scratch` and `RouteBlockScratch` keep their exact 256-frame
-        // real-time storage quotes untouched.
-        let mut wide_returns = [[[0.0_f32; 2]; BLOCK_FRAMES]; MAX_WIDE_RETURNS];
-        let mut wide_fallback = [[0.0_f32; 2]; BLOCK_FRAMES];
-        let mut wide_send = [[0.0_f32; 2]; BLOCK_FRAMES];
         let mut prev_return_written_mask = 0_u64;
         let mut effective_blocks = planned_blocks;
         let mut step = 0usize;
@@ -296,11 +320,12 @@ impl SessionPlayback {
                         );
                         let mut fast_miss = false;
                         let mut fast_err: Option<SessionPlaybackError> = None;
-                        let fallback_slice: &mut [Frame] = if WIDE {
-                            &mut wide_fallback[..BLOCK_FRAMES]
-                        } else {
-                            &mut scratch.audio[..BLOCK_FRAMES]
-                        };
+                        let fallback_slice: &mut [Frame] =
+                            if WIDE && let Some(wide) = wide.as_deref_mut() {
+                                &mut wide.fallback[..BLOCK_FRAMES]
+                            } else {
+                                &mut scratch.audio[..BLOCK_FRAMES]
+                            };
                         let res = exec.stage_task_in_place(
                             fallback_slice,
                             crate::wave_executor::WaveSlotSpec {
@@ -393,8 +418,8 @@ impl SessionPlayback {
                 let delay_shift = ((history_end_block - b_r) * BLOCK_FRAMES) as u32;
                 let r_offset = output_offset + b_r * BLOCK_FRAMES;
                 for index in 0..return_count {
-                    let ret_audio: &mut [Frame] = if WIDE {
-                        &mut wide_returns[index][..BLOCK_FRAMES]
+                    let ret_audio: &mut [Frame] = if WIDE && let Some(wide) = wide.as_deref_mut() {
+                        &mut wide.returns[index][..BLOCK_FRAMES]
                     } else {
                         &mut self.scratch.returns[index][..BLOCK_FRAMES]
                     };
@@ -539,11 +564,12 @@ impl SessionPlayback {
                 for index in 0..return_count {
                     let slot = staged_slots[ret_start + index];
                     let mut return_res: Result<(), SessionPlaybackError> = Ok(());
-                    let fallback_slice: &mut [Frame] = if WIDE {
-                        &mut wide_fallback[..BLOCK_FRAMES]
-                    } else {
-                        &mut scratch.audio[..BLOCK_FRAMES]
-                    };
+                    let fallback_slice: &mut [Frame] =
+                        if WIDE && let Some(wide) = wide.as_deref_mut() {
+                            &mut wide.fallback[..BLOCK_FRAMES]
+                        } else {
+                            &mut scratch.audio[..BLOCK_FRAMES]
+                        };
                     let (_, chain, err) =
                         exec.reclaim_task_in_place(slot, fallback_slice, &mut |buf| {
                             if wave_err.is_some() {
@@ -610,10 +636,22 @@ impl SessionPlayback {
                 for index in 0..track_count {
                     if let Some(slot) = track_slots[index] {
                         let mut track_res: Result<(), SessionPlaybackError> = Ok(());
-                        let fallback_slice: &mut [Frame] = if WIDE {
-                            &mut wide_fallback[..BLOCK_FRAMES]
+                        let (fallback_slice, send_buf, mut ret_accum): (
+                            &mut [Frame],
+                            &mut [Frame],
+                            Option<&mut [Frame]>,
+                        ) = if WIDE && let Some(wide) = wide.as_deref_mut() {
+                            (
+                                &mut wide.fallback[..BLOCK_FRAMES],
+                                &mut wide.send[..BLOCK_FRAMES],
+                                Some(wide.returns.as_flattened_mut()),
+                            )
                         } else {
-                            &mut scratch.audio[..BLOCK_FRAMES]
+                            (
+                                &mut scratch.audio[..BLOCK_FRAMES],
+                                &mut scratch.send[..BLOCK_FRAMES],
+                                None,
+                            )
                         };
                         let (_, chain, err) =
                             exec.reclaim_task_in_place(slot, fallback_slice, &mut |audio| {
@@ -621,22 +659,13 @@ impl SessionPlayback {
                                     return;
                                 }
                                 let work_start = self.telemetry.render_work.track(index);
-                                let (send_buf, ret_accum): (&mut [Frame], Option<&mut [Frame]>) =
-                                    if WIDE {
-                                        (
-                                            &mut wide_send[..BLOCK_FRAMES],
-                                            Some(wide_returns.as_flattened_mut()),
-                                        )
-                                    } else {
-                                        (&mut scratch.send[..BLOCK_FRAMES], None)
-                                    };
                                 track_res = self.finish_pipelined_track_into_main(
                                     index,
                                     audio,
                                     &track_ctx,
                                     PipelinedTrackMix {
-                                        send_buf,
-                                        ret_accum,
+                                        send_buf: &mut *send_buf,
+                                        ret_accum: ret_accum.as_deref_mut(),
                                         return_written_mask: &mut return_written_mask,
                                         main_accum: &mut pending_main_in[step & 1],
                                     },

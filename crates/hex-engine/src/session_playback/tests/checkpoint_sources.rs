@@ -58,7 +58,7 @@ fn process_source_input(
             0,
             &mut frames,
             &mut MutableOnsetBuffer::default(),
-            &mut Vec::new(),
+            &mut Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY),
             crate::mutable_instrument::SegmentHostInputs::default(),
             None,
         )

@@ -1542,7 +1542,8 @@ fn mutable_coincident_release_and_attack_keep_order_across_segment_boundaries() 
                 .unwrap();
         }
         let mut audio = [[0.0; 2]; 28];
-        let mut events = Vec::new();
+        let mut events =
+            Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
         let mut observed = Vec::new();
         let mut start = 0;
         for &end in segments {
@@ -1656,7 +1657,8 @@ fn mutable_event_order_is_canonical_for_same_frame_notes_and_partitions() {
         crate::mutable_instrument::MutableInstrumentTrackRuntime::new(&factory, 48_000).unwrap();
     whole.begin_block();
     let mut whole_output = [[0.0; 2]; 8];
-    let mut whole_events = Vec::new();
+    let mut whole_events =
+        Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut whole_onsets = all_onsets.clone();
     whole
         .process_segment(
@@ -1711,7 +1713,8 @@ fn mutable_event_order_is_canonical_for_same_frame_notes_and_partitions() {
         crate::mutable_instrument::MutableInstrumentTrackRuntime::new(&factory, 48_000).unwrap();
     partitioned.begin_block();
     let mut partitioned_output = [[0.0; 2]; 8];
-    let mut partitioned_events = Vec::new();
+    let mut partitioned_events =
+        Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut partitioned_onsets = all_onsets;
     for (start, end) in [(0_usize, 1_usize), (1, 2), (2, 5), (5, 8)] {
         partitioned
@@ -1765,7 +1768,7 @@ fn mutable_occurrence_proof_survives_gateoff_and_suppression_matches_full_signat
     old.begin_block();
     let mut onsets = crate::mutable_instrument::MutableOnsetBuffer::default();
     onsets.push(onset).unwrap();
-    let mut events = Vec::new();
+    let mut events = Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut audio = [[0.0; 2]; 4];
     old.process_segment(track.id(), 0, 0, &mut audio, &mut onsets, &[], &mut events)
         .unwrap();
@@ -1795,7 +1798,8 @@ fn mutable_occurrence_proof_survives_gateoff_and_suppression_matches_full_signat
     candidate.begin_block();
     let mut candidate_onsets = crate::mutable_instrument::MutableOnsetBuffer::default();
     candidate_onsets.push(onset).unwrap();
-    let mut candidate_events = Vec::new();
+    let mut candidate_events =
+        Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut candidate_audio = [[0.0; 2]; 4];
     candidate
         .process_segment(
@@ -1821,7 +1825,8 @@ fn mutable_occurrence_proof_survives_gateoff_and_suppression_matches_full_signat
     changed_runtime.begin_block();
     let mut changed_onsets = crate::mutable_instrument::MutableOnsetBuffer::default();
     changed_onsets.push(changed).unwrap();
-    let mut changed_events = Vec::new();
+    let mut changed_events =
+        Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut changed_audio = [[0.0; 2]; 4];
     changed_runtime
         .process_segment(
@@ -1869,7 +1874,7 @@ fn mutable_zero_tail_emits_exclusive_boundary_noteoff_once_across_partitions() {
     };
     let mut onsets = crate::mutable_instrument::MutableOnsetBuffer::default();
     onsets.push(onset).unwrap();
-    let mut events = Vec::new();
+    let mut events = Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
 
     runtime.begin_block();
     let mut attack = [[0.0; 2]; 4];
@@ -1977,7 +1982,7 @@ fn mutable_query_accepts_full_bounded_sequential_onset_and_edge_budget() {
             })
             .unwrap();
     }
-    let mut events = Vec::new();
+    let mut events = Vec::with_capacity(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
     let mut frames = [[0.0; 2]; 256];
     runtime
         .process_segment(track.id(), 0, 0, &mut frames, &mut onsets, &[], &mut events)
