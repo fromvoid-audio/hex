@@ -174,6 +174,9 @@ impl ProcessorMidiRouteTable {
             return Err(ProcessorMidiRoutingError::MalformedSnapshot);
         }
         let count = usize::from(u16::from_le_bytes([header[5], header[6]]));
+        if count > MAX_PROCESSOR_MIDI_ROUTES {
+            return Err(ProcessorMidiRoutingError::TooManyRoutes);
+        }
         let expected_len = 7usize
             .checked_add(
                 count
@@ -978,5 +981,19 @@ mod tests {
         assert_eq!(toks[2], toks[0], "auto-off must match original A token");
         assert_eq!(toks[4], toks[3], "A off must match retriggered A token");
         assert_eq!(toks[5], toks[1], "B off must match B token");
+    }
+
+    #[test]
+    fn decode_snapshot_rejects_excessive_route_count_before_allocating() {
+        let count = (MAX_PROCESSOR_MIDI_ROUTES + 1) as u16;
+        let mut bytes = Vec::with_capacity(7 + usize::from(count) * 25);
+        bytes.extend_from_slice(SNAPSHOT_MAGIC);
+        bytes.push(SNAPSHOT_VERSION);
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.resize(7 + usize::from(count) * 25, 0);
+        assert_eq!(
+            ProcessorMidiRouteTable::decode_snapshot(&bytes),
+            Err(ProcessorMidiRoutingError::TooManyRoutes)
+        );
     }
 }

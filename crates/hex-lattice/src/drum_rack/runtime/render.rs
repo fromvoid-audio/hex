@@ -281,12 +281,22 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                         &[],
                         &pad_resources,
                     );
-                    if !pad.runtime.is_quiescent()
-                        || scratch
-                            .iter()
-                            .any(|f| (f[0].to_bits() | f[1].to_bits()) != 0)
-                    {
-                        self.scratch_dirty_len = chunk_len;
+                    // Mark scratch dirty unconditionally (matching InstrumentRackRuntime)
+                    // without an O(chunk_len) scan on every quiet pad; if the pad genuinely
+                    // woke out of quiescence, mix its audio through `pad.delay` rather than
+                    // discarding it.
+                    self.scratch_dirty_len = chunk_len;
+                    if !pad.runtime.is_quiescent() {
+                        if let Some(delay) = &mut pad.delay {
+                            delay.process(scratch);
+                        }
+                        let combined_gain = pad.gain * rack_gain;
+                        if combined_gain != 0.0 {
+                            for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
+                                dst[0] += src[0] * combined_gain;
+                                dst[1] += src[1] * combined_gain;
+                            }
+                        }
                     }
                     continue;
                 }
