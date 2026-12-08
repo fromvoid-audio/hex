@@ -403,9 +403,17 @@ impl Callback {
                 outcome,
                 action_pending,
                 capacity_conflict,
-                false,
             )?;
-        } else if let Some(mut active) = self
+            return Ok(());
+        }
+        if let Some(result) = Self::maybe_record_deferred_stream_buffering(
+            self.transport.status(),
+            &mut self.custody,
+            output,
+        ) {
+            return result;
+        }
+        if let Some(mut active) = self
             .custody
             .active_mut()
             .and_then(ActivePublication::current_mut)
@@ -475,7 +483,6 @@ impl Callback {
         mut outcome: crate::candidate_custody::StreamOutcome,
         action_pending: bool,
         capacity_conflict: bool,
-        publish_before_stage: bool,
     ) -> Result<(), Invalid> {
         streaming::count_starvation(
             self.transport.status(),
@@ -501,10 +508,8 @@ impl Callback {
             action_pending,
             outcome,
         );
-        if publish_before_stage {
-            self.publish_transport();
-            self.publish_active_routes(false);
-        }
+        self.publish_transport();
+        self.publish_active_routes(false);
         if let Some((ticket, reason)) = rejected_action {
             self.stage_stream_outcome(ticket, action_outcomes::Outcome::Rejected(reason));
         }
@@ -518,6 +523,47 @@ impl Callback {
             return Err(error);
         }
         Ok(())
+    }
+
+    fn maybe_record_deferred_stream_buffering(
+        status: &Status,
+        custody: &mut crate::prepared::callback::subowners::PublicationCustody,
+        output: &mut [Frame],
+    ) -> Option<Result<(), Invalid>> {
+        if custody.active().is_some()
+            || !custody.deferred().is_some_and(|deferred| match deferred {
+                DeferredPublication::Ordinary(next) => next.streams.is_some(),
+                DeferredPublication::Eligible(next) => next.streaming_enabled(),
+            })
+        {
+            return None;
+        }
+        output.fill([0.0; 2]);
+        let stream_prefix = custody.stream_prefix();
+        let fault = streaming::record_outcome(
+            status,
+            custody.stream_pending_play_mut(),
+            stream_prefix,
+            false,
+            crate::candidate_custody::StreamOutcome {
+                progress: crate::candidate_custody::StreamProgress::Buffering {
+                    committed_frames: 0,
+                },
+                play_applied: false,
+                readiness_refused: false,
+                source_changed: false,
+                read_failed: false,
+                fault: None,
+                action_rejection: None,
+                action_applied: None,
+                activated: None,
+            },
+        )
+        .fault;
+        if let Some(error) = fault {
+            return Some(Err(error));
+        }
+        Some(Ok(()))
     }
 
     pub(in crate::prepared) fn render_unobserved(
@@ -566,45 +612,15 @@ impl Callback {
                 outcome,
                 action_pending,
                 capacity_conflict,
-                true,
             )?;
             return Ok(());
         }
-        if self.custody.active().is_none()
-            && self
-                .custody
-                .deferred()
-                .is_some_and(|deferred| match deferred {
-                    DeferredPublication::Ordinary(next) => next.streams.is_some(),
-                    DeferredPublication::Eligible(next) => next.streaming_enabled(),
-                })
-        {
-            output.fill([0.0; 2]);
-            let stream_prefix = self.custody.stream_prefix();
-            let fault = streaming::record_outcome(
-                self.transport.status(),
-                self.custody.stream_pending_play_mut(),
-                stream_prefix,
-                false,
-                crate::candidate_custody::StreamOutcome {
-                    progress: crate::candidate_custody::StreamProgress::Buffering {
-                        committed_frames: 0,
-                    },
-                    play_applied: false,
-                    readiness_refused: false,
-                    source_changed: false,
-                    read_failed: false,
-                    fault: None,
-                    action_rejection: None,
-                    action_applied: None,
-                    activated: None,
-                },
-            )
-            .fault;
-            if let Some(error) = fault {
-                return Err(error);
-            }
-            return Ok(());
+        if let Some(result) = Self::maybe_record_deferred_stream_buffering(
+            self.transport.status(),
+            &mut self.custody,
+            output,
+        ) {
+            return result;
         }
         if let Some(mut active) = self
             .custody
