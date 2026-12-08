@@ -362,3 +362,65 @@ fn feedback_soft_clipper_is_monotonic_and_continuous_across_knee() {
         prev_peak = peak;
     }
 }
+
+#[test]
+fn automated_handoff_preserves_controls_and_smoother_targets() {
+    struct ConstAuto {
+        id: ParameterId,
+        value: f32,
+    }
+    impl hex_lattice::NativeParameterAutomation for ConstAuto {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.id)
+        }
+        fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            (id == self.id).then_some(ParameterValue::Float(self.value))
+        }
+    }
+
+    let mut base = FILTER_DELAY_DEFINITION.default_state().unwrap();
+    for (param, val) in [
+        (parameter::DRY_DB, ParameterValue::Float(0.0)),
+        (parameter::L_ON, ParameterValue::Bool(false)),
+        (parameter::C_ON, ParameterValue::Bool(false)),
+        (parameter::R_ON, ParameterValue::Bool(false)),
+    ] {
+        base = FILTER_DELAY_DEFINITION
+            .patch_parameter(&base, param, val)
+            .unwrap();
+    }
+    let prepared =
+        FilterDelayDefinition::prepare_owned(&base, 48_000, &[parameter::DRY_DB]).unwrap();
+    let mut old_rt = prepared.create_runtime().unwrap();
+    let auto = ConstAuto {
+        id: parameter::DRY_DB,
+        value: -6.0,
+    };
+    let mut warmup = vec![[1.0_f32, 1.0]; 2048];
+    old_rt.begin_block();
+    old_rt
+        .process_block_with_automation(&mut warmup, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    old_rt.commit_block();
+    let settled_dry = warmup.last().unwrap()[0];
+    assert!(
+        (settled_dry - 0.501_187_2).abs() < 0.02,
+        "expected dry signal near -6 dB (~0.501), got {settled_dry}"
+    );
+
+    // Hand off to a fresh automated runtime and run an ordinary block (before
+    // the next producer sample arrives): dry gain must stay at the inherited
+    // automated target (~0.501) instead of snapping back toward canonical 0 dB (1.0).
+    let mut new_rt = prepared.create_runtime().unwrap();
+    assert!(new_rt.can_inherit_from(&*old_rt));
+    new_rt.inherit_from(&*old_rt);
+    let mut probe = vec![[1.0_f32, 1.0]; 2048];
+    new_rt.begin_block();
+    new_rt.process_block(&mut probe, &EMPTY_DEVICE_RESOURCES);
+    new_rt.commit_block();
+    let after_handoff = probe.last().unwrap()[0];
+    assert!(
+        (after_handoff - settled_dry).abs() < 0.02,
+        "automated->automated handoff must preserve dry_gain smoother target (~{settled_dry}), got {after_handoff}"
+    );
+}

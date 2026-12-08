@@ -605,3 +605,54 @@ fn chorus_sanitizes_non_finite_inputs_to_finite_output() {
     bypassed_rt.commit_block();
     assert!(bypassed_buf[0][0].is_infinite() && bypassed_buf[0][1].is_infinite());
 }
+
+#[test]
+fn removing_automation_with_unchanged_base_retargets_to_canonical_settings() {
+    struct ConstAuto {
+        id: ParameterId,
+        value: f32,
+    }
+    impl hex_lattice::NativeParameterAutomation for ConstAuto {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.id)
+        }
+        fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            (id == self.id).then_some(ParameterValue::Float(self.value))
+        }
+    }
+
+    let base = patch(
+        &CHORUS_DEFINITION.default_state().unwrap(),
+        parameter::DRY_WET,
+        0.5,
+    );
+    let auto_factory =
+        ChorusDefinition::prepare_owned(&base, 48_000, &[parameter::DRY_WET]).unwrap();
+    let mut old_rt = auto_factory.create_runtime().unwrap();
+    let mut buf = [[0.25_f32, -0.25]; 512];
+    let auto = ConstAuto {
+        id: parameter::DRY_WET,
+        value: 1.0,
+    };
+    old_rt.begin_block();
+    old_rt
+        .process_block_with_automation(&mut buf, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    old_rt.commit_block();
+
+    // Delete automation while keeping canonical base settings identical.
+    let plain_factory = ChorusDefinition::prepare_owned(&base, 48_000, &[]).unwrap();
+    let mut new_rt = plain_factory.create_runtime().unwrap();
+    assert!(new_rt.can_inherit_from(&*old_rt));
+    new_rt.inherit_from(&*old_rt);
+
+    let chorus = new_rt
+        .as_any()
+        .downcast_ref::<super::ChorusRuntime>()
+        .unwrap();
+    assert!(
+        (chorus.primary.targets.dry_wet - 0.5).abs() < 1e-6,
+        "removing automation with unchanged base must retarget dry_wet to 0.5, got {}",
+        chorus.primary.targets.dry_wet
+    );
+}
