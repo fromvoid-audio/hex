@@ -40,7 +40,7 @@ pub fn measure_true_peak_4x_chunk(
     }
     let chunk_end = chunk_end.min(len);
     let kernel = &*TRUE_PEAK_KERNEL;
-    let screen = TruePeakScreenTables::from_kernel(kernel);
+    let screen = &kernel.screen;
     let interior_limit = len.saturating_sub(6);
 
     const TILE: usize = 64;
@@ -85,7 +85,7 @@ pub fn measure_true_peak_4x_chunk(
                 window,
                 tile_len,
                 tile_max_l,
-                &screen,
+                screen,
                 true_peak,
             );
         }
@@ -98,7 +98,7 @@ pub fn measure_true_peak_4x_chunk(
                 window,
                 tile_len,
                 tile_max_r,
-                &screen,
+                screen,
                 true_peak,
             );
         }
@@ -117,6 +117,7 @@ pub fn measure_true_peak_4x_chunk(
 struct TruePeakKernel {
     phases: [[f64; 12]; 3],
     max_phase_l1: f64,
+    screen: TruePeakScreenTables,
 }
 
 #[derive(Clone, Copy)]
@@ -130,8 +131,8 @@ struct TruePeakScreenTables {
 }
 
 impl TruePeakScreenTables {
-    fn from_kernel(kernel: &TruePeakKernel) -> Self {
-        let [p0, p1, p2] = kernel.phases;
+    fn from_phases(phases: [[f64; 12]; 3]) -> Self {
+        let [p0, p1, p2] = phases;
         let outer6_l1 = |taps: &[f64; 12]| -> f32 {
             let sum: f64 = [0, 1, 2, 9, 10, 11]
                 .into_iter()
@@ -140,7 +141,7 @@ impl TruePeakScreenTables {
             (sum * (1.0 + 1.0e-4)) as f32
         };
         Self {
-            phases: kernel.phases,
+            phases,
             p0_f32: std::array::from_fn(|j| p0[j] as f32),
             p1_f32: std::array::from_fn(|j| p1[j] as f32),
             p2_f32: std::array::from_fn(|j| p2[j] as f32),
@@ -178,9 +179,11 @@ static TRUE_PEAK_KERNEL: LazyLock<TruePeakKernel> = LazyLock::new(|| {
         .map(|taps| taps.iter().map(|c| c.abs()).sum::<f64>())
         .fold(0.0_f64, f64::max)
         * (1.0 + 1.0e-12);
+    let screen = TruePeakScreenTables::from_phases(phases);
     TruePeakKernel {
         phases,
         max_phase_l1,
+        screen,
     }
 });
 

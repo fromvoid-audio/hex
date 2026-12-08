@@ -603,3 +603,18 @@ fn a_late_peak_that_would_overflow_is_rejected_before_applying_gain() {
     apply_normalization(&mut frames, 48_000, mode(Some(-6.0)), &control).unwrap();
     assert!(scan_finite_peak(&frames).unwrap() <= db_to_linear(-6.0) as f32);
 }
+
+#[test]
+fn measure_integrated_lufs_rejects_sub_nyquist_sample_rates() {
+    let frames = vec![[0.5_f32, 0.5_f32]; 64];
+    let control = ExportControl::default();
+    for rate in [1_u32, 1_000, 3_363, MIN_TARGET_SAMPLE_RATE - 1] {
+        assert!(
+            matches!(
+                measure_integrated_lufs(&frames, rate, &control),
+                Err(ExportError::Invalid(_))
+            ),
+            "expected sub-Nyquist rate {rate} Hz to be rejected"
+        );
+    }
+}
