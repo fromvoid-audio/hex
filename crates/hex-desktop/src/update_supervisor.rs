@@ -94,6 +94,15 @@ pub(super) fn start(
     client: hex_ui::UpdateClient,
     worker: hex_ui::UpdateWorker,
 ) -> io::Result<UpdateSupervisorHandle> {
+    start_with_interval(target, client, worker, AVAILABILITY_INTERVAL)
+}
+
+fn start_with_interval(
+    target: PathBuf,
+    client: hex_ui::UpdateClient,
+    worker: hex_ui::UpdateWorker,
+    availability_interval: Duration,
+) -> io::Result<UpdateSupervisorHandle> {
     use hex_ui::{UpdateAction, UpdateCommand, UpdateStatus};
     ManagedWorker::spawn(
         "hex-update-control",
@@ -109,7 +118,7 @@ pub(super) fn start(
             if let Some((message, failed)) = previous {
                 worker.publish(UpdateStatus::PreviousResult { message, failed });
             }
-            let mut next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+            let mut next_availability_check = Instant::now() + availability_interval;
             loop {
                 if worker_stop.load(Ordering::Acquire) {
                     break;
@@ -123,7 +132,7 @@ pub(super) fn start(
                             if worker_stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                            next_availability_check = Instant::now() + availability_interval;
                             let available = cached_availability(&target, &mut availability_cache)
                                 .unwrap_or(false);
                             worker.publish(if available {
@@ -147,13 +156,13 @@ pub(super) fn start(
                 match command {
                     UpdateCommand::DismissResult => {
                         monitor_available = true;
-                        next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                        next_availability_check = Instant::now() + availability_interval;
                         worker.publish(UpdateStatus::Idle);
                     }
                     UpdateCommand::Select(id) if delivered.is_none() && id != 0 => {
-                        monitor_available = false;
                         match select_available_receipt(&target) {
                             Ok(digest) => {
+                                monitor_available = false;
                                 selection = Some((id, digest));
                                 worker.publish(UpdateStatus::Selected(id));
                             }
@@ -192,6 +201,10 @@ pub(super) fn start(
                                 }
                                 Err(ready) => {
                                     drop(ready);
+                                    selection = None;
+                                    monitor_available = true;
+                                    next_availability_check =
+                                        Instant::now() + availability_interval;
                                     worker.publish(UpdateStatus::Failed(
                                         id,
                                         "update handoff unavailable".into(),
@@ -199,7 +212,10 @@ pub(super) fn start(
                                 }
                             },
                             Err(error) => {
-                                worker.publish(UpdateStatus::Failed(id, error.to_string()))
+                                selection = None;
+                                monitor_available = true;
+                                next_availability_check = Instant::now() + availability_interval;
+                                worker.publish(UpdateStatus::Failed(id, error.to_string()));
                             }
                         }
                     }
@@ -209,16 +225,20 @@ pub(super) fn start(
                     UpdateCommand::Cancel(id) => {
                         worker.revoke(id);
                         monitor_available = true;
-                        next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                        next_availability_check = Instant::now() + availability_interval;
+                        let mut cleared = false;
                         if selection
                             .as_ref()
                             .is_some_and(|(selected, _)| *selected == id)
                         {
                             selection = None;
-                            worker.publish(UpdateStatus::Idle);
+                            cleared = true;
                         }
                         if delivered == Some(id) {
                             delivered = None;
+                            cleared = true;
+                        }
+                        if cleared {
                             worker.publish(UpdateStatus::Idle);
                         }
                     }
@@ -686,5 +706,67 @@ mod tests {
         killer.join().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn failed_select_and_prepare_restore_availability_monitoring() {
+        use hex_ui::{UpdateAction, UpdateCommand, UpdateStatus};
+
+        let fixture = Fixture::new();
+        let target = fixture.0.join("hex.app");
+        fs::create_dir(&target).unwrap();
+        let (client, worker) = hex_ui::update_channel();
+        let mut handle = start_with_interval(
+            target.clone(),
+            client.clone(),
+            worker,
+            Duration::from_millis(10),
+        )
+        .unwrap();
+
+        let wait_for = |pred: &dyn Fn(&UpdateStatus) -> bool| -> UpdateStatus {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let status = client.status();
+                if pred(&status) {
+                    return status;
+                }
+                assert!(Instant::now() < deadline, "timed out waiting for status");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+
+        // 1. Failed Select must not disable background availability monitoring.
+        client.send(UpdateCommand::Select(1)).unwrap();
+        let failed = wait_for(&|s| matches!(s, UpdateStatus::Failed(1, _)));
+        assert!(matches!(failed, UpdateStatus::Failed(1, _)));
+
+        let (pending, installed) = receipt_paths(&target).unwrap();
+        fs::create_dir_all(pending.parent().unwrap()).unwrap();
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::write(&installed, b"installed-v1").unwrap();
+        fs::write(&pending, b"pending-v2").unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Available));
+
+        // 2. Failed Prepare must clear selection and restore background monitoring.
+        client.send(UpdateCommand::Select(2)).unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Selected(2)));
+        fs::write(&pending, b"pending-v3").unwrap();
+        client
+            .send(UpdateCommand::Prepare {
+                id: 2,
+                action: UpdateAction::InstallOnQuit,
+            })
+            .unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Failed(2, _)));
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Available));
+
+        // 3. Cancel after Select emits at most one Idle status and restores monitoring.
+        client.send(UpdateCommand::Select(3)).unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Selected(3)));
+        client.send(UpdateCommand::Cancel(3)).unwrap();
+        let _ = wait_for(&|s| matches!(s, UpdateStatus::Idle));
+
+        handle.shutdown();
     }
 }
