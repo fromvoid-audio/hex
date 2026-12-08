@@ -739,7 +739,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | --- | --- |
 | add track / add midi track / add midi clip | `t` / `command+shift+t` / `command+shift+m` |
 | rename selected track or locator | `command+r` |
-| solo / additive solo | `s` / `shift+s` |
+| solo / additive solo selected track(s) (primary global hotkey) | `s` / `shift+s` |
 | mute / unmute selected track(s) (primary global hotkey) | `\` |
 | split clip or section at selection edges / cursor | `e` |
 | group selected clips (or extract event) | `g` |
