@@ -317,15 +317,17 @@ impl MultisampleInstrumentRuntime {
         let source_frames_f64 = fading.voice.source_frames as f64;
         let release_frames = fading.voice.release_frames;
 
+        let start_pos = fading.voice.position;
         match pcm {
             DeviceResourcePcm::Stereo(stereo) => {
-                for dst in acc.iter_mut() {
+                for (i, dst) in acc.iter_mut().enumerate() {
+                    let pos = start_pos + step * (i as f64);
                     let elapsed = fading.voice.age.saturating_sub(fading.fade_start_age);
                     if elapsed < fade_len {
                         let env = Self::voice_env(&fading.voice);
-                        if env > 0.0 && fading.voice.position < source_frames_f64 {
+                        if env > 0.0 && pos < source_frames_f64 {
                             let declick = 1.0 - (elapsed as f64 / fade_len as f64);
-                            let sample = interpolate_stereo(stereo, fading.voice.position);
+                            let sample = interpolate_stereo(stereo, pos);
                             let extra_gain = fading.frozen_occurrence_gain * declick;
                             let scale =
                                 env * zone_gain * vel * master_gain * midi_gain * extra_gain;
@@ -334,8 +336,9 @@ impl MultisampleInstrumentRuntime {
                         }
                     }
                     fading.voice.age = fading.voice.age.saturating_add(1);
-                    fading.voice.position += step;
-                    if fading.voice.position >= source_frames_f64
+                    let next_pos = start_pos + step * ((i + 1) as f64);
+                    fading.voice.position = next_pos;
+                    if next_pos >= source_frames_f64
                         || fading.voice.gate_age.is_some_and(|gate| {
                             fading.voice.age.saturating_sub(gate) >= release_frames
                         })
@@ -346,13 +349,14 @@ impl MultisampleInstrumentRuntime {
                 }
             }
             DeviceResourcePcm::Mono(mono) => {
-                for dst in acc.iter_mut() {
+                for (i, dst) in acc.iter_mut().enumerate() {
+                    let pos = start_pos + step * (i as f64);
                     let elapsed = fading.voice.age.saturating_sub(fading.fade_start_age);
                     if elapsed < fade_len {
                         let env = Self::voice_env(&fading.voice);
-                        if env > 0.0 && fading.voice.position < source_frames_f64 {
+                        if env > 0.0 && pos < source_frames_f64 {
                             let declick = 1.0 - (elapsed as f64 / fade_len as f64);
-                            let sample = interpolate_mono(mono, fading.voice.position);
+                            let sample = interpolate_mono(mono, pos);
                             let extra_gain = fading.frozen_occurrence_gain * declick;
                             let scale =
                                 env * zone_gain * vel * master_gain * midi_gain * extra_gain;
@@ -361,8 +365,9 @@ impl MultisampleInstrumentRuntime {
                         }
                     }
                     fading.voice.age = fading.voice.age.saturating_add(1);
-                    fading.voice.position += step;
-                    if fading.voice.position >= source_frames_f64
+                    let next_pos = start_pos + step * ((i + 1) as f64);
+                    fading.voice.position = next_pos;
+                    if next_pos >= source_frames_f64
                         || fading.voice.gate_age.is_some_and(|gate| {
                             fading.voice.age.saturating_sub(gate) >= release_frames
                         })

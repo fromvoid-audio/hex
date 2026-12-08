@@ -541,6 +541,9 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
     }
 
     fn copy_history_from(&mut self, previous: &dyn MutableMidiProcessorRuntime) {
+        if !self.can_copy_history_from(previous) {
+            return;
+        }
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };

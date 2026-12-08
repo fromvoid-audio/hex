@@ -261,7 +261,7 @@ impl ShifterRuntime {
                     let weights = if ch == 1 && phases == ch0_phases {
                         ch0_weights
                     } else {
-                        let w0 = 0.5 * (1.0 - (TAU * phases[0]).cos());
+                        let w0 = 0.5 * (1.0 - hex_dsp::fast_sin_half_pi_f64(4.0 * phases[0] + 1.0));
                         let w = [w0, 1.0 - w0];
                         if ch == 0 {
                             ch0_phases = phases;
@@ -367,8 +367,8 @@ impl ShifterRuntime {
         let wet_out = if targets.drive_enabled {
             let drive_norm = shifter_drive_norm();
             [
-                ((toned[0] * 2.0).tanh() / drive_norm) * output_linear,
-                ((toned[1] * 2.0).tanh() / drive_norm) * output_linear,
+                (hex_dsp::fast_tanh_f64(toned[0] * 2.0) / drive_norm) * output_linear,
+                (hex_dsp::fast_tanh_f64(toned[1] * 2.0) / drive_norm) * output_linear,
             ]
         } else {
             [toned[0] * output_linear, toned[1] * output_linear]

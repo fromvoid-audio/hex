@@ -98,7 +98,7 @@ impl ChannelState {
     pub(super) fn eval_lfo_wrapped(&mut self, p: f64, shape: u32) -> f64 {
         let sh = self.advance_sh(p);
         match shape {
-            0 => (std::f64::consts::TAU * p).sin(),
+            0 => hex_dsp::fast_sin_half_pi_f64(4.0 * p),
             1 => {
                 if p < 0.25 {
                     4.0 * p
