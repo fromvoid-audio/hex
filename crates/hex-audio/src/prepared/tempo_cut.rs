@@ -96,7 +96,7 @@ impl Publication {
 
 impl Callback {
     pub(super) fn verified_tempo_cut_due(&mut self, frames: Option<usize>) -> bool {
-        if self.custody.held_retirement().is_some() {
+        if !self.custody.can_return_publication() {
             return false;
         }
         let Some(next) = self.deferred_eligible() else {
@@ -219,7 +219,7 @@ impl Callback {
         let Some(next) = self.deferred_ordinary() else {
             return true;
         };
-        if self.custody.held_retirement().is_some() {
+        if !self.custody.can_return_publication() {
             return false;
         }
         let old = self.custody.active().and_then(ActivePublication::ordinary);

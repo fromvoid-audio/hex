@@ -62,7 +62,8 @@ impl Callback {
         // A candidate with a transient release-capacity refusal remains owned
         // here while the previous runtime continues to render and drain tails.
         // The queue gate prevents a second graph from being admitted meanwhile.
-        if (self.custody.active().is_none() || !self.custody.retired().is_full())
+        if self.custody.can_return_publication()
+            && (self.custody.active().is_none() || !self.custody.retired().is_full())
             && let Some(mut next) = self.take_deferred_ordinary()
         {
             self.trace_audio(

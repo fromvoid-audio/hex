@@ -206,6 +206,7 @@ impl Callback {
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let native_endpoints_drained = true;
         self.custody.held_retirement().is_none()
+            && self.custody.deferred().is_none()
             && self.custody.publications().is_empty()
             && native_endpoints_drained
     }

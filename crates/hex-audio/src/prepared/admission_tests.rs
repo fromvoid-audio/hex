@@ -139,6 +139,109 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
     control.reclaim();
 }
 
+fn test_ordinary_publication(
+    revision: u64,
+    policy: PublicationPolicy,
+    playback: Playback,
+) -> Box<Publication> {
+    Box::new(Publication {
+        pcm_frames: 0,
+        forwarded_pcm: false,
+        revision,
+        control_context_generation: 0,
+        explicit_control_context: false,
+        source_context: None,
+        policy,
+        fresh_runtime_cancellation: None,
+        scheduled_cut_frame: None,
+        streams: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        native_references: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        native_continuation: None,
+        playback: Box::new(playback),
+    })
+}
+
+#[test]
+fn held_retirement_prevents_deferred_advance_from_overwriting_and_dropping_on_callback() {
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    for revision in 10..10 + RETIRED as u64 {
+        callback
+            .custody
+            .retired_mut()
+            .push(ReturnedPublication::Ordinary(test_ordinary_publication(
+                revision,
+                PublicationPolicy::InstallFreshRuntime,
+                graph().0,
+            )))
+            .unwrap();
+    }
+    let (held_graph, held_weak, _, _) = session_audio_graph();
+    callback
+        .custody
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(
+            test_ordinary_publication(99, PublicationPolicy::InstallFreshRuntime, held_graph),
+        )));
+    let fence = control.capture_fresh_runtime_fence().unwrap();
+    control.stop();
+    let (deferred_graph, deferred_weak, _, _) = session_audio_graph();
+    callback
+        .custody
+        .set_deferred(DeferredPublication::Ordinary(test_ordinary_publication(
+            100,
+            PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
+            deferred_graph,
+        )));
+
+    let mut output = [[0.0; 2]; 8];
+    callback.render(&mut output).unwrap();
+    assert!(
+        held_weak.upgrade().is_some(),
+        "held_retirement must never be overwritten and dropped on the audio callback thread"
+    );
+    assert!(deferred_weak.upgrade().is_some());
+    assert!(callback.custody.held_retirement().is_some());
+    assert!(callback.custody.deferred().is_some());
+
+    assert_eq!(control.reclaim(), RETIRED);
+    callback.begin_block();
+    assert!(callback.custody.held_retirement().is_none());
+    assert!(callback.custody.deferred().is_none());
+    assert_eq!(control.reclaim(), 2);
+    assert!(held_weak.upgrade().is_none());
+    assert!(deferred_weak.upgrade().is_none());
+}
+
+#[test]
+fn drain_candidate_custody_on_control_drains_all_three_custody_slots() {
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    let (held_graph, held_weak, _, _) = session_audio_graph();
+    let (deferred_graph, deferred_weak, _, _) = session_audio_graph();
+    let (queued_graph, queued_weak, _, _) = session_audio_graph();
+    callback
+        .custody
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(
+            test_ordinary_publication(1, PublicationPolicy::InstallFreshRuntime, held_graph),
+        )));
+    callback
+        .custody
+        .set_deferred(DeferredPublication::Ordinary(test_ordinary_publication(
+            2,
+            PublicationPolicy::InstallFreshRuntime,
+            deferred_graph,
+        )));
+    control.publish(queued_graph).unwrap();
+
+    assert!(callback.drain_candidate_custody_on_control());
+    assert!(callback.custody.held_retirement().is_none());
+    assert!(callback.custody.deferred().is_none());
+    assert!(callback.custody.publications().is_empty());
+    assert!(held_weak.upgrade().is_none());
+    assert!(deferred_weak.upgrade().is_none());
+    assert!(queued_weak.upgrade().is_none());
+}
+
 #[test]
 fn command_cut_distinguishes_captured_prefix_and_stop_boundary() {
     assert_eq!(

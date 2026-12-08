@@ -34,7 +34,9 @@ impl Callback {
             }
         }
         use crate::candidate_custody::InstallDecision;
-        if self.custody.active().is_some() && self.custody.retired().is_full() {
+        if !self.custody.can_return_publication()
+            || (self.custody.active().is_some() && self.custody.retired().is_full())
+        {
             if (confirmed_insert || local_removal_started)
                 && let Some(mut next) = self.take_deferred_eligible()
             {
