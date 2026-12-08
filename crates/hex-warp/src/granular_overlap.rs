@@ -396,11 +396,15 @@ impl GranularOverlap {
     pub fn drain(&mut self, output: &mut [Frame]) -> Result<(), Error> {
         let count = u64::try_from(output.len())
             .map_err(|_| Error::Invalid("granular drain length overflow"))?;
-        if count > self.total - self.cursor || output.len() > self.samples.len() {
+        let capacity = self.samples.len();
+        if count > self.total - self.cursor || output.len() > capacity {
             return Err(Error::Invalid("granular drain exceeds available extent"));
         }
+        if output.is_empty() {
+            return Ok(());
+        }
+        let mut index = (self.cursor % capacity as u64) as usize;
         for target in output {
-            let index = (self.cursor % self.samples.len() as u64) as usize;
             let gain = if self.weights[index] > 1e-12 {
                 1.0 / self.weights[index]
             } else {
@@ -410,6 +414,10 @@ impl GranularOverlap {
             self.samples[index] = [0.0; 2];
             self.weights[index] = 0.0;
             self.cursor += 1;
+            index += 1;
+            if index == capacity {
+                index = 0;
+            }
         }
         Ok(())
     }

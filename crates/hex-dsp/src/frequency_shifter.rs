@@ -446,6 +446,108 @@ impl FrequencyShifter {
         let mode = self.mode;
         let tail_limit = self.tail_limit;
 
+        // Dry fast path (`wet == 0.0`): output is unchanged input, so skip all
+        // carrier trig while keeping phase, silence counter, and Hilbert state
+        // bit-identical to `process_frame`.
+        if wet == 0.0 {
+            let static_phase = inc_l == 0.0 && inc_r == 0.0;
+            for frame in frames.iter() {
+                let input = [f64::from(frame[0]), f64::from(frame[1])];
+                if !static_phase {
+                    self.phase_cycles[0] = wrap_phase_step(self.phase_cycles[0] + inc_l);
+                    self.phase_cycles[1] = wrap_phase_step(self.phase_cycles[1] + inc_r);
+                }
+                if !input[0].is_finite() || !input[1].is_finite() {
+                    continue;
+                }
+                let silent = input[0] == 0.0 && input[1] == 0.0;
+                if silent {
+                    self.silent_frames = self.silent_frames.saturating_add(1).min(tail_limit);
+                } else {
+                    self.silent_frames = 0;
+                }
+                if mode == ShiftMode::Frequency && !(silent && self.is_quiescent()) {
+                    let _ = HilbertChannel::process_stereo(&mut self.hilbert, input);
+                    if silent && self.silent_frames >= tail_limit {
+                        self.hilbert[0].reset();
+                        self.hilbert[1].reset();
+                    }
+                }
+            }
+            return;
+        }
+
+        // Constant-carrier fast path (`inc_l == 0.0 && inc_r == 0.0`): carrier
+        // phase is invariant across the block, so evaluate trig once outside
+        // the sample loop.
+        if inc_l == 0.0 && inc_r == 0.0 {
+            let phase_l = self.phase_cycles[0];
+            let phase_r = if phase_offset == 0.0 {
+                self.phase_cycles[1]
+            } else {
+                wrap_phase_offset(self.phase_cycles[1] + phase_offset)
+            };
+            let (sin_l, cos_l, sin_r, cos_r) = match mode {
+                ShiftMode::Frequency => {
+                    let (sl, cl) = (TAU * phase_l).sin_cos();
+                    let (sr, cr) = if phase_r == phase_l {
+                        (sl, cl)
+                    } else {
+                        (TAU * phase_r).sin_cos()
+                    };
+                    (sl, cl, sr, cr)
+                }
+                ShiftMode::Ring => {
+                    let cl = (TAU * phase_l).cos();
+                    let cr = if phase_r == phase_l {
+                        cl
+                    } else {
+                        (TAU * phase_r).cos()
+                    };
+                    (0.0, cl, 0.0, cr)
+                }
+            };
+            for frame in frames {
+                let input = [f64::from(frame[0]), f64::from(frame[1])];
+                if !input[0].is_finite() || !input[1].is_finite() {
+                    continue;
+                }
+                let silent = input[0] == 0.0 && input[1] == 0.0;
+                if silent {
+                    self.silent_frames = self.silent_frames.saturating_add(1).min(tail_limit);
+                } else {
+                    self.silent_frames = 0;
+                }
+                let processed = match mode {
+                    ShiftMode::Frequency => {
+                        if silent && self.is_quiescent() {
+                            [0.0, 0.0]
+                        } else {
+                            let ([ia, ib], [qa, qb]) =
+                                HilbertChannel::process_stereo(&mut self.hilbert, input);
+                            if silent && self.silent_frames >= tail_limit {
+                                self.hilbert[0].reset();
+                                self.hilbert[1].reset();
+                            }
+                            [ia * cos_l - qa * sin_l, ib * cos_r - qb * sin_r]
+                        }
+                    }
+                    ShiftMode::Ring => [input[0] * cos_l, input[1] * cos_r],
+                };
+                let out = if wet == 1.0 {
+                    processed
+                } else {
+                    [
+                        input[0] * dry + processed[0] * wet,
+                        input[1] * dry + processed[1] * wet,
+                    ]
+                };
+                frame[0] = out[0] as f32;
+                frame[1] = out[1] as f32;
+            }
+            return;
+        }
+
         for frame in frames {
             let input = [f64::from(frame[0]), f64::from(frame[1])];
             let phase_l = self.phase_cycles[0];
@@ -496,9 +598,7 @@ impl FrequencyShifter {
                     [input[0] * cos_l, input[1] * cos_r]
                 }
             };
-            let out = if wet == 0.0 {
-                input
-            } else if wet == 1.0 {
+            let out = if wet == 1.0 {
                 processed
             } else {
                 [
@@ -917,6 +1017,34 @@ mod tests {
                 stereo_phase_degrees: 90.0,
                 dry_wet: 0.5,
             },
+            FrequencyShiftParameters {
+                mode: ShiftMode::Frequency,
+                shift_hz: 0.0,
+                stereo_spread_hz: 0.0,
+                stereo_phase_degrees: 90.0,
+                dry_wet: 0.75,
+            },
+            FrequencyShiftParameters {
+                mode: ShiftMode::Ring,
+                shift_hz: 0.0,
+                stereo_spread_hz: 0.0,
+                stereo_phase_degrees: 120.0,
+                dry_wet: 1.0,
+            },
+            FrequencyShiftParameters {
+                mode: ShiftMode::Frequency,
+                shift_hz: 120.0,
+                stereo_spread_hz: 10.0,
+                stereo_phase_degrees: 45.0,
+                dry_wet: 0.0,
+            },
+            FrequencyShiftParameters {
+                mode: ShiftMode::Ring,
+                shift_hz: 220.0,
+                stereo_spread_hz: 0.0,
+                stereo_phase_degrees: 0.0,
+                dry_wet: 0.0,
+            },
         ] {
             let mut scalar = FrequencyShifter::new(sr, params).unwrap();
             let mut block = FrequencyShifter::new(sr, params).unwrap();
@@ -938,6 +1066,32 @@ mod tests {
                     .collect::<Vec<_>>(),
                 "params={params:?}"
             );
+            // After dry_wet == 0.0 blocks, turning wet back up must stay bit-exact
+            // (verifying Hilbert and oscillator phase state remained synchronized).
+            if params.dry_wet == 0.0 {
+                let mut wet_params = params;
+                wet_params.dry_wet = 1.0;
+                scalar.set_parameters(wet_params).unwrap();
+                block.set_parameters(wet_params).unwrap();
+                let mut s_follow = input.clone();
+                for frame in &mut s_follow {
+                    let out = scalar.process_frame([f64::from(frame[0]), f64::from(frame[1])]);
+                    *frame = [out[0] as f32, out[1] as f32];
+                }
+                let mut b_follow = input.clone();
+                block.process_block(&mut b_follow);
+                assert_eq!(
+                    b_follow
+                        .iter()
+                        .map(|f| f.map(f32::to_bits))
+                        .collect::<Vec<_>>(),
+                    s_follow
+                        .iter()
+                        .map(|f| f.map(f32::to_bits))
+                        .collect::<Vec<_>>(),
+                    "post-dry follow-up params={params:?}"
+                );
+            }
         }
     }
 }
