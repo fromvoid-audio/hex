@@ -62,6 +62,18 @@ pub(crate) struct ClipMetadata {
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
     pub(crate) musical_repeat: Option<MusicalRepeat>,
 }
+
+impl ClipMetadata {
+    fn is_neutral(&self) -> bool {
+        self.source_phase == 0
+            && !self.reversed
+            && self.fade.is_none()
+            && self.streamed.is_none()
+            && self.sparse.is_none()
+            && self.musical_repeat.is_none()
+            && self.gain == 1.0
+    }
+}
 impl Clip {
     /// The frame range outside which this clip never renders.
     pub(crate) fn index_bounds(&self) -> (u64, u64) {
@@ -165,13 +177,7 @@ impl Clip {
         }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.source_phase = phase;
-            if phase == 0
-                && metadata.fade.is_none()
-                && metadata.streamed.is_none()
-                && metadata.sparse.is_none()
-                && metadata.musical_repeat.is_none()
-                && metadata.gain == 1.0
-            {
+            if metadata.is_neutral() {
                 self.metadata = None;
             }
         } else if phase != 0 {
@@ -223,14 +229,7 @@ impl Clip {
         let fade = (!fade.is_neutral()).then_some(fade);
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.fade = fade;
-            if fade.is_none()
-                && metadata.source_phase == 0
-                && !metadata.reversed
-                && metadata.streamed.is_none()
-                && metadata.sparse.is_none()
-                && metadata.musical_repeat.is_none()
-                && metadata.gain == 1.0
-            {
+            if metadata.is_neutral() {
                 self.metadata = None;
             }
         } else if fade.is_some() {
@@ -263,13 +262,7 @@ impl Clip {
     fn apply_linear_gain(mut self, linear: f32) -> Self {
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.gain = linear;
-            if linear == 1.0
-                && metadata.source_phase == 0
-                && metadata.fade.is_none()
-                && metadata.streamed.is_none()
-                && metadata.sparse.is_none()
-                && metadata.musical_repeat.is_none()
-            {
+            if metadata.is_neutral() {
                 self.metadata = None;
             }
         } else if linear != 1.0 {
@@ -952,5 +945,28 @@ mod tests {
                 "expected non-finite sample at flat index {sample_idx} ({bad:?}) to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn reversed_metadata_survives_neutral_phase_and_unity_gain_updates() {
+        let audio = Audio::new(48_000, vec![[0.25, -0.25]; 8]).unwrap();
+        let mut clip = Clip::region(audio, 0, 8, 0, 8, true).unwrap();
+        clip.metadata = Some(Box::new(ClipMetadata {
+            gain: 1.0,
+            source_phase: 0,
+            reversed: true,
+            fade: None,
+            streamed: None,
+            sparse: None,
+            musical_repeat: None,
+        }));
+        let clip = clip
+            .with_source_phase(0)
+            .unwrap()
+            .with_gain(hex_project::ClipGain::UNITY);
+        assert!(
+            clip.metadata.as_ref().is_some_and(|m| m.reversed),
+            "reversed flag must survive neutral phase and unity gain"
+        );
     }
 }

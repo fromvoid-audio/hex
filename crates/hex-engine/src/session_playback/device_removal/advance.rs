@@ -290,12 +290,12 @@ impl SessionPlayback {
     pub(crate) fn stage_foreign_main_pass_delay(
         &mut self,
         binding: hex_lattice_contract::ForeignProcessorBinding,
-        delay: hex_lattice::MainPassDelay,
+        delay: &hex_lattice::MainPassDelay,
     ) -> bool {
         if self.pending_foreign_main_pass() != Some((binding, delay.latency_frames())) {
             return false;
         }
-        self.device_transitions.main_pass_delay = Some(delay);
+        delay.copy_into(&mut self.device_transitions.main_pass_delay);
         true
     }
 
@@ -341,12 +341,11 @@ impl SessionPlayback {
         else {
             return false;
         };
-        let Some(delay) = previous.committed_return_off_main_pass(identity.owner(), needed_floor)
-        else {
-            return false;
-        };
-        self.device_transitions.main_pass_delay = Some(delay);
-        true
+        previous.write_committed_return_off_main_pass(
+            identity.owner(),
+            needed_floor,
+            &mut self.device_transitions.main_pass_delay,
+        )
     }
 
     pub(crate) fn pending_foreign_track_pass(
@@ -388,11 +387,10 @@ impl SessionPlayback {
         else {
             return false;
         };
-        let Some(delay) = previous.committed_return_main_pass(needed_floor) else {
-            return false;
-        };
-        self.device_transitions.main_pass_delay = Some(delay);
-        true
+        previous.write_committed_return_main_pass(
+            needed_floor,
+            &mut self.device_transitions.main_pass_delay,
+        )
     }
 
     pub(crate) fn expected_foreign_pass_frame(

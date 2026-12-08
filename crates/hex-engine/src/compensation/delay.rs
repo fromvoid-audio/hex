@@ -674,11 +674,6 @@ impl DelayPair {
         self.scratch_any_bits = self.committed_any_bits;
     }
 
-    pub(super) fn committed_main_pass_delay(&self) -> Option<hex_lattice::MainPassDelay> {
-        let (frames, next) = self.committed_main_pass_pcm()?;
-        hex_lattice::MainPassDelay::copy_committed_ring(frames, next)
-    }
-
     pub(super) fn committed_main_pass_pcm(&self) -> Option<(&[Frame], usize)> {
         let ring = &self.ring;
         let bank = if self.direct_commit {

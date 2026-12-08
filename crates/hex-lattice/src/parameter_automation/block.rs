@@ -1,5 +1,17 @@
 use super::*;
 
+enum BeatSample<'a> {
+    Point(&'a PreparedParameterAutomationPoint),
+    Constant {
+        normalized: f32,
+        canonical: CanonicalValue,
+    },
+    Interpolated {
+        lane: &'a PreparedParameterAutomationLane,
+        normalized: f32,
+    },
+}
+
 pub struct ParameterAutomationBlock<'a> {
     pub(super) program: &'a PreparedParameterAutomation,
     pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
@@ -44,6 +56,97 @@ impl ParameterAutomationBlock<'_> {
             .host_bypass()
     }
 
+    /// Returns `Some(bypassed)` when the effective host-bypass state is constant
+    /// across all `0..self.frames`, avoiding per-sample binary searches in
+    /// `RuntimeEntry`. Returns `None` when per-sample evaluation is required.
+    pub fn host_bypass_constant_in_block(&self, default_bypassed: bool) -> Option<bool> {
+        if self.frames == 0 {
+            return Some(default_bypassed);
+        }
+        if let Some((input_target, input)) = self.input
+            && input_target == DeviceAutomationTarget::HostBypass
+        {
+            return Some(input.host_bypass().unwrap_or(default_bypassed));
+        }
+        let Some(index) = self.program.host_bypass else {
+            return Some(default_bypassed);
+        };
+        if self.external.is_some_and(|ext| {
+            ext.targets()
+                .binary_search(&DeviceAutomationTarget::HostBypass)
+                .is_ok()
+        }) {
+            return None;
+        }
+        let Some(clock) = self.clock else {
+            return Some(default_bypassed);
+        };
+        let (min_beat, max_beat) = clock.arrangement_beat_range(0, self.frames)?;
+        let lane = self.program.lanes.get(index)?;
+        if !lane.touch.is_empty() {
+            let spans = self.program.touch.get(lane.touch.clone())?;
+            if min_beat == max_beat {
+                return Some(
+                    self.value_at_beat(index, min_beat)
+                        .and_then(CanonicalValue::host_bypass)
+                        .unwrap_or(default_bypassed),
+                );
+            }
+            let pos = spans.partition_point(|span| span.end_beat <= min_beat);
+            if spans
+                .get(pos)
+                .is_some_and(|span| span.start_beat <= max_beat)
+            {
+                return None;
+            }
+        }
+        match &lane.source {
+            PreparedLaneSource::BaseFallback => Some(default_bypassed),
+            PreparedLaneSource::Curve {
+                constant: Some(value),
+                ..
+            } => Some(value.host_bypass().unwrap_or(default_bypassed)),
+            PreparedLaneSource::Curve {
+                points,
+                constant: None,
+            } => {
+                if min_beat == max_beat {
+                    return Some(
+                        self.value_at_beat(index, min_beat)
+                            .and_then(CanonicalValue::host_bypass)
+                            .unwrap_or(default_bypassed),
+                    );
+                }
+                let points = self.program.points.get(points.clone())?;
+                let next_min = points.partition_point(|p| p.point.beat_raw <= min_beat);
+                let next_max = points.partition_point(|p| p.point.beat_raw <= max_beat);
+                if next_min != next_max {
+                    return None;
+                }
+                if next_min == 0 {
+                    Some(
+                        points
+                            .first()
+                            .and_then(|p| p.canonical.host_bypass())
+                            .unwrap_or(default_bypassed),
+                    )
+                } else {
+                    let left = &points[next_min - 1];
+                    match points.get(next_min) {
+                        Some(right)
+                            if !left.point.step
+                                && !lane.mapping.discrete()
+                                && left.point.normalized != right.point.normalized =>
+                        {
+                            None
+                        }
+                        _ => Some(left.canonical.host_bypass().unwrap_or(default_bypassed)),
+                    }
+                }
+            }
+        }
+    }
+
     fn host_gain_frame(
         &self,
         target: DeviceAutomationTarget,
@@ -75,31 +178,32 @@ impl ParameterAutomationBlock<'_> {
         external.targets().binary_search(&target).ok()?;
         Some(external.value_at(target, offset)?.get())
     }
-    fn normalized_at_beat(&self, index: usize, beat: u64) -> Option<f32> {
+    fn evaluate_at_beat(&self, index: usize, beat: u64) -> Option<BeatSample<'_>> {
         let lane = self.program.lanes.get(index)?;
         if !lane.touch.is_empty() {
             let spans = self.program.touch.get(lane.touch.clone())?;
             let next = spans.partition_point(|span| span.start_beat <= beat);
-            if let Some(span) = next.checked_sub(1).and_then(|index| spans.get(index))
+            if let Some(span) = next.checked_sub(1).and_then(|i| spans.get(i))
                 && beat < span.end_beat
             {
                 let steps = self.program.points.get(span.points.clone())?;
                 let point = steps.partition_point(|point| point.point.beat_raw <= beat);
-                return steps
-                    .get(point.checked_sub(1)?)
-                    .map(|point| point.point.normalized);
+                return steps.get(point.checked_sub(1)?).map(BeatSample::Point);
             }
         }
         let PreparedLaneSource::Curve { points, constant } = &lane.source else {
             return None;
         };
         let points = self.program.points.get(points.clone())?;
-        if constant.is_some() {
-            return points.first().map(|point| point.point.normalized);
+        if let Some(value) = constant {
+            return Some(BeatSample::Constant {
+                normalized: points.first()?.point.normalized,
+                canonical: *value,
+            });
         }
         let next = points.partition_point(|point| point.point.beat_raw <= beat);
         if next == 0 {
-            return points.first().map(|point| point.point.normalized);
+            return points.first().map(BeatSample::Point);
         }
         let left = points.get(next - 1)?;
         match points.get(next) {
@@ -112,13 +216,19 @@ impl ParameterAutomationBlock<'_> {
                     elapsed as f64 / span as f64,
                     left.point.curve_tension_millis,
                 );
-                Some(
-                    (f64::from(left.point.normalized)
-                        + (f64::from(right.point.normalized) - f64::from(left.point.normalized))
-                            * shaped) as f32,
-                )
+                let normalized = (f64::from(left.point.normalized)
+                    + (f64::from(right.point.normalized) - f64::from(left.point.normalized))
+                        * shaped) as f32;
+                Some(BeatSample::Interpolated { lane, normalized })
             }
-            _ => Some(left.point.normalized),
+            _ => Some(BeatSample::Point(left)),
+        }
+    }
+    fn normalized_at_beat(&self, index: usize, beat: u64) -> Option<f32> {
+        match self.evaluate_at_beat(index, beat)? {
+            BeatSample::Point(point) => Some(point.point.normalized),
+            BeatSample::Constant { normalized, .. } => Some(normalized),
+            BeatSample::Interpolated { normalized, .. } => Some(normalized),
         }
     }
     fn external_value(
@@ -136,48 +246,10 @@ impl ParameterAutomationBlock<'_> {
             .ok()
     }
     fn value_at_beat(&self, index: usize, beat: u64) -> Option<CanonicalValue> {
-        let lane = self.program.lanes.get(index)?;
-        if !lane.touch.is_empty() {
-            let spans = self.program.touch.get(lane.touch.clone())?;
-            let next = spans.partition_point(|span| span.start_beat <= beat);
-            if let Some(span) = next.checked_sub(1).and_then(|index| spans.get(index))
-                && beat < span.end_beat
-            {
-                let steps = self.program.points.get(span.points.clone())?;
-                let point = steps.partition_point(|point| point.point.beat_raw <= beat);
-                return steps
-                    .get(point.checked_sub(1)?)
-                    .map(|point| point.canonical);
-            }
-        }
-        let PreparedLaneSource::Curve { points, constant } = &lane.source else {
-            return None;
-        };
-        if let Some(value) = constant {
-            return Some(*value);
-        }
-        let points = self.program.points.get(points.clone())?;
-        let next = points.partition_point(|point| point.point.beat_raw <= beat);
-        if next == 0 {
-            return Some(points.first()?.canonical);
-        }
-        let left = points.get(next - 1)?;
-        match points.get(next) {
-            Some(right)
-                if !left.point.step && !lane.mapping.discrete() && beat != left.point.beat_raw =>
-            {
-                let span = right.point.beat_raw.checked_sub(left.point.beat_raw)?;
-                let elapsed = beat.checked_sub(left.point.beat_raw)?;
-                let shaped = curve_shape(
-                    elapsed as f64 / span as f64,
-                    left.point.curve_tension_millis,
-                );
-                let normalized = (f64::from(left.point.normalized)
-                    + (f64::from(right.point.normalized) - f64::from(left.point.normalized))
-                        * shaped) as f32;
-                lane.mapping.value(normalized).ok()
-            }
-            _ => Some(left.canonical),
+        match self.evaluate_at_beat(index, beat)? {
+            BeatSample::Point(point) => Some(point.canonical),
+            BeatSample::Constant { canonical, .. } => Some(canonical),
+            BeatSample::Interpolated { lane, normalized } => lane.mapping.value(normalized).ok(),
         }
     }
     fn clockless_lane_value(&self, index: usize) -> Option<ParameterValue> {

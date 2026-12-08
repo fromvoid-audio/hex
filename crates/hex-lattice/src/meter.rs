@@ -122,20 +122,31 @@ impl DeviceMeter {
     /// Unity lanes are exact; fader normalization carries f32 rounding only.
     /// Muted/zero-gain lanes contribute no measured signal.
     pub fn observe_mixed(&self, frames: &[[f32; 2]], gains: [f32; 2], input: bool) {
-        let mut peaks = [0.0_f32; 2];
+        let mut raw_peaks = [0.0_f32; 2];
         for frame in frames {
-            for channel in 0..2 {
-                if gains[channel] > 0.0 {
-                    let value = (frame[channel] / gains[channel]).abs();
-                    if value.is_finite() {
-                        peaks[channel] = peaks[channel].max(value);
-                    }
+            let l = frame[0].abs();
+            if l.is_finite() {
+                raw_peaks[0] = raw_peaks[0].max(l);
+            }
+            let r = frame[1].abs();
+            if r.is_finite() {
+                raw_peaks[1] = raw_peaks[1].max(r);
+            }
+        }
+        let mut peaks = [0.0_f32; 2];
+        for channel in 0..2 {
+            if gains[channel] > 0.0 && raw_peaks[channel] > 0.0 {
+                let value = raw_peaks[channel] / gains[channel];
+                if value.is_finite() {
+                    peaks[channel] = value;
                 }
             }
         }
         if input {
-            self.input
-                .fetch_max(peaks[0].max(peaks[1]).to_bits(), Relaxed);
+            let bits = peaks[0].max(peaks[1]).to_bits();
+            if bits != 0 {
+                self.input.fetch_max(bits, Relaxed);
+            }
         } else {
             Self::publish_output(&self.output, peaks);
         }

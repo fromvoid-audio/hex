@@ -151,30 +151,39 @@ impl SessionPlayback {
         Some((removed.id, needed_floor))
     }
 
-    /// Build the passive `MainPassDelay` for a Return removal. When all tracks
-    /// have committed direct-Main alignment rings at the exact reduced latency,
-    /// sums them bit-for-bit for click-free dry continuity; otherwise retains
-    /// the general pass-level compensation delay floor until Stop.
-    pub(super) fn committed_return_main_pass(&self, latency: u32) -> Option<MainPassDelay> {
-        let len = usize::try_from(latency).ok()?;
+    /// Build the passive `MainPassDelay` for a Return removal directly into
+    /// `out`. When all tracks have committed direct-Main alignment rings at the
+    /// exact reduced latency, sums them bit-for-bit for click-free dry
+    /// continuity; otherwise retains the general pass-level compensation delay
+    /// floor until Stop.
+    pub(super) fn write_committed_return_main_pass(
+        &self,
+        latency: u32,
+        out: &mut Option<MainPassDelay>,
+    ) -> bool {
+        let Ok(len) = usize::try_from(latency) else {
+            *out = None;
+            return false;
+        };
         let tracks = self.revision.arrangement().tracks().len();
         if self.device_transitions.main_pass_delay.is_none()
             && let Some(signal) = self.committed_return_pass_signal()
-            && let Some(summed) = signal.committed_resident_main_sum(tracks, latency)
+            && signal.write_committed_resident_main_sum(tracks, latency, out)
         {
-            return Some(summed);
+            return true;
         }
-        if let Some(existing) = self.device_transitions.main_pass_delay {
+        if let Some(existing) = self.device_transitions.main_pass_delay.as_ref() {
             let existing_frames = existing.latency_frames();
             return if latency == existing_frames {
-                Some(existing)
+                existing.copy_into(out);
+                true
             } else if latency > existing_frames {
-                existing.with_additional_delay((latency - existing_frames) as usize)
+                existing.extend_into((latency - existing_frames) as usize, out)
             } else {
-                existing.shrink_to(len)
+                existing.shrink_into(len, out)
             };
         }
-        MainPassDelay::zeroed(len)
+        MainPassDelay::zeroed_into(out, len)
     }
 
     /// Detect a latency-reducing device removal or genuine power-off on ANY
@@ -289,16 +298,18 @@ impl SessionPlayback {
         transition
     }
 
-    /// Build the passive `MainPassDelay` when a hosted Return switches to Off
-    /// or a Return/Track stage retires. Preserves exact dry+return committed
-    /// ring sum on the classic single-track direct-send topology (at any
-    /// latency up to `MAX_MAIN_PASS_DELAY_FRAMES`) and uses the general pass
-    /// latency floor for arbitrary multi-track/group/return topologies.
-    pub(super) fn committed_return_off_main_pass(
+    /// Build the passive `MainPassDelay` directly into `out` when a hosted
+    /// Return switches to Off or a Return/Track stage retires. Preserves exact
+    /// dry+return committed ring sum on the classic single-track direct-send
+    /// topology (at any latency up to `MAX_MAIN_PASS_DELAY_FRAMES`) and uses
+    /// the general pass latency floor for arbitrary multi-track/group/return
+    /// topologies.
+    pub(super) fn write_committed_return_off_main_pass(
         &self,
         owner: hex_lattice::ProcessorChainOwner,
         latency: u32,
-    ) -> Option<MainPassDelay> {
+        out: &mut Option<MainPassDelay>,
+    ) -> bool {
         let arrangement = self.revision.arrangement();
         if self.device_transitions.main_pass_delay.is_none()
             && let [track] = arrangement.tracks()
@@ -320,13 +331,17 @@ impl SessionPlayback {
                 .graph
                 .return_latency(0)
                 .is_some_and(|info| info.default_route_delay_frames == 0)
-            && let Some(mut pass) = signal.committed_resident_main_alignment(0, latency)
+            && signal.write_committed_resident_main_alignment(0, latency, out)
         {
             // Match the renderer's multiply/multiply/add order.
-            pass.map_frames(|frame| frame.map(|sample| sample + (sample * send.gain) * bus.gain));
-            return Some(pass);
+            if let Some(pass) = out.as_mut() {
+                pass.map_frames(|frame| {
+                    frame.map(|sample| sample + (sample * send.gain) * bus.gain)
+                });
+            }
+            return true;
         }
-        self.committed_return_main_pass(latency)
+        self.write_committed_return_main_pass(latency, out)
     }
 
     fn committed_return_pass_signal(&self) -> Option<&crate::signal_graph::SignalRuntime> {

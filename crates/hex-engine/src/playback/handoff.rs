@@ -309,6 +309,16 @@ impl Playback {
         binding: hex_lattice_contract::ForeignProcessorBinding,
         delay: hex_lattice::MainPassDelay,
     ) -> bool {
+        self.stage_foreign_main_pass_delay_ref(binding, &delay)
+    }
+
+    /// Borrowed variant of [`Self::stage_foreign_main_pass_delay`] that copies
+    /// only active frames without passing a 32 KiB value across call frames.
+    pub fn stage_foreign_main_pass_delay_ref(
+        &mut self,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+        delay: &hex_lattice::MainPassDelay,
+    ) -> bool {
         self.runtime
             .session_mut()
             .is_some_and(|next| next.stage_foreign_main_pass_delay(binding, delay))

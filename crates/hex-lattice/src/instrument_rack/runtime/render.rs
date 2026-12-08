@@ -89,11 +89,8 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
             }
             return Ok(());
         }
-        if events.len() <= 16 {
-            let mut branch_events = [NativeInstrumentEvent::NoteOff {
-                frame_offset: 0,
-                occurrence_id: 1,
-            }; 16];
+        let run_preflight = |branch_events: &mut [NativeInstrumentEvent]|
+         -> Result<(), NativeInstrumentRuntimeError> {
             for (index, slot) in self.branches.iter().enumerate() {
                 if let Some(branch) = slot {
                     let mut sim_routed =
@@ -107,7 +104,7 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         &mut sim_len,
                         &mut sim_attenuated,
                         events,
-                        &mut branch_events,
+                        branch_events,
                     )?;
                     branch.runtime.preflight_events(
                         &branch_events[..len],
@@ -116,33 +113,20 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                     )?;
                 }
             }
-            return Ok(());
+            Ok(())
+        };
+        if events.len() <= 16 {
+            let mut branch_events = [NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 1,
+            }; 16];
+            return run_preflight(&mut branch_events);
         }
         let mut branch_events = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         }; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK];
-        for (index, slot) in self.branches.iter().enumerate() {
-            if let Some(branch) = slot {
-                let mut sim_routed =
-                    [RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
-                let mut sim_len = branch.routed_len;
-                let mut sim_attenuated = branch.attenuated_count;
-                sim_routed[..sim_len].copy_from_slice(&branch.routed_occurrences[..sim_len]);
-                let len = self.filter_events_for_branch(
-                    index,
-                    &mut sim_routed,
-                    &mut sim_len,
-                    &mut sim_attenuated,
-                    events,
-                    &mut branch_events,
-                )?;
-                branch
-                    .runtime
-                    .preflight_events(&branch_events[..len], frame_count, resources)?;
-            }
-        }
-        Ok(())
+        run_preflight(&mut branch_events)
     }
 
     fn preflight_clock(
