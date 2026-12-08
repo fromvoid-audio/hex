@@ -168,7 +168,7 @@ pub fn save(
             .open(&candidate)
         {
             Ok(file) => {
-                temporary = Some((PendingFile(candidate), file));
+                temporary = Some((PendingFile::new(candidate), file));
                 break;
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -179,15 +179,19 @@ pub fn save(
             }
         }
     }
-    let (pending, mut file) = temporary
+    let (mut pending, mut file) = temporary
         .ok_or_else(|| "vst3 parameter cache temporary file capacity exceeded".to_owned())?;
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| format!("vst3 parameter cache write failed: {error}"))?;
     drop(file);
     plain_path(path)?;
-    fs::rename(&pending.0, path)
+    let pending_path = pending
+        .path()
+        .ok_or_else(|| "vst3 parameter cache temporary path missing".to_owned())?;
+    fs::rename(pending_path, path)
         .map_err(|error| format!("vst3 parameter cache publication failed: {error}"))?;
+    pending.disarm();
     let _ = crate::storage::sync_directory(parent);
     Ok(())
 }
@@ -207,10 +211,25 @@ fn open_regular_readonly(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-struct PendingFile(PathBuf);
+struct PendingFile(Option<PathBuf>);
+impl PendingFile {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn path(&self) -> Option<&Path> {
+        self.0.as_deref()
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 impl Drop for PendingFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Some(path) = self.0.as_ref() {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -434,6 +453,27 @@ mod tests {
 
         assert!(validate_directory_place(&directory.canonical).is_ok());
         assert!(validate_directory_place(&directory.file()).is_err());
+    }
+
+    #[test]
+    fn pending_file_disarm_skips_unlink_on_drop() {
+        let directory = TestDir::new();
+        let armed_path = directory.canonical.join("armed.pending");
+        fs::write(&armed_path, b"temp").unwrap();
+        {
+            let armed = PendingFile::new(armed_path.clone());
+            assert_eq!(armed.path(), Some(armed_path.as_path()));
+        }
+        assert!(!armed_path.exists());
+
+        let disarmed_path = directory.canonical.join("disarmed.pending");
+        fs::write(&disarmed_path, b"published").unwrap();
+        {
+            let mut disarmed = PendingFile::new(disarmed_path.clone());
+            disarmed.disarm();
+            assert_eq!(disarmed.path(), None);
+        }
+        assert!(disarmed_path.exists());
     }
 
     #[cfg(unix)]
