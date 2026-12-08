@@ -21,8 +21,38 @@ impl VerifiedClipMoveSource {
         Self::project(canonical, target, project, false)
     }
 
+    // The worker supplies its actual session and sealed current view, not a
+    // project supplied with the gesture. Reuses `stage_preview` and `Arc::ptr_eq`
+    // to avoid a throwaway `Editor` and redundant `Project::clone()`.
+    pub(super) fn capture_current_for_session(
+        canonical: Arc<CanonicalAudioSourceSnapshot>,
+        target: ArrangementMoveAudition,
+        session: &Session,
+        state: &ViewState,
+    ) -> Result<Self, SessionError> {
+        let same_project = Arc::ptr_eq(&state.project, &session.project_arc())
+            || state.project.as_ref() == session.project();
+        if !same_project
+            || state
+                .canonical_audio_source
+                .as_ref()
+                .is_none_or(|source| !Arc::ptr_eq(source, &canonical))
+            || target.context.editor_revision != state.revision
+            || state.audio_authoring_revision(target.context) != Some(state.revision)
+        {
+            return Err(SessionError::Invalid(
+                "clip audition authoring source changed",
+            ));
+        }
+        Self::validate_target(&canonical, &target, true)?;
+        let identity = target.identity();
+        let projected = session.stage_preview(clip_audition::Target::Move(target).command())?;
+        Self::finish(canonical, projected, identity)
+    }
+
     // The worker supplies its actual project and sealed current view, not a
     // project supplied with the gesture.
+    #[cfg(test)]
     pub(super) fn capture_current(
         canonical: Arc<CanonicalAudioSourceSnapshot>,
         target: ArrangementMoveAudition,
@@ -44,12 +74,11 @@ impl VerifiedClipMoveSource {
         Self::project(canonical, target, project.clone(), true)
     }
 
-    fn project(
-        canonical: Arc<CanonicalAudioSourceSnapshot>,
-        target: ArrangementMoveAudition,
-        project: Project,
+    fn validate_target(
+        canonical: &CanonicalAudioSourceSnapshot,
+        target: &ArrangementMoveAudition,
         current_authoring: bool,
-    ) -> Result<Self, SessionError> {
+    ) -> Result<(), SessionError> {
         if canonical.audio_mode() != DocumentAudioMode::VerifiedStreaming
             || (!current_authoring && target.context != canonical.context())
             || target.gesture == 0
@@ -60,12 +89,17 @@ impl VerifiedClipMoveSource {
                 "clip audition source or target changed",
             ));
         }
-        let identity = target.identity();
-        let mut editor = hex_project::Editor::new(project, 1)?;
-        editor.execute(clip_audition::Target::Move(target).command())?;
+        Ok(())
+    }
+
+    fn finish(
+        canonical: Arc<CanonicalAudioSourceSnapshot>,
+        project: Arc<Project>,
+        identity: ClipMovePreviewIdentity,
+    ) -> Result<Self, SessionError> {
         let source = Self {
             canonical,
-            project: Arc::new(editor.project().clone()),
+            project,
             identity,
         };
         if hex_engine::native_device_resources::requires_private_sampler_sources(&source.project) {
@@ -74,6 +108,19 @@ impl VerifiedClipMoveSource {
             ));
         }
         Ok(source)
+    }
+
+    fn project(
+        canonical: Arc<CanonicalAudioSourceSnapshot>,
+        target: ArrangementMoveAudition,
+        project: Project,
+        current_authoring: bool,
+    ) -> Result<Self, SessionError> {
+        Self::validate_target(&canonical, &target, current_authoring)?;
+        let identity = target.identity();
+        let mut editor = hex_project::Editor::new(project, 1)?;
+        editor.execute(clip_audition::Target::Move(target).command())?;
+        Self::finish(canonical, editor.project_arc(), identity)
     }
 
     /// The real canonical source and its unchanged catalog bindings.

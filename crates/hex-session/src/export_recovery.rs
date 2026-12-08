@@ -30,7 +30,7 @@
 use crate::service::ExportEvent;
 use std::{
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -406,18 +406,19 @@ impl ExportRecoveryJournal {
     /// list when the file does not exist; refuses symbolic links and oversized
     /// or non-regular files.
     pub fn load_notices(path: &Path) -> Result<Vec<ExportRecoveryNotice>, String> {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(meta) => meta,
+        let (file, metadata) = match hex_storage::open_regular_nofollow(path) {
+            Ok(opened) => opened,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                return Err(
+                    "export recovery log must be a regular file, not a symbolic link".into(),
+                );
+            }
             Err(error) => return Err(format!("could not inspect export recovery log: {error}")),
         };
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err("export recovery log must be a regular file, not a symbolic link".into());
-        }
         if metadata.len() > MAX_JOURNAL_BYTES as u64 {
             return Err("export recovery log exceeds the 512 kib safety bound".into());
         }
-        let file = File::open(path).map_err(|error| error.to_string())?;
         let mut raw = Vec::new();
         file.take(MAX_JOURNAL_BYTES as u64 + 1)
             .read_to_end(&mut raw)
@@ -552,10 +553,7 @@ fn write_notices_atomic(path: &Path, notices: &[ExportRecoveryNotice]) -> io::Re
         let _ = fs::remove_file(&temp_path);
         return Err(error);
     }
-    #[cfg(unix)]
-    {
-        let _ = File::open(parent).and_then(|dir| dir.sync_all());
-    }
+    hex_storage::sync_directory(parent)?;
     Ok(())
 }
 

@@ -123,7 +123,43 @@ pub(in crate::service) struct VerifiedLane {
     pub(super) next_attempt: Option<Instant>,
 }
 
+struct VerifiedDriveContext<'a> {
+    mailbox: &'a Mailbox,
+    state: &'a ViewState,
+    same_project: bool,
+    context: hex_engine::AudioSourceContext,
+    sink: &'a mut dyn WorkerAudioSink,
+    available: bool,
+}
+
 impl VerifiedLane {
+    pub(in crate::service) fn drive_for_session(
+        &mut self,
+        mailbox: &Mailbox,
+        state: &ViewState,
+        session: &Session,
+        context: hex_engine::AudioSourceContext,
+        sink: &mut dyn WorkerAudioSink,
+        available: bool,
+    ) -> bool {
+        let same_project = Arc::ptr_eq(&state.project, &session.project_arc())
+            || state.project.as_ref() == session.project();
+        self.drive_with(
+            VerifiedDriveContext {
+                mailbox,
+                state,
+                same_project,
+                context,
+                sink,
+                available,
+            },
+            |source, target| {
+                VerifiedClipMoveSource::capture_current_for_session(source, target, session, state)
+            },
+        )
+    }
+
+    #[cfg(test)]
     pub(in crate::service) fn drive(
         &mut self,
         mailbox: &Mailbox,
@@ -133,12 +169,43 @@ impl VerifiedLane {
         sink: &mut dyn WorkerAudioSink,
         available: bool,
     ) -> bool {
+        self.drive_with(
+            VerifiedDriveContext {
+                mailbox,
+                state,
+                same_project: state.project.as_ref() == project,
+                context,
+                sink,
+                available,
+            },
+            |source, target| {
+                VerifiedClipMoveSource::capture_current(source, target, project, state)
+            },
+        )
+    }
+
+    fn drive_with(
+        &mut self,
+        drive: VerifiedDriveContext<'_>,
+        capture: impl FnOnce(
+            Arc<CanonicalAudioSourceSnapshot>,
+            ArrangementMoveAudition,
+        ) -> Result<VerifiedClipMoveSource, SessionError>,
+    ) -> bool {
+        let VerifiedDriveContext {
+            mailbox,
+            state,
+            same_project,
+            context,
+            sink,
+            available,
+        } = drive;
         let intent = mailbox.lock().intent.clone();
         let canonical = state.canonical_audio_source.as_ref().filter(|source| {
             available
                 && source.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && !source.uses_ordinary_worker_publication()
-                && state.project.as_ref() == project
+                && same_project
                 && state.audio_authoring_revision(context) == Some(state.revision)
                 && context.editor_revision == state.revision
         });
@@ -196,12 +263,7 @@ impl VerifiedLane {
             return true;
         };
         let started = Instant::now();
-        let candidate = VerifiedClipMoveSource::capture_current(
-            Arc::clone(source),
-            target.clone(),
-            project,
-            state,
-        );
+        let candidate = capture(Arc::clone(source), target.clone());
         let mut accepted = false;
         let mut deliverable = false;
         if let Ok(candidate) = candidate

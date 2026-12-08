@@ -139,8 +139,9 @@ fn publish_checked(
         .parent()
         .ok_or(Error::Invalid("device default folder is missing"))?;
     fs::create_dir_all(parent)?;
-    let temporary = stage(parent, bytes)?;
-    publish(&temporary.0, &path)?;
+    let mut temporary = stage(parent, bytes)?;
+    publish(temporary.path(), &path)?;
+    temporary.disarm();
     if let Err(source) = sync(parent) {
         return Err(Error::PublishedButNotDurable { path, source });
     }
@@ -148,15 +149,7 @@ fn publish_checked(
 }
 
 fn sync_directory(parent: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        fs::File::open(parent)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = parent;
-        Ok(())
-    }
+    crate::files::sync_directory(parent)
 }
 
 #[cfg(test)]

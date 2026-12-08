@@ -102,10 +102,10 @@ impl WorkerLoop {
                         let verified_available = available
                             && session.audio_mode() == DocumentAudioMode::VerifiedStreaming
                             && !ordinary_owner;
-                        let verified_pending = verified_clip_audition_lane.drive(
+                        let verified_pending = verified_clip_audition_lane.drive_for_session(
                             clip_audition,
                             state,
-                            session.project(),
+                            session,
                             context,
                             sink,
                             verified_available,
