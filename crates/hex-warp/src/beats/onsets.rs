@@ -5,7 +5,7 @@
 //! and phase-error detector plus sample-level innovation refinement, using only
 //! bounded per-step scratch and no full-file side buffer.
 use super::*;
-use crate::beats_sequential::checkpoint::{copy_vec, prepare_vec_within};
+use crate::beats_sequential::checkpoint::{prepare_vec_within, reserve_vec_for_copy};
 use crate::fft::{self, Complex};
 use std::ops::Range;
 
@@ -265,15 +265,19 @@ impl OnsetScanner {
         }
     }
 
-    pub(crate) fn restore(&mut self, cp: &OnsetScannerCheckpoint) -> Result<(), Error> {
+    pub(crate) fn prepare_restore(&mut self, cp: &OnsetScannerCheckpoint) -> Result<(), Error> {
         if cp.spec_previous.len() != self.bins || cp.spec_older.len() != self.bins {
             return Err(Error::Invalid("incompatible beats onset checkpoint"));
         }
-        copy_vec(&cp.onsets, &mut self.onsets)?;
+        reserve_vec_for_copy(&cp.onsets, &mut self.onsets)
+    }
+
+    pub(crate) fn restore_prepared(&mut self, cp: &OnsetScannerCheckpoint) {
+        self.onsets.clear();
+        self.onsets.extend_from_slice(&cp.onsets);
         self.state = cp.state;
         self.spec_previous.copy_from_slice(&cp.spec_previous);
         self.spec_older.copy_from_slice(&cp.spec_older);
-        Ok(())
     }
 
     pub(crate) fn boundary_attack(&self) -> bool {
