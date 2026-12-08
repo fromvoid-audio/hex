@@ -86,7 +86,7 @@ pub fn load(
         return Err("vst3 parameter cache page size is invalid".into());
     }
     validate_key(key)?;
-    plain_path(path)?;
+    reject_symlink_leaf(path)?;
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -102,20 +102,24 @@ pub fn load(
     if bytes.len() > MAX_BYTES {
         return Err("vst3 parameter cache exceeds its byte limit".into());
     }
-    let header: CacheHeader<'_> = serde_json::from_slice(&bytes)
-        .map_err(|_| "vst3 parameter cache is malformed".to_owned())?;
-    if header.version != VERSION {
-        return Ok(None);
-    }
-    let stored_key = header
-        .key
-        .as_deref()
-        .ok_or_else(|| "vst3 parameter cache key is malformed".to_owned())?;
-    if stored_key != key {
-        return Ok(None);
-    }
-    let envelope: CacheEnvelope = serde_json::from_slice(&bytes)
-        .map_err(|_| "vst3 parameter cache fields are malformed".to_owned())?;
+    let envelope = match serde_json::from_slice::<CacheEnvelope>(&bytes) {
+        Ok(envelope) => envelope,
+        Err(_) => {
+            let header: CacheHeader<'_> = serde_json::from_slice(&bytes)
+                .map_err(|_| "vst3 parameter cache is malformed".to_owned())?;
+            if header.version != VERSION {
+                return Ok(None);
+            }
+            let stored_key = header
+                .key
+                .as_deref()
+                .ok_or_else(|| "vst3 parameter cache key is malformed".to_owned())?;
+            if stored_key != key {
+                return Ok(None);
+            }
+            return Err("vst3 parameter cache fields are malformed".to_owned());
+        }
+    };
     if envelope.version != VERSION || envelope.key != key {
         return Ok(None);
     }
@@ -153,19 +157,26 @@ pub fn save(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    plain_path(path)?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("vst3 parameter cache folder failed: {error}"))?;
-    plain_path(path)?;
-
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "vst3 parameter cache filename is invalid".to_owned())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("vst3 parameter cache folder failed: {error}"))?;
+    // Canonicalize the parent directory so legitimate symlinked ancestors
+    // (such as `/var` or `/tmp` on macOS) resolve to a real directory whose
+    // `O_DIRECTORY | O_NOFOLLOW` sync succeeds, while symlinked leaf targets
+    // remain refused.
+    let canonical_parent = fs::canonicalize(parent)
+        .map_err(|error| format!("vst3 parameter cache folder unavailable: {error}"))?;
+    let canonical_target = canonical_parent.join(name);
+    reject_symlink_leaf(&canonical_target)?;
+
     let mut temporary = None;
     for _ in 0..8 {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{name}.{}-{serial}.pending", std::process::id()));
+        let candidate =
+            canonical_parent.join(format!(".{name}.{}-{serial}.pending", std::process::id()));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -189,14 +200,14 @@ pub fn save(
         .and_then(|()| file.sync_all())
         .map_err(|error| format!("vst3 parameter cache write failed: {error}"))?;
     drop(file);
-    plain_path(path)?;
+    reject_symlink_leaf(&canonical_target)?;
     let pending_path = pending
         .path()
         .ok_or_else(|| "vst3 parameter cache temporary path missing".to_owned())?;
-    fs::rename(pending_path, path)
+    fs::rename(pending_path, &canonical_target)
         .map_err(|error| format!("vst3 parameter cache publication failed: {error}"))?;
     pending.disarm();
-    crate::storage::sync_directory(parent)
+    crate::storage::sync_directory(&canonical_parent)
         .map_err(|error| format!("vst3 parameter cache directory sync failed: {error}"))?;
     Ok(())
 }
@@ -245,18 +256,15 @@ fn validate_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn plain_path(path: &Path) -> Result<(), String> {
-    for member in path.ancestors() {
-        match fs::symlink_metadata(member) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err("linked vst3 parameter cache path refused".into());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("vst3 parameter cache path unavailable: {error}")),
+fn reject_symlink_leaf(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err("linked vst3 parameter cache path refused".into())
         }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("vst3 parameter cache path unavailable: {error}")),
     }
-    Ok(())
 }
 
 fn validate_rows(rows: &[CachedParameterRow], page_size: usize) -> Result<(), String> {
@@ -434,5 +442,28 @@ mod tests {
         symlink(&target, &linked).unwrap();
         assert!(load(&linked, "key", PAGE_SIZE).is_err());
         assert!(save(&linked, "key", PAGE_SIZE, &[4; 32], &[row(1, "gain", 0)]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_ancestor_directory_succeeds_for_save_and_load() {
+        use std::os::unix::fs::symlink;
+        let directory = TestDir::new();
+        let real_parent = directory.canonical.join("real-cache");
+        fs::create_dir(&real_parent).unwrap();
+        let linked_parent = directory.canonical.join("linked-cache");
+        symlink(&real_parent, &linked_parent).unwrap();
+        let cache_file = linked_parent.join("params.json");
+        save(
+            &cache_file,
+            "key",
+            PAGE_SIZE,
+            &[9; 32],
+            &[row(1, "gain", 0)],
+        )
+        .unwrap();
+        let loaded = load(&cache_file, "key", PAGE_SIZE).unwrap().unwrap();
+        assert_eq!(loaded.descriptor_signature, [9; 32]);
+        assert_eq!(loaded.rows.len(), 1);
     }
 }

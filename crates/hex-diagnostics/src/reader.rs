@@ -291,18 +291,23 @@ pub(crate) fn open_segment(path: &Path, index: usize) -> io::Result<Option<File>
             fs::{Mode, OFlags, open},
             io::Errno,
         };
-        match open(
-            path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-            Mode::empty(),
-        ) {
-            Ok(fd) => Ok(File::from(fd)),
-            Err(Errno::NOENT) => Err(io::Error::from(io::ErrorKind::NotFound)),
-            Err(Errno::LOOP) => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "symlink log segment refused",
-            )),
-            Err(error) => Err(io::Error::from(error)),
+        loop {
+            match open(
+                path,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::empty(),
+            ) {
+                Ok(fd) => break Ok(File::from(fd)),
+                Err(Errno::INTR) => continue,
+                Err(Errno::NOENT) => break Err(io::Error::from(io::ErrorKind::NotFound)),
+                Err(Errno::LOOP) => {
+                    break Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "symlink log segment refused",
+                    ));
+                }
+                Err(error) => break Err(io::Error::from(error)),
+            }
         }
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
