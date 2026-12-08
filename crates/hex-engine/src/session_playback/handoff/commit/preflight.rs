@@ -60,7 +60,11 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::MutableInstrumentChase);
         }
-        if let Some(old_keyboard) = previous.live_input.computer_keyboard.as_ref()
+        // A fenced bounce restart (`Restart::Baked`) discards prior instrument
+        // history and rebinds surviving live keyboard inputs fresh without
+        // continuing muted-source onsets from the predecessor.
+        if (restart != Restart::Baked || previous.stopped_input_has_history())
+            && let Some(old_keyboard) = previous.live_input.computer_keyboard.as_ref()
             && old_keyboard.has_muted_source_onset()
             && self.live_input.computer_keyboard.is_some()
         {

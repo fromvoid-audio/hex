@@ -507,61 +507,71 @@ impl Playback {
             }
             _ => None,
         };
-        let preserve_keyboard = match (
-            self.runtime
-                .session()
-                .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
-            previous
-                .runtime
-                .session()
-                .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
-        ) {
-            (Some(next), Some(old)) if next.requests_preservation_from(old) => {
-                let exact_revision = self
-                    .prepared_revision
-                    .as_ref()
-                    .zip(previous.prepared_revision.as_ref())
-                    .is_some_and(|(next, old)| Arc::ptr_eq(next, old));
-                let tuning_revision = next.tuning_preservation_matches(old)
-                    && self
+        // Fenced bounce restarts (`Restart::Baked`) reset all track DSP and
+        // instrument history at the cut, so never carry old keyboard voice
+        // tables onto the freshly reset graph; surviving inputs rebind fresh
+        // via `rebind_keyboard` below.
+        let preserve_keyboard = if fenced_restart {
+            false
+        } else {
+            match (
+                self.runtime
+                    .session()
+                    .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
+                previous
+                    .runtime
+                    .session()
+                    .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
+            ) {
+                (Some(next), Some(old)) if next.requests_preservation_from(old) => {
+                    let exact_revision = self
                         .prepared_revision
                         .as_ref()
                         .zip(previous.prepared_revision.as_ref())
-                        .is_some_and(|(next, old)| next.tuning_family() == old.tuning_family());
-                // Input-only source schedulers carry no synthesis history.
-                // Their exact live tokens can follow a source publication only
-                // after Session's complete source runtime/import proof succeeds.
-                let source_revision = same_control_context
-                    && next.is_source_input()
-                    && old.is_source_input()
-                    && self
-                        .prepared_revision
-                        .as_ref()
-                        .zip(previous.prepared_revision.as_ref())
-                        .is_some_and(|(next_revision, old_revision)| {
-                            let source =
-                                |revision: &PreparedRevision, track: hex_project::TrackId| {
-                                    revision
-                                        .arrangement()
-                                        .tracks()
-                                        .iter()
-                                        .position(|row| row.canonical_track_id() == Some(track))
-                                        .and_then(|index| revision.source_routing().source(index))
-                                };
-                            source(next_revision, next.track())
-                                .zip(source(old_revision, old.track()))
-                                .is_some_and(|(next, old)| next == old)
-                        });
-                if (!exact_revision && !tuning_revision && !source_revision)
-                    || !next.can_preserve_from(old)
-                {
-                    return Err(PlaybackHandoffError::Session(
-                        crate::SessionPlaybackError::DeviceRuntime,
-                    ));
+                        .is_some_and(|(next, old)| Arc::ptr_eq(next, old));
+                    let tuning_revision = next.tuning_preservation_matches(old)
+                        && self
+                            .prepared_revision
+                            .as_ref()
+                            .zip(previous.prepared_revision.as_ref())
+                            .is_some_and(|(next, old)| next.tuning_family() == old.tuning_family());
+                    // Input-only source schedulers carry no synthesis history.
+                    // Their exact live tokens can follow a source publication only
+                    // after Session's complete source runtime/import proof succeeds.
+                    let source_revision = same_control_context
+                        && next.is_source_input()
+                        && old.is_source_input()
+                        && self
+                            .prepared_revision
+                            .as_ref()
+                            .zip(previous.prepared_revision.as_ref())
+                            .is_some_and(|(next_revision, old_revision)| {
+                                let source =
+                                    |revision: &PreparedRevision, track: hex_project::TrackId| {
+                                        revision
+                                            .arrangement()
+                                            .tracks()
+                                            .iter()
+                                            .position(|row| row.canonical_track_id() == Some(track))
+                                            .and_then(|index| {
+                                                revision.source_routing().source(index)
+                                            })
+                                    };
+                                source(next_revision, next.track())
+                                    .zip(source(old_revision, old.track()))
+                                    .is_some_and(|(next, old)| next == old)
+                            });
+                    if (!exact_revision && !tuning_revision && !source_revision)
+                        || !next.can_preserve_from(old)
+                    {
+                        return Err(PlaybackHandoffError::Session(
+                            crate::SessionPlaybackError::DeviceRuntime,
+                        ));
+                    }
+                    true
                 }
-                true
+                _ => false,
             }
-            _ => false,
         };
         let confirmed_insert_cut = previous.transport_fade.device_insert_held();
         match (&mut self.runtime, &mut previous.runtime) {
@@ -701,5 +711,209 @@ mod tests {
         candidate.inherit_transport(&previous).unwrap();
         assert!(candidate.playing());
         assert_eq!(candidate.position(), 320);
+    }
+
+    #[test]
+    fn fenced_bounce_restart_rebinds_surviving_live_inputs_and_retires_baked_track_inputs() {
+        let mut editor = hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8)
+            .expect("editor");
+        let operator_state = crate::default_native_device_state_for_class(
+            crate::NativeDeviceClass::Instrument,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
+        )
+        .unwrap();
+        let hex_project::Created::Track(track1) = editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "baked".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: operator_state.clone(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track1");
+        };
+        let hex_project::Created::Track(track2) = editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "live".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: operator_state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track2");
+        };
+        let before = editor.project().clone();
+        let track2_inst = before.track(track2).unwrap().instrument().unwrap().id();
+
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: track1 },
+            ))
+            .unwrap();
+        let after = editor.project().clone();
+
+        let media = std::collections::BTreeMap::new();
+        let sine = Arc::new(crate::SineTable::new());
+        let rev_before =
+            Arc::new(PreparedRevision::prepare(&before, &media, Arc::clone(&sine), None).unwrap());
+        let rev_after =
+            Arc::new(PreparedRevision::prepare(&after, &media, Arc::clone(&sine), None).unwrap());
+
+        // Case A: surviving track2 owns live keyboard, expression, and tuning audition
+        // while track1 is baked (shifting source indices). All surviving inputs stay live.
+        let keyboard = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+        let expression = Arc::new(crate::live_expression::LiveExpressionInput::new(
+            7,
+            track2,
+            track2_inst,
+        ));
+        let audition = Arc::new(crate::tuning_audition::TuningAuditionInput::new(7));
+        keyboard.set_key(0, Some((60, 100, 1))).unwrap();
+        audition.set_key(0, Some((64, 100, 1))).unwrap();
+
+        let mut previous = Playback::try_from_prepared_with_session(Arc::clone(&rev_before))
+            .expect("before playback");
+        previous
+            .prepare_computer_keyboard(&before, track2, Arc::clone(&keyboard))
+            .unwrap();
+        previous
+            .prepare_live_expression(&before, Arc::clone(&expression))
+            .unwrap();
+        previous
+            .prepare_tuning_audition(&before, Arc::clone(&audition))
+            .unwrap();
+        previous.apply(PlaybackCommand::Play);
+        previous.render(&mut [[0.0; 2]; 32]).unwrap();
+
+        let mut candidate = Playback::try_from_prepared_with_session(Arc::clone(&rev_after))
+            .expect("after playback");
+        candidate.request_live_restart();
+        candidate
+            .prepare_computer_keyboard(&after, track2, Arc::clone(&keyboard))
+            .unwrap();
+        candidate
+            .prepare_live_expression(&after, Arc::clone(&expression))
+            .unwrap();
+        candidate
+            .prepare_tuning_audition(&after, Arc::clone(&audition))
+            .unwrap();
+
+        candidate
+            .try_restart_runtime_under_arrangement_fence(&mut previous, Some(7), Some(7))
+            .unwrap();
+        assert!(candidate.playing());
+        assert_eq!(candidate.position(), previous.position());
+        assert!(!keyboard.is_cancelled());
+        assert!(!expression.is_cancelled());
+        assert!(!audition.is_cancelled());
+        let mut out = [[0.0; 2]; 64];
+        candidate.render(&mut out).unwrap();
+        assert!(out.iter().flatten().any(|sample| sample.abs() > 0.001));
+
+        // Case B: keyboard on the baked track retires cleanly while audition stays live.
+        let baked_keyboard =
+            Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+        let audition_b = Arc::new(crate::tuning_audition::TuningAuditionInput::new(7));
+        let mut prev_b = Playback::try_from_prepared_with_session(Arc::clone(&rev_before)).unwrap();
+        prev_b
+            .prepare_computer_keyboard(&before, track1, Arc::clone(&baked_keyboard))
+            .unwrap();
+        prev_b
+            .prepare_tuning_audition(&before, Arc::clone(&audition_b))
+            .unwrap();
+        prev_b.apply(PlaybackCommand::Play);
+        prev_b.render(&mut [[0.0; 2]; 16]).unwrap();
+
+        let mut cand_b = Playback::try_from_prepared_with_session(Arc::clone(&rev_after)).unwrap();
+        cand_b.request_live_restart();
+        cand_b
+            .prepare_tuning_audition(&after, Arc::clone(&audition_b))
+            .unwrap();
+        cand_b
+            .try_restart_runtime_under_arrangement_fence(&mut prev_b, Some(7), Some(7))
+            .unwrap();
+        assert!(baked_keyboard.is_cancelled());
+        assert!(!audition_b.is_cancelled());
+
+        // Case C: muted shared-source contributor with held keyboard onset still succeeds on
+        // Restart::Baked (proving both `preserve_keyboard = false` and preflight `Restart::Baked`).
+        let mut muted_editor = hex_project::Editor::new(before.clone(), 8).unwrap();
+        let track2_source = muted_editor
+            .project()
+            .track(track2)
+            .unwrap()
+            .source_id()
+            .unwrap();
+        let hex_project::Created::Track(contributor) = muted_editor
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "contributor".into(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("contributor");
+        };
+        muted_editor
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::BindTrackSource {
+                    track: contributor,
+                    source: Some(track2_source),
+                },
+            ))
+            .unwrap();
+        muted_editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::Mute {
+                    track: contributor,
+                    muted: true,
+                },
+            ))
+            .unwrap();
+        let muted_before = muted_editor.project().clone();
+        muted_editor
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: track1 },
+            ))
+            .unwrap();
+        let muted_after = muted_editor.project().clone();
+        let rev_muted_before = Arc::new(
+            PreparedRevision::prepare(&muted_before, &media, Arc::clone(&sine), None).unwrap(),
+        );
+        let rev_muted_after =
+            Arc::new(PreparedRevision::prepare(&muted_after, &media, sine, None).unwrap());
+
+        let muted_kb = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+        muted_kb.set_key(0, Some((60, 127, 1))).unwrap();
+        let mut prev_muted = Playback::try_from_prepared_with_session(rev_muted_before).unwrap();
+        prev_muted
+            .prepare_computer_keyboard(&muted_before, contributor, Arc::clone(&muted_kb))
+            .unwrap();
+        prev_muted.apply(PlaybackCommand::Play);
+        prev_muted.render(&mut [[0.0; 2]; 16]).unwrap();
+        assert!(
+            prev_muted
+                .runtime
+                .session()
+                .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref())
+                .is_some_and(|kb| kb.has_muted_source_onset()),
+            "case C must exercise muted-source onset on the predecessor"
+        );
+
+        let mut cand_muted = Playback::try_from_prepared_with_session(rev_muted_after).unwrap();
+        cand_muted.request_live_restart();
+        cand_muted
+            .prepare_computer_keyboard(&muted_after, contributor, Arc::clone(&muted_kb))
+            .unwrap();
+        cand_muted
+            .try_restart_runtime_under_arrangement_fence(&mut prev_muted, Some(7), Some(7))
+            .unwrap();
+        assert!(!muted_kb.is_cancelled());
     }
 }

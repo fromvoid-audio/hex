@@ -142,18 +142,11 @@ pub(in crate::service) fn bounce_arrangement(
         .validate_bounce_adoption(&target, in_place, adoption)
         .map_err(|e| e.to_string())?;
     let replaces_devices = target.bakes_devices(in_place);
-    if replaces_devices
-        && current.as_ref().is_some_and(|s| {
-            s.inputs.keyboard.is_some()
-                || s.inputs.audition.is_some()
-                || s.inputs.expression.is_some()
-        })
-    {
-        return Err("disable live midi input and audition before bouncing in place".into());
-    }
     // Fence the applied source only for adoption, never during the render, so
     // transport stays free. Outgoing voices the baked PCM now represents are
-    // never inherited. Command-B retains original ownership.
+    // never inherited; surviving live MIDI/audition inputs rebind cleanly while
+    // inputs bound to baked instruments retire on publication. Command-B
+    // retains original ownership.
     let fence = replaces_devices.then_some(hex_engine::AudioSourceContext {
         editor_revision: context.editor_revision.saturating_sub(1),
         ..context
@@ -392,7 +385,9 @@ pub(in crate::service) fn bounce_arrangement(
     Ok((created, prepared))
 }
 
-/// Undo and Redo of in-place bakes have the same live-voice replacement boundary.
+/// Undo and Redo of in-place bakes have the same live-voice replacement boundary;
+/// surviving live MIDI/audition inputs rebind cleanly while invalidated inputs
+/// retire on publication.
 pub(in crate::service) fn bounce_history(
     session: &mut Session,
     redo: bool,
@@ -402,16 +397,6 @@ pub(in crate::service) fn bounce_history(
     current: &mut Option<Snapshot>,
     prefence: Option<crate::service::stopped_arrangement::Prefence>,
 ) -> Result<Option<Arc<PreparedRevision>>, SessionError> {
-    if current.as_ref().is_some_and(|s| {
-        s.inputs.keyboard.is_some() || s.inputs.audition.is_some() || s.inputs.expression.is_some()
-    }) {
-        if prefence.is_some() {
-            sink.cancel_section_edit(); // Release a lease resolved before dispatch.
-        }
-        return Err(SessionError::Invalid(
-            "disable live midi input and audition before bounce history",
-        ));
-    }
     let position = crate::service::stopped_arrangement::acquire_position(
         sink,
         hex_engine::AudioSourceContext {
