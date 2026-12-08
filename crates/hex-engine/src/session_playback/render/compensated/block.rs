@@ -62,6 +62,11 @@ pub(super) struct RouteBlockContext<'a> {
     pub(super) detached_sends: Option<&'a [Frame]>,
 }
 
+struct CompensatedWaveSchedule {
+    wave_count: usize,
+    use_pm_waves: bool,
+}
+
 impl SessionPlayback {
     fn has_grouped_detached_tails(&self) -> bool {
         self.compensation
@@ -236,8 +241,10 @@ impl SessionPlayback {
             return_written_mask: &mut return_written_mask,
         };
         self.execute_compensated_waves(
-            wave_count,
-            false,
+            CompensatedWaveSchedule {
+                wave_count,
+                use_pm_waves: false,
+            },
             &ctx,
             pages,
             inputs,
@@ -410,8 +417,10 @@ impl SessionPlayback {
             return_written_mask: &mut return_written_mask,
         };
         self.execute_compensated_waves(
-            wave_count,
-            use_pm_waves,
+            CompensatedWaveSchedule {
+                wave_count,
+                use_pm_waves,
+            },
             &ctx,
             pages,
             inputs,
@@ -457,17 +466,19 @@ impl SessionPlayback {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn execute_compensated_waves<P: MediaPages + ?Sized>(
         &mut self,
-        wave_count: usize,
-        use_pm_waves: bool,
+        schedule: CompensatedWaveSchedule,
         ctx: &RouteBlockContext<'_>,
         mut pages: Option<&mut P>,
         inputs: RenderBlockInputs<'_>,
         wave_io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
         stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let CompensatedWaveSchedule {
+            wave_count,
+            use_pm_waves,
+        } = schedule;
         let ForeignRenderStage { foreign, external } = stage;
         let parallel_wave_allowed = wave_io
             .wave

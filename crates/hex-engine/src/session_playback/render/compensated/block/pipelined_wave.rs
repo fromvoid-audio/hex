@@ -15,6 +15,7 @@
 //! PDC delay-line advancement, uniform transport clock timestamps, `OutputCapture`
 //! offsets, and transactional chain reclamation on any error.
 mod plan;
+mod reclaim;
 use super::post_fader::apply_return_bus_mix;
 use super::*;
 use crate::wave_executor::{
@@ -576,23 +577,13 @@ impl SessionPlayback {
                                 return;
                             }
                             let work_start = self.telemetry.render_work.return_bus(index);
-                            return_res = (|| {
-                                let compensation = self
-                                    .compensation
-                                    .as_mut()
-                                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                                let bus = &self.revision.arrangement().return_buses()[index];
-                                apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
-                                let main_edge = compensation.graph.returns[index].main;
-                                compensation
-                                    .edge_block(main_edge, buf)
-                                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                                if let Some(capture) = capture.as_mut() {
-                                    capture.add(OutputCaptureId::Return(bus.id), r_offset, buf)?;
-                                }
-                                add_main_track(&mut pending_main_in[b_r & 1], buf);
-                                Ok(())
-                            })();
+                            return_res = self.finish_pipelined_return_into_main(
+                                index,
+                                r_offset,
+                                buf,
+                                &mut pending_main_in[b_r & 1],
+                                capture,
+                            );
                             self.telemetry.render_work.finish(work_start);
                         });
                     self.return_chains[index] = chain;
@@ -685,61 +676,19 @@ impl SessionPlayback {
                         }
                     } else if wave_err.is_none() {
                         let work_start = self.telemetry.render_work.track(index);
-                        let inline_res: Result<(), SessionPlaybackError> = (|| {
-                            let audio = &mut scratch.audio[..BLOCK_FRAMES];
-                            let generator = &mut scratch.generator[..BLOCK_FRAMES];
-                            self.prepare_parallel_track_audio(
+                        let inline_res = self.render_observed_pipelined_track::<BLOCK_FRAMES, _>(
+                            reclaim::ObservedPipelinedTrackCall {
                                 index,
-                                &track_ctx,
-                                audio,
-                                generator,
-                                pages.as_deref_mut(),
+                                device_count: track_device_counts[index],
+                                track_ctx: &track_ctx,
+                                scratch,
+                                pages: pages.as_deref_mut(),
                                 inputs,
-                            )?;
-                            let device_count = track_device_counts[index];
-                            let mut stage_window = crate::signal_graph::BlockStageWindow {
-                                offset: track_ctx_offset,
-                                stamps: track_ctx.stamps,
-                                stamp_summary: track_ctx.stamp_summary,
-                                key_taps: &self.scratch.resident_sources,
-                                key_buf: &mut scratch.key,
-                            };
-                            let compensation = self
-                                .compensation
-                                .as_mut()
-                                .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                            for stage in 0..device_count {
-                                let node = compensation.graph.tracks[index].devices[stage];
-                                compensation
-                                    .process_effect_stage_block(
-                                        node,
-                                        stage,
-                                        &mut self.device_chains[index],
-                                        audio,
-                                        &mut stage_window,
-                                        crate::native_parameter_input::StageIo {
-                                            input: None,
-                                            external: None,
-                                            foreign: &mut hex_lattice::foreign::RefuseForeign,
-                                            key: None,
-                                            observer,
-                                        },
-                                    )
-                                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                            }
-                            self.finish_pipelined_track_into_main(
-                                index,
-                                audio,
-                                &track_ctx,
-                                PipelinedTrackMix {
-                                    send_buf: &mut scratch.send[..BLOCK_FRAMES],
-                                    ret_accum: None,
-                                    return_written_mask: &mut return_written_mask,
-                                    main_accum: &mut pending_main_in[step & 1],
-                                },
-                                capture,
-                            )
-                        })(
+                            },
+                            &mut return_written_mask,
+                            &mut pending_main_in[step & 1],
+                            observer,
+                            capture,
                         );
                         self.telemetry.render_work.finish(work_start);
                         if let Err(err) = inline_res {
@@ -771,60 +720,5 @@ impl SessionPlayback {
         }
 
         Ok(Some(effective_blocks * BLOCK_FRAMES))
-    }
-
-    fn finish_pipelined_track_into_main(
-        &mut self,
-        index: usize,
-        audio: &mut [Frame],
-        track_ctx: &RouteBlockContext<'_>,
-        mix: PipelinedTrackMix<'_>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-    ) -> Result<(), SessionPlaybackError> {
-        let PipelinedTrackMix {
-            send_buf,
-            ret_accum,
-            return_written_mask,
-            main_accum,
-        } = mix;
-        self.finish_pipelined_main_track_audio(
-            index,
-            audio,
-            track_ctx,
-            send_buf,
-            ret_accum,
-            return_written_mask,
-        )?;
-        let track_id = self.scratch.routes[index].id;
-        let capture_selected = capture
-            .as_deref()
-            .is_some_and(|sink| sink.selects(OutputCaptureId::Track(track_id)));
-        let compensation = self
-            .compensation
-            .as_mut()
-            .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        let crate::signal_graph::TrackOutput::Main { edge } =
-            compensation.graph.tracks[index].output
-        else {
-            return Err(SessionPlaybackError::DeviceRuntime);
-        };
-        if !capture_selected {
-            compensation
-                .edge_add_block(edge, audio, main_accum)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-        } else {
-            compensation
-                .edge_block(edge, audio)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if let Some(capture) = capture.as_mut() {
-                capture.add(
-                    OutputCaptureId::Track(track_id),
-                    track_ctx.frame_offset,
-                    audio,
-                )?;
-            }
-            add_main_track(main_accum, audio);
-        }
-        Ok(())
     }
 }

@@ -283,36 +283,8 @@ impl Callback {
                 }
             }
             InstallDecision::Refused(reason) => {
-                if let Some(mut value) = self.take_deferred_eligible() {
-                    value.cancel_stream_readiness(self.custody.domain_pages_mut());
-                    self.reject_publication(value.revision(), reason);
-                    self.transport
-                        .status()
-                        .publication_pending
-                        .store(false, Release);
-                    self.return_verified_receipt(&mut value, Some(reason));
-                    self.return_publication(ReturnedPublication::Eligible(
-                        value.reject_before_install(),
-                    ));
-                    if !insert
-                        && !tempo
-                        && let Some(ticket) = self.custody.take_stream_pending_play()
-                    {
-                        self.transport.status().publish_rejected_action(
-                            ticket,
-                            PlaybackActionRejection::SessionNotPrepared,
-                        );
-                        self.stage_stream_outcome(
-                            ticket,
-                            action_outcomes::Outcome::Rejected(
-                                PlaybackActionRejection::SessionNotPrepared,
-                            ),
-                        );
-                        self.transport
-                            .status()
-                            .stream_applied_command_prefix
-                            .store(self.custody.stream_prefix(), Release);
-                    }
+                if let Some(value) = self.take_deferred_eligible() {
+                    self.reject_deferred_eligible(value, reason, !insert && !tempo);
                 }
             }
             InstallDecision::Ready => {
@@ -347,50 +319,19 @@ impl Callback {
                             previous.return_replaced(),
                         ));
                     }
-                    self.finish_pending_stream_play();
-                    self.transport
-                        .status()
-                        .stream_buffering
-                        .store(false, Release);
-                    self.publish_active_routes(true);
-                    self.transport.set_recovery_seek_pending(None);
-                    if !self.transport.status().device_fault.load(Acquire) {
-                        self.transport.set_recovery_position_frozen(false);
-                    }
-                    self.publish_transport();
-                    self.transport.status().render_fault_record.clear();
-                    self.transport.status().render_fault.store(false, Release);
-                    self.transport
-                        .status()
-                        .stream_source_changed
-                        .store(false, Release);
-                    self.transport
-                        .status()
-                        .stream_read_failed
-                        .store(false, Release);
-                    self.transport
-                        .status()
-                        .applied_source
-                        .publish(match self.custody.active() {
-                            Some(ActivePublication::Eligible(active)) => {
-                                active.applied_audio_source()
-                            }
-                            _ => None,
-                        });
-                    self.transport
-                        .status()
-                        .applied_revision
-                        .store(revision, Release);
-                    self.trace_audio(
-                        AudioDiagnosticKind::PublicationApplied,
+                    let applied_source = match self.custody.active() {
+                        Some(ActivePublication::Eligible(active)) => active.applied_audio_source(),
+                        _ => None,
+                    };
+                    self.finalize_installed_publication(streaming::PublicationFinalize {
                         revision,
-                        context,
-                        frames.unwrap_or(0),
-                    );
-                    self.transport
-                        .status()
-                        .publication_pending
-                        .store(false, Release);
+                        diagnostic_context: context,
+                        frames: frames.unwrap_or(0),
+                        clear_stream_buffering: true,
+                        always_publish_transport: true,
+                        set_ordinary_owner_active: false,
+                        applied_source,
+                    });
                     if let Some(ActivePublication::Eligible(active)) = self.custody.active() {
                         active.acknowledge_receipt();
                     }
