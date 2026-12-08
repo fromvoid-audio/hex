@@ -187,27 +187,28 @@ pub(in super::super) struct DeviceMeterView {
     editor: gpui::WeakEntity<EditorView>,
 }
 
+struct DeviceMeterSpec {
+    device: DeviceId,
+    levels: [f32; 2],
+    held: [f32; 2],
+    tooltip: gpui::SharedString,
+    colors: hex_widgets::MeterColors,
+    target: Option<hex_widgets::MeterTargetSpec>,
+    style: hex_widgets::ControlStyle,
+    editor: gpui::WeakEntity<EditorView>,
+}
+
 impl DeviceMeterView {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        device: DeviceId,
-        levels: [f32; 2],
-        held: [f32; 2],
-        tooltip: gpui::SharedString,
-        colors: hex_widgets::MeterColors,
-        target: Option<hex_widgets::MeterTargetSpec>,
-        style: hex_widgets::ControlStyle,
-        editor: gpui::WeakEntity<EditorView>,
-    ) -> Self {
+    fn new(spec: DeviceMeterSpec) -> Self {
         Self {
-            device,
-            levels,
-            held,
-            tooltip,
-            colors,
-            target,
-            style,
-            editor,
+            device: spec.device,
+            levels: spec.levels,
+            held: spec.held,
+            tooltip: spec.tooltip,
+            colors: spec.colors,
+            target: spec.target,
+            style: spec.style,
+            editor: spec.editor,
         }
     }
 
@@ -474,16 +475,16 @@ pub(super) fn render(
         .entry(id)
         .or_insert_with(|| {
             cx.new(|_| {
-                DeviceMeterView::new(
-                    id,
+                DeviceMeterView::new(DeviceMeterSpec {
+                    device: id,
                     levels,
                     held,
-                    tooltip.clone(),
+                    tooltip: tooltip.clone(),
                     colors,
                     target,
                     style,
-                    weak_editor,
-                )
+                    editor: weak_editor,
+                })
             })
         })
         .clone();

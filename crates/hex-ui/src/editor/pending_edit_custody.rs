@@ -209,10 +209,11 @@ impl EditorView {
         &mut self,
         event: &mut Event,
     ) -> PendingEditOutcomes {
-        let _ = self.pending_edits.registry.observe(
+        self.pending_edits.registry.observe_with(
             self.project_generation,
             event.project_replaced,
             event.request_complete,
+            |_| {},
         );
         let gain_control_preview = self.audio_detail.clip_controls.has_gain_preview();
         let play_start_control_preview = self.audio_detail.clip_controls.has_play_start_preview();

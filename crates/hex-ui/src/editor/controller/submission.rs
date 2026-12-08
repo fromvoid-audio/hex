@@ -63,89 +63,147 @@ pub(super) struct PendingKinds {
 }
 
 impl PendingKinds {
+    /// Visit every [`PendingEditCategory`] matched by this submission.
+    /// Exhaustively destructures `Self` so adding a new field to `PendingKinds`
+    /// requires explicitly classifying it here rather than letting the registry drift.
     fn for_each_category(&self, mut visit: impl FnMut(PendingEditCategory)) {
-        if self.trim {
+        let Self {
+            // Non-registry request classifications (observations or non-preview intents):
+            parameter_observation: _,
+            group_selection: _,
+            gain_take: _,
+            time_copy: _,
+            trim,
+            loop_region,
+            group_copy,
+            clip_detail,
+            audio_events,
+            clip_loop,
+            bypass,
+            mixer_edit,
+            modulation_depth,
+            clip_move,
+            clip_paint,
+            focal_brush,
+            section,
+            track_reorder,
+            duplicate,
+            track_clipboard,
+            clip_cut,
+            empty_track,
+            device_duplicate,
+            midi_drag,
+            fade,
+            locator_move,
+            locator_add,
+            clip_gain,
+            clip_activation,
+            gain,
+            device_automation,
+            time_range_move,
+            sample_drop,
+            browser_insertion,
+            project_rate,
+            project_target_gain,
+            project_tempo,
+        } = *self;
+        if trim {
             visit(PendingEditCategory::Trim);
         }
-        if self.loop_region {
+        if loop_region {
             visit(PendingEditCategory::LoopRail);
         }
-        if self.group_copy {
+        if group_copy {
             visit(PendingEditCategory::GroupCopy);
         }
-        if self.clip_detail {
+        if clip_detail {
             visit(PendingEditCategory::ClipDetail);
         }
-        if self.audio_events {
+        if audio_events {
             visit(PendingEditCategory::AudioEvents);
         }
-        if self.clip_loop {
+        if clip_loop {
             visit(PendingEditCategory::ClipLoop);
         }
-        if self.bypass.is_some() {
+        if bypass.is_some() {
             visit(PendingEditCategory::Bypass);
         }
-        if self.mixer_edit {
+        if mixer_edit {
             visit(PendingEditCategory::MixerEdit);
         }
-        if self.modulation_depth {
+        if modulation_depth {
             visit(PendingEditCategory::ModulationDepth);
         }
-        if self.clip_move {
+        if clip_move {
             visit(PendingEditCategory::ClipMove);
         }
-        if self.clip_paint {
+        if clip_paint {
             visit(PendingEditCategory::ClipPaint);
         }
-        if self.section {
+        if focal_brush {
+            visit(PendingEditCategory::FocalBrush);
+        }
+        if section {
             visit(PendingEditCategory::Section);
         }
-        if self.track_reorder {
+        if track_reorder {
             visit(PendingEditCategory::TrackReorder);
         }
-        if self.duplicate {
+        if duplicate {
             visit(PendingEditCategory::DuplicateIntent);
         }
-        if self.track_clipboard {
+        if track_clipboard {
             visit(PendingEditCategory::TrackClipboard);
         }
-        if self.clip_cut {
+        if clip_cut {
             visit(PendingEditCategory::ClipCuts);
         }
-        if self.empty_track.is_some() {
+        if empty_track.is_some() {
             visit(PendingEditCategory::EmptyTracks);
         }
-        if self.device_duplicate {
+        if device_duplicate {
             visit(PendingEditCategory::DeviceDuplicate);
         }
-        if self.midi_drag {
+        if midi_drag {
             visit(PendingEditCategory::MidiDrag);
         }
-        if self.fade {
+        if fade {
             visit(PendingEditCategory::Fade);
         }
-        if self.locator_add.is_some() {
+        if locator_move {
+            visit(PendingEditCategory::LocatorMove);
+        }
+        if locator_add.is_some() {
             visit(PendingEditCategory::LocatorAdds);
         }
-        if self.clip_gain {
+        if clip_gain {
             visit(PendingEditCategory::ClipGain);
         }
-        if self.clip_activation {
+        if clip_activation {
             visit(PendingEditCategory::ClipActivation);
         }
-        if self.gain {
+        if gain {
             visit(PendingEditCategory::Gain);
         }
-        if self.device_automation {
+        if device_automation {
             visit(PendingEditCategory::DeviceAutomation);
         }
-        if self.browser_insertion {
+        if time_range_move {
+            visit(PendingEditCategory::TimeRangeMove);
+        }
+        if sample_drop {
+            visit(PendingEditCategory::SampleDrop);
+        }
+        if browser_insertion {
             visit(PendingEditCategory::BrowserInsertions);
         }
-        if self.project_target_gain {
+        if project_rate {
+            visit(PendingEditCategory::ProjectRate);
+        }
+        if project_target_gain {
             visit(PendingEditCategory::ProjectTargetGain);
         }
-        if self.project_tempo {
+        if project_tempo {
             visit(PendingEditCategory::ProjectTempo);
         }
     }
