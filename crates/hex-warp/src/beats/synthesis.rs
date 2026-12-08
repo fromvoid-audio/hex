@@ -230,10 +230,15 @@ impl DrainedHistory {
         Ok(())
     }
 
-    pub(crate) fn restore(&mut self, cp: &Self) -> Result<(), Error> {
+    pub(crate) fn validate_checkpoint(&self, cp: &Self) -> Result<(), Error> {
         if cp.frames.len() != self.frames.len() {
             return Err(Error::Invalid("incompatible beats history checkpoint"));
         }
+        Ok(())
+    }
+
+    pub(crate) fn restore(&mut self, cp: &Self) -> Result<(), Error> {
+        self.validate_checkpoint(cp)?;
         self.frames.copy_from_slice(&cp.frames);
         self.cursor = cp.cursor;
         Ok(())

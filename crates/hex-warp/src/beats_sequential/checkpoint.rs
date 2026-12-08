@@ -261,16 +261,35 @@ impl SequentialBeats {
         if checkpoint.owner != self.owner {
             return Err(Error::Invalid("foreign beats checkpoint"));
         }
-        self.overlap.restore(&checkpoint.overlap)?;
-        self.history.restore(&checkpoint.history)?;
+        // Validate every sub-component and pre-reserve all fallible Vec
+        // capacities before mutating any state so an allocation or shape error
+        // leaves `self` untouched.
+        self.overlap.validate_checkpoint(&checkpoint.overlap)?;
+        self.history.validate_checkpoint(&checkpoint.history)?;
         match (&mut self.scanner, &checkpoint.scanner) {
-            (Some(sc), Some(cp)) => sc.restore(cp)?,
+            (Some(sc), Some(cp)) => sc.prepare_restore(cp)?,
             (None, None) => {}
             _ => return Err(Error::Invalid("incompatible beats checkpoint")),
         }
-        copy_vec(&checkpoint.physical_anchors, &mut self.physical_anchors)?;
-        copy_vec(&checkpoint.chosen_boundaries, &mut self.chosen_boundaries)?;
-        copy_vec(&checkpoint.env_boundaries, &mut self.env_boundaries)?;
+        reserve_vec_for_copy(&checkpoint.physical_anchors, &mut self.physical_anchors)?;
+        reserve_vec_for_copy(&checkpoint.chosen_boundaries, &mut self.chosen_boundaries)?;
+        reserve_vec_for_copy(&checkpoint.env_boundaries, &mut self.env_boundaries)?;
+
+        // Every check and reservation succeeded: commit infallibly.
+        let _ = self.overlap.restore(&checkpoint.overlap);
+        let _ = self.history.restore(&checkpoint.history);
+        if let (Some(sc), Some(cp)) = (&mut self.scanner, &checkpoint.scanner) {
+            sc.restore_prepared(cp);
+        }
+        self.physical_anchors.clear();
+        self.physical_anchors
+            .extend_from_slice(&checkpoint.physical_anchors);
+        self.chosen_boundaries.clear();
+        self.chosen_boundaries
+            .extend_from_slice(&checkpoint.chosen_boundaries);
+        self.env_boundaries.clear();
+        self.env_boundaries
+            .extend_from_slice(&checkpoint.env_boundaries);
         self.bed_boundaries.clear();
         self.physical_stream = checkpoint.physical_stream;
         self.chosen_stream = checkpoint.chosen_stream;
@@ -323,12 +342,11 @@ fn commit_vec_replacement<T: Copy>(src: &[T], dst: &mut Vec<T>, replacement: Opt
     }
 }
 
-pub(crate) fn copy_vec<T: Copy>(src: &[T], dst: &mut Vec<T>) -> Result<(), Error> {
-    dst.clear();
+pub(crate) fn reserve_vec_for_copy<T: Copy>(src: &[T], dst: &mut Vec<T>) -> Result<(), Error> {
     if dst.capacity() < src.len() {
-        dst.try_reserve_exact(src.len())
+        let additional = src.len().saturating_sub(dst.len());
+        dst.try_reserve_exact(additional)
             .map_err(|_| Error::Allocation)?;
     }
-    dst.extend_from_slice(src);
     Ok(())
 }

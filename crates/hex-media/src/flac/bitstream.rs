@@ -372,7 +372,7 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
             }
         };
         if n == 0 {
-            return Err(ImportError::Invalid("truncated FLAC frame"));
+            return Err(ImportError::SourceChanged);
         }
         self.chunk_len = n;
         self.remaining -= n as u64;
@@ -784,5 +784,24 @@ mod tests {
         for &expected in &payload {
             assert_eq!(bits.read_bits(8).unwrap(), u64::from(expected));
         }
+    }
+
+    #[test]
+    fn stream_bit_reader_maps_mid_read_eof_to_source_changed() {
+        // Underlying reader has fewer bytes than `remaining` (file shrank mid-read).
+        let payload = [0xAA_u8, 0x55];
+        let mut reader = io::Cursor::new(&payload[..]);
+        let mut bits = StreamBitReader::new(&mut reader, 8);
+        assert_eq!(bits.read_bits(16).unwrap(), 0xAA55);
+        assert!(matches!(bits.read_bits(8), Err(ImportError::SourceChanged)));
+
+        // When `remaining` is genuinely exhausted, truncated frame stays Invalid.
+        let mut exact_reader = io::Cursor::new(&payload[..]);
+        let mut exact_bits = StreamBitReader::new(&mut exact_reader, 2);
+        assert_eq!(exact_bits.read_bits(16).unwrap(), 0xAA55);
+        assert!(matches!(
+            exact_bits.read_bits(8),
+            Err(ImportError::Invalid(_))
+        ));
     }
 }

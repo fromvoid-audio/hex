@@ -111,13 +111,18 @@ impl GranularOverlap {
         Ok(())
     }
 
-    pub(super) fn restore(&mut self, checkpoint: &OverlapCheckpoint) -> Result<(), Error> {
+    pub(super) fn validate_checkpoint(&self, checkpoint: &OverlapCheckpoint) -> Result<(), Error> {
         if checkpoint.samples.len() != self.samples.len()
             || checkpoint.weights.len() != self.weights.len()
             || checkpoint.cursor > self.total
         {
             return Err(Error::Invalid("incompatible granular overlap checkpoint"));
         }
+        Ok(())
+    }
+
+    pub(super) fn restore(&mut self, checkpoint: &OverlapCheckpoint) -> Result<(), Error> {
+        self.validate_checkpoint(checkpoint)?;
         self.samples.copy_from_slice(&checkpoint.samples);
         self.weights.copy_from_slice(&checkpoint.weights);
         self.cursor = checkpoint.cursor;
