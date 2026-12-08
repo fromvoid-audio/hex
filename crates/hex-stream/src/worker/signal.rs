@@ -160,7 +160,11 @@ impl IdleBackoff {
         let now = Instant::now();
         if self.should_indefinitely_park(signal, allow_indefinite_park, now) {
             self.spins = Self::BURST_YIELDS;
-            return signal.wait_event(seen_epoch, None);
+            let next_epoch = signal.wait_event(seen_epoch, None);
+            if !signal.is_stopped() && (next_epoch != seen_epoch || !signal.is_idle_parked()) {
+                self.record_activity();
+            }
+            return next_epoch;
         }
         if self.spins < Self::BURST_YIELDS {
             self.spins += 1;
@@ -178,7 +182,11 @@ impl IdleBackoff {
                 .min((Self::IDLE_SCHEDULE_MS.len() - 1) as u8);
             Duration::from_millis(Self::IDLE_SCHEDULE_MS[idx])
         };
-        signal.wait_event(seen_epoch, Some(timeout))
+        let next_epoch = signal.wait_event(seen_epoch, Some(timeout));
+        if !signal.is_stopped() && next_epoch != seen_epoch {
+            self.record_activity();
+        }
+        next_epoch
     }
 }
 
@@ -228,5 +236,43 @@ mod tests {
 
         signal.set_idle_park(false);
         assert!(!backoff.should_indefinitely_park(&signal, true, after_window));
+    }
+
+    #[test]
+    fn control_wake_refreshes_activity_after_idle_park_and_timed_backoff() {
+        let stale = Instant::now()
+            .checked_sub(IdleBackoff::ACTIVE_WINDOW + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+
+        // 1. Timed backoff wake: control wakes worker before first audio callback arrives.
+        let signal = WorkerSignal::new();
+        let mut backoff = IdleBackoff {
+            last_activity: stale,
+            spins: IdleBackoff::BURST_YIELDS,
+            idle_step: (IdleBackoff::IDLE_SCHEDULE_MS.len() - 1) as u8,
+        };
+        let seen = signal.current_epoch();
+        signal.wake();
+        let next = backoff.wait(&signal, seen, false);
+        assert_ne!(next, seen);
+        assert_eq!(backoff.spins, 0);
+        assert_eq!(backoff.idle_step, 0);
+        assert!(backoff.last_activity.elapsed() < IdleBackoff::ACTIVE_WINDOW);
+
+        // 2. Indefinite-park wake: wake while idle_park is still set must not re-park immediately.
+        signal.set_idle_park(true);
+        backoff.last_activity = stale;
+        backoff.spins = IdleBackoff::BURST_YIELDS;
+        backoff.idle_step = (IdleBackoff::IDLE_SCHEDULE_MS.len() - 1) as u8;
+        let seen = signal.current_epoch();
+        signal.wake();
+        let next = backoff.wait(&signal, seen, true);
+        assert_ne!(next, seen);
+        assert_eq!(backoff.spins, 0);
+        assert_eq!(backoff.idle_step, 0);
+        assert!(
+            !backoff.should_indefinitely_park(&signal, true, Instant::now()),
+            "control wake must refresh active window so worker does not re-park immediately"
+        );
     }
 }
