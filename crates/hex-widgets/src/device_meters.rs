@@ -56,22 +56,20 @@ struct StereoPeakMeterElement {
 
 impl RenderOnce for StereoPeakMeterElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let tooltip_state = window.use_keyed_state(
-            SharedString::from(format!("{}-tooltip-state", self.id)),
-            cx,
-            |_, _| MeterTooltipState {
+        let tooltip_state = window.use_keyed_state((self.id.clone(), 0x7001_usize), cx, |_, _| {
+            MeterTooltipState {
                 text: self.meter.tooltip.clone(),
                 style: self.style,
-            },
-        );
+            }
+        });
         tooltip_state.update(cx, |state, _| {
             state.text = self.meter.tooltip.clone();
             state.style = self.style;
         });
-        let selector = self.id.to_string();
-        let tooltip_selector = format!("{}-tooltip", self.id);
+        let selector_id = self.id.clone();
+        let tooltip_id = self.id.clone();
         let mut bars = div()
-            .debug_selector(move || selector)
+            .debug_selector(move || selector_id.to_string())
             .flex()
             .gap(px(STEREO_PEAK_BAR_GAP))
             .h_full();
@@ -80,7 +78,8 @@ impl RenderOnce for StereoPeakMeterElement {
             .zip(self.meter.levels.into_iter().zip(self.meter.held))
         {
             bars = bars.child(channel_bar(
-                format!("{}-{side}", self.id).into(),
+                self.id.clone(),
+                side,
                 level,
                 held,
                 self.meter.colors,
@@ -95,25 +94,27 @@ impl RenderOnce for StereoPeakMeterElement {
             .child(bars)
             .tooltip(move |_, cx| {
                 let state = tooltip_state.clone();
-                let selector = tooltip_selector.clone();
-                cx.new(|_| MeterTooltip { state, selector }).into()
+                let id = tooltip_id.clone();
+                cx.new(|_| MeterTooltip { state, id }).into()
             })
     }
 }
 
 fn channel_bar(
     id: SharedString,
+    side: &'static str,
     level: f32,
     held: f32,
     colors: crate::MeterColors,
     target: Option<crate::MeterTargetSpec>,
     style: ControlStyle,
 ) -> Div {
-    let peak_selector = format!("{id}-peak");
+    let peak_id = id.clone();
     let held_above = held.is_finite() && held > 1.0;
     let resolved_target = target.and_then(|spec| spec.resolve_60db_amplitude(level));
-    crate::level_meter::signal_meter_with_target(
+    crate::level_meter::signal_meter_side_with_target(
         id,
+        side,
         crate::MeterLevel::fraction_from_amplitude(level),
         crate::LevelMeterStyle {
             background: style.rail,
@@ -138,7 +139,7 @@ fn channel_bar(
         };
         bar.child(
             div()
-                .debug_selector(move || peak_selector.clone())
+                .debug_selector(move || format!("{peak_id}-{side}-peak"))
                 .absolute()
                 .top(relative(top))
                 .mt(px(-top))
@@ -156,15 +157,15 @@ struct MeterTooltipState {
 
 struct MeterTooltip {
     state: Entity<MeterTooltipState>,
-    selector: String,
+    id: SharedString,
 }
 
 impl Render for MeterTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let selector = self.selector.clone();
+        let id = self.id.clone();
         div()
-            .debug_selector(move || selector.clone())
+            .debug_selector(move || format!("{id}-tooltip"))
             .px(px(6.0))
             .py(px(4.0))
             .bg(rgb(state.style.raised))

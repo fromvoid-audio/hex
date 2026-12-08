@@ -17,7 +17,7 @@ impl NumericControl {
         let id = self.id.clone();
         let marker_id = self.id.clone();
         div()
-            .id(SharedString::from(format!("{}-knob", self.id)))
+            .id((self.id.clone(), 0x7010_usize))
             .debug_selector(move || format!("{id}-knob"))
             .relative()
             .size(px(size))
@@ -41,7 +41,7 @@ impl NumericControl {
             .when(self.dial_layout == DialLayout::Pan, |dial| {
                 dial.child(
                     div()
-                        .id(SharedString::from(format!("{}-pan-reset", self.id)))
+                        .id((self.id.clone(), 0x7011_usize))
                         .debug_selector(move || format!("{marker_id}-pan-reset"))
                         .absolute()
                         .top(px(0.0))

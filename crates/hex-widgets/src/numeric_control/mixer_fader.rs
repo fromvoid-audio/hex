@@ -118,8 +118,8 @@ impl NumericControl {
         let width = self.inline_value_width.unwrap_or(MIXER_FADER_WIDTH);
         let pos = fader_position_for_value(&self.spec, self.draft) as f32;
         let unity_pos = fader_position_for_value(&self.spec, self.spec.default()) as f32;
-        let rail_id = format!("{}-slider", self.id);
-        let handle_id = format!("{}-slider-thumb", self.id);
+        let rail_id = self.id.clone();
+        let handle_id = self.id.clone();
         let travel_cell = Rc::clone(&self.fader_travel_px);
         let readout = super::render::value_field_sized(
             self.id.clone(),
@@ -146,7 +146,7 @@ impl NumericControl {
         }));
 
         let fader_track = div()
-            .debug_selector(move || rail_id.clone())
+            .debug_selector(move || format!("{rail_id}-slider"))
             .w(px(FADER_RAIL_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -208,7 +208,7 @@ impl NumericControl {
                     // Ableton-style right-pointing triangular fader thumb (`▶`).
                     .child(
                         div()
-                            .debug_selector(move || handle_id.clone())
+                            .debug_selector(move || format!("{handle_id}-slider-thumb"))
                             .absolute()
                             .left(px(1.0))
                             .bottom(relative(pos))

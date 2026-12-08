@@ -116,7 +116,7 @@ pub fn meter_indicator(
                 )
             })
             .child(crate::meter_clip::ClipIndicator {
-                id: format!("{id}-channel-{index}-above").into(),
+                selector: crate::level_meter::MeterSelector::Channel(id.clone(), index),
                 clipping: channel.clipping
                     || (channel.level_dbfs.is_finite() && channel.level_dbfs > 0.0),
                 held_clipping: channel

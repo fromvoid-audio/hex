@@ -2,9 +2,10 @@
 //! A click clears the latched cap, never the live signal or held peak. Boolean
 //! telemetry rearms on an observed clear-to-clipped edge; it cannot recover
 //! unreported clipping between UI observations or retain history after the meter unmounts.
-use gpui::{
-    App, IntoElement, MouseButton, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
-};
+use gpui::{App, IntoElement, MouseButton, RenderOnce, Window, div, prelude::*, px, rgb};
+
+const CLIP_LATCH_STATE_TAG: usize = 0xC110;
+const CLIP_DIV_ID_TAG: usize = 0xC111;
 
 struct ClipLatch {
     latched: bool,
@@ -14,7 +15,7 @@ struct ClipLatch {
 
 #[derive(IntoElement)]
 pub(crate) struct ClipIndicator {
-    pub id: SharedString,
+    pub selector: crate::level_meter::MeterSelector,
     pub clipping: bool,
     pub held_clipping: bool,
     pub color: u32,
@@ -23,7 +24,7 @@ pub(crate) struct ClipIndicator {
 impl RenderOnce for ClipIndicator {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(
-            SharedString::from(format!("{}-latch", self.id)),
+            self.selector.element_id(CLIP_LATCH_STATE_TAG),
             cx,
             |_, _| ClipLatch {
                 latched: false,
@@ -41,16 +42,16 @@ impl RenderOnce for ClipIndicator {
             state.previous_held = self.held_clipping;
             state.latched
         });
-        let selector = self.id.clone();
+        let selector = self.selector;
         div()
-            .id(self.id)
+            .id(selector.element_id(CLIP_DIV_ID_TAG))
             .absolute()
             .top_0()
             .left_0()
             .w_full()
             .h(px(if visible { 4.0 } else { 0.0 }))
             .when(visible, |cap| {
-                cap.debug_selector(move || selector.to_string())
+                cap.debug_selector(move || selector.with_suffix("-above"))
                     .bg(rgb(self.color))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {

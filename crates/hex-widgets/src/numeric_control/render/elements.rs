@@ -132,9 +132,10 @@ pub(in super::super) fn value_field_sized(
         width,
         height,
     } = presentation;
+    let value_id = id.clone();
     div()
-        .id(SharedString::from(format!("{}-value", id)))
-        .debug_selector(|| format!("{}-value", id))
+        .id((id, 0x7012_usize))
+        .debug_selector(move || format!("{value_id}-value"))
         .flex()
         .w(width)
         .h(height)
@@ -177,11 +178,11 @@ pub(super) fn filled_slider(
         field,
     } = presentation;
     let origin = if bipolar { 0.5 } else { 0.0 };
-    let fill_id = format!("{id}-bar-fill");
-    let center_id = format!("{id}-bar-center");
-    let slider_id = format!("{id}-slider");
+    let fill_id = id.clone();
+    let center_id = id.clone();
+    let slider_id = id.clone();
     let fill = div()
-        .debug_selector(move || fill_id.clone())
+        .debug_selector(move || format!("{fill_id}-bar-fill"))
         .absolute()
         .left(relative(value.min(origin)))
         .w(relative((value - origin).abs()))
@@ -193,7 +194,7 @@ pub(super) fn filled_slider(
         }))
         .when(!field.enabled, |fill| fill.opacity(0.35));
     div()
-        .debug_selector(move || slider_id.clone())
+        .debug_selector(move || format!("{slider_id}-slider"))
         .relative()
         .flex()
         .flex_1()
@@ -206,7 +207,7 @@ pub(super) fn filled_slider(
         .when(bipolar && center_mark, |bar| {
             bar.child(
                 div()
-                    .debug_selector(move || center_id.clone())
+                    .debug_selector(move || format!("{center_id}-bar-center"))
                     .absolute()
                     .left(relative(0.5))
                     .w(px(1.0))

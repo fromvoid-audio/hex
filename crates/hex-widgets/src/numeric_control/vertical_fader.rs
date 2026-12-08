@@ -11,8 +11,8 @@ impl NumericControl {
         let meter = self.appearance == NumericControlAppearance::MeterFader;
         let well_width = if meter { 28.0 } else { 10.0 };
         let enabled = self.availability.painted_enabled();
-        let rail_id = format!("{}-slider", self.id);
-        let handle_id = format!("{}-slider-thumb", self.id);
+        let rail_id = self.id.clone();
+        let handle_id = self.id.clone();
         div()
             .flex()
             .flex_1()
@@ -31,7 +31,7 @@ impl NumericControl {
             )
             .child(
                 div()
-                    .debug_selector(move || rail_id.clone())
+                    .debug_selector(move || format!("{rail_id}-slider"))
                     .relative()
                     .w(px(well_width))
                     .h_full()
@@ -83,7 +83,7 @@ impl NumericControl {
                     })
                     .child(
                         div()
-                            .debug_selector(move || handle_id.clone())
+                            .debug_selector(move || format!("{handle_id}-slider-thumb"))
                             .absolute()
                             .left(px(well_width + 2.0))
                             .bottom(relative(value))
