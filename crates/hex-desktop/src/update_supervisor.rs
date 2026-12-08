@@ -9,6 +9,7 @@ mod prepare;
 use self::prepare::{
     cached_availability, last_result, prepare_with_stop, select_available_receipt,
 };
+use crate::managed_worker::ManagedWorker;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -19,8 +20,7 @@ use std::process::{Child, ChildStdin};
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::thread::JoinHandle;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -30,74 +30,12 @@ const MAX_RECEIPT: u64 = 8 * 1024 * 1024;
 #[cfg(unix)]
 const MAX_HELPER_FILE: u64 = 128 * 1024 * 1024;
 const AVAILABILITY_INTERVAL: Duration = Duration::from_secs(2);
-const POLL_SLICE: Duration = Duration::from_millis(50);
-const DEFAULT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
-
-struct ExitSignal(Arc<(Mutex<bool>, Condvar)>);
-
-impl Drop for ExitSignal {
-    fn drop(&mut self) {
-        let (lock, condvar) = &*self.0;
-        let mut finished = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        *finished = true;
-        condvar.notify_all();
-    }
-}
 
 /// Owned handle for the desktop update-control worker.
 ///
 /// Signals shutdown and joins the worker thread (up to a bounded timeout)
 /// before the desktop's shared publication lease is dropped.
-pub(super) struct UpdateSupervisorHandle {
-    stop: Arc<AtomicBool>,
-    done: Arc<(Mutex<bool>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
-    join_timeout: Duration,
-}
-
-impl UpdateSupervisorHandle {
-    /// Request shutdown and wait up to `join_timeout` for the worker to exit.
-    /// Returns `true` when the worker thread has been joined (or was already joined).
-    pub(super) fn shutdown(&mut self) -> bool {
-        let Some(thread) = self.thread.take() else {
-            return true;
-        };
-        self.stop.store(true, Ordering::Release);
-        let (lock, condvar) = &*self.done;
-        let deadline = Instant::now() + self.join_timeout;
-        let mut finished = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        while !*finished {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            if remaining.is_zero() {
-                break;
-            }
-            let (guard, result) = condvar
-                .wait_timeout(finished, remaining)
-                .unwrap_or_else(|poison| poison.into_inner());
-            finished = guard;
-            if result.timed_out() {
-                break;
-            }
-        }
-        let exited = *finished;
-        drop(finished);
-        if exited {
-            let _ = thread.join();
-            true
-        } else {
-            // Bounded wait expired; leave the thread detached rather than hanging process exit.
-            false
-        }
-    }
-}
-
-impl Drop for UpdateSupervisorHandle {
-    fn drop(&mut self) {
-        let _ = self.shutdown();
-    }
-}
+pub(super) type UpdateSupervisorHandle = ManagedWorker;
 
 /// Outcome of the pre-audio next-launch pending update handoff check.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,145 +91,141 @@ fn try_startup_pending_handoff_with(
 /// Start one desktop-owned worker for a bundle whose startup lease is held.
 pub(super) fn start(
     target: PathBuf,
+    client: hex_ui::UpdateClient,
     worker: hex_ui::UpdateWorker,
 ) -> io::Result<UpdateSupervisorHandle> {
     use hex_ui::{UpdateAction, UpdateCommand, UpdateStatus};
-    let stop = Arc::new(AtomicBool::new(false));
-    let done = Arc::new((Mutex::new(false), Condvar::new()));
-    let worker_stop = Arc::clone(&stop);
-    let worker_done = Arc::clone(&done);
-    let thread =
-        std::thread::Builder::new()
-            .name("hex-update-control".into())
-            .spawn(move || {
-                let _exit_signal = ExitSignal(worker_done);
-                let mut delivered: Option<u64> = None;
-                let mut selection: Option<(u64, String)> = None;
-                let mut availability_cache = None;
-                let previous = last_result(&target);
-                let mut monitor_available = previous.is_none();
-                if let Some((message, failed)) = previous {
-                    worker.publish(UpdateStatus::PreviousResult { message, failed });
+    ManagedWorker::spawn(
+        "hex-update-control",
+        move || {
+            let _ = client.send(UpdateCommand::DismissResult);
+        },
+        move |worker_stop| {
+            let mut delivered: Option<u64> = None;
+            let mut selection: Option<(u64, String)> = None;
+            let mut availability_cache = None;
+            let previous = last_result(&target);
+            let mut monitor_available = previous.is_none();
+            if let Some((message, failed)) = previous {
+                worker.publish(UpdateStatus::PreviousResult { message, failed });
+            }
+            let mut next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+            loop {
+                if worker_stop.load(Ordering::Acquire) {
+                    break;
                 }
-                let mut next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
-                loop {
-                    if worker_stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let now = Instant::now();
-                    let wait = next_availability_check
-                        .saturating_duration_since(now)
-                        .min(POLL_SLICE);
-                    let command = match worker.commands.recv_timeout(wait) {
+                let monitoring = monitor_available && selection.is_none() && delivered.is_none();
+                let command = if monitoring {
+                    let wait = next_availability_check.saturating_duration_since(Instant::now());
+                    match worker.commands.recv_timeout(wait) {
                         Ok(command) => command,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             if worker_stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            let now = Instant::now();
-                            if now >= next_availability_check {
-                                next_availability_check = now + AVAILABILITY_INTERVAL;
-                                if monitor_available && selection.is_none() && delivered.is_none() {
-                                    let available =
-                                        cached_availability(&target, &mut availability_cache)
-                                            .unwrap_or(false);
-                                    worker.publish(if available {
-                                        UpdateStatus::Available
-                                    } else {
-                                        UpdateStatus::Idle
-                                    });
-                                }
-                            }
+                            next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                            let available = cached_availability(&target, &mut availability_cache)
+                                .unwrap_or(false);
+                            worker.publish(if available {
+                                UpdateStatus::Available
+                            } else {
+                                UpdateStatus::Idle
+                            });
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    if worker_stop.load(Ordering::Acquire) {
-                        break;
                     }
-                    match command {
-                        UpdateCommand::DismissResult => {
-                            monitor_available = true;
+                } else {
+                    match worker.commands.recv() {
+                        Ok(command) => command,
+                        Err(mpsc::RecvError) => break,
+                    }
+                };
+                if worker_stop.load(Ordering::Acquire) {
+                    break;
+                }
+                match command {
+                    UpdateCommand::DismissResult => {
+                        monitor_available = true;
+                        next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                        worker.publish(UpdateStatus::Idle);
+                    }
+                    UpdateCommand::Select(id) if delivered.is_none() && id != 0 => {
+                        monitor_available = false;
+                        match select_available_receipt(&target) {
+                            Ok(digest) => {
+                                selection = Some((id, digest));
+                                worker.publish(UpdateStatus::Selected(id));
+                            }
+                            Err(error) => {
+                                selection = None;
+                                worker.publish(UpdateStatus::Failed(id, error.to_string()));
+                            }
+                        }
+                    }
+                    UpdateCommand::Select(id) => {
+                        worker.publish(UpdateStatus::Failed(id, "update already preparing".into()))
+                    }
+                    UpdateCommand::Prepare { id, action }
+                        if delivered.is_none()
+                            && selection
+                                .as_ref()
+                                .is_some_and(|(selected, _)| *selected == id) =>
+                    {
+                        worker.publish(UpdateStatus::Preparing(id));
+                        let action = match action {
+                            UpdateAction::InstallOnQuit => Action::Install,
+                            UpdateAction::SaveAndRestart => Action::Restart,
+                        };
+                        let digest = selection
+                            .as_ref()
+                            .map(|(_, digest)| digest.as_str())
+                            .unwrap_or("");
+                        match prepare_with_stop(&target, action, digest, &worker_stop) {
+                            Ok(handle) => match worker.deliver(hex_ui::UpdateReady {
+                                id,
+                                approval: Box::new(handle),
+                            }) {
+                                Ok(()) => {
+                                    delivered = Some(id);
+                                    worker.publish(UpdateStatus::Ready(id));
+                                }
+                                Err(ready) => {
+                                    drop(ready);
+                                    worker.publish(UpdateStatus::Failed(
+                                        id,
+                                        "update handoff unavailable".into(),
+                                    ));
+                                }
+                            },
+                            Err(error) => {
+                                worker.publish(UpdateStatus::Failed(id, error.to_string()))
+                            }
+                        }
+                    }
+                    UpdateCommand::Prepare { id, .. } => {
+                        worker.publish(UpdateStatus::Failed(id, "update already preparing".into()))
+                    }
+                    UpdateCommand::Cancel(id) => {
+                        worker.revoke(id);
+                        monitor_available = true;
+                        next_availability_check = Instant::now() + AVAILABILITY_INTERVAL;
+                        if selection
+                            .as_ref()
+                            .is_some_and(|(selected, _)| *selected == id)
+                        {
+                            selection = None;
                             worker.publish(UpdateStatus::Idle);
                         }
-                        UpdateCommand::Select(id) if delivered.is_none() && id != 0 => {
-                            monitor_available = false;
-                            match select_available_receipt(&target) {
-                                Ok(digest) => {
-                                    selection = Some((id, digest));
-                                    worker.publish(UpdateStatus::Selected(id));
-                                }
-                                Err(error) => {
-                                    selection = None;
-                                    worker.publish(UpdateStatus::Failed(id, error.to_string()));
-                                }
-                            }
-                        }
-                        UpdateCommand::Select(id) => worker
-                            .publish(UpdateStatus::Failed(id, "update already preparing".into())),
-                        UpdateCommand::Prepare { id, action }
-                            if delivered.is_none()
-                                && selection
-                                    .as_ref()
-                                    .is_some_and(|(selected, _)| *selected == id) =>
-                        {
-                            worker.publish(UpdateStatus::Preparing(id));
-                            let action = match action {
-                                UpdateAction::InstallOnQuit => Action::Install,
-                                UpdateAction::SaveAndRestart => Action::Restart,
-                            };
-                            let digest = selection
-                                .as_ref()
-                                .map(|(_, digest)| digest.as_str())
-                                .unwrap_or("");
-                            match prepare_with_stop(&target, action, digest, &worker_stop) {
-                                Ok(handle) => match worker.deliver(hex_ui::UpdateReady {
-                                    id,
-                                    approval: Box::new(handle),
-                                }) {
-                                    Ok(()) => {
-                                        delivered = Some(id);
-                                        worker.publish(UpdateStatus::Ready(id));
-                                    }
-                                    Err(ready) => {
-                                        drop(ready);
-                                        worker.publish(UpdateStatus::Failed(
-                                            id,
-                                            "update handoff unavailable".into(),
-                                        ));
-                                    }
-                                },
-                                Err(error) => {
-                                    worker.publish(UpdateStatus::Failed(id, error.to_string()))
-                                }
-                            }
-                        }
-                        UpdateCommand::Prepare { id, .. } => worker
-                            .publish(UpdateStatus::Failed(id, "update already preparing".into())),
-                        UpdateCommand::Cancel(id) => {
-                            worker.revoke(id);
-                            monitor_available = true;
-                            if selection
-                                .as_ref()
-                                .is_some_and(|(selected, _)| *selected == id)
-                            {
-                                selection = None;
-                                worker.publish(UpdateStatus::Idle);
-                            }
-                            if delivered == Some(id) {
-                                delivered = None;
-                                worker.publish(UpdateStatus::Idle);
-                            }
+                        if delivered == Some(id) {
+                            delivered = None;
+                            worker.publish(UpdateStatus::Idle);
                         }
                     }
                 }
-            })?;
-    Ok(UpdateSupervisorHandle {
-        stop,
-        done,
-        thread: Some(thread),
-        join_timeout: DEFAULT_JOIN_TIMEOUT,
-    })
+            }
+        },
+    )
 }
 
 impl hex_ui::UpdateApproval for Prepared {
@@ -379,6 +313,7 @@ mod tests {
     use super::*;
     use crate::test_temp::TestTempDir;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::sync::Arc;
 
     struct Fixture(TestTempDir);
     impl Fixture {
@@ -528,7 +463,7 @@ mod tests {
 
         // Case 1: channel disconnects before shutdown -> immediate join.
         let (client, worker) = hex_ui::update_channel();
-        let mut handle = start(target.clone(), worker).unwrap();
+        let mut handle = start(target.clone(), client.clone(), worker).unwrap();
         drop(client);
         let started = Instant::now();
         assert!(handle.shutdown());
@@ -537,9 +472,9 @@ mod tests {
         assert!(handle.shutdown());
 
         // Case 2: client remains alive (e.g. still held in GPUI global on macOS quit)
-        // -> stop flag wakes the poll slice and joins promptly without hanging for 2s.
+        // -> shutdown wakes recv_timeout immediately without waiting for the 2s interval.
         let (client, worker) = hex_ui::update_channel();
-        let mut handle = start(target, worker).unwrap();
+        let mut handle = start(target, client.clone(), worker).unwrap();
         let started = Instant::now();
         assert!(handle.shutdown());
         assert!(started.elapsed() < Duration::from_millis(500));
@@ -549,22 +484,15 @@ mod tests {
     #[test]
     fn supervisor_handle_shutdown_respects_bounded_timeout() {
         let (release_tx, release_rx) = mpsc::channel::<()>();
-        let stop = Arc::new(AtomicBool::new(false));
-        let done = Arc::new((Mutex::new(false), Condvar::new()));
-        let worker_done = Arc::clone(&done);
-        let thread = std::thread::Builder::new()
-            .name("hex-update-timeout-test".into())
-            .spawn(move || {
-                let _exit = ExitSignal(worker_done);
+        let mut handle = ManagedWorker::spawn_with_timeout(
+            "hex-update-timeout-test",
+            Duration::from_millis(40),
+            || {},
+            move |_stop| {
                 let _ = release_rx.recv();
-            })
-            .unwrap();
-        let mut handle = UpdateSupervisorHandle {
-            stop,
-            done,
-            thread: Some(thread),
-            join_timeout: Duration::from_millis(40),
-        };
+            },
+        )
+        .unwrap();
         let started = Instant::now();
         assert!(
             !handle.shutdown(),

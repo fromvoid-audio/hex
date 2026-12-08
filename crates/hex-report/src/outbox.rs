@@ -127,21 +127,38 @@ impl ReportOutbox {
         Ok(())
     }
 
-    /// Read all valid pending outbox items sorted oldest-first.
+    /// Read valid pending outbox items sorted oldest-first, strictly bounded by
+    /// `max_items` and `max_total_bytes` so stray or accumulated files cannot
+    /// trigger unbounded disk-to-RAM reads.
     pub fn list_pending(&self) -> io::Result<Vec<OutboxItem>> {
+        if self.max_items == 0 || self.max_total_bytes == 0 {
+            return Ok(Vec::new());
+        }
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
         let mut items = Vec::new();
+        let mut total_bytes = 0_u64;
         for entry in entries {
+            if items.len() >= self.max_items || total_bytes >= self.max_total_bytes {
+                break;
+            }
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            if let Ok(item) = read_pending_item(&path) {
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if validate_request_id(stem).is_err() {
+                continue;
+            }
+            let remaining_bytes = self.max_total_bytes.saturating_sub(total_bytes);
+            if let Ok((item, bytes_read)) = read_pending_item_bounded(&path, remaining_bytes) {
+                total_bytes = total_bytes.saturating_add(bytes_read);
                 items.push(item);
             }
         }
@@ -247,18 +264,22 @@ fn open_regular_no_follow(path: &Path) -> io::Result<fs::File> {
 }
 
 fn read_pending_item(path: &Path) -> io::Result<OutboxItem> {
+    read_pending_item_bounded(path, MAX_OUTBOX_FILE_BYTES).map(|(item, _)| item)
+}
+
+fn read_pending_item_bounded(path: &Path, max_bytes: u64) -> io::Result<(OutboxItem, u64)> {
+    let limit = MAX_OUTBOX_FILE_BYTES.min(max_bytes);
     let file = open_regular_no_follow(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > MAX_OUTBOX_FILE_BYTES {
+    if !meta.is_file() || meta.len() > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "invalid outbox file",
         ));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_OUTBOX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "outbox file exceeds size limit",
@@ -275,7 +296,7 @@ fn read_pending_item(path: &Path) -> io::Result<OutboxItem> {
             "invalid outbox record",
         ));
     }
-    Ok(item)
+    Ok((item, bytes.len() as u64))
 }
 
 fn validate_request_id(request_id: &str) -> io::Result<()> {
@@ -800,5 +821,33 @@ mod tests {
 
         let err = read_pending_item(&fifo).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn list_pending_enforces_item_and_total_byte_limits_against_accumulated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let wide = ReportOutbox::with_limits(dir.path().to_path_buf(), 16, 1024 * 1024);
+        let mut first_len = 0_u64;
+        for idx in 1..=5_u8 {
+            let env = ReportEnvelope::with_request_id(
+                format!("00000000-0000-4000-8000-00000000000{idx}"),
+                2,
+                crate::model::ReportKind::Bug,
+                format!("accumulated item {idx}"),
+                crate::model::RuntimeSnapshot::default(),
+                None,
+            );
+            let path = wide.enqueue(&env).unwrap();
+            if idx == 1 {
+                first_len = fs::metadata(&path).unwrap().len();
+            }
+        }
+        // Item cap prevents reading more than max_items.
+        let item_capped = ReportOutbox::with_limits(dir.path().to_path_buf(), 2, 1024 * 1024);
+        assert_eq!(item_capped.list_pending().unwrap().len(), 2);
+
+        // Total byte cap prevents reading past max_total_bytes.
+        let byte_capped = ReportOutbox::with_limits(dir.path().to_path_buf(), 16, first_len + 8);
+        assert_eq!(byte_capped.list_pending().unwrap().len(), 1);
     }
 }
