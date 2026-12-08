@@ -8,10 +8,10 @@
 //! In-place baking is restricted to complete tracks; clip and range targets
 //! only render to new tracks. Audio grouping retains its separate pre-device
 //! contract. Whole-track intent covers all active Arrangement clips and every
-//! Console cell on one ordinary root track, independent of selection;
-//! deactivated Arrangement clips are excluded from rendered audio and removed
-//! along with printed devices (including when a track only has deactivated
-//! clips). Group ranges print the selected subtree at its
+//! Console cell on an ordinary track (grouped or ungrouped), independent of
+//! selection; deactivated Arrangement clips are excluded from rendered audio
+//! and removed along with printed devices (including when a track only has
+//! deactivated clips). Group ranges print the selected subtree at its
 //! post-device tap and adopt one ordinary sibling. Whole groups use the same
 //! tap over the Arrangement extent, then collapse the group row in place into
 //! a single ordinary track containing the bounced clip, removing all

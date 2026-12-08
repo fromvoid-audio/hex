@@ -775,13 +775,15 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
         panic!("group")
     };
     let grouped = editor.project().snapshot();
-    assert!(
-        editor
-            .project()
-            .plan_arrangement_bounce(&BounceTarget::Track(track), true)
-            .unwrap_err()
-            .to_string()
-            .contains("ungrouped")
+    let child_plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(track), true)
+        .unwrap();
+    assert_eq!(child_plan.len(), 1);
+    assert_eq!(child_plan[0].source, BounceSource::Arrangement);
+    assert_eq!(
+        (child_plan[0].track, child_plan[0].start, child_plan[0].end),
+        (track, 0, 100)
     );
     let plan = editor
         .project()
@@ -3227,4 +3229,217 @@ fn in_place_bounce_commit_resets_out_section_count_and_preserves_undo() {
     assert_eq!(collapsed.out_device_count(), 0);
     assert!(editor.undo());
     assert_eq!(editor.project().track(group).unwrap().out_device_count(), 1);
+}
+
+#[test]
+fn grouped_child_whole_track_in_place_bounce_preserves_group_and_supports_multi_select_and_undo() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track: child_a,
+        clip: clip_a,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "kick".into(),
+            path: "kick.wav".into(),
+            sample_rate: 48_000,
+            frames: 200,
+        }))
+        .unwrap()
+    else {
+        panic!("import kick")
+    };
+    let Created::Imported { track: child_b, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "snare".into(),
+            path: "snare.wav".into(),
+            sample_rate: 48_000,
+            frames: 300,
+        }))
+        .unwrap()
+    else {
+        panic!("import snare")
+    };
+    let Created::Track(inner) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child_a, child_b]).unwrap(),
+            name: "kit".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("inner group")
+    };
+    let Created::Track(outer) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[inner]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outer group")
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::new("hex.test.fx").unwrap(),
+        1,
+        vec![1],
+    )
+    .unwrap();
+    for owner in [child_a, child_b, inner, outer] {
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
+                track: owner,
+                before: None,
+                state: fx.clone(),
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertDeviceInSection {
+            owner: crate::DeviceChainOwner::Track(child_a),
+            section: crate::DeviceChainSection::Out,
+            before: None,
+            state: fx.clone(),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::Gain {
+            track: child_a,
+            gain: 0.75,
+        }))
+        .unwrap();
+    let Created::Scene(scene) = editor
+        .execute(Command::from(crate::ClipCommand::AddScene {
+            name: "loop".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    editor
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip_a,
+                scene,
+            },
+        ))
+        .unwrap();
+
+    let before = editor.project().snapshot();
+
+    // 1. Single grouped child whole-track in-place bounce (Arrangement + Console).
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(child_a), true)
+        .unwrap();
+    assert_eq!(plan.len(), 2);
+    assert_eq!(plan[0].source, BounceSource::Arrangement);
+    assert_eq!(
+        (plan[0].track, plan[0].start, plan[0].end),
+        (child_a, 0, 200)
+    );
+    assert!(matches!(plan[1].source, BounceSource::Console { .. }));
+    let files = plan
+        .iter()
+        .enumerate()
+        .map(|(i, item)| BounceFile {
+            source: item.source,
+            track: item.track,
+            start: item.start,
+            frames: item.end - item.start,
+            path: format!("child-a-{i}.wav").into(),
+        })
+        .collect();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(child_a),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files,
+        }))
+        .unwrap();
+
+    let bounced_a = editor.project().track(child_a).unwrap();
+    assert_eq!(bounced_a.parent_group(), Some(inner));
+    assert!(bounced_a.devices().is_empty());
+    assert_eq!(bounced_a.out_device_count(), 0);
+    assert_eq!(bounced_a.gain(), 0.75);
+    assert_eq!(bounced_a.clips().len(), 1);
+    assert_eq!(editor.project().track(child_b).unwrap().devices().len(), 1);
+    assert!(editor.project().track(inner).unwrap().is_group());
+    assert_eq!(editor.project().track(inner).unwrap().devices().len(), 1);
+    assert!(editor.project().track(outer).unwrap().is_group());
+    assert_eq!(editor.project().track(outer).unwrap().devices().len(), 1);
+    assert!(editor.next_history_requires_stopped_bounce(false));
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+    assert!(editor.redo());
+    assert!(
+        editor
+            .project()
+            .track(child_a)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    assert_eq!(
+        editor.project().track(child_a).unwrap().parent_group(),
+        Some(inner)
+    );
+    assert!(editor.undo());
+
+    // 2. Multi-track selection of sibling children bounces both in place while keeping the group.
+    let target = BounceTarget::Tracks(vec![child_a, child_b]);
+    let multi_plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    assert_eq!(multi_plan.len(), 3);
+    let multi_files = multi_plan
+        .iter()
+        .enumerate()
+        .map(|(i, item)| BounceFile {
+            source: item.source,
+            track: item.track,
+            start: item.start,
+            frames: item.end - item.start,
+            path: format!("multi-child-{i}.wav").into(),
+        })
+        .collect();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: multi_files,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(child_a).unwrap().parent_group(),
+        Some(inner)
+    );
+    assert_eq!(
+        editor.project().track(child_b).unwrap().parent_group(),
+        Some(inner)
+    );
+    assert!(
+        editor
+            .project()
+            .track(child_a)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    assert!(
+        editor
+            .project()
+            .track(child_b)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+    assert!(editor.project().track(inner).unwrap().is_group());
+    assert_eq!(editor.project().track(inner).unwrap().devices().len(), 1);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }
