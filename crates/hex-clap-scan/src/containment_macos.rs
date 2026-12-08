@@ -312,7 +312,7 @@ fn run_child_with_poll(
     cap: usize,
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>, bool), ContainmentError> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::event::{Timespec, poll};
 
     let mut stdout = PipeCapture::new(child.stdout.take());
     let mut stderr = PipeCapture::new(child.stderr.take());
@@ -363,45 +363,24 @@ fn run_child_with_poll(
             continue;
         }
 
-        let mut poll_fds = Vec::with_capacity(2);
-        let out_idx = if !stdout.eof
-            && let Some(ref pipe) = stdout.pipe
-        {
-            let idx = poll_fds.len();
-            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
-            Some(idx)
-        } else {
-            None
-        };
-        let err_idx = if !stderr.eof
-            && let Some(ref pipe) = stderr.pipe
-        {
-            let idx = poll_fds.len();
-            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
-            Some(idx)
-        } else {
-            None
-        };
-
         let slice = remaining.min(Duration::from_millis(25));
         let ts = Timespec {
             tv_sec: i64::try_from(slice.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(slice.subsec_nanos()),
         };
-        let poll_res = poll(&mut poll_fds, Some(&ts));
-        let (out_revents, err_revents) = match poll_res {
-            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
-            Ok(_) => (
-                out_idx.map(|i| poll_fds[i].revents()),
-                err_idx.map(|i| poll_fds[i].revents()),
-            ),
-            Err(_) => {
+        let (out_revents, err_revents) = match poll_pipe_pair(
+            stdout.pipe.as_ref().filter(|_| !stdout.eof),
+            stderr.pipe.as_ref().filter(|_| !stderr.eof),
+            &ts,
+        ) {
+            PollPipePair::Empty | PollPipePair::Timeout | PollPipePair::Interrupted => continue,
+            PollPipePair::Ready(out_r, err_r) => (out_r, err_r),
+            PollPipePair::Error => {
                 stdout.eof = true;
                 stderr.eof = true;
                 continue;
             }
         };
-        drop(poll_fds);
 
         if let Some(revents) = out_revents {
             stdout.drain_event(revents, &mut chunk, cap);
@@ -487,6 +466,60 @@ fn append_bounded(buf: &mut Vec<u8>, data: &[u8], limit: usize, overflow: &mut b
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+enum PollPipePair {
+    Empty,
+    Timeout,
+    Interrupted,
+    Ready(
+        Option<rustix::event::PollFlags>,
+        Option<rustix::event::PollFlags>,
+    ),
+    Error,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn poll_pipe_pair(
+    stdout: Option<&std::process::ChildStdout>,
+    stderr: Option<&std::process::ChildStderr>,
+    ts: &rustix::event::Timespec,
+) -> PollPipePair {
+    use rustix::event::{PollFd, PollFlags, poll};
+    match (stdout, stderr) {
+        (Some(out_p), Some(err_p)) => {
+            let mut fds = [
+                PollFd::new(out_p, PollFlags::IN),
+                PollFd::new(err_p, PollFlags::IN),
+            ];
+            match poll(&mut fds, Some(ts)) {
+                Ok(0) => PollPipePair::Timeout,
+                Err(rustix::io::Errno::INTR) => PollPipePair::Interrupted,
+                Ok(_) => PollPipePair::Ready(Some(fds[0].revents()), Some(fds[1].revents())),
+                Err(_) => PollPipePair::Error,
+            }
+        }
+        (Some(out_p), None) => {
+            let mut fds = [PollFd::new(out_p, PollFlags::IN)];
+            match poll(&mut fds, Some(ts)) {
+                Ok(0) => PollPipePair::Timeout,
+                Err(rustix::io::Errno::INTR) => PollPipePair::Interrupted,
+                Ok(_) => PollPipePair::Ready(Some(fds[0].revents()), None),
+                Err(_) => PollPipePair::Error,
+            }
+        }
+        (None, Some(err_p)) => {
+            let mut fds = [PollFd::new(err_p, PollFlags::IN)];
+            match poll(&mut fds, Some(ts)) {
+                Ok(0) => PollPipePair::Timeout,
+                Err(rustix::io::Errno::INTR) => PollPipePair::Interrupted,
+                Ok(_) => PollPipePair::Ready(None, Some(fds[0].revents())),
+                Err(_) => PollPipePair::Error,
+            }
+        }
+        (None, None) => PollPipePair::Empty,
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn drain_pipes_bounded(
     stdout: &mut PipeCapture<std::process::ChildStdout>,
     stderr: &mut PipeCapture<std::process::ChildStderr>,
@@ -494,46 +527,23 @@ fn drain_pipes_bounded(
     cap: usize,
     deadline: Instant,
 ) {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::event::Timespec;
 
     while (!stdout.eof || !stderr.eof) && !stdout.overflow && !stderr.overflow {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let mut poll_fds = Vec::with_capacity(2);
-        let out_idx = if !stdout.eof
-            && let Some(ref pipe) = stdout.pipe
-        {
-            let idx = poll_fds.len();
-            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
-            Some(idx)
-        } else {
-            None
-        };
-        let err_idx = if !stderr.eof
-            && let Some(ref pipe) = stderr.pipe
-        {
-            let idx = poll_fds.len();
-            poll_fds.push(PollFd::new(pipe, PollFlags::IN));
-            Some(idx)
-        } else {
-            None
-        };
-        if poll_fds.is_empty() {
-            break;
-        }
         let ts = Timespec {
             tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(0),
             tv_nsec: i64::from(remaining.subsec_nanos()),
         };
-        let (out_revents, err_revents) = match poll(&mut poll_fds, Some(&ts)) {
-            Ok(0) => break,
-            Err(rustix::io::Errno::INTR) => continue,
-            Ok(_) => (
-                out_idx.map(|i| poll_fds[i].revents()),
-                err_idx.map(|i| poll_fds[i].revents()),
-            ),
-            Err(_) => break,
+        let (out_revents, err_revents) = match poll_pipe_pair(
+            stdout.pipe.as_ref().filter(|_| !stdout.eof),
+            stderr.pipe.as_ref().filter(|_| !stderr.eof),
+            &ts,
+        ) {
+            PollPipePair::Empty | PollPipePair::Timeout | PollPipePair::Error => break,
+            PollPipePair::Interrupted => continue,
+            PollPipePair::Ready(out_r, err_r) => (out_r, err_r),
         };
-        drop(poll_fds);
         if let Some(revents) = out_revents {
             stdout.drain_event(revents, chunk, cap);
         }

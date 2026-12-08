@@ -14,9 +14,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           auto path_bytes = r.blob(2048);
           auto id_bytes = r.blob(512);
           check(r.at == payload.size(), "trailing request bytes");
-          if (session.module != nullptr || session.initialized) {
+          if (session.faulted || session.module != nullptr || session.initialized) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
-                        "instance already created");
+                        session.faulted ? "session is faulted" : "instance already created");
             break;
           }
           std::string mod_path(path_bytes.begin(), path_bytes.end());
@@ -86,9 +86,13 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
             } else {
               for (uint32_t i = 0; i < count; ++i) {
                 auto* d = factory->get_plugin_descriptor(factory, i);
-                if (d && d->id && req_id == d->id) {
-                  chosen = d;
-                  break;
+                if (d && d->id) {
+                  size_t id_len = ::strnlen(d->id, 513);
+                  if (id_len <= 512 && req_id.size() == id_len &&
+                      std::memcmp(req_id.data(), d->id, id_len) == 0) {
+                    chosen = d;
+                    break;
+                  }
                 }
               }
             }
@@ -97,13 +101,14 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
               fail_init("descriptor missing or incompatible API version");
               break;
             }
-            session.plugin_id = chosen->id;
-            session.plugin_name = chosen->name;
-            if (session.plugin_id.empty() || session.plugin_id.size() > 512 ||
-                session.plugin_name.size() > 512) {
+            size_t id_len = ::strnlen(chosen->id, 513);
+            size_t name_len = ::strnlen(chosen->name, 513);
+            if (id_len == 0 || id_len > 512 || name_len > 512) {
               fail_init("descriptor id or name exceeds text capacity");
               break;
             }
+            session.plugin_id.assign(chosen->id, id_len);
+            session.plugin_name.assign(chosen->name, name_len);
             session.api_version[0] = chosen->clap_version.major;
             session.api_version[1] = chosen->clap_version.minor;
             session.api_version[2] = chosen->clap_version.revision;
@@ -115,7 +120,10 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
               break;
             }
             session.plugin = p;
-            if (!p->desc || !p->desc->id || session.plugin_id != p->desc->id ||
+            size_t desc_id_len =
+                (p->desc && p->desc->id) ? ::strnlen(p->desc->id, 513) : 0;
+            if (!p->desc || !p->desc->id || desc_id_len != session.plugin_id.size() ||
+                std::memcmp(session.plugin_id.data(), p->desc->id, desc_id_len) != 0 ||
                 !p->init || !p->activate || !p->deactivate ||
                 !p->start_processing || !p->stop_processing || !p->process ||
                 !p->get_extension || !p->on_main_thread) {

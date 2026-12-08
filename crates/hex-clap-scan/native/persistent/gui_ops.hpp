@@ -39,10 +39,13 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
               const char* pref_ptr = nullptr;
               bool pref_fl = false;
               if (session.gui->get_preferred_api(session.plugin, &pref_ptr, &pref_fl) &&
-                  pref_ptr && std::strlen(pref_ptr) <= 32) {
-                has_preferred = true;
-                preferred_api = pref_ptr;
-                preferred_floating = pref_fl;
+                  pref_ptr) {
+                size_t pref_len = ::strnlen(pref_ptr, 33);
+                if (pref_len <= 32) {
+                  has_preferred = true;
+                  preferred_api.assign(pref_ptr, pref_len);
+                  preferred_floating = pref_fl;
+                }
               }
             }
           }
