@@ -12,7 +12,7 @@ pub(super) fn fixture() -> PathBuf {
     fs::create_dir(&path).unwrap();
     path
 }
-fn pair() -> (DiagnosticsHandle, Receiver<Record>) {
+fn pair() -> (DiagnosticsHandle, Receiver<WorkerMessage>) {
     let (sender, receiver) = mpsc::sync_channel(EVENT_CAPACITY);
     (
         DiagnosticsHandle {
@@ -22,6 +22,12 @@ fn pair() -> (DiagnosticsHandle, Receiver<Record>) {
         },
         receiver,
     )
+}
+fn expect_record(message: WorkerMessage) -> Record {
+    match message {
+        WorkerMessage::Record(record) => record,
+        WorkerMessage::Shutdown => panic!("expected diagnostic record, got shutdown"),
+    }
 }
 #[derive(Clone)]
 struct MemoryWriter(Arc<Mutex<String>>);
@@ -36,7 +42,7 @@ impl LogWriter for MemoryWriter {
 }
 fn memory_worker(
     handle: &DiagnosticsHandle,
-    receiver: Receiver<Record>,
+    receiver: Receiver<WorkerMessage>,
     mut writer: impl LogWriter + Send + 'static,
 ) -> SessionLog {
     let shared = Arc::clone(&handle.shared);
@@ -73,7 +79,10 @@ fn supplied_callback_entry_uses_the_log_record_clock() {
     }
     let entry = Instant::now();
     handle.record("after callback entry").unwrap();
-    assert!(handle.elapsed_nanos_at(entry).unwrap() <= records.try_recv().unwrap().elapsed_nanos);
+    assert!(
+        handle.elapsed_nanos_at(entry).unwrap()
+            <= expect_record(records.try_recv().unwrap()).elapsed_nanos
+    );
 }
 
 #[test]
@@ -129,9 +138,9 @@ fn queue_pressure_has_exact_sequence_gap_and_recovers_without_capacity_wait() {
     }
     assert_eq!(handle.record("lost"), Err(PublishError::Full));
     assert_eq!(handle.overflow_count(), 1);
-    assert_eq!(receiver.recv().unwrap().sequence, 1);
+    assert_eq!(expect_record(receiver.recv().unwrap()).sequence, 1);
     handle.record("recovered").unwrap();
-    let records: Vec<_> = receiver.try_iter().collect();
+    let records: Vec<_> = receiver.try_iter().map(expect_record).collect();
     assert_eq!(records.last().unwrap().sequence, EVENT_CAPACITY as u64 + 2);
     assert_eq!(records.last().unwrap().message, "recovered");
     assert_eq!(handle.statistics().queue_full, 1);
@@ -191,9 +200,9 @@ fn contended_producer_waits_for_the_gate_and_loses_nothing() {
     drop(gate);
     assert_eq!(contended.join().unwrap(), Ok(()));
     handle.record("after contention").unwrap();
-    let first = receiver.recv().unwrap();
+    let first = expect_record(receiver.recv().unwrap());
     assert_eq!((first.sequence, first.message.as_str()), (1, "contended"));
-    assert_eq!(receiver.recv().unwrap().sequence, 2);
+    assert_eq!(expect_record(receiver.recv().unwrap()).sequence, 2);
     assert_eq!(handle.overflow_count(), 0);
 }
 
@@ -256,7 +265,7 @@ fn closing_waits_for_previously_admitted_producer_before_final_drain() {
         resume_rx.recv().unwrap();
         producer
             .sender
-            .try_send(Record {
+            .try_send(WorkerMessage::Record(Record {
                 level: Level::Info,
                 category: Category::Uncategorised,
                 sequence: 1,
@@ -264,7 +273,7 @@ fn closing_waits_for_previously_admitted_producer_before_final_drain() {
                 elapsed_nanos: 456,
                 original_bytes: 8,
                 message: "admitted".into(),
-            })
+            }))
             .unwrap();
     });
     held_rx.recv().unwrap();
@@ -371,7 +380,7 @@ fn sequence_exhaustion_refuses_without_reusing_an_event_identity() {
         .sequence
         .store(u64::MAX - 1, Ordering::Relaxed);
     handle.record("last").unwrap();
-    assert_eq!(receiver.recv().unwrap().sequence, u64::MAX);
+    assert_eq!(expect_record(receiver.recv().unwrap()).sequence, u64::MAX);
     assert_eq!(handle.record("cannot wrap"), Err(PublishError::Closed));
     assert!(handle.failure().unwrap().contains("sequence exhausted"));
     assert_eq!(handle.statistics().last_sequence, u64::MAX);
@@ -656,4 +665,22 @@ fn flush_drains_enqueued_records_without_closing_the_session_log() {
     let final_contents = fs::read_to_string(&path).unwrap();
     assert!(final_contents.contains("session_finished"));
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn idle_shutdown_wakes_immediately_without_poll_lag() {
+    let (handle, receiver) = pair();
+    let output = Arc::new(Mutex::new(String::new()));
+    let mut log = memory_worker(&handle, receiver, MemoryWriter(Arc::clone(&output)));
+    // Wait until the worker is parked inside blocking `receiver.recv()`.
+    handle.record("warm").unwrap();
+    log.flush().unwrap();
+    let started = Instant::now();
+    log.shutdown().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_millis(25),
+        "idle shutdown took {:?}",
+        started.elapsed()
+    );
+    assert!(output.lock().unwrap().contains("session_finished"));
 }

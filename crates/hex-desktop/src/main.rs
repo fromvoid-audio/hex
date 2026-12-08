@@ -93,12 +93,13 @@ fn main() -> ExitCode {
     let demo = std::env::args_os()
         .skip(1)
         .any(|argument| argument == "--demo");
+    let bundle_target = update_lease.as_ref().and_then(|_| current_bundle_target());
     if !demo
         && let Some(lease) = &update_lease
-        && let Some(target) = current_bundle_target()
+        && let Some(target) = &bundle_target
     {
         match update_supervisor::try_startup_pending_handoff(
-            &target,
+            target,
             lease.is_sole_instance(),
             skip_pending_update,
         ) {
@@ -150,30 +151,22 @@ fn main() -> ExitCode {
         }
     };
     let mts_handle = mts_worker.as_ref().map(hex_mts::Worker::handle);
-    let (update_client, update_supervisor) = if update_lease.is_some() {
-        match std::env::current_exe()
-            .ok()
-            .and_then(|executable| std::fs::canonicalize(executable).ok())
-            .and_then(|executable| {
-                let target = executable.ancestors().nth(3)?.to_path_buf();
-                let (client, worker) = hex_ui::update_channel();
-                match update_supervisor::start(target, client.clone(), worker) {
-                    Ok(handle) => Some((client, handle)),
-                    Err(error) => {
-                        record_startup_warning(
-                            log_handle.as_ref().ok(),
-                            &format!("local update worker unavailable: {error}"),
-                        );
-                        eprintln!("local update worker unavailable: {error}");
-                        None
-                    }
+    let (update_client, update_supervisor) = match bundle_target {
+        Some(target) => {
+            let (client, worker) = hex_ui::update_channel();
+            match update_supervisor::start(target, client.clone(), worker) {
+                Ok(handle) => (Some(client), Some(handle)),
+                Err(error) => {
+                    record_startup_warning(
+                        log_handle.as_ref().ok(),
+                        &format!("local update worker unavailable: {error}"),
+                    );
+                    eprintln!("local update worker unavailable: {error}");
+                    (None, None)
                 }
-            }) {
-            Some((client, handle)) => (Some(client), Some(handle)),
-            None => (None, None),
+            }
         }
-    } else {
-        (None, None)
+        None => (None, None),
     };
     let (report_client, report_worker_handle) = {
         let (client, worker) = hex_ui::report_channel();
@@ -214,9 +207,6 @@ fn main() -> ExitCode {
         hex_ui::install_session_log(cx, log_handle.clone());
         hex_ui::install_audio_diagnostics(cx, audio_diagnostics);
         hex_ui::install_action_diagnostics(cx, action_diagnostics);
-        let demo = std::env::args_os()
-            .skip(1)
-            .any(|argument| argument == "--demo");
         let opened = hex_ui::open_or_report(cx, |cx| {
             if demo {
                 hex_ui::open(cx, hex_audio::AudioOutput::open())

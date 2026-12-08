@@ -116,9 +116,14 @@ impl Category {
         }
     }
 }
-const RECEIVE_INTERVAL: Duration = Duration::from_millis(50);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const ADMISSION_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const FLUSH_BATCH_RECORDS: usize = 32;
+
+enum WorkerMessage {
+    Record(Record),
+    Shutdown,
+}
 
 #[cfg(test)]
 use paths::{
@@ -243,7 +248,7 @@ impl Shared {
 /// call on a realtime/audio thread.
 #[derive(Clone)]
 pub struct DiagnosticsHandle {
-    sender: SyncSender<Record>,
+    sender: SyncSender<WorkerMessage>,
     shared: Arc<Shared>,
     path: Arc<PathBuf>,
 }
@@ -302,7 +307,7 @@ impl DiagnosticsHandle {
             original_bytes: message.len(),
             message: bounded,
         };
-        match self.sender.try_send(record) {
+        match self.sender.try_send(WorkerMessage::Record(record)) {
             Ok(()) => {
                 self.shared
                     .enqueued_sequence
@@ -433,6 +438,7 @@ impl SessionLog {
         if let Some(worker) = self.worker.take() {
             let deadline = Instant::now() + timeout;
             self.handle.shared.closing.store(true, Ordering::Release);
+            let _ = self.handle.sender.try_send(WorkerMessage::Shutdown);
             match self
                 .completed
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -498,7 +504,7 @@ trait LogWriter {
 fn run_worker(
     directory: PathBuf,
     context: Context,
-    receiver: Receiver<Record>,
+    receiver: Receiver<WorkerMessage>,
     startup: SyncSender<Result<PathBuf, String>>,
     shared: Arc<Shared>,
 ) {
@@ -514,7 +520,7 @@ fn run_worker(
 fn run_worker_with_pruner(
     directory: PathBuf,
     context: Context,
-    receiver: Receiver<Record>,
+    receiver: Receiver<WorkerMessage>,
     startup: SyncSender<Result<PathBuf, String>>,
     shared: Arc<Shared>,
     prune: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
@@ -558,7 +564,7 @@ impl Drop for WorkerExitGuard<'_> {
         self.0.mark_worker_exited();
     }
 }
-fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared: &Shared) {
+fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<WorkerMessage>, shared: &Shared) {
     let _exit_guard = WorkerExitGuard(shared);
     let mut reported = LogStatistics::default();
     let mut last_written_seq = 0_u64;
@@ -566,7 +572,8 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
         // A producer may have passed the closing check while holding the
         // enqueue gate. Only the worker's observation of that gate released
         // authorizes the final bounded drain; new producers recheck closing.
-        let closed = if shared.closing.load(Ordering::Acquire) {
+        let closing = shared.closing.load(Ordering::Acquire);
+        let closed = if closing {
             match shared.admission.try_lock() {
                 Ok(_gate) => true,
                 Err(TryLockError::WouldBlock) => false,
@@ -581,13 +588,14 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
         if closed {
             for _ in 0..EVENT_CAPACITY {
                 match receiver.try_recv() {
-                    Ok(record) => {
+                    Ok(WorkerMessage::Record(record)) => {
                         if !write_record(writer, &record, shared) {
                             abandon(receiver, shared);
                             return;
                         }
                         last_written_seq = last_written_seq.max(record.sequence);
                     }
+                    Ok(WorkerMessage::Shutdown) => {}
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
             }
@@ -598,8 +606,21 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
             }
             return;
         }
-        match receiver.recv_timeout(RECEIVE_INTERVAL) {
-            Ok(first) => {
+        // Park at 0 Hz when idle via blocking `recv()`. Only poll briefly if
+        // shutdown has already been requested while an in-flight producer still
+        // holds the short, allocation-free admission gate.
+        let received = if closing {
+            match receiver.recv_timeout(ADMISSION_POLL_INTERVAL) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => None,
+            }
+        } else {
+            receiver.recv().ok()
+        };
+        match received {
+            Some(WorkerMessage::Shutdown) => continue,
+            Some(WorkerMessage::Record(first)) => {
                 if !write_record(writer, &first, shared) {
                     abandon(receiver, shared);
                     return;
@@ -608,14 +629,14 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                 let mut disconnected = false;
                 for _ in 1..FLUSH_BATCH_RECORDS {
                     match receiver.try_recv() {
-                        Ok(record) => {
+                        Ok(WorkerMessage::Record(record)) => {
                             if !write_record(writer, &record, shared) {
                                 abandon(receiver, shared);
                                 return;
                             }
                             last_written_seq = last_written_seq.max(record.sequence);
                         }
-                        Err(TryRecvError::Empty) => break,
+                        Ok(WorkerMessage::Shutdown) | Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => {
                             disconnected = true;
                             break;
@@ -640,18 +661,7 @@ fn run_records(writer: &mut impl LogWriter, receiver: &Receiver<Record>, shared:
                 }
                 shared.mark_flushed(last_written_seq);
             }
-            Err(RecvTimeoutError::Timeout) => {
-                let stats_before = reported;
-                if !write_statistics(writer, shared, "diagnostics_loss", &mut reported, false) {
-                    abandon(receiver, shared);
-                    return;
-                }
-                if reported != stats_before && !flush_writer(writer, shared) {
-                    abandon(receiver, shared);
-                    return;
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => {
+            None => {
                 if write_statistics(writer, shared, "session_finished", &mut reported, true)
                     && flush_writer(writer, shared)
                 {
@@ -727,12 +737,15 @@ fn write_statistics(
         }
     }
 }
-fn abandon(receiver: &Receiver<Record>, shared: &Shared) {
+fn abandon(receiver: &Receiver<WorkerMessage>, shared: &Shared) {
     for _ in 0..EVENT_CAPACITY {
-        if receiver.try_recv().is_err() {
-            break;
+        match receiver.try_recv() {
+            Ok(WorkerMessage::Record(_)) => {
+                shared.abandoned.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(WorkerMessage::Shutdown) => {}
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
         }
-        shared.abandoned.fetch_add(1, Ordering::Relaxed);
     }
 }
 fn unix_nanos() -> u128 {

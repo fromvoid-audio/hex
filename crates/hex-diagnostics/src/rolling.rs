@@ -329,7 +329,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::sync_channel(2);
         for sequence in 1..=2 {
             sender
-                .send(event::Record {
+                .send(crate::WorkerMessage::Record(event::Record {
                     level: crate::Level::Info,
                     category: crate::Category::Uncategorised,
                     sequence,
@@ -337,7 +337,7 @@ mod tests {
                     elapsed_nanos: 0,
                     original_bytes: 4096,
                     message: "x".repeat(4096),
-                })
+                }))
                 .unwrap();
         }
         shared
