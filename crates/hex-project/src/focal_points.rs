@@ -542,6 +542,34 @@ impl Project {
     }
 }
 
+pub(crate) fn validate_ranges(
+    ranges: &[FocalRange],
+    valid_mark_types: &BTreeSet<u64>,
+) -> Result<(), Invalid> {
+    if ranges.len() > MAX_FOCAL_RANGES_PER_TRACK {
+        return Err(Invalid(
+            "track focal ranges must be bounded, sorted and disjoint",
+        ));
+    }
+    for range in ranges {
+        if range.start >= range.end {
+            return Err(Invalid("focal range must be non-empty"));
+        }
+        if !valid_mark_types.contains(&range.mark_type.value()) {
+            return Err(Invalid("track focal range references unknown mark type"));
+        }
+    }
+    if ranges.windows(2).any(|pair| {
+        pair[0].end > pair[1].start
+            || (pair[0].end == pair[1].start && pair[0].mark_type == pair[1].mark_type)
+    }) {
+        return Err(Invalid(
+            "track focal ranges must be bounded, sorted and disjoint",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn snapshot_ranges(
     ranges: Vec<FocalRangeSnapshot>,
     valid_mark_types: &BTreeSet<u64>,
@@ -565,14 +593,7 @@ pub(crate) fn snapshot_ranges(
             MarkTypeId(entry.mark_type),
         )?);
     }
-    if converted.windows(2).any(|pair| {
-        pair[0].end > pair[1].start
-            || (pair[0].end == pair[1].start && pair[0].mark_type == pair[1].mark_type)
-    }) {
-        return Err(Invalid(
-            "track focal ranges must be bounded, sorted and disjoint",
-        ));
-    }
+    validate_ranges(&converted, valid_mark_types)?;
     Ok(converted.into())
 }
 

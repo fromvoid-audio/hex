@@ -693,4 +693,53 @@ mod silent_repeat_tests {
             assert_eq!(reopened, converted);
         }
     }
+
+    #[test]
+    fn sample_rate_downsampling_rejects_touching_group_output_mutes_and_round_trips_disjoint() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(child) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "child".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("child");
+        };
+        let Created::Track(group) = editor
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+                name: "group".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group");
+        };
+
+        let mut touching_fixture = editor.project().clone();
+        let group_idx = touching_fixture
+            .tracks
+            .iter()
+            .position(|t| t.id() == group)
+            .unwrap();
+        touching_fixture.tracks[group_idx].group_output_mutes = vec![
+            crate::GroupOutputMuteRange::new(0, 10).unwrap(),
+            crate::GroupOutputMuteRange::new(11, 20).unwrap(),
+        ]
+        .into();
+        touching_fixture.validate_in_place().unwrap();
+        assert!(
+            touching_fixture.at_sample_rate(8_000).is_err(),
+            "touching downsampled group output mute ranges must be rejected instead of producing an unopenable project"
+        );
+
+        let mut disjoint_fixture = editor.project().clone();
+        disjoint_fixture.tracks[group_idx].group_output_mutes = vec![
+            crate::GroupOutputMuteRange::new(0, 48).unwrap(),
+            crate::GroupOutputMuteRange::new(96, 144).unwrap(),
+        ]
+        .into();
+        let converted = disjoint_fixture.at_sample_rate(8_000).unwrap();
+        let reopened = Project::from_snapshot(converted.snapshot()).unwrap();
+        assert_eq!(reopened, converted);
+    }
 }

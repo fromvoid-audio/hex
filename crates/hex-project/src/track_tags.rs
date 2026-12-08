@@ -62,6 +62,18 @@ pub(crate) fn canonical_list(mut tags: Vec<TrackTag>) -> Result<Vec<TrackTag>, I
     canonical.extend(tags);
     Ok(canonical)
 }
+pub(crate) fn validate_slice(tags: &[TrackTag]) -> Result<(), Invalid> {
+    if tags.len() > MAX_TRACK_TAGS {
+        return Err(Invalid("a track supports at most 16 tags"));
+    }
+    if tags.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(Invalid(
+            "saved track tags must be canonical, sorted and unique",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn snapshot_list(values: Vec<String>) -> Result<Vec<TrackTag>, Invalid> {
     if values.len() > MAX_TRACK_TAGS {
         return Err(Invalid("a track supports at most 16 tags"));

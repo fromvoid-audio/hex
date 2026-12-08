@@ -126,10 +126,10 @@ impl Project {
     }
 }
 
-pub(crate) fn snapshot_ranges(
+pub(crate) fn validate_ranges(
     kind: TrackKind,
-    ranges: Vec<GroupOutputMuteRange>,
-) -> Result<Arc<[GroupOutputMuteRange]>, Invalid> {
+    ranges: &[GroupOutputMuteRange],
+) -> Result<(), Invalid> {
     if !ranges.is_empty() && kind != TrackKind::Group {
         return Err(Invalid("output mute ranges require a group"));
     }
@@ -140,6 +140,14 @@ pub(crate) fn snapshot_ranges(
             "group output mute ranges must be bounded, sorted and disjoint",
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn snapshot_ranges(
+    kind: TrackKind,
+    ranges: Vec<GroupOutputMuteRange>,
+) -> Result<Arc<[GroupOutputMuteRange]>, Invalid> {
+    validate_ranges(kind, &ranges)?;
     Ok(ranges.into())
 }
 
