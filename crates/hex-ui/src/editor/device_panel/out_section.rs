@@ -150,6 +150,7 @@ pub(super) fn collapse_out_section(
     }
     view.device_panel.out_section.open = false;
     let _ = view.device_panel.out_section.cancel_resize();
+    let _ = view.device_panel.navigation.cancel_out();
     view.device_panel.out_section.leading_add.reset();
     view.device_panel
         .out_section
