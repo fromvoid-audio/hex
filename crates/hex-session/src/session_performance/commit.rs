@@ -38,6 +38,9 @@ impl Session {
                 "session performance capture overflowed",
             ));
         }
+        if let Some(error) = capture.failure {
+            return Err(map_perf_error(error));
+        }
         let Some(end_frame) = capture.finished_end_frame else {
             return Err(SessionError::Invalid(
                 "session performance capture has not finished",
