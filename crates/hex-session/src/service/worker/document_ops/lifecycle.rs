@@ -166,7 +166,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         resident_audio::decode_relinks(&ctx.worker.doc.session, relinks, allowance)
                     })
                     .and_then(|prepared| {
-                        let expected = ctx.worker.doc.session.project().clone();
+                        let expected = ctx.worker.doc.session.project_arc();
                         ctx.worker.doc.session.relink_offline_media_revision(
                             prepared,
                             &expected,

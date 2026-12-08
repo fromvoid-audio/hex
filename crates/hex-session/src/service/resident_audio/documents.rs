@@ -562,7 +562,7 @@ pub(in crate::service) fn import_file(
     } else {
         let allowance = import_frame_allowance(session, sink, admission, current.as_ref())?;
         if let Some(source) = decode.plan(session, &path, Some(allowance))? {
-            let expected = session.project().clone();
+            let expected = session.project_arc();
             let mut accepted = None;
             let (_, prepared) = session.import_verified_batch_with(
                 crate::verified_import::VerifiedBatchImport {
@@ -587,7 +587,7 @@ pub(in crate::service) fn import_file(
         let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
         decode.prepare_resident(session, path, allowance)?
     };
-    let expected = session.project().clone();
+    let expected = session.project_arc();
     let mut accepted = None;
     let (_, prepared) = session.import_prepared_batch_with(
         crate::import_batch::PreparedBatchImport {
@@ -687,7 +687,7 @@ pub(in crate::service) fn relink_files(
         session.relink_frame_allowance(&relinks)?
     };
     let prepared = decode_relinks(session, relinks, allowance)?;
-    let expected = session.project().clone();
+    let expected = session.project_arc();
     let mut accepted = None;
     let revision = session.relink_offline_media_revision_using(
         prepared,

@@ -6,27 +6,46 @@ use super::*;
 /// edit against the active authoring state. The underlying source catalog is sealed.
 pub struct VerifiedArrangementPlayStartSource {
     canonical: Arc<CanonicalAudioSourceSnapshot>,
-    project: Project,
+    project: Arc<Project>,
     sequence: u64,
 }
 
 impl VerifiedArrangementPlayStartSource {
+    #[cfg(test)]
     fn capture(
         canonical: &Arc<CanonicalAudioSourceSnapshot>,
         project: &Project,
         target: &ArrangementPlayStartAudition,
         sequence: u64,
     ) -> Result<Self, SessionError> {
-        let mut editor = hex_project::Editor::new(project.clone(), 1)?;
-        editor.execute(target.edit.command())?;
+        let editor = hex_project::Editor::new(project.clone(), 1)?;
+        let candidate = editor.stage_preview(target.edit.command())?;
+        Self::from_preview(canonical, candidate, target, sequence)
+    }
+
+    fn capture_from_session(
+        canonical: &Arc<CanonicalAudioSourceSnapshot>,
+        session: &Session,
+        target: &ArrangementPlayStartAudition,
+        sequence: u64,
+    ) -> Result<Self, SessionError> {
+        let candidate = session.stage_preview(target.edit.command())?;
+        Self::from_preview(canonical, candidate, target, sequence)
+    }
+
+    fn from_preview(
+        canonical: &Arc<CanonicalAudioSourceSnapshot>,
+        project: Arc<Project>,
+        target: &ArrangementPlayStartAudition,
+        sequence: u64,
+    ) -> Result<Self, SessionError> {
         if matches!(
             target.edit,
             PlayStartEdit::Audio { .. }
                 | PlayStartEdit::AudioSourcePhase { .. }
                 | PlayStartEdit::AudioTrimStart { .. }
         ) {
-            let clip = editor
-                .project()
+            let clip = project
                 .clip(target.edit.clip())
                 .ok_or(SessionError::Invalid(
                     "play start audition clip unavailable",
@@ -49,7 +68,7 @@ impl VerifiedArrangementPlayStartSource {
         }
         Ok(Self {
             canonical: Arc::clone(canonical),
-            project: editor.project().clone(),
+            project,
             sequence,
         })
     }
@@ -107,7 +126,45 @@ pub(in crate::service) struct VerifiedPlayStartLane {
     sequence: u64,
 }
 
+struct DriveQuery<'a> {
+    mailbox: &'a Mailbox,
+    state: &'a ViewState,
+    matches_project: bool,
+    context: hex_engine::AudioSourceContext,
+    available: bool,
+}
+
 impl VerifiedPlayStartLane {
+    pub(in crate::service) fn drive_for_session(
+        &mut self,
+        mailbox: &Mailbox,
+        state: &ViewState,
+        session: &Session,
+        context: hex_engine::AudioSourceContext,
+        sink: &mut dyn WorkerAudioSink,
+        available: bool,
+    ) -> bool {
+        let project = session.project_arc();
+        let matches_project =
+            Arc::ptr_eq(&state.project, &project) || state.project.as_ref() == project.as_ref();
+        self.drive_with(
+            DriveQuery {
+                mailbox,
+                state,
+                matches_project,
+                context,
+                available,
+            },
+            sink,
+            |canonical, target, sequence| {
+                VerifiedArrangementPlayStartSource::capture_from_session(
+                    canonical, session, target, sequence,
+                )
+            },
+        )
+    }
+
+    #[cfg(test)]
     pub(in crate::service) fn drive(
         &mut self,
         mailbox: &Mailbox,
@@ -117,6 +174,38 @@ impl VerifiedPlayStartLane {
         sink: &mut dyn WorkerAudioSink,
         available: bool,
     ) -> bool {
+        self.drive_with(
+            DriveQuery {
+                mailbox,
+                state,
+                matches_project: state.project.as_ref() == project,
+                context,
+                available,
+            },
+            sink,
+            |canonical, target, sequence| {
+                VerifiedArrangementPlayStartSource::capture(canonical, project, target, sequence)
+            },
+        )
+    }
+
+    fn drive_with(
+        &mut self,
+        query: DriveQuery<'_>,
+        sink: &mut dyn WorkerAudioSink,
+        capture: impl FnOnce(
+            &Arc<CanonicalAudioSourceSnapshot>,
+            &ArrangementPlayStartAudition,
+            u64,
+        ) -> Result<VerifiedArrangementPlayStartSource, SessionError>,
+    ) -> bool {
+        let DriveQuery {
+            mailbox,
+            state,
+            matches_project,
+            context,
+            available,
+        } = query;
         let intent = mailbox.lock().intent.clone();
         if self.active.is_none() && !matches!(intent, Intent::Held(Target::PlayStart(_))) {
             self.attempted = None;
@@ -127,7 +216,7 @@ impl VerifiedPlayStartLane {
                 && source.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && context.editor_revision == state.revision
                 && state.audio_authoring_revision(context) == Some(state.revision)
-                && state.project.as_ref() == project
+                && matches_project
         });
         if self.active.as_ref().is_some_and(|(clip, preview)| {
             canonical.is_none_or(|source| !Arc::ptr_eq(source, preview.canonical()))
@@ -163,9 +252,7 @@ impl VerifiedPlayStartLane {
         };
         self.sequence = sequence;
         self.attempted = Some(target);
-        let Ok(preview) =
-            VerifiedArrangementPlayStartSource::capture(canonical, project, &target, sequence)
-        else {
+        let Ok(preview) = capture(canonical, &target, sequence) else {
             self.next_attempt = Some(started + RETRY_INTERVAL);
             return false;
         };

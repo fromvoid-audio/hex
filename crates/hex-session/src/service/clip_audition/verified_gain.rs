@@ -6,22 +6,41 @@ use super::*;
 /// against the active authoring state. The underlying source catalog is sealed.
 pub struct VerifiedArrangementGainSource {
     canonical: Arc<CanonicalAudioSourceSnapshot>,
-    project: Project,
+    project: Arc<Project>,
     sequence: u64,
 }
 
 impl VerifiedArrangementGainSource {
+    #[cfg(test)]
     fn capture(
         canonical: &Arc<CanonicalAudioSourceSnapshot>,
         project: &Project,
         target: &ArrangementGainAudition,
         sequence: u64,
     ) -> Result<Self, SessionError> {
-        let mut editor = hex_project::Editor::new(project.clone(), 1)?;
-        editor.execute(target.edit.command())?;
+        let editor = hex_project::Editor::new(project.clone(), 1)?;
+        let candidate = editor.stage_preview(target.edit.command())?;
+        Self::from_preview(canonical, candidate, target, sequence)
+    }
+
+    fn capture_from_session(
+        canonical: &Arc<CanonicalAudioSourceSnapshot>,
+        session: &Session,
+        target: &ArrangementGainAudition,
+        sequence: u64,
+    ) -> Result<Self, SessionError> {
+        let candidate = session.stage_preview(target.edit.command())?;
+        Self::from_preview(canonical, candidate, target, sequence)
+    }
+
+    fn from_preview(
+        canonical: &Arc<CanonicalAudioSourceSnapshot>,
+        project: Arc<Project>,
+        target: &ArrangementGainAudition,
+        sequence: u64,
+    ) -> Result<Self, SessionError> {
         if let GainEdit::Event { clip, .. } = target.edit {
-            let clip = editor
-                .project()
+            let clip = project
                 .clip(clip)
                 .ok_or(SessionError::Invalid("gain audition clip unavailable"))?;
             // The current candidate constructor materializes non-uniform event
@@ -42,7 +61,7 @@ impl VerifiedArrangementGainSource {
         }
         Ok(Self {
             canonical: Arc::clone(canonical),
-            project: editor.project().clone(),
+            project,
             sequence,
         })
     }
@@ -101,15 +120,18 @@ pub(in crate::service) struct VerifiedGainLane {
 }
 
 impl VerifiedGainLane {
-    pub(in crate::service) fn drive(
+    pub(in crate::service) fn drive_for_session(
         &mut self,
         mailbox: &Mailbox,
         state: &ViewState,
-        project: &Project,
+        session: &Session,
         context: hex_engine::AudioSourceContext,
         sink: &mut dyn WorkerAudioSink,
         available: bool,
     ) -> bool {
+        let project = session.project_arc();
+        let matches_project =
+            Arc::ptr_eq(&state.project, &project) || state.project.as_ref() == project.as_ref();
         let intent = mailbox.lock().intent.clone();
         if self.active.is_none() && !matches!(intent, Intent::Held(Target::Gain(_))) {
             self.attempted = None;
@@ -120,7 +142,7 @@ impl VerifiedGainLane {
                 && source.audio_mode() == DocumentAudioMode::VerifiedStreaming
                 && context.editor_revision == state.revision
                 && state.audio_authoring_revision(context) == Some(state.revision)
-                && state.project.as_ref() == project
+                && matches_project
         });
         if self.active.as_ref().is_some_and(|(edit, preview)| {
             canonical.is_none_or(|source| !Arc::ptr_eq(source, preview.canonical()))
@@ -151,9 +173,9 @@ impl VerifiedGainLane {
         self.sequence = sequence;
         self.next_attempt = Some(started + RETRY_INTERVAL);
         self.attempted = Some(target.clone());
-        let Ok(preview) =
-            VerifiedArrangementGainSource::capture(canonical, project, &target, sequence)
-        else {
+        let Ok(preview) = VerifiedArrangementGainSource::capture_from_session(
+            canonical, session, &target, sequence,
+        ) else {
             return false;
         };
         let preview = Arc::new(preview);

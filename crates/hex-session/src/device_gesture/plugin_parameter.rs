@@ -273,13 +273,13 @@ impl GestureMachine {
                         )?;
                         outcome.playback = prepared.map(|(_, prepared)| prepared);
                     } else {
-                        let before = session.project().clone();
+                        let before = session.project_arc();
                         let (_, prepared) = prepare(
                             session,
                             GesturePreparation::Plugin(PluginGesturePreparation::Commit(draft)),
                         )?
                         .ok_or(SessionError::Invalid("plugin commit produced no revision"))?;
-                        outcome.canonical_changed = session.project() != &before;
+                        outcome.canonical_changed = session.project_changed_since(&before);
                         outcome.playback = Some(prepared);
                     }
                     self.active = None;

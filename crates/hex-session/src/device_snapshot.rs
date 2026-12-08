@@ -2,7 +2,7 @@
 use crate::{Session, SessionError};
 use hex_engine::PreparedRevision;
 use hex_lattice_contract::DeviceParameterSnapshot;
-use hex_project::{Command, DeviceId, Editor, Project};
+use hex_project::{Command, DeviceId, Project};
 use std::sync::Arc;
 
 impl Session {
@@ -21,23 +21,17 @@ impl Session {
             current.state(),
             snapshot,
         )?;
-        let mut preview = Editor::new(self.project().clone(), 1)?;
+        let candidate = self.stage_preview(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))?;
         let media = self.media_bank();
         let table = self.sine_table();
-        let (_, prepared) = preview.execute_prepared(
-            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
-            |candidate| {
-                media
-                    .prepare(
-                        candidate,
-                        Arc::clone(&table),
-                        previous.map(|artifact| artifact.session().as_ref()),
-                    )
-                    .map(Arc::new)
-                    .map_err(SessionError::from)
-            },
-        )?;
-        Ok((Arc::new(preview.project().clone()), prepared))
+        let prepared = Arc::new(media.prepare(
+            &candidate,
+            table,
+            previous.map(|artifact| artifact.session().as_ref()),
+        )?);
+        Ok((candidate, prepared))
     }
 
     /// Patch the latest state, preserving every parameter outside the snapshot.

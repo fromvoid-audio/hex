@@ -208,7 +208,7 @@ pub(crate) fn import_to_new_track_with_gain(
             .plan(session, &path, None)
             .map_err(|e| e.to_string())?
     {
-        let expected = session.project().clone();
+        let expected = session.project_arc();
         return session
             .import_verified_batch_with(
                 crate::verified_import::VerifiedBatchImport {
@@ -231,7 +231,7 @@ pub(crate) fn import_to_new_track_with_gain(
     admission
         .check_legacy_stage(session, std::slice::from_ref(&prepared))
         .map_err(|e| e.to_string())?;
-    let expected = session.project().clone();
+    let expected = session.project_arc();
     session
         .import_prepared_batch_with(
             crate::import_batch::PreparedBatchImport {

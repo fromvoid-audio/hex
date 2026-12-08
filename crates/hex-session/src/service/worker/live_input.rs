@@ -24,11 +24,7 @@ pub(crate) fn project_source_for_runtime_input(
             .map(|(project, prepared)| (project, prepared, true))
             .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
     } else {
-        Ok((
-            Arc::new(session.project().clone()),
-            Arc::clone(canonical),
-            false,
-        ))
+        Ok((session.project_arc(), Arc::clone(canonical), false))
     }
 }
 

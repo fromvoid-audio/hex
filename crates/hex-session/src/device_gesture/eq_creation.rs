@@ -190,9 +190,8 @@ impl GestureMachine {
                     ));
                 }
                 // Use the real canonical command's validation before accepting
-                // Begin. This private model consumes neither canonical IDs nor history.
-                let mut candidate = hex_project::Editor::new(session.project().clone(), 1)?;
-                candidate.execute(snapshot.command(session, device, 1)?)?;
+                // Begin. This private preview consumes neither canonical IDs nor history.
+                let _ = session.stage_preview(snapshot.command(session, device, 1)?)?;
                 let class = session.native_device_class(device)?;
                 let entry = session
                     .project()
@@ -252,7 +251,7 @@ impl GestureMachine {
                     plugin_value: None,
                     ..active
                 };
-                let before = session.project().clone();
+                let before = session.project_arc();
                 let (project, prepared) = prepare(
                     session,
                     if terminal {
@@ -264,7 +263,7 @@ impl GestureMachine {
                 .ok_or(SessionError::Invalid("eq creation produced no revision"))?;
                 outcome.playback = Some(prepared);
                 if terminal {
-                    outcome.canonical_changed = session.project() != &before;
+                    outcome.canonical_changed = session.project_changed_since(&before);
                     self.active = None;
                 } else {
                     let current = self

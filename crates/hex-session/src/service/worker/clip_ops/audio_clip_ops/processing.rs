@@ -102,7 +102,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.outcome.error =
                     Some("gain draft refused · device edit is still applying".into());
             } else {
-                let before = ctx.worker.doc.session.project().clone();
+                let before = ctx.worker.doc.session.project_arc();
                 match resident_audio::execute_command(
                     &mut ctx.worker.doc.session,
                     edit.command(track),
@@ -128,7 +128,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_preview.as_ref(),
                     ),
                 ) {
-                    Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
+                    Ok((result, prepared))
+                        if ctx.worker.doc.session.project_changed_since(&before) =>
+                    {
                         ctx.worker.doc.unsaved = true;
                         ctx.outcome.canonical.replacement_revision = Some(prepared);
                         ctx.outcome.canonical.created = Some(result);

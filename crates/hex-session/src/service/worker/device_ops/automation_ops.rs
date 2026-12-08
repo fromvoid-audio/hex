@@ -308,7 +308,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 });
             match patched {
                 Ok(state) => {
-                    let before_project = ctx.worker.doc.session.project().clone();
+                    let before_project = ctx.worker.doc.session.project_arc();
                     let command = crate::device_gesture::manual_device_edit(
                         &ctx.worker.doc.session,
                         device,
@@ -342,7 +342,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ),
                     ) {
                         Ok((_, prepared))
-                            if ctx.worker.doc.session.project() != &before_project =>
+                            if ctx
+                                .worker
+                                .doc
+                                .session
+                                .project_changed_since(&before_project) =>
                         {
                             if let Some(pending) = ctx.worker.devices.pending_plugin_effect.as_mut()
                             {
