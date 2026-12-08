@@ -9,7 +9,7 @@
 //!
 //! Unknown metadata chunks are skipped under `header_limit`. Truncated `SSND`
 //! data reports [`ImportError::Truncated`] unless recovered explicitly.
-use crate::{ImportError, WavTruncation, wav};
+use crate::{ImportError, WavTruncation, media::read_exact_invalid, wav};
 use hex_pcm::Audio;
 use std::{
     io::{Cursor, Read, Seek, SeekFrom},
@@ -734,20 +734,6 @@ pub(super) fn decode_frame(frame: &[u8], format: AiffFormat) -> Result<[f32; 2],
     let mut out = [[0.0_f32; 2]; 1];
     decode_chunk_into(frame, format, &mut out)?;
     Ok(out[0])
-}
-
-fn read_exact_invalid<R: Read>(
-    reader: &mut R,
-    bytes: &mut [u8],
-    reason: &'static str,
-) -> Result<(), ImportError> {
-    match reader.read_exact(bytes) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            Err(ImportError::Invalid(reason))
-        }
-        Err(error) => Err(ImportError::Io(error)),
-    }
 }
 
 #[cfg(test)]

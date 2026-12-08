@@ -25,7 +25,7 @@
 //! partial frame are never accepted silently: strict scans refuse them with
 //! [`ImportError::Truncated`], which reports the readable whole frames. Only an
 //! explicit recovery decode keeps those frames, for fixed-frame encodings only.
-use crate::{ImportError, WavTruncation};
+use crate::{ImportError, WavTruncation, media::read_exact_invalid};
 use hex_pcm::Audio;
 use std::{
     io::{Cursor, Read, Seek, SeekFrom},
@@ -694,20 +694,6 @@ fn validate_samples(data: &[u8], format: Format, cancel: &AtomicBool) -> Result<
         }
     }
     Ok(())
-}
-
-fn read_exact_invalid<R: Read>(
-    reader: &mut R,
-    bytes: &mut [u8],
-    reason: &'static str,
-) -> Result<(), ImportError> {
-    match reader.read_exact(bytes) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            Err(ImportError::Invalid(reason))
-        }
-        Err(error) => Err(ImportError::Io(error)),
-    }
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, ImportError> {

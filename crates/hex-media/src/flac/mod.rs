@@ -18,10 +18,10 @@ use self::{
     bitstream::{SliceBitReader, StreamBitReader},
     decode::{FlacScratch, decode_frame_into},
 };
-use crate::ImportError;
+use crate::{ImportError, media::read_exact_invalid};
 use hex_pcm::{Audio, Frame};
 use std::{
-    io::{self, Cursor, Read, Seek, SeekFrom},
+    io::{Cursor, Read, Seek, SeekFrom},
     sync::atomic::AtomicBool,
 };
 
@@ -468,19 +468,5 @@ fn check_position(sample: Option<u64>, expected: u64) -> Result<(), ImportError>
             Err(ImportError::Invalid("FLAC frame stream has sample overlap"))
         }
         _ => Ok(()),
-    }
-}
-
-fn read_exact_invalid<R: Read>(
-    reader: &mut R,
-    bytes: &mut [u8],
-    reason: &'static str,
-) -> Result<(), ImportError> {
-    match reader.read_exact(bytes) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            Err(ImportError::Invalid(reason))
-        }
-        Err(error) => Err(ImportError::Io(error)),
     }
 }

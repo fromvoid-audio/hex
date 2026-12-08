@@ -364,7 +364,13 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
         }
         let to_read = usize::try_from(self.remaining.min(self.chunk.len() as u64))
             .unwrap_or(self.chunk.len());
-        let n = self.reader.read(&mut self.chunk[..to_read])?;
+        let n = loop {
+            match self.reader.read(&mut self.chunk[..to_read]) {
+                Ok(n) => break n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(ImportError::Io(error)),
+            }
+        };
         if n == 0 {
             return Err(ImportError::Invalid("truncated FLAC frame"));
         }
@@ -733,4 +739,50 @@ pub(super) fn crc16_slice(mut crc: u16, bytes: &[u8]) -> u16 {
         crc = update_crc16(crc, byte);
     }
     crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    struct InterruptedReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        interrupt_next: bool,
+    }
+
+    impl Read for InterruptedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.interrupt_next {
+                self.interrupt_next = false;
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "simulated EINTR",
+                ));
+            }
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            self.interrupt_next = true;
+            let n = buf.len().min(self.data.len() - self.pos).min(2);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn stream_bit_reader_retries_eintr_during_refill() {
+        let payload = [0xA5_u8, 0x5A, 0x3C, 0xC3, 0xF0, 0x0F];
+        let mut reader = InterruptedReader {
+            data: &payload,
+            pos: 0,
+            interrupt_next: true,
+        };
+        let mut bits = StreamBitReader::new(&mut reader, payload.len() as u64);
+        for &expected in &payload {
+            assert_eq!(bits.read_bits(8).unwrap(), u64::from(expected));
+        }
+    }
 }
