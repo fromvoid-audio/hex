@@ -259,7 +259,7 @@ impl EditorView {
             && !self.timeline_nav.sections.naming()
             && !self.tracks.name.is_editing()
             && !self.edit_pending()
-            && self.interaction.context_menu.is_none()
+            && !self.has_blocking_overlay()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open

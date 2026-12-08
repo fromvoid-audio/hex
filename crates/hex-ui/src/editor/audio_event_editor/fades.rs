@@ -313,8 +313,7 @@ impl EditorView {
             || self.mode != crate::editor::EditorMode::Arrangement
             || !self.audio_detail.focus.is_focused(window)
             || self.recording.computer_keyboard.enabled
-            || self.settings.theme.open
-            || self.interaction.context_menu.is_some()
+            || self.has_blocking_overlay()
             || self.gain_numeric_editing(cx)
             || self.persistence.opening_project
             || self.persistence.close_prompt_open

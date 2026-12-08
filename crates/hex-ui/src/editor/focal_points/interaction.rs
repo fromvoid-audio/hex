@@ -228,10 +228,6 @@ impl EditorView {
         if !self.interaction.focal_delete.show_marks
             || self.mode != EditorMode::Arrangement
             || self.has_blocking_overlay()
-            || self.interaction.context_menu.is_some()
-            || self.settings.theme.open
-            || self.settings.tuning.open
-            || crate::editor::device_panel::picker_is_open(self)
         {
             return None;
         }

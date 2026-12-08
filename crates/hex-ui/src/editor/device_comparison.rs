@@ -256,8 +256,7 @@ impl EditorView {
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
             || self.device_panel.preset_dialog_open
-            || self.settings.theme.open
-            || self.settings.tuning.open
+            || self.has_blocking_overlay()
             || self.any_recording_blocks_edits()
     }
 

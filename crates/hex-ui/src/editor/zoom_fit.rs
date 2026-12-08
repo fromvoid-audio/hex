@@ -184,10 +184,7 @@ impl EditorView {
             || self.project_tempo_editing(cx)
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
-            || self.settings.tuning.open
-            || self.settings.theme.open
-            || self.interaction.context_menu.is_some()
-            || self.controller_input_is_open()
+            || self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open

@@ -495,10 +495,7 @@ impl EditorView {
     }
 
     pub(super) fn recording_blocks_capture(&self) -> bool {
-        self.recording.gain.blocks_edits()
-            || self.recording.native_automation.busy()
-            || self.recording.audio.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
+        self.any_recording_blocks_edits()
     }
 
     pub(super) fn capture_midi(&mut self, cx: &mut gpui::Context<Self>) {

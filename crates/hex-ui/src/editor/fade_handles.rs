@@ -316,9 +316,7 @@ impl EditorView {
             && self.midi_editor.active_trim_drag.is_none()
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
-            && !self.settings.theme.open
-            && !self.settings.tuning.open
-            && self.interaction.context_menu.is_none()
+            && !self.has_blocking_overlay()
             && self.state.as_ref().is_some_and(|state| {
                 self.project_generation == drag.generation
                     && state.revision == drag.revision

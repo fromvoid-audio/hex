@@ -79,10 +79,7 @@ impl EditorView {
         };
         if self.mode != EditorMode::Arrangement
             || self.edit_pending()
-            || self.interaction.context_menu.is_some()
-            || super::device_panel::picker_is_open(self)
-            || self.settings.theme.open
-            || self.settings.tuning.open
+            || self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -183,8 +180,7 @@ impl EditorView {
             || gesture.viewport != self.visible_viewport(state.timeline_frames)
             || modifiers.alt
             || modifiers.control
-            || self.interaction.context_menu.is_some()
-            || super::device_panel::picker_is_open(self)
+            || self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || !x.is_finite()

@@ -333,11 +333,7 @@ pub(in crate::editor) fn capture_pointer_down(
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) {
-    if view.interaction.context_menu.is_some()
-        || view.settings.theme.open
-        || view.settings.tuning.open
-        || super::picker_is_open(view)
-    {
+    if view.has_blocking_overlay() {
         return;
     }
     let open = view.audio_detail.clip_view_open && view.device_panel.active;

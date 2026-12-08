@@ -254,9 +254,7 @@ impl EditorView {
             || self.device_panel.sampler_edit_resume.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
-            || self.recording.audio.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-            || self.recording.gain.blocks_edits()
+            || self.any_recording_blocks_edits()
             || self.normal_start_source().is_none()
             || !self.needs_vst3_buffer_reset_before_play()
         {

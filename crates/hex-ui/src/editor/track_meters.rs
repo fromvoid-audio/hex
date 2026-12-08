@@ -409,15 +409,11 @@ fn render_meter(
     let target_fraction =
         target_spec.map(|spec| scale::fraction(10_f32.powf(spec.target_db / 20.0)).clamp(0.0, 1.0));
     let peaks = reading.level;
-    let description = format!(
-        "output peak l {} · r {} · scale −70 to +6 dbfs · marks at 0 and +3 dbfs",
-        scale::readout(peaks[0]),
-        scale::readout(peaks[1]),
-    );
+    let id = gpui::SharedString::from(id);
     let mut bars = div()
         .debug_selector({
             let id = id.clone();
-            move || id.clone()
+            move || id.to_string()
         })
         .flex()
         .gap(px(hex_widgets::STEREO_PEAK_BAR_GAP))
@@ -430,7 +426,7 @@ fn render_meter(
         let peak = reading.level[channel];
         let hold = reading.peak_hold[channel];
         let clipped = reading.clipped[channel] || (peak.is_finite() && peak > 1.0);
-        let channel_id = format!("{id}-{side}");
+        let channel_id: gpui::SharedString = format!("{id}-{side}").into();
         let hold_color = if clipped || (hold.is_finite() && hold > 1.0) {
             colors.clipping
         } else if let Some(spec) = target_spec.filter(|spec| spec.intersects_amplitude(hold)) {
@@ -442,7 +438,7 @@ fn render_meter(
             .zip(target_fraction)
             .and_then(|(spec, thresh)| spec.resolve_fraction_amplitude(thresh, peak));
         let mut bar = crate::output_meter::render_meter_bar_with_target(
-            channel_id.clone().into(),
+            channel_id.clone(),
             scale::fraction(peak),
             scale::fraction(hold),
             clipped,
@@ -467,10 +463,10 @@ fn render_meter(
             ("unity", scale::UNITY_FRACTION),
             ("headroom", scale::fraction(10_f32.powf(3.0 / 20.0))),
         ] {
-            let selector = format!("{channel_id}-{name}");
+            let selector_base = channel_id.clone();
             bar = bar.child(
                 div()
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || format!("{selector_base}-{name}"))
                     .absolute()
                     .top(gpui::relative(1.0 - fraction))
                     .w_full()
@@ -482,10 +478,15 @@ fn render_meter(
     }
     div()
         .flex_shrink_0()
-        .child(bars.id(gpui::SharedString::from(id)).tooltip(move |_, cx| {
+        .child(bars.id(id).tooltip(move |_, cx| {
+            let description = format!(
+                "output peak l {} · r {} · scale −70 to +6 dbfs · marks at 0 and +3 dbfs",
+                scale::readout(peaks[0]),
+                scale::readout(peaks[1]),
+            );
             cx.new(|_| super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: theme::text(description.clone()),
+                description: theme::text(description),
             })
             .into()
         }))
