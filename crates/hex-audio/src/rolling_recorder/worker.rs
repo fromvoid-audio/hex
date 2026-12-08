@@ -87,21 +87,35 @@ impl RollingWorker {
         let handle = thread::Builder::new()
             .name("hex-rolling-audio".into())
             .spawn(move || {
+                const MAX_IDLE_POLL: Duration = Duration::from_millis(50);
+                let base_poll = reader.poll_interval();
+                let mut idle_poll = base_poll;
                 while !thread_stop.load(Ordering::Acquire) {
+                    let mut drained_frames = 0;
                     if let Ok(mut guard) = thread_history.lock() {
                         // History resets on the first packet of each epoch.
-                        guard.drain(&mut reader);
+                        drained_frames = guard.drain(&mut reader);
                         thread_buffered.store(guard.buffered_frames(), Ordering::Release);
                         thread_epoch.store(guard.epoch(), Ordering::Release);
                     }
                     if reader.is_disconnected() || thread_stop.load(Ordering::Acquire) {
                         break;
                     }
+                    let wait_for = if drained_frames > 0 {
+                        idle_poll = base_poll;
+                        base_poll
+                    } else {
+                        let current = idle_poll;
+                        idle_poll = idle_poll
+                            .saturating_mul(2)
+                            .min(MAX_IDLE_POLL.max(base_poll));
+                        current
+                    };
                     let (lock, cvar) = &*thread_wake;
                     if let Ok(stopped) = lock.lock()
                         && !*stopped
                     {
-                        let _ = cvar.wait_timeout(stopped, reader.poll_interval());
+                        let _ = cvar.wait_timeout(stopped, wait_for);
                     }
                 }
                 let (lock, cvar) = &*thread_exited;

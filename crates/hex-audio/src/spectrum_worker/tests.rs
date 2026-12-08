@@ -474,6 +474,7 @@ fn reader_drops_worker_result_by_capture_age_not_processing_or_receipt_time() {
         latest_targets: vec![None; MAX_SPECTRUM_TARGETS].into_boxed_slice(),
         native: None,
         project: None,
+        stop: None,
     };
     // Receipt happens now, but the channel carries the original capture
     // timestamp so expensive/queued processing cannot refresh stale audio.
@@ -667,5 +668,25 @@ fn stop_signal_wakes_idle_worker_immediately() {
     assert!(
         shutdown_elapsed < Duration::from_millis(50),
         "spectrum worker shutdown lingered: {shutdown_elapsed:?}"
+    );
+
+    // Verify 0 Hz inactive parking wakes immediately on reactivation and shutdown.
+    let signal = Arc::new(StopSignal::new(false));
+    signal.set_active(false);
+    let waiter_signal = Arc::clone(&signal);
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let waiter_entered = Arc::clone(&entered);
+    let waiter = thread::spawn(move || {
+        waiter_entered.wait();
+        waiter_signal.wait_while_inactive();
+    });
+    entered.wait();
+    thread::sleep(Duration::from_millis(2));
+    let wake_at = Instant::now();
+    signal.set_active(true);
+    waiter.join().unwrap();
+    assert!(
+        wake_at.elapsed() < Duration::from_millis(50),
+        "expected immediate wake on set_active(true)"
     );
 }

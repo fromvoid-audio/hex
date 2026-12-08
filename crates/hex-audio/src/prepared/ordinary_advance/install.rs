@@ -58,6 +58,16 @@ impl Callback {
         mut next: Box<Publication>,
         ctx: OrdinaryInstallContext,
     ) {
+        // Eligible ownership enters only through an explicit
+        // verified-to-ordinary handoff validated before reaching here.
+        // Reject before mutating active stream roles or status atomics.
+        let verified_handoff = matches!(next.policy, PublicationPolicy::HandoffFromVerified { .. });
+        if !verified_handoff
+            && matches!(self.custody.active(), Some(ActivePublication::Eligible(_)))
+        {
+            self.return_rejected_graph(next);
+            return;
+        }
         if let Some(streams) = next.streams.as_mut() {
             streams.record_install();
         }
@@ -170,15 +180,6 @@ impl Callback {
             .status()
             .session_capability
             .store(next.playback.session_capability_status() as u32, Relaxed);
-        // Eligible ownership enters only through an explicit
-        // verified-to-ordinary handoff validated above.
-        let verified_handoff = matches!(next.policy, PublicationPolicy::HandoffFromVerified { .. });
-        if !verified_handoff
-            && matches!(self.custody.active(), Some(ActivePublication::Eligible(_)))
-        {
-            self.return_rejected_graph(next);
-            return;
-        }
         let diagnostic_context = next.source_context;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let clear_empty_native_epoch =

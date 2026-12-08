@@ -1,6 +1,21 @@
 //! Monitoring, recording, spectrum, gain/MIDI capture, and route transitions on `Client`.
 use super::*;
 
+impl ClientEndpoints {
+    pub(super) fn sync_spectrum_worker_active(&self) {
+        let Some(reader) = self.spectrum_reader.as_ref() else {
+            return;
+        };
+        let active = !self.spectrum_target.desired_targets().is_empty()
+            || self
+                .status
+                .project_spectrum
+                .read()
+                .is_some_and(|selection| selection.active);
+        reader.set_worker_active(active);
+    }
+}
+
 impl Client {
     /// Access monitor state and reclamation, including after an output fault.
     /// A queued publication is stopped by the callback when the output faults.
@@ -275,20 +290,19 @@ impl Client {
         if !self.project_spectrum_available() {
             return Err("project spectrum unavailable");
         }
-        self.endpoints
-            .owner_ref()
-            .ok_or("audio client is closed")?
+        let endpoints = self.endpoints.owner_ref().ok_or("audio client is closed")?;
+        let selected = endpoints
             .status
             .project_spectrum
-            .select(tracks, generation, floor, rate)
+            .select(tracks, generation, floor, rate)?;
+        endpoints.sync_spectrum_worker_active();
+        Ok(selected)
     }
     pub fn project_spectrum_clear(&self) -> Result<(), &'static str> {
-        self.endpoints
-            .owner_ref()
-            .ok_or("audio client is closed")?
-            .status
-            .project_spectrum
-            .clear()
+        let endpoints = self.endpoints.owner_ref().ok_or("audio client is closed")?;
+        let res = endpoints.status.project_spectrum.clear();
+        endpoints.sync_spectrum_worker_active();
+        res
     }
     pub fn project_spectrum_desired(&self) -> Option<crate::spectrum_worker::ProjectSelection> {
         self.endpoints
@@ -335,11 +349,13 @@ impl Client {
         &mut self,
         requests: &[spectrum_target::SpectrumTargetRequest],
     ) -> Result<spectrum_target::TargetUpdate, spectrum_target::TargetError> {
-        self.endpoints
+        let endpoints = self
+            .endpoints
             .owner_mut()
-            .ok_or(spectrum_target::TargetError::OutputClosed)?
-            .spectrum_target
-            .set_targets(requests)
+            .ok_or(spectrum_target::TargetError::OutputClosed)?;
+        let update = endpoints.spectrum_target.set_targets(requests)?;
+        endpoints.sync_spectrum_worker_active();
+        Ok(update)
     }
     /// Fresh independent pairs, filtered by this endpoint's exact desired tokens,
     /// generation, rate and publication floors. The bounded cache lives on control.
@@ -380,20 +396,26 @@ impl Client {
         ),
         spectrum_target::TargetError,
     > {
-        self.endpoints
+        let endpoints = self
+            .endpoints
             .owner_mut()
-            .ok_or(spectrum_target::TargetError::OutputClosed)?
+            .ok_or(spectrum_target::TargetError::OutputClosed)?;
+        let result = endpoints
             .spectrum_target
-            .select(identity, generation, floor, rate)
+            .select(identity, generation, floor, rate)?;
+        endpoints.sync_spectrum_worker_active();
+        Ok(result)
     }
     pub fn spectrum_clear(
         &mut self,
     ) -> Result<spectrum_target::TargetUpdate, spectrum_target::TargetError> {
-        self.endpoints
+        let endpoints = self
+            .endpoints
             .owner_mut()
-            .ok_or(spectrum_target::TargetError::OutputClosed)?
-            .spectrum_target
-            .clear()
+            .ok_or(spectrum_target::TargetError::OutputClosed)?;
+        let update = endpoints.spectrum_target.clear()?;
+        endpoints.sync_spectrum_worker_active();
+        Ok(update)
     }
     pub fn spectrum_retry_pending(&mut self) -> Option<spectrum_target::TargetUpdate> {
         self.endpoints

@@ -2,8 +2,8 @@
 
 use super::{
     ACTIVE_POLL_HOLD, ACTIVE_POLL_INTERVAL, ANALYSIS_INTERVAL, CaptureBatch, IDLE_POLL_INTERVAL,
-    MAX_BATCHES_PER_POLL, MAX_CAPTURE_FRAMES, PublishedSpectra, PublishedSpectrum, SpectrumStamp,
-    SpectrumTargetId, SpectrumWorkerError, StopSignal, project,
+    MAX_BATCHES_PER_POLL, MAX_CAPTURE_FRAMES, MAX_IDLE_POLL_INTERVAL, PublishedSpectra,
+    PublishedSpectrum, SpectrumStamp, SpectrumTargetId, SpectrumWorkerError, StopSignal, project,
 };
 use crate::spectrum::{SpectrumBallistics, SpectrumKernel, SpectrumWindow};
 use rtrb::Consumer;
@@ -21,6 +21,7 @@ pub(super) fn worker_loop(
     mut project: Option<project::ProjectWorker>,
 ) {
     let mut last_activity: Option<Instant> = None;
+    let mut idle_poll = IDLE_POLL_INTERVAL;
     while !stop.is_stopped() {
         let mut drained = 0;
         while drained < MAX_BATCHES_PER_POLL {
@@ -48,13 +49,19 @@ pub(super) fn worker_loop(
         }
         if drained > 0 {
             last_activity = Some(now);
+            idle_poll = IDLE_POLL_INTERVAL;
+        } else if !stop.is_active() && !cores.iter().any(|core| core.dirty_since_analysis) {
+            idle_poll = IDLE_POLL_INTERVAL;
+            stop.wait_while_inactive();
         } else {
             let sleep_for = if last_activity
                 .is_some_and(|at| now.saturating_duration_since(at) < ACTIVE_POLL_HOLD)
             {
                 ACTIVE_POLL_INTERVAL
             } else {
-                IDLE_POLL_INTERVAL
+                let current = idle_poll;
+                idle_poll = (idle_poll * 2).min(MAX_IDLE_POLL_INTERVAL);
+                current
             };
             stop.wait_timeout(sleep_for);
         }

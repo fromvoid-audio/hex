@@ -10,7 +10,90 @@ use hex_plugin_host::clap::ClapInputEvent;
 use rtrb::PushError;
 use std::sync::atomic::Ordering;
 
+enum SlotIngestOutcome {
+    Matched,
+    StaleDiscarded,
+    Underrun,
+    Fault(ClapResponseStatus),
+}
+
 impl ClapBridgeCallback {
+    fn ingest_worker_slot(
+        &mut self,
+        slot: Box<crate::clap_bridge::types::ClapBridgeSlot>,
+        expected: SubmittedBlockMeta,
+    ) -> SlotIngestOutcome {
+        if slot.response.sequence > expected.sequence
+            || slot.response.sample_position != expected.sample_position
+            || slot.response.frame_count != expected.frame_count
+            || slot.response.frame_count > self.active.config.max_block_frames
+        {
+            self.active.push_free_slot(slot);
+            return SlotIngestOutcome::Fault(ClapResponseStatus::Crashed);
+        }
+        match slot.response.status {
+            ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
+                let n = slot.response.frame_count;
+                let valid_pcm = slot.response.left[..n]
+                    .iter()
+                    .chain(slot.response.right[..n].iter())
+                    .all(|sample| sample.is_finite());
+                let valid_events = validate_output_events(&slot.response.events, n);
+                if !valid_pcm || !valid_events {
+                    self.active.push_free_slot(slot);
+                    return SlotIngestOutcome::Fault(ClapResponseStatus::Crashed);
+                }
+                let status = slot.response.status;
+                let pushed = self.active.push_output_fifo(
+                    &slot.response.left[..n],
+                    &slot.response.right[..n],
+                    &slot.response.events,
+                    status,
+                );
+                self.active.push_free_slot(slot);
+                if !pushed {
+                    return SlotIngestOutcome::Fault(ClapResponseStatus::Crashed);
+                }
+                self.active
+                    .shared
+                    .blocks_completed
+                    .fetch_add(1, Ordering::Relaxed);
+                SlotIngestOutcome::Matched
+            }
+            ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
+                let fault_status = slot.response.status;
+                self.active.push_free_slot(slot);
+                SlotIngestOutcome::Fault(fault_status)
+            }
+            ClapResponseStatus::StaleGeneration => {
+                self.active
+                    .shared
+                    .stale_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+                self.active.route_stale_slot(slot);
+                SlotIngestOutcome::StaleDiscarded
+            }
+            ClapResponseStatus::Underrun => {
+                self.active.push_free_slot(slot);
+                SlotIngestOutcome::Underrun
+            }
+        }
+    }
+
+    fn fault_with_declick(
+        &mut self,
+        status: ClapResponseStatus,
+        out_left: &mut [f32],
+        out_right: &mut [f32],
+    ) -> ClapResponseStatus {
+        self.active.clear_output_fifo();
+        self.active.record_fault(status);
+        self.engage_declick();
+        self.fade_in_on_next_valid = true;
+        self.write_silence_with_declick(out_left, out_right);
+        status
+    }
+
     pub(super) fn receive_expected_output(
         &mut self,
         frames: usize,
@@ -48,11 +131,7 @@ impl ClapBridgeCallback {
                         status,
                         ClapResponseStatus::Timeout | ClapResponseStatus::Crashed
                     ) {
-                        self.active.clear_output_fifo();
-                        self.active.record_fault(status);
-                        self.engage_declick();
-                        self.fade_in_on_next_valid = true;
-                        self.write_silence_with_declick(out_left, out_right);
+                        let status = self.fault_with_declick(status, out_left, out_right);
                         return (status, stale_discarded);
                     }
                     continue;
@@ -67,81 +146,18 @@ impl ClapBridgeCallback {
                     self.active.route_stale_slot(slot);
                     continue;
                 }
-                if slot.response.sequence > expected.sequence
-                    || slot.response.sample_position != expected.sample_position
-                    || slot.response.frame_count != expected.frame_count
-                    || slot.response.frame_count > self.active.config.max_block_frames
-                {
-                    self.active.push_free_slot(slot);
-                    self.active.clear_output_fifo();
-                    self.active.record_fault(ClapResponseStatus::Crashed);
-                    self.engage_declick();
-                    self.fade_in_on_next_valid = true;
-                    self.write_silence_with_declick(out_left, out_right);
-                    return (ClapResponseStatus::Crashed, stale_discarded);
-                }
-
-                match slot.response.status {
-                    ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
-                        let n = slot.response.frame_count;
-                        let valid_pcm = slot.response.left[..n]
-                            .iter()
-                            .chain(slot.response.right[..n].iter())
-                            .all(|sample| sample.is_finite());
-                        let valid_events = validate_output_events(&slot.response.events, n);
-                        if !valid_pcm || !valid_events {
-                            self.active.push_free_slot(slot);
-                            self.active.clear_output_fifo();
-                            self.active.record_fault(ClapResponseStatus::Crashed);
-                            self.engage_declick();
-                            self.fade_in_on_next_valid = true;
-                            self.write_silence_with_declick(out_left, out_right);
-                            return (ClapResponseStatus::Crashed, stale_discarded);
-                        }
-                        let status = slot.response.status;
-                        let pushed = self.active.push_output_fifo(
-                            &slot.response.left[..n],
-                            &slot.response.right[..n],
-                            &slot.response.events,
-                            status,
-                        );
-                        self.active.push_free_slot(slot);
-                        if !pushed {
-                            self.active.clear_output_fifo();
-                            self.active.record_fault(ClapResponseStatus::Crashed);
-                            self.engage_declick();
-                            self.fade_in_on_next_valid = true;
-                            self.write_silence_with_declick(out_left, out_right);
-                            return (ClapResponseStatus::Crashed, stale_discarded);
-                        }
-                        self.active
-                            .shared
-                            .blocks_completed
-                            .fetch_add(1, Ordering::Relaxed);
+                match self.ingest_worker_slot(slot, expected) {
+                    SlotIngestOutcome::Matched => {
                         matched = true;
                         break;
                     }
-                    ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
-                        let fault_status = slot.response.status;
-                        self.active.push_free_slot(slot);
-                        self.active.clear_output_fifo();
-                        self.active.record_fault(fault_status);
-                        self.engage_declick();
-                        self.fade_in_on_next_valid = true;
-                        self.write_silence_with_declick(out_left, out_right);
-                        return (fault_status, stale_discarded);
-                    }
-                    ClapResponseStatus::StaleGeneration => {
+                    SlotIngestOutcome::StaleDiscarded => {
                         stale_discarded += 1;
-                        self.active
-                            .shared
-                            .stale_dropped
-                            .fetch_add(1, Ordering::Relaxed);
-                        self.active.route_stale_slot(slot);
                     }
-                    ClapResponseStatus::Underrun => {
-                        self.active.push_free_slot(slot);
-                        break;
+                    SlotIngestOutcome::Underrun => break,
+                    SlotIngestOutcome::Fault(status) => {
+                        let status = self.fault_with_declick(status, out_left, out_right);
+                        return (status, stale_discarded);
                     }
                 }
             }
@@ -342,62 +358,15 @@ impl ClapBridgeCallback {
                 break;
             };
             let _ = self.active.submitted.pop();
-            if slot.response.sequence > expected.sequence
-                || slot.response.sample_position != expected.sample_position
-                || slot.response.frame_count != expected.frame_count
-                || slot.response.frame_count > self.active.config.max_block_frames
-            {
-                self.active.push_free_slot(slot);
-                self.active.record_fault(ClapResponseStatus::Crashed);
-                return (stale_discarded, Some(ClapResponseStatus::Crashed));
-            }
-            match slot.response.status {
-                ClapResponseStatus::Ok | ClapResponseStatus::TailDrain => {
-                    let n = slot.response.frame_count;
-                    let valid_pcm = slot.response.left[..n]
-                        .iter()
-                        .chain(slot.response.right[..n].iter())
-                        .all(|sample| sample.is_finite());
-                    let valid_events = validate_output_events(&slot.response.events, n);
-                    if !valid_pcm || !valid_events {
-                        self.active.push_free_slot(slot);
-                        self.active.record_fault(ClapResponseStatus::Crashed);
-                        return (stale_discarded, Some(ClapResponseStatus::Crashed));
-                    }
-                    let status = slot.response.status;
-                    let pushed = self.active.push_output_fifo(
-                        &slot.response.left[..n],
-                        &slot.response.right[..n],
-                        &slot.response.events,
-                        status,
-                    );
-                    self.active.push_free_slot(slot);
-                    if !pushed {
-                        self.active.record_fault(ClapResponseStatus::Crashed);
-                        return (stale_discarded, Some(ClapResponseStatus::Crashed));
-                    }
-                    self.active
-                        .shared
-                        .blocks_completed
-                        .fetch_add(1, Ordering::Relaxed);
-                }
-                ClapResponseStatus::Timeout | ClapResponseStatus::Crashed => {
-                    let fault_status = slot.response.status;
-                    self.active.push_free_slot(slot);
-                    self.active.record_fault(fault_status);
-                    return (stale_discarded, Some(fault_status));
-                }
-                ClapResponseStatus::StaleGeneration => {
+            match self.ingest_worker_slot(slot, expected) {
+                SlotIngestOutcome::Matched => {}
+                SlotIngestOutcome::StaleDiscarded => {
                     stale_discarded += 1;
-                    self.active
-                        .shared
-                        .stale_dropped
-                        .fetch_add(1, Ordering::Relaxed);
-                    self.active.route_stale_slot(slot);
                 }
-                ClapResponseStatus::Underrun => {
-                    self.active.push_free_slot(slot);
-                    break;
+                SlotIngestOutcome::Underrun => break,
+                SlotIngestOutcome::Fault(status) => {
+                    self.active.record_fault(status);
+                    return (stale_discarded, Some(status));
                 }
             }
         }

@@ -69,7 +69,7 @@ impl PendingEntry {
     }
 
     const fn is_demanded(self) -> bool {
-        !self.is_prefetch() || self.has_direct_demand() || self.readiness_mask != 0
+        self.has_direct_demand() || self.readiness_mask != 0
     }
 
     const fn is_pure_prefetch(self) -> bool {
@@ -303,8 +303,10 @@ impl Endpoint {
                 && self.is_pure_pending_prefetch(key)
                 && self.source_keys.binary_search(&key.source).is_ok()
                 && !pending.iter().any(|(_, rows)| {
-                    rows.iter()
-                        .any(|row| row.source == key.source && row.page_index == key.page_index)
+                    rows.binary_search_by_key(&(key.source, key.page_index), |row| {
+                        (row.source, row.page_index)
+                    })
+                    .is_ok()
                 })
             {
                 let missing = pending

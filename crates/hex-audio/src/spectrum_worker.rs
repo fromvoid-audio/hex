@@ -56,6 +56,7 @@ pub const DISPLAY_STALE_AFTER: Duration = Duration::from_millis(100);
 
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const MAX_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const ACTIVE_POLL_HOLD: Duration = Duration::from_millis(100);
 const RESULT_QUEUE_CAPACITY: usize = MAX_SPECTRUM_TARGETS;
 const MIN_CAPTURE_SAMPLE_RATE_HZ: u32 = hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE;
@@ -232,6 +233,7 @@ fn spawn_worker(
             latest_targets,
             native: receipt.map(|receipt| receipt.identity),
             project: project_reader,
+            stop: Some(Arc::clone(&stop)),
         },
         SpectrumReaper {
             stop,

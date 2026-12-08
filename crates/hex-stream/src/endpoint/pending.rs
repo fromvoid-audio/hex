@@ -111,6 +111,9 @@ impl Endpoint {
     }
 
     pub(crate) fn queue_readiness_demand(&mut self, key: ResourcePageKey, mask: u8) {
+        if mask == 0 {
+            return;
+        }
         self.queue_demand_inner(key, false, mask);
     }
 
