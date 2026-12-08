@@ -73,6 +73,28 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             }
             return Ok(());
         }
+        let run_preflight =
+            |pad_events: &mut [NativeInstrumentEvent]| -> Result<(), NativeInstrumentRuntimeError> {
+                for (pad_idx, pad) in self.pads.iter().enumerate() {
+                    let pad_resources = PadDeviceResources {
+                        parent: resources,
+                        mappings: &pad.asset_slot_map,
+                    };
+                    if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                        pad.runtime
+                            .preflight_events(&[], frame_count, &pad_resources)?;
+                    } else {
+                        let (len, _, _) =
+                            self.simulate_events_for_pad(pad_idx, events, pad_events)?;
+                        pad.runtime.preflight_events(
+                            &pad_events[..len],
+                            frame_count,
+                            &pad_resources,
+                        )?;
+                    }
+                }
+                Ok(())
+            };
         if events
             .len()
             .saturating_mul(2)
@@ -83,45 +105,13 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 frame_offset: 0,
                 occurrence_id: 1,
             }; 16];
-            for (pad_idx, pad) in self.pads.iter().enumerate() {
-                let pad_resources = PadDeviceResources {
-                    parent: resources,
-                    mappings: &pad.asset_slot_map,
-                };
-                if (touched_mask & (1_u16 << pad_idx)) == 0 {
-                    pad.runtime
-                        .preflight_events(&[], frame_count, &pad_resources)?;
-                } else {
-                    let (len, _, _) =
-                        self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
-                    pad.runtime.preflight_events(
-                        &pad_events[..len],
-                        frame_count,
-                        &pad_resources,
-                    )?;
-                }
-            }
-            return Ok(());
+            return run_preflight(&mut pad_events);
         }
         let mut pad_events = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         }; DRUM_RACK_MAX_EVENTS_PER_BLOCK];
-        for (pad_idx, pad) in self.pads.iter().enumerate() {
-            let pad_resources = PadDeviceResources {
-                parent: resources,
-                mappings: &pad.asset_slot_map,
-            };
-            if (touched_mask & (1_u16 << pad_idx)) == 0 {
-                pad.runtime
-                    .preflight_events(&[], frame_count, &pad_resources)?;
-            } else {
-                let (len, _, _) = self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
-                pad.runtime
-                    .preflight_events(&pad_events[..len], frame_count, &pad_resources)?;
-            }
-        }
-        Ok(())
+        run_preflight(&mut pad_events)
     }
 
     fn preflight_clock(
@@ -291,7 +281,13 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                         &[],
                         &pad_resources,
                     );
-                    self.scratch_dirty_len = chunk_len;
+                    if !pad.runtime.is_quiescent()
+                        || scratch
+                            .iter()
+                            .any(|f| (f[0].to_bits() | f[1].to_bits()) != 0)
+                    {
+                        self.scratch_dirty_len = chunk_len;
+                    }
                     continue;
                 }
 

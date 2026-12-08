@@ -177,39 +177,80 @@ impl SignalRuntime {
     }
 
     /// Snapshot only the committed Fader→Main PCM of an unshifted direct
+    /// track directly into `out`. The caller still proves which routings
+    /// survive the graph cut.
+    pub(crate) fn write_committed_resident_main_alignment(
+        &self,
+        track: usize,
+        latency: u32,
+        out: &mut Option<hex_lattice::MainPassDelay>,
+    ) -> bool {
+        let Some(edge) = self.resident_main_pass_edge(track) else {
+            *out = None;
+            return false;
+        };
+        let Some((frames, next)) = self.delays.committed_main_pass_pcm_at(edge, latency) else {
+            *out = None;
+            return false;
+        };
+        hex_lattice::MainPassDelay::copy_committed_ring_into(out, frames, next)
+    }
+
+    /// Snapshot only the committed Fader→Main PCM of an unshifted direct
     /// track. The caller still proves which routings survive the graph cut.
+    #[cfg(test)]
     pub(crate) fn committed_resident_main_alignment(
         &self,
         track: usize,
         latency: u32,
     ) -> Option<hex_lattice::MainPassDelay> {
-        self.delays
-            .committed_main_pass_edge(self.resident_main_pass_edge(track)?, latency)
+        let mut out = None;
+        self.write_committed_resident_main_alignment(track, latency, &mut out)
+            .then_some(())?;
+        out
     }
 
     /// Sum the committed Fader→Main alignment rings of `0..track_count` direct
     /// resident tracks at any bounded `latency` (`1..=MAX_MAIN_PASS_DELAY_FRAMES`)
-    /// into one `MainPassDelay` without heap allocation.
-    pub(crate) fn committed_resident_main_sum(
+    /// directly into `out` without heap allocation or 32 KiB stack returns.
+    pub(crate) fn write_committed_resident_main_sum(
         &self,
         track_count: usize,
         latency: u32,
-    ) -> Option<hex_lattice::MainPassDelay> {
+        out: &mut Option<hex_lattice::MainPassDelay>,
+    ) -> bool {
         if track_count == 0 {
-            return None;
+            *out = None;
+            return false;
         }
         if track_count == 1 {
-            return self.committed_resident_main_alignment(0, latency);
+            return self.write_committed_resident_main_alignment(0, latency, out);
         }
-        let mut sum = hex_lattice::MainPassDelay::zeroed(usize::try_from(latency).ok()?)?;
+        let Ok(len) = usize::try_from(latency) else {
+            *out = None;
+            return false;
+        };
+        if !hex_lattice::MainPassDelay::zeroed_into(out, len) {
+            return false;
+        }
+        let Some(sum) = out.as_mut() else {
+            return false;
+        };
         for track in 0..track_count {
-            let edge = self.resident_main_pass_edge(track)?;
-            let (frames, next) = self.delays.committed_main_pass_pcm_at(edge, latency)?;
+            let Some(edge) = self.resident_main_pass_edge(track) else {
+                *out = None;
+                return false;
+            };
+            let Some((frames, next)) = self.delays.committed_main_pass_pcm_at(edge, latency) else {
+                *out = None;
+                return false;
+            };
             if !sum.add_committed_ring(frames, next) {
-                return None;
+                *out = None;
+                return false;
             }
         }
-        Some(sum)
+        true
     }
 
     pub(super) fn resident_main_pass_edge(&self, track: usize) -> Option<usize> {

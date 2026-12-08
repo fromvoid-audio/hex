@@ -550,17 +550,25 @@ impl SessionPlayback {
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
             let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
             if target_unwritten {
-                self.scratch.returns[target][..count].fill([0.0; 2]);
                 *return_written_mask |= 1_u64 << target;
+                compensation
+                    .edge_scaled_write_block(
+                        edge,
+                        buf,
+                        gain,
+                        &mut self.scratch.returns[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            } else {
+                compensation
+                    .edge_scaled_add_block(
+                        edge,
+                        buf,
+                        gain,
+                        &mut self.scratch.returns[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             }
-            let fed = &mut scratch.audio[..count];
-            for (dst, &src) in fed.iter_mut().zip(buf.iter()) {
-                *dst = [src[0] * gain, src[1] * gain];
-            }
-            compensation
-                .edge_block(edge, fed)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            add_main_track(&mut self.scratch.returns[target][..count], fed);
         }
         let main_edge = compensation.graph.returns[index].main;
         compensation

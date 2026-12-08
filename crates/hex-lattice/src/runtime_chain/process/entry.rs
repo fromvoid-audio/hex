@@ -195,18 +195,25 @@ impl NativeRuntimeChain {
                     seg.as_ref().map(|s| s as &dyn ExternalParameterAutomation),
                 )?;
                 let mut count = 0usize;
-                let mut cursor = offset;
-                while cursor < frames.len() && count < MAX_HOST_BYPASS_RUNS_PER_BATCH {
-                    let first = block.host_bypass_at(cursor).unwrap_or(entry.bypassed);
-                    let mut end = cursor + 1;
-                    while end < frames.len()
-                        && block.host_bypass_at(end).unwrap_or(entry.bypassed) == first
-                    {
-                        end += 1;
+                if offset == 0
+                    && let Some(constant) = block.host_bypass_constant_in_block(entry.bypassed)
+                {
+                    runs[0] = (constant, 0, frames.len());
+                    count = 1;
+                } else {
+                    let mut cursor = offset;
+                    while cursor < frames.len() && count < MAX_HOST_BYPASS_RUNS_PER_BATCH {
+                        let first = block.host_bypass_at(cursor).unwrap_or(entry.bypassed);
+                        let mut end = cursor + 1;
+                        while end < frames.len()
+                            && block.host_bypass_at(end).unwrap_or(entry.bypassed) == first
+                        {
+                            end += 1;
+                        }
+                        runs[count] = (first, cursor, end);
+                        count += 1;
+                        cursor = end;
                     }
-                    runs[count] = (first, cursor, end);
-                    count += 1;
-                    cursor = end;
                 }
                 count
             };

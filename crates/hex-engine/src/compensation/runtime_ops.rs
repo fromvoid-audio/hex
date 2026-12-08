@@ -447,18 +447,6 @@ impl CompensationRuntime {
                 .is_some_and(DelayPair::history_is_silent)
     }
 
-    pub(crate) fn committed_main_pass_edge(
-        &self,
-        index: usize,
-        latency: u32,
-    ) -> Option<hex_lattice::MainPassDelay> {
-        let edge = self.edges.get(index)?;
-        if !self.is_closed() || edge.delay_frames() != latency {
-            return None;
-        }
-        edge.committed_main_pass_delay()
-    }
-
     /// Borrow a single fully committed alignment ring of exact `latency` frames.
     pub(crate) fn committed_main_pass_pcm_at(
         &self,

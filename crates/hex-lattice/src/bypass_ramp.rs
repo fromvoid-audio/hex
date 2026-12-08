@@ -22,34 +22,71 @@ pub struct InlineDryDelay<const CAPACITY: usize> {
 }
 
 impl<const CAPACITY: usize> InlineDryDelay<CAPACITY> {
+    const EMPTY: Self = Self {
+        frames: [[0.0; 2]; CAPACITY],
+        len: 0,
+        next: 0,
+    };
+
+    #[inline(never)]
+    fn ensure_slot(out: &mut Option<Self>) -> &mut Self {
+        out.get_or_insert(Self::EMPTY)
+    }
+
+    /// Copy a committed ring directly into `out`, touching only the active
+    /// `frames.len()` prefix when reusing an existing slot.
+    pub fn copy_committed_ring_into(
+        out: &mut Option<Self>,
+        frames: &[[f32; 2]],
+        next: usize,
+    ) -> bool {
+        if frames.is_empty() || frames.len() > CAPACITY || next >= frames.len() {
+            *out = None;
+            return false;
+        }
+        let slot = Self::ensure_slot(out);
+        slot.frames[..frames.len()].copy_from_slice(frames);
+        slot.len = frames.len();
+        slot.next = next;
+        true
+    }
+
     /// Copy a committed ring without transferring its allocation or provider.
     pub fn copy_committed_ring(frames: &[[f32; 2]], next: usize) -> Option<Self> {
-        let mut delay = Self {
-            frames: [[0.0; 2]; CAPACITY],
-            len: frames.len(),
-            next,
-        };
-        if next >= frames.len() {
-            return None;
+        let mut out = None;
+        Self::copy_committed_ring_into(&mut out, frames, next).then_some(())?;
+        out
+    }
+
+    /// Initialize or reuse `out` as a zero-filled pass-level compensation delay
+    /// of `len` frames (`1..=CAPACITY`), zeroing only the active `len` frames.
+    pub fn zeroed_into(out: &mut Option<Self>, len: usize) -> bool {
+        if !(1..=CAPACITY).contains(&len) {
+            *out = None;
+            return false;
         }
-        delay
-            .frames
-            .get_mut(..frames.len())?
-            .copy_from_slice(frames);
-        Some(delay)
+        let slot = Self::ensure_slot(out);
+        slot.frames[..len].fill([0.0; 2]);
+        slot.len = len;
+        slot.next = 0;
+        true
     }
 
     /// Construct a zero-filled pass-level compensation delay of `len` frames
     /// (`1..=CAPACITY`) with no heap allocation.
     pub fn zeroed(len: usize) -> Option<Self> {
-        if !(1..=CAPACITY).contains(&len) {
-            return None;
-        }
-        Some(Self {
-            frames: [[0.0; 2]; CAPACITY],
-            len,
-            next: 0,
-        })
+        let mut out = None;
+        Self::zeroed_into(&mut out, len).then_some(())?;
+        out
+    }
+
+    /// Copy only the active frames of `self` into `out` without copying unused
+    /// trailing capacity.
+    pub fn copy_into(&self, out: &mut Option<Self>) {
+        let slot = Self::ensure_slot(out);
+        slot.frames[..self.len].copy_from_slice(&self.frames[..self.len]);
+        slot.len = self.len;
+        slot.next = self.next;
     }
 
     /// Add a committed ring's samples (ordered oldest-to-newest starting at
@@ -66,46 +103,99 @@ impl<const CAPACITY: usize> InlineDryDelay<CAPACITY> {
         true
     }
 
+    /// Extend `self` in place by `extra` additional frames while preserving
+    /// every committed sample already queued in `self` in FIFO order.
+    pub fn extend_in_place(&mut self, extra: usize) -> bool {
+        if extra == 0 {
+            return true;
+        }
+        let Some(new_len) = self.len.checked_add(extra).filter(|&n| n <= CAPACITY) else {
+            return false;
+        };
+        if self.next > 0 && self.len > 0 {
+            self.frames[..self.len].rotate_left(self.next);
+        }
+        self.frames[self.len..new_len].fill([0.0; 2]);
+        self.len = new_len;
+        self.next = 0;
+        true
+    }
+
+    /// Write an extended copy of `self` directly into `out`, touching only the
+    /// active prefix and newly added delta frames.
+    pub fn extend_into(&self, extra: usize, out: &mut Option<Self>) -> bool {
+        if extra == 0 {
+            self.copy_into(out);
+            return true;
+        }
+        let Some(new_len) = self.len.checked_add(extra).filter(|&n| n <= CAPACITY) else {
+            *out = None;
+            return false;
+        };
+        let slot = Self::ensure_slot(out);
+        let tail = self.len - self.next;
+        slot.frames[..tail].copy_from_slice(&self.frames[self.next..self.len]);
+        slot.frames[tail..self.len].copy_from_slice(&self.frames[..self.next]);
+        slot.frames[self.len..new_len].fill([0.0; 2]);
+        slot.len = new_len;
+        slot.next = 0;
+        true
+    }
+
     /// Extend an existing pass delay by `extra` additional frames while
     /// preserving every committed sample already queued in `self` in FIFO order.
     pub fn with_additional_delay(&self, extra: usize) -> Option<Self> {
-        if extra == 0 {
-            return Some(*self);
+        let mut out = None;
+        self.extend_into(extra, &mut out).then_some(())?;
+        out
+    }
+
+    /// Shrink `self` in place to `new_len` frames (`1..=self.len`), preserving
+    /// the next `new_len` queued frames in FIFO order.
+    pub fn shrink_in_place(&mut self, new_len: usize) -> bool {
+        if new_len == self.len {
+            return true;
         }
-        let new_len = self.len.checked_add(extra)?;
-        if new_len > CAPACITY {
-            return None;
+        if !(1..self.len).contains(&new_len) {
+            return false;
         }
-        let mut out = Self {
-            frames: [[0.0; 2]; CAPACITY],
-            len: new_len,
-            next: 0,
-        };
-        for i in 0..self.len {
-            out.frames[i] = self.frames[(self.next + i) % self.len];
+        if self.next > 0 {
+            self.frames[..self.len].rotate_left(self.next);
         }
-        Some(out)
+        self.len = new_len;
+        self.next = 0;
+        true
+    }
+
+    /// Write a shrunk copy of `self` directly into `out`, touching only the
+    /// retained `new_len` active frames.
+    pub fn shrink_into(&self, new_len: usize, out: &mut Option<Self>) -> bool {
+        if new_len == self.len {
+            self.copy_into(out);
+            return true;
+        }
+        if !(1..self.len).contains(&new_len) {
+            *out = None;
+            return false;
+        }
+        let slot = Self::ensure_slot(out);
+        let first = new_len.min(self.len - self.next);
+        slot.frames[..first].copy_from_slice(&self.frames[self.next..self.next + first]);
+        if first < new_len {
+            slot.frames[first..new_len].copy_from_slice(&self.frames[..new_len - first]);
+        }
+        slot.len = new_len;
+        slot.next = 0;
+        true
     }
 
     /// Shrink an existing pass delay to `new_len` frames (`1..self.len`),
     /// preserving the next `new_len` queued frames in FIFO order so re-inserted
     /// or re-enabled latency devices consume part of the existing pass floor.
     pub fn shrink_to(&self, new_len: usize) -> Option<Self> {
-        if new_len == self.len {
-            return Some(*self);
-        }
-        if !(1..self.len).contains(&new_len) {
-            return None;
-        }
-        let mut out = Self {
-            frames: [[0.0; 2]; CAPACITY],
-            len: new_len,
-            next: 0,
-        };
-        for i in 0..new_len {
-            out.frames[i] = self.frames[(self.next + i) % self.len];
-        }
-        Some(out)
+        let mut out = None;
+        self.shrink_into(new_len, &mut out).then_some(())?;
+        out
     }
 
     pub fn latency_frames(&self) -> u32 {
@@ -243,9 +333,9 @@ impl AlignedDry {
             .contains(&len)
             .then_some(len as u32)
     }
-    pub(crate) fn main_pass_delay(&self) -> Option<MainPassDelay> {
+    pub(crate) fn write_main_pass_delay(&self, out: &mut Option<MainPassDelay>) -> bool {
         let (frames, next) = self.parts();
-        MainPassDelay::copy_committed_ring(frames, next)
+        MainPassDelay::copy_committed_ring_into(out, frames, next)
     }
     pub(crate) fn is_quiet(&self) -> bool {
         self.parts().0.iter().all(|f| *f == [0.0; 2])
@@ -394,6 +484,24 @@ mod tests {
         base.reset();
         assert!(MainPassDelay::zeroed(0).is_none());
         assert_eq!(MainPassDelay::zeroed(144).unwrap().latency_frames(), 144);
+
+        // Verify in-place reuse and mutation preserve exact FIFO ordering.
+        let mut slot = None;
+        assert!(MainPassDelay::copy_committed_ring_into(
+            &mut slot,
+            &[[0.1, -0.1], [0.2, -0.2], [0.3, -0.3]],
+            2,
+        ));
+        assert!(slot.as_mut().unwrap().extend_in_place(2));
+        assert_eq!(slot.as_ref().unwrap().latency_frames(), 5);
+        assert!(slot.as_mut().unwrap().shrink_in_place(4));
+        let mut fifo = [[0.0; 2]; 4];
+        slot.as_mut().unwrap().process(&mut fifo);
+        assert_eq!(fifo, [[0.3, -0.3], [0.1, -0.1], [0.2, -0.2], [0.0, 0.0]]);
+        assert!(MainPassDelay::zeroed_into(&mut slot, 3));
+        let mut zeros = [[1.0; 2]; 3];
+        slot.as_mut().unwrap().process(&mut zeros);
+        assert_eq!(zeros, [[0.0; 2]; 3]);
     }
 
     #[test]

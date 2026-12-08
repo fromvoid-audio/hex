@@ -403,21 +403,34 @@ impl NativeRuntimeChain {
         })
     }
 
+    /// Copy the exact settled Main delay directly into `out` without
+    /// transferring its processor or returning a 32 KiB value on the stack.
+    pub fn write_settled_main_pass_delay(
+        &self,
+        transition: NativeRemovalTransition,
+        out: &mut Option<MainPassDelay>,
+    ) -> bool {
+        if transition.identity().owner() != ProcessorChainOwner::Main
+            || !self.native_removal_ready(transition)
+        {
+            *out = None;
+            return false;
+        }
+        self.entries
+            .get(transition.position)
+            .and_then(|entry| entry.committed_aligned_dry.as_ref())
+            .is_some_and(|dry| dry.write_main_pass_delay(out))
+    }
+
     /// Copy the exact settled Main delay without transferring its processor.
     pub fn settled_main_pass_delay(
         &self,
         transition: NativeRemovalTransition,
     ) -> Option<MainPassDelay> {
-        if transition.identity().owner() != ProcessorChainOwner::Main
-            || !self.native_removal_ready(transition)
-        {
-            return None;
-        }
-        self.entries
-            .get(transition.position)?
-            .committed_aligned_dry
-            .as_ref()?
-            .main_pass_delay()
+        let mut out = None;
+        self.write_settled_main_pass_delay(transition, &mut out)
+            .then_some(())?;
+        out
     }
 
     fn extra_native_stage_from(
