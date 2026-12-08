@@ -38,7 +38,7 @@ impl EditorView {
                 .state
                 .as_ref()
                 .is_some_and(|state| state.revision == revision)
-            && !(self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            && !self.any_recording_blocks_edits()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && self.audio_pub.recovery.permits_seek(recovery)

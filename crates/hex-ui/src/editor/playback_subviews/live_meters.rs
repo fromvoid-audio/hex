@@ -30,8 +30,10 @@ pub(in crate::editor) struct LiveMetersView {
     returns: BTreeMap<ReturnId, MeterReading>,
     main: MeterReading,
     target_db: Option<f32>,
+    project_generation: u64,
     clip_latches: std::collections::HashMap<MeterLatchKey, [MeterClipLatch; 2]>,
     held_peaks: std::collections::HashMap<MeterLatchKey, f32>,
+    peak_labels: std::collections::HashMap<MeterLatchKey, (u32, gpui::SharedString)>,
     palette: ThemePreferences,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -48,8 +50,10 @@ impl LiveMetersView {
             returns: BTreeMap::new(),
             main: MeterReading::default(),
             target_db: None,
+            project_generation: 0,
             clip_latches: std::collections::HashMap::new(),
             held_peaks: std::collections::HashMap::new(),
+            peak_labels: std::collections::HashMap::new(),
             palette: theme::preferences_in(theme),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
@@ -67,11 +71,24 @@ impl LiveMetersView {
 
     fn reset_peak_and_latch(&mut self, key: MeterLatchKey) {
         self.held_peaks.insert(key, 0.0);
+        self.peak_labels.remove(&key);
         if let Some(latches) = self.clip_latches.get_mut(&key) {
             for latch in latches.iter_mut() {
                 latch.latched = false;
             }
         }
+    }
+
+    fn peak_label(&mut self, key: MeterLatchKey, held: f32) -> gpui::SharedString {
+        let bits = held.to_bits();
+        if let Some((cached_bits, label)) = self.peak_labels.get(&key)
+            && *cached_bits == bits
+        {
+            return label.clone();
+        }
+        let label = theme::text(hex_ui_model::track_meter_scale::compact_peak_readout(held));
+        self.peak_labels.insert(key, (bits, label.clone()));
+        label
     }
 
     fn observe_peak(&mut self, key: MeterLatchKey, reading: MeterReading) -> f32 {
@@ -101,8 +118,17 @@ impl LiveMetersView {
         meters: &crate::editor::track_meters::State,
         palette: ThemePreferences,
         target_db: Option<f32>,
+        project_generation: u64,
     ) -> bool {
-        let mut changed = self.palette != palette
+        let generation_changed = self.project_generation != project_generation;
+        if generation_changed {
+            self.project_generation = project_generation;
+            self.clip_latches.clear();
+            self.held_peaks.clear();
+            self.peak_labels.clear();
+        }
+        let mut changed = generation_changed
+            || self.palette != palette
             || self.target_db.map(f32::to_bits) != target_db.map(f32::to_bits)
             || !reading_bits_eq(self.main, meters.main_reading());
         let main = meters.main_reading();
@@ -165,6 +191,13 @@ impl LiveMetersView {
             MeterLatchKey::Main => true,
         });
         self.held_peaks.retain(|key, _| match key {
+            MeterLatchKey::ArrangementTrack(id) | MeterLatchKey::ConsoleTrack(id) => {
+                live_tracks.contains_key(id)
+            }
+            MeterLatchKey::Return(id) => live_returns.contains_key(id),
+            MeterLatchKey::Main => true,
+        });
+        self.peak_labels.retain(|key, _| match key {
             MeterLatchKey::ArrangementTrack(id) | MeterLatchKey::ConsoleTrack(id) => {
                 live_tracks.contains_key(id)
             }
@@ -567,79 +600,138 @@ impl Render for LiveMetersView {
             if visible.is_empty() {
                 continue;
             }
-            let (key, reading, selector) = match slot.target {
+            let target = slot.target;
+            let (key, reading) = match target {
                 PeakReadoutTarget::Track(id) => (
                     MeterLatchKey::ConsoleTrack(id),
                     self.tracks.get(&id).copied().unwrap_or_default(),
-                    format!("console-track-peak-{}", id.value()),
                 ),
                 PeakReadoutTarget::Return(id) => (
                     MeterLatchKey::Return(id),
                     self.returns.get(&id).copied().unwrap_or_default(),
-                    format!("console-return-peak-{}", id.value()),
                 ),
-                PeakReadoutTarget::Main => (
-                    MeterLatchKey::Main,
-                    self.main,
-                    "console-main-peak".to_string(),
-                ),
+                PeakReadoutTarget::Main => (MeterLatchKey::Main, self.main),
             };
             let latched = self.observe_latch(key, reading);
             let held = self.observe_peak(key, reading);
             let clipped = latched[0] || latched[1] || (held.is_finite() && held > 1.0);
-            let label = hex_ui_model::track_meter_scale::compact_peak_readout(held);
-            container = container.child(
-                div()
-                    .id(("live-peak-readout", index))
-                    .debug_selector(move || selector.clone())
-                    .absolute()
-                    .left(slot.bounds.origin.x)
-                    .top(slot.bounds.origin.y)
-                    .w(slot.bounds.size.width)
-                    .h(slot.bounds.size.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(2.0))
-                    .border_1()
-                    .border_color(rgb(if clipped {
-                        colors.clipping
-                    } else {
-                        control_style.border
-                    }))
-                    .bg(rgb(if clipped {
-                        colors.clipping
-                    } else {
-                        control_style.background
-                    }))
-                    .text_size(px(8.5))
-                    .text_color(rgb(if clipped {
-                        theme::readable_text(colors.clipping, control_style.text)
-                    } else if held > hex_ui_model::track_meter_scale::FLOOR_AMPLITUDE {
-                        control_style.text
-                    } else {
-                        control_style.muted
-                    }))
-                    .cursor_pointer()
-                    .tooltip(|_, cx| {
-                        cx.new(|_| crate::editor::transport::MiniTooltip {
-                            kind: crate::tooltips::Kind::Identification,
-                            description: theme::text("peak hold · click to reset"),
-                        })
-                        .into()
+            let label = self.peak_label(key, held);
+            let partially_clipped = visible != slot.bounds;
+            let pill = div()
+                .id(("live-peak-readout", index))
+                .debug_selector(move || match target {
+                    PeakReadoutTarget::Track(id) => format!("console-track-peak-{}", id.value()),
+                    PeakReadoutTarget::Return(id) => format!("console-return-peak-{}", id.value()),
+                    PeakReadoutTarget::Main => "console-main-peak".to_string(),
+                })
+                .absolute()
+                .left(if partially_clipped {
+                    slot.bounds.origin.x - visible.origin.x
+                } else {
+                    slot.bounds.origin.x
+                })
+                .top(if partially_clipped {
+                    slot.bounds.origin.y - visible.origin.y
+                } else {
+                    slot.bounds.origin.y
+                })
+                .w(slot.bounds.size.width)
+                .h(slot.bounds.size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(2.0))
+                .border_1()
+                .border_color(rgb(if clipped {
+                    colors.clipping
+                } else {
+                    control_style.border
+                }))
+                .bg(rgb(if clipped {
+                    colors.clipping
+                } else {
+                    control_style.background
+                }))
+                .text_size(px(8.5))
+                .text_color(rgb(if clipped {
+                    theme::readable_text(colors.clipping, control_style.text)
+                } else if held > hex_ui_model::track_meter_scale::FLOOR_AMPLITUDE {
+                    control_style.text
+                } else {
+                    control_style.muted
+                }))
+                .cursor_pointer()
+                .tooltip(|_, cx| {
+                    cx.new(|_| crate::editor::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text("peak hold · click to reset"),
                     })
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.reset_peak_and_latch(key);
-                        cx.notify();
-                    }))
-                    .child(theme::text(label)),
-            );
+                    .into()
+                })
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.reset_peak_and_latch(key);
+                    cx.notify();
+                }))
+                .child(label);
+            if partially_clipped {
+                container = container.child(
+                    div()
+                        .absolute()
+                        .left(visible.origin.x)
+                        .top(visible.origin.y)
+                        .w(visible.size.width)
+                        .h(visible.size.height)
+                        .overflow_hidden()
+                        .child(pill),
+                );
+            } else {
+                container = container.child(pill);
+            }
         }
         container
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn project_generation_change_clears_latches_peaks_and_cached_labels() {
+        let mut view = LiveMetersView::new(
+            Rc::new(RefCell::new(PlaybackOverlaySlots::default())),
+            theme::ActiveTheme::default(),
+        );
+        let meters = crate::editor::track_meters::State::default();
+        let palette = ThemePreferences::default();
+        let clipping = MeterReading {
+            level: [1.25, 0.5],
+            peak_hold: [1.25, 0.5],
+            clipped: [true, false],
+        };
+        assert_eq!(
+            view.observe_latch(MeterLatchKey::Main, clipping),
+            [true, false]
+        );
+        assert!(view.observe_peak(MeterLatchKey::Main, clipping) > 1.0);
+        let _ = view.peak_label(MeterLatchKey::Main, 1.25);
+        assert!(!view.clip_latches.is_empty());
+        assert!(!view.held_peaks.is_empty());
+        assert!(!view.peak_labels.is_empty());
+
+        // Same generation with unchanged meters does not clear or report change.
+        assert!(!view.sync_from(&meters, palette, None, 0));
+        assert!(!view.clip_latches.is_empty());
+
+        // Advancing project generation clears all latches, held peaks, and cached labels.
+        assert!(view.sync_from(&meters, palette, None, 1));
+        assert!(view.clip_latches.is_empty());
+        assert!(view.held_peaks.is_empty());
+        assert!(view.peak_labels.is_empty());
     }
 }

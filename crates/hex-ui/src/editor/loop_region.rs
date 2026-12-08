@@ -58,11 +58,16 @@ impl EditorView {
     }
 
     /// The names are diagnostics only; the same snapshot determines admission.
-    pub(super) fn loop_edit_gates(&self) -> [(&'static str, bool); 29] {
+    pub(super) fn loop_edit_gates(&self) -> [(&'static str, bool); 31] {
         [
             ("edit_pending", self.edit_pending()),
+            ("audio_recording", self.recording.audio.blocks_edits()),
             ("gain_recording", self.recording.gain.blocks_edits()),
             ("midi_recording", self.midi_editor.recorder.blocks_edits()),
+            (
+                "native_automation_recording",
+                self.recording.native_automation.has_deferred_or_busy(),
+            ),
             (
                 "sampler_parameter_pending",
                 self.sampler_parameter_pending(),

@@ -511,7 +511,7 @@ fn render_out_header(
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "add out effect".into(),
+                description: theme::text("add out effect"),
             })
             .into()
         })
@@ -551,7 +551,7 @@ fn render_out_header(
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "hide out section".into(),
+                description: theme::text("hide out section"),
             })
             .into()
         })

@@ -146,9 +146,19 @@ impl Render for EditorView {
             "hex_controller_input"
         } else if self.interaction.context_menu.is_some() {
             "hex_context_menu"
-        } else if self.tracks.io.menu.is_some() {
+        } else if self.tracks.io.menu.is_some_and(|menu| {
+            menu.generation == self.project_generation
+                && (self.mode != super::EditorMode::Session
+                    || self.surfaces.timeline.read(cx).state.mixer_show_io)
+                && self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.project.track(menu.track).is_some())
+        }) {
             "hex_track_io_menu"
-        } else if self.session_grid.send_menu_track.is_some() {
+        } else if self.mode == super::EditorMode::Arrangement
+            && self.session_grid.send_menu_track.is_some()
+        {
             "hex_send_menu"
         } else if self.project_tempo_editing(cx) {
             "hex_project_tempo_editor hex_text_editing"

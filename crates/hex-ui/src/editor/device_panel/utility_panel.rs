@@ -183,7 +183,7 @@ pub(super) fn render_body(
                 .tooltip(|_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
-                        description: "bass mono cutoff".into(),
+                        description: theme::text("bass mono cutoff"),
                     })
                     .into()
                 })
@@ -196,7 +196,7 @@ pub(super) fn render_body(
                 .tooltip(|_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
-                        description: "bass mono audition".into(),
+                        description: theme::text("bass mono audition"),
                     })
                     .into()
                 })

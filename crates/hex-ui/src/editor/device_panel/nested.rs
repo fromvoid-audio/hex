@@ -309,7 +309,7 @@ pub(in crate::editor) fn end_slot_controls(
             .tooltip(|_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: "insert nested device".into(),
+                    description: theme::text("insert nested device"),
                 })
                 .into()
             })

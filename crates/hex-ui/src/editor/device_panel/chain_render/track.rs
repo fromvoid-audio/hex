@@ -643,7 +643,7 @@ pub(in crate::editor) fn render_track(
     }
     chain = chain.child(panel);
 
-    let add_open = view.device_panel.add_menu_open;
+    let add_open = view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
     let add_button = div()
         .id("device-add-toggle")
         .debug_selector(|| "device-add-toggle".into())
@@ -664,20 +664,20 @@ pub(in crate::editor) fn render_track(
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "add device".into(),
+                description: theme::text("add device"),
             })
             .into()
         })
         .child(theme::text(if add_open { "×" } else { "+" }))
         .on_click(cx.listener(|view, _, window, cx| {
+            let was_main_open =
+                view.device_panel.add_menu_open && view.device_panel.add_menu_target.is_none();
             view.device_panel.add_menu_target = None;
-            if view.device_panel.add_menu_open {
-                view.device_panel.add_menu_open = false;
-                view.focus.focus(window);
+            if was_main_open {
+                device_picker::close(view, window, cx);
             } else {
                 device_picker::open(view, window, cx);
             }
-            cx.notify();
         }));
     let title = view
         .device_panel

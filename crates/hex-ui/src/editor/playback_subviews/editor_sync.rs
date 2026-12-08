@@ -22,7 +22,6 @@ impl EditorView {
     /// workspace so live playback subviews yield to inline z-order underneath it.
     pub(in crate::editor) fn has_foreground_overlay(&self) -> bool {
         self.has_blocking_overlay()
-            || self.interaction.focal_delete.is_picker_open()
             || self.browser.active_audio_drag.is_some()
             || self.displayed_clip_drag().is_some()
     }
@@ -230,8 +229,9 @@ impl EditorView {
         let target_db = self.active_target_gain_db();
         let entity = self.audio_pub.playback_subviews.live_meters.clone();
         let track_meters = &self.tracks.meters;
+        let project_generation = self.project_generation;
         let changed = entity.update(cx, |view, cx| {
-            let changed = view.sync_from(track_meters, palette, target_db);
+            let changed = view.sync_from(track_meters, palette, target_db, project_generation);
             if changed && notify {
                 cx.notify();
             }

@@ -27,17 +27,21 @@ impl EditorView {
     ) -> Option<gpui::Stateful<Div>> {
         if self.mode == EditorMode::Session && !self.surfaces.timeline.read(cx).state.mixer_show_io
         {
-            self.tracks.io.menu = None;
+            if self.tracks.io.menu.take().is_some() {
+                cx.notify();
+            }
             return None;
         }
         let menu = self.tracks.io.menu?;
         if menu.generation != self.project_generation {
             self.tracks.io.menu = None;
+            cx.notify();
             return None;
         }
         let state = self.state.as_ref().cloned()?;
         let Some(track) = state.project.track(menu.track).cloned() else {
             self.tracks.io.menu = None;
+            cx.notify();
             return None;
         };
         let track_id = track.id();

@@ -442,9 +442,7 @@ impl EditorView {
     pub(super) fn locator_controls_available(&self) -> bool {
         self.timeline_nav.locators.pending.is_none()
             && self.timeline_nav.locators.name.is_none()
-            && self.interaction.context_menu.is_none()
-            && !self.settings.theme.open
-            && !self.settings.tuning.open
+            && !self.has_blocking_overlay()
     }
 
     pub(in crate::editor) fn retire_abandoned_locator_adds(&mut self) -> bool {
