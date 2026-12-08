@@ -49,11 +49,13 @@ pub(crate) fn open_regular_file_nofollow(
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, open};
-        let fd = open(
-            path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
+        let fd = crate::files::retry_eintr(|| {
+            open(
+                path,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+        })
         .map_err(|errno| {
             if errno == rustix::io::Errno::LOOP {
                 io::Error::new(
@@ -247,6 +249,7 @@ impl DevicePackageCatalog {
         fs::create_dir(&stage_dir)?;
 
         // Keep ownership of the staged payload until its generation is published.
+        let mut renamed = false;
         let staged = (|| -> Result<(), PackageInstallError> {
             let mut dirs_to_sync = BTreeSet::new();
             dirs_to_sync.insert(stage_dir.clone());
@@ -289,6 +292,7 @@ impl DevicePackageCatalog {
                 Err(err) => return Err(err.into()),
             }
             fs::rename(&stage_dir, &final_gen_dir)?;
+            renamed = true;
             if let Some(parent) = final_gen_dir.parent() {
                 sync_directory(parent)?;
             }
@@ -296,7 +300,11 @@ impl DevicePackageCatalog {
             Ok(())
         })();
         if let Err(error) = staged {
-            let _ = fs::remove_dir_all(&stage_dir);
+            if renamed {
+                let _ = fs::remove_dir_all(&final_gen_dir);
+            } else {
+                let _ = fs::remove_dir_all(&stage_dir);
+            }
             return Err(error);
         }
 
@@ -328,15 +336,17 @@ impl DevicePackageCatalog {
         #[cfg(unix)]
         let file = {
             use rustix::fs::{Mode, OFlags, open};
-            let fd = open(
-                &lock_path,
-                OFlags::CREATE
-                    | OFlags::RDWR
-                    | OFlags::NOFOLLOW
-                    | OFlags::CLOEXEC
-                    | OFlags::NONBLOCK,
-                Mode::from_raw_mode(0o600),
-            )
+            let fd = crate::files::retry_eintr(|| {
+                open(
+                    &lock_path,
+                    OFlags::CREATE
+                        | OFlags::RDWR
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC
+                        | OFlags::NONBLOCK,
+                    Mode::from_raw_mode(0o600),
+                )
+            })
             .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
             File::from(fd)
         };
@@ -564,16 +574,18 @@ pub(super) fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageIns
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, open};
-        let fd = open(
-            tmp_path,
-            OFlags::WRONLY
-                | OFlags::CREATE
-                | OFlags::EXCL
-                | OFlags::NOFOLLOW
-                | OFlags::NONBLOCK
-                | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        )
+        let fd = crate::files::retry_eintr(|| {
+            open(
+                tmp_path,
+                OFlags::WRONLY
+                    | OFlags::CREATE
+                    | OFlags::EXCL
+                    | OFlags::NOFOLLOW
+                    | OFlags::NONBLOCK
+                    | OFlags::CLOEXEC,
+                Mode::from_raw_mode(0o600),
+            )
+        })
         .map_err(|errno| {
             if errno == rustix::io::Errno::LOOP {
                 io::Error::new(

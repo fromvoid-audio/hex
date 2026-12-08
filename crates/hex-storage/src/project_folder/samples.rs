@@ -44,11 +44,13 @@ pub(super) fn open_regular_sample(path: &Path) -> Result<File, StorageError> {
     let file = {
         use rustix::fs::{Mode, OFlags};
         File::from(
-            rustix::fs::open(
-                path,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
+            crate::files::retry_eintr(|| {
+                rustix::fs::open(
+                    path,
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+            })
             .map_err(io::Error::from)?,
         )
     };

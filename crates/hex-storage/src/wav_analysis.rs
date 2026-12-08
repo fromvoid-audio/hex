@@ -142,7 +142,7 @@ pub fn load(
         file.read_exact(chunk).ok()?;
         h.update(chunk);
     }
-    if file.read(&mut [0]).ok()? != 0 || cancel() {
+    if crate::files::retry_eintr_io(|| file.read(&mut [0])).ok()? != 0 || cancel() {
         return None;
     }
     if h.finalize()[..] != record[32..] {

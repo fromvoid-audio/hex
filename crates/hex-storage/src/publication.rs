@@ -217,16 +217,18 @@ pub(crate) fn publish_new_isolated_at(
         }
     }
     source.seek(SeekFrom::Start(0))?;
-    let target_fd = rustix::fs::openat(
-        &dir_fd,
-        destination_name,
-        rustix::fs::OFlags::WRONLY
-            | rustix::fs::OFlags::CREATE
-            | rustix::fs::OFlags::EXCL
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::from_bits_truncate(0o600),
-    )
+    let target_fd = crate::files::retry_eintr(|| {
+        rustix::fs::openat(
+            &dir_fd,
+            destination_name,
+            rustix::fs::OFlags::WRONLY
+                | rustix::fs::OFlags::CREATE
+                | rustix::fs::OFlags::EXCL
+                | rustix::fs::OFlags::NOFOLLOW
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::from_bits_truncate(0o600),
+        )
+    })
     .map_err(io::Error::from)?;
     let mut target = File::from(target_fd);
     io::copy(source, &mut target)?;

@@ -321,13 +321,14 @@ impl NewFolder {
                 {
                     outcome.retained_stage = Some(root.join(file_name));
                 }
-                outcome.warning = rustix::fs::fsync(&custody.parent_fd)
-                    .map_err(io::Error::from)
-                    .err()
-                    .map(|source| ReplaceWarning {
-                        operation: "synchronize the parent of the project folder",
-                        source,
-                    });
+                outcome.warning =
+                    crate::files::retry_eintr(|| rustix::fs::fsync(&custody.parent_fd))
+                        .map_err(io::Error::from)
+                        .err()
+                        .map(|source| ReplaceWarning {
+                            operation: "synchronize the parent of the project folder",
+                            source,
+                        });
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             {

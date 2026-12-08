@@ -446,3 +446,32 @@ fn anchored_sample_collection_publish_and_cancellation_preserve_data() {
         b"bounced-wav-data"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn save_as_succeeds_through_symlinked_parent_directory() {
+    let files = Files::new();
+    let real_parent = files.0.join("real-projects");
+    fs::create_dir(&real_parent).unwrap();
+    let linked_parent = files.0.join("linked-projects");
+    std::os::unix::fs::symlink(&real_parent, &linked_parent).unwrap();
+
+    let target = linked_parent.join("SymlinkedParent.hex");
+    let Destination::Folder(folder) = Destination::prepare(target, false).unwrap() else {
+        panic!("expected new project folder");
+    };
+    let project = Project::new(48_000).unwrap();
+    let outcome = folder
+        .publish(&project, || false)
+        .expect("save as through symlinked parent directory");
+    assert_eq!(
+        outcome.path,
+        linked_parent.join("SymlinkedParent/SymlinkedParent.hex")
+    );
+    assert_eq!(crate::load(&outcome.path).unwrap(), project);
+    assert!(
+        real_parent
+            .join("SymlinkedParent/SymlinkedParent.hex")
+            .is_file()
+    );
+}
