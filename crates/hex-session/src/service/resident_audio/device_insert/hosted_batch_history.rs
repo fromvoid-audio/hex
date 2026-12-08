@@ -32,29 +32,27 @@ pub(super) fn stage(
     } else {
         (edge.project(), editor.project())
     };
-    let mut stripped = Editor::new(with.clone(), 2)?;
-    if stripped
-        .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
+    let Ok((mut stripped, _)) =
+        with.preview_command(Command::from(hex_project::DeviceCommand::RemoveDevices {
             owner,
             selected,
         }))
-        .is_err()
-    {
+    else {
         return Ok(None);
-    }
-    if stripped.project() != without
+    };
+    if stripped != *without
         && let DeviceChainOwner::Track(track) = owner
         && let Some(source) = with.track(track).and_then(|track| track.source_id())
         && without.native_source(source).is_none()
-        && stripped
-            .execute(Command::from(
-                hex_project::DeviceCommand::RemoveNativeSource(source),
-            ))
-            .is_err()
     {
-        return Ok(None);
+        let Ok((next, _)) = stripped.preview_command(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        )) else {
+            return Ok(None);
+        };
+        stripped = next;
     }
-    Ok((stripped.project() == without).then_some((edge, operation)))
+    Ok((stripped == *without).then_some((edge, operation)))
 }
 
 fn batch_membership(

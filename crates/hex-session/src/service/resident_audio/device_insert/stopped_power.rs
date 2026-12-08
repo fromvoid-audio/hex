@@ -1,5 +1,5 @@
 //! Narrow command identity; the sink separately proves the installed stopped interval.
-use hex_project::{Command, Device, Editor, Project};
+use hex_project::{Command, Device, Project};
 
 pub(super) fn power_history_command(before: &Project, after: &Project) -> Option<Command> {
     let candidate = if let [device] = before.main_devices()
@@ -17,9 +17,11 @@ pub(super) fn power_history_command(before: &Project, after: &Project) -> Option
         device: candidate.id(),
         bypassed: next.bypassed(),
     });
-    let mut check = Editor::new(before.clone(), 1).ok()?;
-    check.execute(command.clone()).ok()?;
-    (check.project() == after).then_some(command)
+    before
+        .preview_command(command.clone())
+        .ok()
+        .filter(|(check, _)| check == after)
+        .map(|_| command)
 }
 
 pub(super) fn eligible(project: &Project, command: &Command) -> bool {

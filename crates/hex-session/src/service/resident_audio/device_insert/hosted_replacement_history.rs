@@ -126,8 +126,7 @@ pub(super) fn replaces_chain_leaf(
     let Some(without_old) = without_effect(before, old.id()) else {
         return false;
     };
-    without_effect(after, new.id())
-        .is_some_and(|without| without.project() == without_old.project())
+    without_effect(after, new.id()).is_some_and(|without| without == without_old)
 }
 
 /// Find a candidate at the first changed ordinal without cloning either project.
@@ -154,14 +153,13 @@ fn is_hosted_leaf(chain: &[Device], device: &Device) -> bool {
             .any(|child| child.parent() == Some(device.id()))
 }
 
-pub(super) fn without_effect(project: &Project, device: DeviceId) -> Option<Editor> {
-    let mut stripped = Editor::new(project.clone(), 1).ok()?;
-    stripped
-        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+pub(super) fn without_effect(project: &Project, device: DeviceId) -> Option<Project> {
+    project
+        .preview_command(Command::from(hex_project::DeviceCommand::RemoveDevice(
             device,
         )))
-        .ok()?;
-    Some(stripped)
+        .ok()
+        .map(|(stripped, _)| stripped)
 }
 
 #[cfg(test)]

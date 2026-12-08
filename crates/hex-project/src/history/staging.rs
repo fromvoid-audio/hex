@@ -1,6 +1,51 @@
 //! Single-command execution, previewing, and private edit staging.
 use super::*;
 
+impl Project {
+    /// Speculatively apply one command onto a single cloned candidate and validate
+    /// the resulting project state, without constructing a throwaway [`Editor`].
+    pub fn preview_command(&self, command: Command) -> Result<(Project, Created), Invalid> {
+        let (candidate, mut created) = self.preview_commands(std::iter::once(command))?;
+        Ok((candidate, created.pop().unwrap_or(Created::None)))
+    }
+
+    /// Speculatively apply an ordered sequence of commands onto a single cloned
+    /// candidate and validate the resulting project state, without constructing
+    /// a throwaway [`Editor`].
+    pub fn preview_commands<I>(&self, commands: I) -> Result<(Project, Vec<Created>), Invalid>
+    where
+        I: IntoIterator<Item = Command>,
+    {
+        let mut candidate = self.clone();
+        let mut results = Vec::new();
+        let mut alias_changed = false;
+        for mut command in commands {
+            let alias_plan = crate::clip_alias_edit::Plan::capture(&candidate, &mut command)?;
+            results.push(candidate.apply(command)?);
+            candidate.prune_deleted_sidechains();
+            candidate.prune_deleted_device_output_routes();
+            candidate.prune_invalid_midi_routes();
+            alias_changed |= alias_plan.finish(&mut candidate)?;
+        }
+        if alias_changed {
+            candidate.validate_aliases()?;
+        }
+        candidate.sync_auto_first_section()?;
+        candidate.validate_serial_units()?;
+        candidate.validate_source_bindings()?;
+        candidate.validate_track_hierarchy()?;
+        candidate.validate_changed_midi_occupancy(self)?;
+        candidate.validate_changed_arrangement_occupancy(self)?;
+        candidate.validate_changed_retained_audio_roots(self)?;
+        candidate.validate_device_asset_references()?;
+        candidate.validate_device_automation()?;
+        candidate.validate_device_modulation()?;
+        candidate.validate_changed_midi_volumes(self)?;
+        candidate.validate_playable_routes()?;
+        Ok((candidate, results))
+    }
+}
+
 impl Editor {
     pub fn execute(&mut self, command: Command) -> Result<Created, Invalid> {
         self.execute_validated(command, |_| Ok(()))
@@ -228,4 +273,46 @@ fn validate_and_diff_candidate(
             candidate != before
         }
     })
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn preview_command_and_commands_match_editor_without_mutating_source() {
+        let mut seed_editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = seed_editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("expected Track");
+        };
+        let base = seed_editor.project().clone();
+
+        let rename = Command::from(crate::TrackCommand::RenameTrack {
+            track,
+            name: "bass".into(),
+        });
+        let (previewed, created) = base.preview_command(rename.clone()).unwrap();
+        assert_eq!(created, Created::None);
+        assert_eq!(
+            base.track(track).unwrap().name(),
+            "lead",
+            "source project must stay intact"
+        );
+
+        let mut editor = Editor::new(base.clone(), 4).unwrap();
+        assert_eq!(editor.execute(rename.clone()).unwrap(), Created::None);
+        assert_eq!(&previewed, editor.project());
+
+        let set_gain = Command::from(crate::TrackCommand::Gain { track, gain: 0.5 });
+        let (batch_preview, batch_created) =
+            base.preview_commands([rename, set_gain.clone()]).unwrap();
+        assert_eq!(batch_created, vec![Created::None, Created::None]);
+        editor.execute(set_gain).unwrap();
+        assert_eq!(&batch_preview, editor.project());
+    }
 }

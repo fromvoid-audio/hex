@@ -41,7 +41,7 @@ pub(super) fn restores_one_main(before: &Project, after: &Project) -> bool {
     if added.next().is_some() || device.state().type_id() != VST3_DEVICE_TYPE_ID {
         return false;
     }
-    without_effect(after, device.id()).is_some_and(|without| without.project() == before)
+    without_effect(after, device.id()).is_some_and(|without| without == *before)
 }
 
 /// Compare a staged, normalized history target with its incumbent. Both must
