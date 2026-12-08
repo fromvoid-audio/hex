@@ -84,13 +84,31 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
     visual.simulate_resize(size(px(1400.0), px(800.0)));
     visual.run_until_parked();
 
-    // Starts collapsed globally.
-    assert!(visual.debug_bounds("device-out-collapsed").is_some());
+    // Starts collapsed globally; no collapsed strip or headers remain in the device chain.
+    assert!(visual.debug_bounds("device-panel-header").is_none());
+    assert!(visual.debug_bounds("device-out-header").is_none());
+    assert!(visual.debug_bounds("device-out-collapsed").is_none());
     assert!(visual.debug_bounds("device-out-section").is_none());
     assert!(visual.debug_bounds("device-out-resize-handle").is_none());
+    let status = visual
+        .debug_bounds("editor-status-bar")
+        .expect("bottom status bar");
+    let picker = visual
+        .debug_bounds("clip-view-toggle-row")
+        .expect("clip/device toggle row");
+    let out_toggle = visual
+        .debug_bounds("device-out-toggle")
+        .expect("far-right status bar out toggle");
+    assert!(out_toggle.top() >= status.top() && out_toggle.bottom() <= status.bottom());
+    assert!(out_toggle.right() <= status.right());
+    assert!(
+        out_toggle.left() >= picker.right(),
+        "out toggle must sit to the right of clip/device controls: out={out_toggle:?} picker={picker:?}"
+    );
 
-    // Open via collapsed far-right strip.
-    click_selector(&mut visual, "device-out-collapsed");
+    // Open via the far-right status bar toggle.
+    click_selector(&mut visual, "device-out-toggle");
+    assert!(visual.debug_bounds("device-out-header").is_none());
     assert!(visual.debug_bounds("device-out-collapsed").is_none());
     let initial_out = visual
         .debug_bounds("device-out-section")
@@ -143,10 +161,11 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
         widened.size.width
     );
 
-    // Collapse globally via header toggle and confirm it stays collapsed across owners.
-    click_selector(&mut visual, "device-out-collapse-toggle");
+    // Collapse globally via the far-right status bar toggle and confirm it stays collapsed across owners.
+    click_selector(&mut visual, "device-out-toggle");
     assert!(visual.debug_bounds("device-out-section").is_none());
-    assert!(visual.debug_bounds("device-out-collapsed").is_some());
+    assert!(visual.debug_bounds("device-out-collapsed").is_none());
+    assert!(visual.debug_bounds("device-out-toggle").is_some());
     for owner in [
         DevicePanelOwner::Main,
         DevicePanelOwner::Return(return_id),
@@ -154,7 +173,7 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
     ] {
         focus_owner(&editor, &mut visual, owner);
         assert!(visual.debug_bounds("device-out-section").is_none());
-        assert!(visual.debug_bounds("device-out-collapsed").is_some());
+        assert!(visual.debug_bounds("device-out-collapsed").is_none());
     }
 }
 
@@ -165,10 +184,10 @@ fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut Tes
     visual.simulate_resize(size(px(1800.0), px(800.0)));
     visual.run_until_parked();
 
-    click_selector(&mut visual, "device-out-collapsed");
+    click_selector(&mut visual, "device-out-toggle");
 
-    // Open out picker on ordinary track: effects allowed, instruments & MIDI processors excluded.
-    click_selector(&mut visual, "device-out-add-toggle");
+    // Open out picker on ordinary track via the leading `+` slot: effects allowed, instruments & MIDI processors excluded.
+    click_selector(&mut visual, "device-out-empty-add");
     assert!(visual.debug_bounds("device-add-menu").is_some());
     assert!(
         visual
@@ -189,8 +208,11 @@ fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut Tes
         track_ref.out_devices()[0].id()
     });
 
-    // Adding from the main header `+` appends to Main BEFORE the locked Out device.
-    click_selector(&mut visual, "device-add-toggle");
+    // Adding after the last main device appends to Main BEFORE the locked Out device.
+    click_selector(
+        &mut visual,
+        &format!("device-{}-add-after", existing_utility.value()),
+    );
     visual.simulate_keystrokes("utility");
     visual.run_until_parked();
     click_selector(&mut visual, "add-native-effect-hex.utility");
@@ -204,7 +226,7 @@ fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut Tes
         assert_eq!(track_ref.devices().last().unwrap().id(), out_device);
     });
 
-    // Adding via `#device-out-add-toggle` works on Group, Return, and Main too.
+    // Adding via `#device-out-empty-add` works on Group, Return, and Main too.
     for (owner, entry_selector) in [
         (
             DevicePanelOwner::Track(group_track),
@@ -217,7 +239,7 @@ fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut Tes
         (DevicePanelOwner::Main, "add-main-effect-hex.utility"),
     ] {
         focus_owner(&editor, &mut visual, owner);
-        click_selector(&mut visual, "device-out-add-toggle");
+        click_selector(&mut visual, "device-out-empty-add");
         visual.simulate_keystrokes("utility");
         visual.run_until_parked();
         click_selector(&mut visual, entry_selector);
@@ -261,16 +283,16 @@ fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independe
     visual.simulate_resize(size(px(1800.0), px(800.0)));
     visual.run_until_parked();
 
-    // Drag `second` onto the collapsed `out` strip: auto-opens and moves into Out.
+    // Drag `second` onto the collapsed `out` status-bar toggle: auto-opens and moves into Out.
     let drag_start = visual
         .debug_bounds(Box::leak(
             format!("device-drag-title-{}", second.value()).into_boxed_str(),
         ))
         .expect("second title")
         .center();
-    let collapsed_strip = visual
-        .debug_bounds("device-out-collapsed")
-        .expect("collapsed out strip")
+    let out_toggle = visual
+        .debug_bounds("device-out-toggle")
+        .expect("status bar out toggle")
         .center();
     visual.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(
@@ -278,8 +300,8 @@ fn out_section_drag_drop_moves_between_sections_auto_opens_and_scrolls_independe
         MouseButton::Left,
         Modifiers::default(),
     );
-    visual.simulate_mouse_move(collapsed_strip, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(collapsed_strip, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(out_toggle, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(out_toggle, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
 
     editor.read_with(&visual, |view, _| {
@@ -550,9 +572,9 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
     });
 
     // 3. Open Out, select + focus Out device, duplicate inside Out (DuplicateInSection),
-    //    open OutEnd picker, then collapse Out: must clear out selection, close OutEnd picker,
+    //    open Out picker, then collapse Out: must clear out selection, close Out picker,
     //    empty out chain_window, and move focus.
-    click_selector(&mut visual, "device-out-collapsed");
+    click_selector(&mut visual, "device-out-toggle");
     editor.update_in(&mut visual, |view, window, cx| {
         view.device_panel.select_only(Some(out_dev));
         view.device_panel.focus_action_card(out_dev, window, cx);
@@ -569,7 +591,7 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
     });
     visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |view, _| {
+    let dup_out = editor.read_with(&visual, |view, _| {
         let track_ref = view.state.as_ref().unwrap().project.track(track).unwrap();
         assert_eq!(track_ref.out_devices().len(), 2);
         let dup_out = track_ref.out_devices()[1].id();
@@ -578,8 +600,12 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
             Some(dup_out),
             "DuplicateInSection must select the newly duplicated Out device"
         );
+        dup_out
     });
-    click_selector(&mut visual, "device-out-add-toggle");
+    click_selector(
+        &mut visual,
+        &format!("device-{}-add-after", dup_out.value()),
+    );
     editor.read_with(&visual, |view, _| {
         assert!(view.device_panel.add_menu_open);
     });
@@ -597,15 +623,15 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
             "collapsing out must clear out_section.chain_window"
         );
     });
-    // Re-open and collapse via the header button directly.
-    click_selector(&mut visual, "device-out-collapsed");
-    click_selector(&mut visual, "device-out-collapse-toggle");
+    // Re-open and collapse via the status-bar toggle directly.
+    click_selector(&mut visual, "device-out-toggle");
+    click_selector(&mut visual, "device-out-toggle");
     editor.read_with(&visual, |view, _| {
         assert!(!view.device_panel.out_section.open);
     });
 
     // 4. Open Out, start resizing divider, verify Escape cancels and restores prior width.
-    click_selector(&mut visual, "device-out-collapsed");
+    click_selector(&mut visual, "device-out-toggle");
     let before_fraction = editor.read_with(&visual, |view, _| {
         view.device_panel.out_section.width_fraction
     });

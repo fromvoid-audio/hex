@@ -531,9 +531,18 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
     visual.simulate_mouse_up(tab_point, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     let panel = visual.debug_bounds("device-panel").expect("device panel");
-    assert_eq!(panel.size.height, px(229.0));
-    assert!(visual.debug_bounds("device-panel-header").is_some());
-    assert!(visual.debug_bounds("device-add-toggle").is_some());
+    assert_eq!(
+        panel.size.height,
+        px(super::device_panel::DEVICE_PANEL_HEIGHT)
+    );
+    assert!(visual.debug_bounds("device-panel-header").is_none());
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("device-{}-add-after", device_id.value()).into_boxed_str(),
+            ))
+            .is_some()
+    );
     let chain = visual
         .debug_bounds("device-chain-scroll")
         .expect("device chain viewport");
@@ -685,8 +694,10 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
         .debug_bounds("device-chain-scroll")
         .expect("device chain viewport");
     let add = visual
-        .debug_bounds("device-add-toggle")
-        .expect("add device toggle");
+        .debug_bounds(Box::leak(
+            format!("device-{}-add-after", device_id.value()).into_boxed_str(),
+        ))
+        .expect("add device button");
     let click_point = point(add.center().x, add.center().y);
     visual.simulate_mouse_down(click_point, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click_point, MouseButton::Left, Modifiers::default());

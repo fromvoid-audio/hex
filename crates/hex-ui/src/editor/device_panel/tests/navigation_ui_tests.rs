@@ -341,7 +341,21 @@ fn workspace_three_returns_device_menu_from_root_or_track_focus(cx: &mut TestApp
                 }
             });
         });
-        let add = visual.debug_bounds("device-add-toggle").unwrap().center();
+        let add_selector = editor.read_with(&visual, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let last = *section_chain_ids(
+                project,
+                DevicePanelOwner::Track(track),
+                hex_project::DeviceChainSection::Main,
+            )
+            .last()
+            .unwrap();
+            format!("device-{}-add-after", last.value())
+        });
+        let add = visual
+            .debug_bounds(Box::leak(add_selector.into_boxed_str()))
+            .unwrap()
+            .center();
         visual.simulate_click(add, Modifiers::default());
         visual.run_until_parked();
         assert!(visual.debug_bounds("device-add-menu").is_some());
@@ -479,7 +493,21 @@ fn workspace_four_returns_hidden_add_menu_does_not_block_tab(cx: &mut TestAppCon
         });
     });
     visual.run_until_parked();
-    let add = visual.debug_bounds("device-add-toggle").unwrap().center();
+    let add_selector = editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let last = *section_chain_ids(
+            project,
+            DevicePanelOwner::Track(track),
+            hex_project::DeviceChainSection::Main,
+        )
+        .last()
+        .unwrap();
+        format!("device-{}-add-after", last.value())
+    });
+    let add = visual
+        .debug_bounds(Box::leak(add_selector.into_boxed_str()))
+        .unwrap()
+        .center();
     visual.simulate_click(add, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-add-menu").is_some());
@@ -546,8 +574,8 @@ fn workspace_four_returns_hidden_add_menu_does_not_block_tab(cx: &mut TestAppCon
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.mode, crate::editor::EditorMode::Session)
     });
-    let add = visual.debug_bounds("device-add-toggle").unwrap().center();
-    visual.simulate_click(add, Modifiers::default());
+    let close = visual.debug_bounds("device-picker-close").unwrap().center();
+    visual.simulate_click(close, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-add-menu").is_none());
     visual.simulate_keystrokes("tab");
@@ -572,7 +600,21 @@ fn workspace_adb3_returns_removed_last_track_menu_does_not_own_tab(cx: &mut Test
         });
     });
     visual.run_until_parked();
-    let add = visual.debug_bounds("device-add-toggle").unwrap().center();
+    let add_selector = editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let last = *section_chain_ids(
+            project,
+            DevicePanelOwner::Track(track),
+            hex_project::DeviceChainSection::Main,
+        )
+        .last()
+        .unwrap();
+        format!("device-{}-add-after", last.value())
+    });
+    let add = visual
+        .debug_bounds(Box::leak(add_selector.into_boxed_str()))
+        .unwrap()
+        .center();
     visual.simulate_click(add, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-add-menu").is_some());
@@ -592,7 +634,7 @@ fn workspace_adb3_returns_removed_last_track_menu_does_not_own_tab(cx: &mut Test
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-add-menu").is_none());
-    assert!(visual.debug_bounds("device-add-toggle").is_none());
+    assert!(visual.debug_bounds("device-chain-empty-add").is_none());
     // Preserve the legacy stale-menu regression after the rendered owner is gone.
     editor.update(&mut visual, |v, cx| {
         v.device_panel.add_menu_open = true;
@@ -639,8 +681,8 @@ fn workspace_adb3_returns_removed_last_track_menu_does_not_own_tab(cx: &mut Test
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.mode, crate::editor::EditorMode::Session)
     });
-    let add = visual.debug_bounds("device-add-toggle").unwrap().center();
-    visual.simulate_click(add, Modifiers::default());
+    let close = visual.debug_bounds("device-picker-close").unwrap().center();
+    visual.simulate_click(close, Modifiers::default());
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.mode, crate::editor::EditorMode::Arrangement)

@@ -23,7 +23,6 @@ pub(super) const MAX_WIDTH_FRACTION: f32 = 0.70;
 pub(super) const MIN_OUT_WIDTH: f32 = 180.0;
 pub(super) const MIN_MAIN_WIDTH: f32 = 200.0;
 pub(super) const DIVIDER_WIDTH: f32 = 5.0;
-pub(super) const COLLAPSED_STRIP_WIDTH: f32 = 24.0;
 
 pub(in crate::editor) struct State {
     pub(in crate::editor) open: bool,
@@ -34,6 +33,7 @@ pub(in crate::editor) struct State {
     pub(in crate::editor) scroll: ScrollHandle,
     scroll_identity: Option<(u64, DevicePanelOwner)>,
     pub(super) chain_window: chain_window::ChainWindow,
+    pub(super) leading_add: device_add::LeadingAddSlide,
 }
 
 impl Default for State {
@@ -50,6 +50,7 @@ impl Default for State {
             scroll,
             scroll_identity: None,
             chain_window,
+            leading_add: device_add::LeadingAddSlide::default(),
         }
     }
 }
@@ -75,6 +76,7 @@ impl State {
             self.scroll_identity = identity;
             self.scroll = ScrollHandle::new();
             self.chain_window.scroll = self.scroll.clone();
+            self.leading_add.reset();
         }
     }
 
@@ -105,6 +107,7 @@ impl State {
         self.scroll = ScrollHandle::new();
         self.chain_window = chain_window::ChainWindow::default();
         self.chain_window.scroll = self.scroll.clone();
+        self.leading_add.reset();
     }
 }
 
@@ -138,14 +141,19 @@ pub(super) fn collapse_out_section(
     }
     view.device_panel.out_section.open = false;
     let _ = view.device_panel.out_section.cancel_resize();
+    view.device_panel.out_section.leading_add.reset();
     view.device_panel
         .out_section
         .chain_window
         .prepare(&[], None);
-    if matches!(
+    let closing_out_picker = matches!(
         view.device_panel.add_menu_target,
-        Some(device_add::Target::OutEnd { .. })
-    ) {
+        Some(device_add::Target::OutFirst { .. })
+    ) || view
+        .device_panel
+        .owner
+        .is_some_and(|owner| device_add::is_out_section(view, owner));
+    if closing_out_picker {
         view.device_panel.add_menu_open = false;
         view.device_panel.add_menu_target = None;
     }
@@ -337,266 +345,161 @@ enum OutOwner {
     Bus(EffectBusOwner),
 }
 
-fn render_collapsed_strip(
+fn out_device_count(view: &EditorView, owner: Option<DevicePanelOwner>) -> usize {
+    let Some(state) = view.state.as_ref() else {
+        return 0;
+    };
+    match owner {
+        Some(DevicePanelOwner::Track(id)) => state
+            .project
+            .track(id)
+            .map_or(0, |track| track.out_devices().len()),
+        Some(DevicePanelOwner::Return(id)) => state
+            .project
+            .return_tracks()
+            .iter()
+            .find(|bus| bus.id() == id)
+            .map_or(0, |bus| bus.out_devices().len()),
+        Some(DevicePanelOwner::Main) => state
+            .project
+            .main_section_devices(DeviceChainSection::Out)
+            .len(),
+        Some(DevicePanelOwner::Source(_)) | None => 0,
+    }
+}
+
+/// Far-right status-bar toggle for the collapsible `out` effects section.
+pub(super) fn status_bar_toggle(
+    view: &EditorView,
+    owner: Option<DevicePanelOwner>,
     cx: &mut Context<EditorView>,
-    owner: OutOwner,
-    out_count: usize,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
-    let tooltip_text = if out_count == 0 {
-        "show out section".to_owned()
-    } else if out_count == 1 {
-        "show out section · 1 device".to_owned()
-    } else {
-        format!("show out section · {out_count} devices")
+    let panel_visible = view.audio_detail.clip_view_open && view.device_panel.active;
+    let open = panel_visible && view.device_panel.out_section.open;
+    let out_count = out_device_count(view, owner);
+    let drop_owner = match owner {
+        Some(DevicePanelOwner::Track(id)) => Some(OutOwner::Track(id)),
+        Some(DevicePanelOwner::Return(id)) => Some(OutOwner::Bus(EffectBusOwner::Return(id))),
+        Some(DevicePanelOwner::Main) => Some(OutOwner::Bus(EffectBusOwner::Main)),
+        Some(DevicePanelOwner::Source(_)) | None => None,
     };
-    let mut strip = div()
-        .id("device-out-collapsed")
-        .debug_selector(|| "device-out-collapsed".into())
-        .w(px(COLLAPSED_STRIP_WIDTH))
-        .h_full()
-        .flex_shrink_0()
+    let label = if out_count > 0 {
+        format!("out · {out_count}")
+    } else {
+        "out".to_owned()
+    };
+    let verb = if open { "hide" } else { "show" };
+    let tooltip_text = if out_count == 0 {
+        format!("{verb} out effects")
+    } else if out_count == 1 {
+        format!("{verb} out effects · 1 device")
+    } else {
+        format!("{verb} out effects · {out_count} devices")
+    };
+    let mut button = div()
+        .id("device-out-toggle")
+        .debug_selector(|| "device-out-toggle".into())
+        .h(px(18.0))
+        .rounded(px(2.0))
+        .px(px(5.0))
         .flex()
-        .flex_col()
         .items_center()
-        .justify_center()
-        .gap(px(3.0))
-        .border_l_1()
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )))
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )))
+        .flex_shrink_0()
         .cursor_pointer()
-        .hover(move |style| {
+        .when(open, |style| {
             style.bg(rgb(theme::color_in(
                 active_theme,
                 theme::PaletteRole::Raised,
             )))
         })
-        .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
-            style
-                .bg(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Hover,
-                )))
-                .border_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Secondary,
-                )))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            if open {
+                theme::PaletteRole::Secondary
+            } else if out_count > 0 {
+                theme::PaletteRole::SecondaryText
+            } else {
+                theme::PaletteRole::Muted
+            },
+        )))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
         })
         .tooltip(move |_, cx| {
             let desc = tooltip_text.clone();
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: desc.into(),
+                description: theme::text(desc),
             })
             .into()
         })
-        .on_click(cx.listener(|view, _, _, cx| {
+        .child(theme::text(label))
+        .on_click(cx.listener(|view, _, window, cx| {
+            let panel_visible = view.audio_detail.clip_view_open && view.device_panel.active;
+            if panel_visible && view.device_panel.out_section.open {
+                collapse_out_section(view, window, cx);
+                return;
+            }
+            if !panel_visible {
+                if !finalize_controls(view, cx) {
+                    cx.notify();
+                    return;
+                }
+                if let Some(return_id) = view.session_grid.focused_return {
+                    view.focus_return_details(return_id, window, cx);
+                } else if view.device_panel.main_selected == Some(view.project_generation) {
+                    view.device_panel.active = true;
+                } else {
+                    view.focus_track_details(window);
+                }
+                view.audio_detail.clip_view_open = true;
+            }
             view.device_panel.out_section.open = true;
             cx.notify();
-        }))
-        .on_drop(
-            cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
-                let admitted = match owner {
-                    OutOwner::Track(track) => {
-                        let target = drag::NativeDeviceDropTarget {
-                            track,
-                            section: DeviceChainSection::Out,
-                            before: None,
-                            replace: None,
-                        };
-                        view.drop_native_device(payload, target, window, cx)
+        }));
+    if let Some(drop_owner) = drop_owner {
+        button = button
+            .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
+                style.bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Hover,
+                )))
+            })
+            .on_drop(
+                cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
+                    let admitted = match drop_owner {
+                        OutOwner::Track(track) => {
+                            let target = drag::NativeDeviceDropTarget {
+                                track,
+                                section: DeviceChainSection::Out,
+                                before: None,
+                                replace: None,
+                            };
+                            view.drop_native_device(payload, target, window, cx)
+                        }
+                        OutOwner::Bus(bus) => {
+                            let target = drag::ReturnDeviceDropTarget {
+                                owner: bus,
+                                section: DeviceChainSection::Out,
+                                slot: drag::EffectBusDropSlot::Before(None),
+                            };
+                            view.drop_native_device_to_effect_bus(payload, target, window, cx)
+                        }
+                    };
+                    if admitted {
+                        view.audio_detail.clip_view_open = true;
+                        view.device_panel.active = true;
+                        view.device_panel.out_section.open = true;
+                        cx.notify();
                     }
-                    OutOwner::Bus(bus) => {
-                        let target = drag::ReturnDeviceDropTarget {
-                            owner: bus,
-                            section: DeviceChainSection::Out,
-                            slot: drag::EffectBusDropSlot::Before(None),
-                        };
-                        view.drop_native_device_to_effect_bus(payload, target, window, cx)
-                    }
-                };
-                if admitted {
-                    view.device_panel.out_section.open = true;
-                    cx.notify();
-                }
-            }),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::SecondaryText,
-                )))
-                .child(theme::text("‹")),
-        )
-        .child(
-            div()
-                .text_size(px(9.0))
-                .line_height(px(11.0))
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    if out_count > 0 {
-                        theme::PaletteRole::Text
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                )))
-                .child(theme::text("out")),
-        );
-    if out_count > 0 {
-        strip = strip.child(
-            div()
-                .px(px(4.0))
-                .py(px(1.0))
-                .rounded(px(2.0))
-                .bg(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Raised,
-                )))
-                .text_size(px(9.0))
-                .line_height(px(10.0))
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Primary,
-                )))
-                .child(theme::text(out_count.to_string())),
-        );
+                }),
+            );
     }
-    strip
-}
-
-fn render_out_header(
-    view: &EditorView,
-    cx: &mut Context<EditorView>,
-    panel_owner: DevicePanelOwner,
-    out_count: usize,
-) -> Stateful<Div> {
-    let active_theme = theme::ActiveTheme::get(cx);
-    let generation = view.project_generation;
-    let add_open = view.device_panel.add_menu_open
-        && matches!(
-            view.device_panel.add_menu_target,
-            Some(device_add::Target::OutEnd { owner, .. }) if owner == panel_owner
-        );
-    let title = if out_count == 0 {
-        "out".to_owned()
-    } else {
-        format!("out · {out_count}")
-    };
-    let add_button = div()
-        .id("device-out-add-toggle")
-        .debug_selector(|| "device-out-add-toggle".into())
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::SecondaryText,
-        )))
-        .hover(move |style| {
-            style.bg(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Raised,
-            )))
-        })
-        .tooltip(|_, cx| {
-            cx.new(|_| crate::editor::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text("add out effect"),
-            })
-            .into()
-        })
-        .child(theme::text(if add_open { "×" } else { "+" }))
-        .on_click(cx.listener(move |view, _, window, cx| {
-            if add_open {
-                view.device_panel.add_menu_open = false;
-                view.device_panel.add_menu_target = None;
-                view.focus.focus(window);
-            } else {
-                view.device_panel.add_menu_target = Some(device_add::Target::OutEnd {
-                    generation,
-                    owner: panel_owner,
-                });
-                device_picker::open(view, window, cx);
-            }
-            cx.notify();
-        }));
-    let collapse_button = div()
-        .id("device-out-collapse-toggle")
-        .debug_selector(|| "device-out-collapse-toggle".into())
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::SecondaryText,
-        )))
-        .hover(move |style| {
-            style.bg(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Raised,
-            )))
-        })
-        .tooltip(|_, cx| {
-            cx.new(|_| crate::editor::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text("hide out section"),
-            })
-            .into()
-        })
-        .child(theme::text("›"))
-        .on_click(cx.listener(|view, _, window, cx| {
-            collapse_out_section(view, window, cx);
-        }));
-    div()
-        .id("device-out-header")
-        .debug_selector(|| "device-out-header".into())
-        .h(px(DEVICE_PANEL_HEADER_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(4.0))
-        .px(px(5.0))
-        .text_xs()
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    if out_count > 0 {
-                        theme::PaletteRole::Text
-                    } else {
-                        theme::PaletteRole::SecondaryText
-                    },
-                )))
-                .child(theme::text(title)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                .child(add_button)
-                .child(collapse_button),
-        )
+    button
 }
 
 fn empty_out_hint(active_theme: theme::ActiveTheme) -> Div {

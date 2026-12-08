@@ -34,16 +34,6 @@ impl EffectBusOwner {
                 }),
         }
     }
-    pub(super) fn title(self, project: &hex_project::Project) -> Option<String> {
-        match self {
-            Self::Main => Some("main effects".into()),
-            Self::Return(id) => project
-                .return_tracks()
-                .iter()
-                .find(|r| r.id() == id)
-                .map(|r| format!("{} · return effects", r.name())),
-        }
-    }
     pub(super) fn processor(self) -> hex_engine::ProcessorChainOwner {
         match self {
             Self::Main => hex_engine::ProcessorChainOwner::Main,

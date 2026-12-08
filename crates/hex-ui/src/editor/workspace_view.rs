@@ -56,7 +56,6 @@ impl EditorView {
     pub(super) fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let chrome = self.project_spectrum_chrome(window, cx);
         let content = self.project_spectrum_panel(window, chrome, cx);
-        let console = self.mode == EditorMode::Session;
         let main = self.surfaces.timeline.clone();
         let detail_plan = self.surfaces.detail_plan(cx);
         let clip_view = if detail_plan.open && detail_plan.device_panel_active {
@@ -91,7 +90,6 @@ impl EditorView {
             .child(main)
             .children(detail_gutter)
             .child(clip_view)
-            .child(self.mixer_strip(cx, console))
             .child(self.routing_controls(cx));
         let lower_row = div()
             .flex_1()

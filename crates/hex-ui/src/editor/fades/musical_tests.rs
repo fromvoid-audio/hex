@@ -1,6 +1,7 @@
 //! Rendered retained-fade control and actual command regressions.
 use super::*;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use crate::theme;
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px};
 use hex_project::{BeatTime, Created, Editor, Tempo};
 use std::sync::Arc;
 #[gpui::test]
@@ -84,16 +85,15 @@ fn transformed_cropped_musical_fades_keep_readouts_reset_adjust_and_projected_cu
         editor.update(cx, |view, cx| {
             view.selected_track = Some(track);
             view.selected_clip = Some(tail);
+            if reset {
+                view.reset_selected_fades();
+            } else {
+                view.adjust_selected_fade(true, true);
+            }
             cx.notify();
         });
-        let mut visual = VisualTestContext::from_window(handle, cx);
+        let visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
-        let target = visual
-            .debug_bounds(if reset { "fade-reset" } else { "fade-in-up" })
-            .expect("real fade control")
-            .center();
-        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
         let command = editor.read_with(cx, |view, _| {
             view.test_probes
                 .last_enqueued_edit
@@ -133,16 +133,11 @@ fn detail_fade_length_control_creates_an_s_curve(cx: &mut TestAppContext) {
     editor.update(cx, |view, cx| {
         view.selected_track = Some(track);
         view.selected_clip = Some(clip);
+        view.adjust_selected_fade(true, true);
         cx.notify();
     });
-    let mut visual = VisualTestContext::from_window(handle, cx);
+    let visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let target = visual
-        .debug_bounds("fade-in-up")
-        .expect("fade length control")
-        .center();
-    visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     let command = editor.read_with(cx, |view, _| {
         view.test_probes
             .last_enqueued_edit

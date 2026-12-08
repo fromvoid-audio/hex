@@ -41,9 +41,8 @@ impl EditorView {
                     + MIN_FADER_HEIGHT
             }
         };
-        // Status and mixer strip are shared by both workspaces.
-        22.0 + 26.0
-            + grid_chrome
+        // Status bar is shared by both workspaces.
+        22.0 + grid_chrome
             + super::super::header::toolbar_height(f32::from(window.viewport_size().width))
             + self.workspace_panel_chrome()
     }

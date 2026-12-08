@@ -97,7 +97,7 @@ fn out_scroll_shell(view: &mut EditorView, cx: &mut Context<EditorView>) -> Stat
         .min_h_0()
         .flex()
         .py(px(DEVICE_CHAIN_PADDING))
-        .px(px(DEVICE_CHAIN_PADDING))
+        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden()
 }
@@ -123,13 +123,10 @@ fn wrap_out_card(
 fn finish_out_pane(
     view: &EditorView,
     cx: &mut Context<EditorView>,
-    panel_owner: DevicePanelOwner,
-    out_count: usize,
     out_width: f32,
     rail: Stateful<Div>,
 ) -> Vec<AnyElement> {
     let active_theme = theme::ActiveTheme::get(cx);
-    let header = render_out_header(view, cx, panel_owner, out_count);
     let pane = div()
         .id("device-out-section")
         .debug_selector(|| "device-out-section".into())
@@ -142,7 +139,6 @@ fn finish_out_pane(
             active_theme,
             theme::PaletteRole::Surface,
         )))
-        .child(header)
         .child(rail);
 
     vec![
@@ -169,10 +165,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
             .out_section
             .chain_window
             .prepare(&[], None);
-        return vec![
-            render_collapsed_strip(cx, OutOwner::Track(track_id), out_devices.len())
-                .into_any_element(),
-        ];
+        return Vec::new();
     }
     let prepared = prepare_out_rail(
         view,
@@ -216,6 +209,12 @@ pub(in crate::editor::device_panel) fn render_track_out(
 
     let device_ids: Vec<_> = prepared.visible_devices.iter().map(|d| d.id()).collect();
     let first_out = device_ids.first().copied();
+    rail = rail.child(device_add::leading_out_section(
+        view,
+        window,
+        cx,
+        prepared.visible_devices.is_empty() && prepared.proposed.is_none(),
+    ));
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
@@ -289,14 +288,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
     }
     rail = rail.child(end);
 
-    finish_out_pane(
-        view,
-        cx,
-        panel_owner,
-        out_devices.len(),
-        prepared.out_width,
-        rail,
-    )
+    finish_out_pane(view, cx, prepared.out_width, rail)
 }
 
 pub(in crate::editor::device_panel) fn render_bus_out(
@@ -319,9 +311,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
             .out_section
             .chain_window
             .prepare(&[], None);
-        return vec![
-            render_collapsed_strip(cx, OutOwner::Bus(owner), out_devices.len()).into_any_element(),
-        ];
+        return Vec::new();
     }
     let prepared = prepare_out_rail(
         view,
@@ -358,6 +348,12 @@ pub(in crate::editor::device_panel) fn render_bus_out(
             }
         });
 
+    rail = rail.child(device_add::leading_out_section(
+        view,
+        window,
+        cx,
+        prepared.visible_devices.is_empty() && prepared.proposed.is_none(),
+    ));
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
@@ -427,12 +423,5 @@ pub(in crate::editor::device_panel) fn render_bus_out(
         ),
     );
 
-    finish_out_pane(
-        view,
-        cx,
-        panel_owner,
-        out_devices.len(),
-        prepared.out_width,
-        rail,
-    )
+    finish_out_pane(view, cx, prepared.out_width, rail)
 }

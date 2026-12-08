@@ -8,7 +8,7 @@ fn main_window(cx: &mut TestAppContext) -> (Entity<EditorView>, VisualTestContex
     visual.simulate_resize(size(px(1600.), px(900.)));
     pump(&editor, &mut visual);
     focus_bus(&mut visual, EffectBusOwner::Main);
-    click_bus_add(&mut visual, EffectBusOwner::Main);
+    click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
     pump(&editor, &mut visual);
     let device = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.main_devices()[0].id()
@@ -66,7 +66,7 @@ fn effect_bus_cancel_and_actual_refused_terminal_retire_only_dependent_add(
                     .unwrap();
             }
         });
-        click_bus_add(&mut visual, EffectBusOwner::Main);
+        click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(
@@ -86,7 +86,7 @@ fn effect_bus_cancel_and_actual_refused_terminal_retire_only_dependent_add(
         });
         // A retired proof cannot poison a later independent, explicitly selected Add.
         editor.update(&mut visual, |v, _| v.error = None);
-        click_bus_add(&mut visual, EffectBusOwner::Main);
+        click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
         pump(&editor, &mut visual);
         let added = editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -281,7 +281,7 @@ fn effect_bus_project_replacement_aba_never_revives_old_destination_identity(
         });
     }
     focus_bus(&mut visual, EffectBusOwner::Main);
-    click_bus_add(&mut visual, EffectBusOwner::Main);
+    click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
@@ -382,7 +382,7 @@ fn effect_bus_invalid_deferred_intent_cannot_finalize_unrelated_live_control(
         v.cancel_device_gesture().unwrap();
     });
     pump(&editor, &mut visual);
-    click_bus_add(&mut visual, EffectBusOwner::Main);
+    click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);

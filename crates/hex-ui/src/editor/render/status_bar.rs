@@ -2,7 +2,7 @@
 
 use super::super::EditorView;
 use crate::theme;
-use gpui::{Context, div, prelude::*, px, relative, rgb};
+use gpui::{Context, Window, div, prelude::*, px, relative, rgb};
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Status-bar disk-overload slot; fits the four-character `disk` label.
@@ -50,7 +50,11 @@ impl EditorView {
         None
     }
 
-    pub(super) fn status_bar(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn status_bar(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
         let mut bar = div()
             .id("editor-status-bar")
@@ -131,7 +135,15 @@ impl EditorView {
             bar = bar.child(export_progress_indicator);
             showing_export_progress = true;
         } else {
-            let status = plugin_status.unwrap_or(&self.status);
+            let device_message = (self.audio_detail.clip_view_open && self.device_panel.active)
+                .then_some(self.device_panel.message.as_deref())
+                .flatten();
+            let status = plugin_status.or(device_message).unwrap_or(&self.status);
+            let status_color = if plugin_status.is_none() && device_message.is_some() {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Muted
+            };
             let feedback_paint = self
                 .device_panel
                 .pending_plugin_effect
@@ -169,7 +181,7 @@ impl EditorView {
                         }
                     })
                     .relative()
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(status_color)))
                     .child(theme::text(status))
                     .children(feedback_paint),
             );
@@ -434,7 +446,7 @@ impl EditorView {
                     .child(theme::text("offline")),
             );
         }
-        bar.child(super::super::device_panel::bottom_bar(self, cx))
+        bar.child(super::super::device_panel::bottom_bar(self, window, cx))
     }
 }
 

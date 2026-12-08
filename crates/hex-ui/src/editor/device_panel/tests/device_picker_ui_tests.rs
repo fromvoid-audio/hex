@@ -5,6 +5,22 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
     visual.simulate_click(bounds.center(), Modifiers::default());
     visual.run_until_parked();
 }
+
+fn open_add_picker(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
+    let selector = if visual.debug_bounds("device-chain-empty-add").is_some() {
+        "device-chain-empty-add".to_owned()
+    } else {
+        let first = editor.read_with(&*visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let owner = view.device_panel.owner.expect("active device panel owner");
+            *section_chain_ids(project, owner, hex_project::DeviceChainSection::Main)
+                .first()
+                .expect("populated main chain")
+        });
+        format!("device-{}-add-after", first.value())
+    };
+    click(visual, Box::leak(selector.into_boxed_str()));
+}
 #[gpui::test]
 fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
@@ -18,7 +34,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         let original = editor.read_with(&visual, |view, _| {
             view.state.as_ref().unwrap().project.snapshot()
         });
-        click(&mut visual, "device-add-toggle");
+        open_add_picker(&editor, &mut visual);
         let panel = visual.debug_bounds("device-picker-modal").unwrap();
         let popup = visual.debug_bounds("device-add-menu").unwrap();
         let input = visual.debug_bounds("device-picker-search").unwrap();
@@ -82,7 +98,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original)
         });
-        click(&mut visual, "device-add-toggle");
+        open_add_picker(&editor, &mut visual);
         visual.simulate_input("hex.utility");
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
@@ -129,7 +145,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         cx.notify();
     });
     visual.run_until_parked();
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     visual.simulate_input("instrument");
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-picker-empty").is_some());
@@ -145,7 +161,7 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         cx.notify();
         (original, catalog)
     });
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     assert!(visual.debug_bounds("device-picker-error-0").is_some());
     visual.simulate_keystrokes("escape");
     editor.update(&mut visual, |view, _| {
@@ -179,7 +195,7 @@ fn native_picker_replacement_keeps_the_instrument_until_its_terminal(cx: &mut Te
     let device = original.track(track).unwrap().instrument().unwrap().id();
     let card = Box::leak(format!("device-drop-card-{}", device.value()).into_boxed_str());
 
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     visual.simulate_input("hex.instrument.fm4");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -324,7 +340,7 @@ fn device_picker_hides_instruments_on_group_track_and_allows_effects(cx: &mut Te
     });
     visual.run_until_parked();
 
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     visual.simulate_input("instrument");
     visual.run_until_parked();
     assert!(
@@ -476,7 +492,7 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
         Box::leak(format!("add-vst3-track-effect-{fx_hex}").into_boxed_str());
     let track_inst_selector: &'static str =
         Box::leak(format!("add-vst3-track-instrument-{inst_hex}").into_boxed_str());
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     visual.simulate_input("vst3");
     visual.run_until_parked();
     assert!(visual.debug_bounds(track_fx_selector).is_some());
@@ -500,7 +516,7 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
             cx.notify();
         });
         visual.run_until_parked();
-        click(&mut visual, "device-add-toggle");
+        open_add_picker(&editor, &mut visual);
         visual.simulate_input("Fixture");
         visual.run_until_parked();
         let bus_fx: &'static str =
@@ -591,7 +607,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
     wait_recent_io(&editor, &mut visual);
 
     // Initially no recent section is shown.
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     assert!(
         visual
             .debug_bounds("device-picker-recent-section")
@@ -602,7 +618,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
 
     // Insert 3 devices through the `+` modal (effect, effect, instrument).
     for query in ["hex.delay", "hex.eq", "hex.instrument.fm4"] {
-        click(&mut visual, "device-add-toggle");
+        open_add_picker(&editor, &mut visual);
         visual.simulate_input(query);
         visual.run_until_parked();
         visual.simulate_keystrokes("enter");
@@ -637,7 +653,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
     );
 
     // Track picker shows the `recent` section when query is empty, hides it while searching.
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     assert!(
         visual
             .debug_bounds("device-picker-recent-section")
@@ -682,7 +698,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
         cx.notify();
     });
     visual.run_until_parked();
-    click(&mut visual, "device-add-toggle");
+    open_add_picker(&editor, &mut visual);
     assert!(
         visual
             .debug_bounds("device-picker-recent-section")
@@ -750,7 +766,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
     editor2.read_with(&visual2, |view, _| {
         assert_eq!(view.settings.recent_devices.devices, seeded);
     });
-    click(&mut visual2, "device-add-toggle");
+    open_add_picker(&editor2, &mut visual2);
     assert!(
         visual2
             .debug_bounds("device-picker-recent-section")

@@ -110,7 +110,7 @@ fn t_uses_existing_insert_track_and_one_canonical_undo(cx: &mut TestAppContext) 
     });
     visual.run_until_parked();
     assert!(
-        visual.debug_bounds("device-add-toggle").is_some(),
+        visual.debug_bounds("device-chain-empty-add").is_some(),
         "empty track keeps real add affordance"
     );
     let selector = Box::leak(format!("device-drop-end-{}", id.value()).into_boxed_str());
@@ -118,7 +118,7 @@ fn t_uses_existing_insert_track_and_one_canonical_undo(cx: &mut TestAppContext) 
         visual.debug_bounds(selector).is_some(),
         "empty track keeps real device drop target"
     );
-    let add = visual.debug_bounds("device-add-toggle").unwrap();
+    let add = visual.debug_bounds("device-chain-empty-add").unwrap();
     let pos = gpui::point(
         add.origin.x + add.size.width / 2.0,
         add.origin.y + add.size.height / 2.0,

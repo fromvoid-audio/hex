@@ -2,7 +2,7 @@
 //! The page is shared with the clip grid; no numeric entity is mounted twice.
 use super::{
     EditorView,
-    console_track_page::{TrackPage, visible_track_range},
+    console_track_page::TrackPage,
     playback_subviews::{MeterTarget, PeakReadoutTarget},
     waveform::toggle_button_with_style,
 };
@@ -104,6 +104,7 @@ impl EditorView {
         width: f32,
         returns: &super::console_returns::Page,
         frame: super::console_columns::ColumnFrame,
+        routing_open: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         div()
@@ -124,52 +125,16 @@ impl EditorView {
                     .px(px(6.0))
                     .flex()
                     .items_center()
+                    .gap(px(3.0))
                     .text_size(px(11.0))
                     .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Text)))
                     .on_click(cx.listener(|view, _, window, cx| {
                         super::device_panel::select_main(view, window, cx)
                     }))
                     .child(div().flex_1().child(theme::text("main")))
+                    .child(self.routing_toggle_button(routing_open, cx))
                     .children(self.console_return_paging(returns, frame, cx)),
             )
-    }
-
-    pub(super) fn console_mixer_contains(&self, id: TrackId) -> bool {
-        let Some(state) = &self.state else {
-            return false;
-        };
-        let projected = self.pending_console_reorder_page().or_else(|| {
-            (!self.pending_edits.pending_empty_tracks.is_empty()
-                || self.proposed_plugin_track().is_some())
-            .then(|| self.session_track_page(&state.project, self.session_grid.visible_columns))
-        });
-        if let Some(page) = projected {
-            return page.columns.iter().any(|column| {
-                column.id == id
-                    && state
-                        .project
-                        .tracks()
-                        .get(column.index)
-                        .is_some_and(|track| track.id() == id)
-            });
-        }
-        let indices = &self
-            .timeline_nav
-            .arrangement_focus
-            .projection
-            .console_indices;
-        let range = visible_track_range(
-            indices.len(),
-            self.session_grid.track_start,
-            self.session_grid.visible_columns,
-        );
-        indices[range].iter().any(|&index| {
-            state
-                .project
-                .tracks()
-                .get(index)
-                .is_some_and(|track| track.id() == id)
-        })
     }
 
     fn console_audio_arm_button(
