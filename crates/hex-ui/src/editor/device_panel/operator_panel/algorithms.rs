@@ -89,7 +89,9 @@ pub(super) fn selector(
             }))
             .on_key_down(cx.listener(
                 move |view, event: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
                         && owner.is_some_and(|owner| owner.is_current(view))
                     {
                         select(view, cx, device, choice);

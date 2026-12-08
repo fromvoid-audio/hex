@@ -438,7 +438,10 @@ pub(super) fn ranges(
             }))
             .on_key_down(cx.listener(
                 move |view, event: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
                         range_action(view, cx, device, operator, choice as u32);
                         cx.stop_propagation();
                     }
@@ -545,7 +548,10 @@ pub(super) fn tools(
                     }),
                 )
                 .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
                         tool_action(view, key, index, cx);
                         cx.stop_propagation();
                     }

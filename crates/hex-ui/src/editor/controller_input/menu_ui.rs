@@ -368,14 +368,21 @@ impl EditorView {
                     .into_iter()
                     .flatten()
                     .any(|selector| selector.read(cx).is_open());
-                    if event.keystroke.key.as_str() == "escape" && !selector_open {
+                    if event.keystroke.key.as_str() == "escape"
+                        && !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && !selector_open
+                    {
                         cx.stop_propagation();
                         view.close_controller_input_menu(window, cx);
                     }
                 }))
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     cx.stop_propagation();
-                    if event.keystroke.key.as_str() == "escape" {
+                    if event.keystroke.key.as_str() == "escape"
+                        && !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                    {
                         view.close_controller_input_menu(window, cx);
                     }
                 }))

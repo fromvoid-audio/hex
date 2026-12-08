@@ -66,10 +66,7 @@ impl EditorView {
     ) {
         if self.persistence.automation_close_preflight.frozen()
             || self.recording.take_recovery.unresolved()
-            || self.recording.native_automation.busy()
-            || self.recording.gain.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-            || self.recording.audio.blocks_edits()
+            || self.any_recording_blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {
@@ -134,10 +131,7 @@ impl EditorView {
     ) {
         if self.persistence.automation_close_preflight.frozen()
             || self.recording.take_recovery.unresolved()
-            || self.recording.native_automation.busy()
-            || self.recording.gain.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-            || self.recording.audio.blocks_edits()
+            || self.any_recording_blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {

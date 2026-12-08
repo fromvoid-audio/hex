@@ -574,7 +574,14 @@ impl EditorView {
                 EditorContextAction::MoveTracksToGroup(action) => {
                     self.move_tracks_to_group_stale(action)
                 }
-                EditorContextAction::InsertTrack(_) => false,
+                EditorContextAction::InsertTrack(action) => {
+                    action.generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|state| {
+                            action
+                                .before_track
+                                .is_some_and(|track| state.project.track(track).is_none())
+                        })
+                }
                 EditorContextAction::InsertReturn { generation } => {
                     *generation != self.project_generation
                 }

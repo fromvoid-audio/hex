@@ -58,7 +58,10 @@ impl EditorView {
                     self.commit_mark_type_edit(window, cx);
                     return true;
                 }
-                if event.keystroke.key == "escape" {
+                if event.keystroke.key == "escape"
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                {
                     self.cancel_mark_type_edit(window, cx);
                     return true;
                 }
@@ -67,7 +70,10 @@ impl EditorView {
         }
 
         if self.interaction.focal_delete.is_editor_open() {
-            if event.keystroke.key == "escape" {
+            if event.keystroke.key == "escape"
+                && !event.is_held
+                && !event.keystroke.modifiers.modified()
+            {
                 self.close_mark_type_editor(window, cx);
                 return true;
             }
@@ -75,7 +81,10 @@ impl EditorView {
         }
 
         if self.interaction.focal_delete.key_hold.is_some() {
-            if event.keystroke.key == "escape" {
+            if event.keystroke.key == "escape"
+                && !event.is_held
+                && !event.keystroke.modifiers.modified()
+            {
                 self.interaction.focal_delete.key_hold = None;
                 self.focus.focus(window);
                 return true;

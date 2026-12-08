@@ -593,17 +593,14 @@ impl EditorView {
     /// No modal owner, text field or other gesture holds editor input.
     pub(in crate::editor::arrangement_sections) fn section_input_open(&self) -> bool {
         self.mode == EditorMode::Arrangement
+            && !self.has_blocking_overlay()
             && self.timeline_nav.sections.name.is_none()
+            && !self.timeline_nav.locators.naming()
             && self.interaction.clip_name_edit.is_none()
             && !self.tracks.name.is_editing()
-            && self.interaction.context_menu.is_none()
-            && !crate::editor::device_panel::picker_is_open(self)
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
             && !self.persistence.project_open.busy()
-            && !self.settings.changelog.is_open()
-            && !self.settings.tuning.open
-            && !self.settings.theme.open
             && self.interaction.active_fade_drag.is_none()
             && !self.interaction.fade_key_held
             && self.interaction.clip_paint_gesture.is_none()

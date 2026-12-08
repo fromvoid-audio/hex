@@ -435,7 +435,13 @@ impl EditorView {
                 .track_focus(&self.settings.changelog.focus)
                 .key_context("hex_changelog")
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "tab" {
+                    let m = event.keystroke.modifiers;
+                    if event.keystroke.key == "tab"
+                        && !m.control
+                        && !m.alt
+                        && !m.platform
+                        && !m.function
+                    {
                         view.settings.changelog.close_focus.focus(window);
                         cx.notify();
                     }
