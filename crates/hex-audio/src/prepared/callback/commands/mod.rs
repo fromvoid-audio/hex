@@ -96,7 +96,8 @@ impl Callback {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             self.drain_native_endpoint_loans(true);
             self.release_device_insert_fade_pins();
-            if !self.custody.retired().is_full()
+            if self.custody.can_return_publication()
+                && !self.custody.retired().is_full()
                 && let Some(deferred) = self.custody.take_deferred()
             {
                 match deferred {
@@ -117,7 +118,7 @@ impl Callback {
                     }
                 }
             }
-            if !self.custody.retired().is_full() {
+            if self.custody.can_return_publication() && !self.custody.retired().is_full() {
                 if let Some(mut active) = self
                     .custody
                     .active_mut()
@@ -132,7 +133,8 @@ impl Callback {
                     self.return_graph(publication);
                 }
             }
-            if !self.custody.retired().is_full()
+            if self.custody.can_return_publication()
+                && !self.custody.retired().is_full()
                 && let Ok(publication) = self.custody.publications_mut().pop()
             {
                 let publication = match publication {
@@ -185,7 +187,8 @@ impl Callback {
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.drain_native_endpoint_loans(false);
-        if self.custody.deferred().is_none()
+        if self.custody.can_return_publication()
+            && self.custody.deferred().is_none()
             && (self.custody.active().is_none() || !self.custody.retired().is_full())
             && let Ok(publication) = self.custody.publications_mut().pop()
         {

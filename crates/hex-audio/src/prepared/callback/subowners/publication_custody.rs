@@ -140,12 +140,23 @@ impl PublicationCustody {
         self.held_retirement = held;
     }
 
+    /// Returns whether custody can accept a returned publication without
+    /// overwriting an already-held retirement on the audio callback thread.
+    #[inline]
+    pub fn can_return_publication(&self) -> bool {
+        self.held_retirement.is_none()
+    }
+
     #[inline]
     pub fn return_publication(&mut self, publication: ReturnedPublication) {
         if let ReturnedPublication::Domain(pages) = &publication {
             pages.departed_callback();
         }
         if let Err(PushError::Full(publication)) = self.retired.push(publication) {
+            debug_assert!(
+                self.held_retirement.is_none(),
+                "return_publication must not overwrite held_retirement on callback thread"
+            );
             self.held_retirement = Some(publication);
         }
     }
@@ -232,8 +243,8 @@ impl PublicationCustody {
         // Persistent held custody precedes any destructor. A failed legacy
         // destructor latches Pending, just like the outer callback carrier.
         // Candidate carriers only move into the exact root/slot association.
-        for _ in 0..2 {
-            // one existing held return plus the one-slot input ring
+        for _ in 0..3 {
+            // held return, deferred publication, and the one-slot input ring
             if self.held_retirement.is_none() {
                 self.held_retirement = self
                     .deferred

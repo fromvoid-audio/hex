@@ -165,7 +165,10 @@ impl Callback {
         if !output.is_empty() {
             self.custody.set_yield_stream_successor_once(false);
         }
-        if !yield_successor && !self.transport.status().closing.load(Acquire) {
+        if !yield_successor
+            && !self.transport.status().closing.load(Acquire)
+            && self.custody.can_return_publication()
+        {
             match self.custody.deferred() {
                 Some(DeferredPublication::Ordinary(next)) if next.streams.is_some() => {
                     self.advance_ordinary_publication(Some(output.len()));
