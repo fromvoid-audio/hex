@@ -29,6 +29,7 @@ impl ClientEndpoints {
             .pending_stop_marker
             .store(self.command_ticket.saturating_add(1), Release);
         self.processor_audition.invalidate_current_immediately();
+        self.stream_idle.set_idle(true);
     }
     pub(crate) fn native_spectrum_identity(
         &self,
@@ -48,10 +49,11 @@ impl ClientEndpoints {
         Arc::ptr_eq(&self.status, status)
     }
 }
-pub(super) struct CommandSource {
+pub(super) struct CommandSource<'a> {
     pub(super) revision: u64,
     pub(super) project_generation: Option<u64>,
     pub(super) expected_source: Option<AppliedAudioSource>,
+    pub(super) stream_idle: &'a crate::candidate_custody::StreamIdleHandle,
 }
 
 pub(super) fn enqueue_action(
@@ -59,7 +61,7 @@ pub(super) fn enqueue_action(
     admission: &mut Option<action_outcomes::Admission>,
     ticket: &mut u64,
     status: &Status,
-    source: CommandSource,
+    source: CommandSource<'_>,
     audition: &mut processor_audition::ProcessorAuditionTargetControl,
     action: PlaybackAction,
 ) -> Result<u64, PlaybackAction> {
@@ -111,12 +113,24 @@ pub(super) fn enqueue_action(
     if action_invalidates_processor_audition(action) {
         let _ = audition.cancel_immediately();
     }
+    if is_stop_action(action) || is_pause_action(action) {
+        source.stream_idle.set_idle(true);
+    } else if starts_playback(action)
+        || matches!(
+            action,
+            PlaybackAction::Transport(PlaybackCommand::Seek(_))
+                | PlaybackAction::Session(hex_engine::SessionPlaybackCommand::Seek(_))
+        )
+    {
+        source.stream_idle.set_idle(false);
+    }
     Ok(next)
 }
 pub(in crate::prepared) fn ordinary_enqueue(
     control: &mut Control,
     action: PlaybackAction,
 ) -> Result<u64, PlaybackAction> {
+    let stream_idle = control.publication.candidate_root.stream_idle_handle();
     enqueue_action(
         &mut control.commands,
         &mut control.action_admission,
@@ -126,6 +140,7 @@ pub(in crate::prepared) fn ordinary_enqueue(
             revision: control.publication.revision,
             project_generation: None,
             expected_source: None,
+            stream_idle: &stream_idle,
         },
         &mut control.processor_audition,
         action,

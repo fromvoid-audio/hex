@@ -346,7 +346,10 @@ impl PublicationControl {
                 .candidate_root
                 .prepare_ordinary_streams(&playback, revision, context)
             {
-                Ok(streams) => Some(streams),
+                Ok(streams) => {
+                    self.candidate_root.set_stream_domains_idle(false);
+                    Some(streams)
+                }
                 Err(reason) => {
                     self.status.publication_pending.store(false, Release);
                     return Err(PublishError {

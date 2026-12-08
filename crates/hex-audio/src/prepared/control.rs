@@ -483,6 +483,12 @@ impl PublicationControl {
         self.output_transport_reaper.is_none()
     }
 
+    /// Park (`idle == true`) or resume (`idle == false`) registered stream
+    /// domain workers on quiescent/stopped transport transitions.
+    pub fn set_stream_domains_idle(&self, idle: bool) {
+        self.candidate_root.set_stream_domains_idle(idle);
+    }
+
     /// Capture the current control-side progress sequence before polling.
     pub fn control_wake_snapshot(&self) -> u64 {
         self.candidate_root.control_wake_snapshot()

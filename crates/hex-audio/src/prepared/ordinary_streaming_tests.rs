@@ -904,3 +904,68 @@ fn stream_command_rejections_validate_generation_and_source_without_settling_fad
         "rejected stream commands must not settle an active transport fade"
     );
 }
+
+#[test]
+fn transport_stop_and_play_toggle_stream_domain_idle_parking() {
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    control.enable_native_custody().unwrap();
+    control
+        .configure_audio_candidate_domains(crate::AudioCandidateDomainReservation {
+            max_retained_data_bytes: 8 * 1024 * 1024,
+            max_construction_peak_data_bytes: 8 * 1024 * 1024,
+        })
+        .unwrap();
+
+    let mut runtime =
+        hex_stream::StreamRuntime::new(hex_stream::StreamConfig::with_pool_pages(4), vec![])
+            .unwrap();
+    runtime
+        .wait_until_ready(std::time::Duration::from_secs(2))
+        .unwrap();
+    let domain_pair = runtime.split().ok().unwrap();
+    let token = control
+        .register_audio_candidate_domain_with_readiness(
+            domain_pair,
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: 1,
+            },
+        )
+        .ok()
+        .unwrap();
+    // Simulate an admitted revision so transport commands are accepted on this native output.
+    control.publication.revision = 1;
+    control.status.submitted_revision.store(1, Release);
+
+    // Newly registered domain starts awake for initial setup/prewarm.
+    assert!(!control.candidate_root.test_any_stream_domain_idle_parked());
+
+    // Priority stop parks stream workers at 0 Hz.
+    control.stop();
+    assert!(control.candidate_root.test_all_stream_domains_idle_parked());
+
+    // Play immediately wakes parked stream workers.
+    control.command(PlaybackCommand::Play).unwrap();
+    assert!(!control.candidate_root.test_any_stream_domain_idle_parked());
+
+    // Queued Pause parks stream workers again; Seek wakes them; queued Stop parks them.
+    control.command(PlaybackCommand::Pause).unwrap();
+    assert!(control.candidate_root.test_all_stream_domains_idle_parked());
+
+    control.command(PlaybackCommand::Seek(256)).unwrap();
+    assert!(!control.candidate_root.test_any_stream_domain_idle_parked());
+
+    control.command(PlaybackCommand::Stop).unwrap();
+    assert!(control.candidate_root.test_all_stream_domains_idle_parked());
+
+    // Clean shutdown wakes and joins the stream worker without hanging.
+    control.request_shutdown();
+    control.candidate_root.close();
+    callback.begin_block();
+    control.reclaim();
+    for _ in 0..4 {
+        control.candidate_root.advance_on_control();
+    }
+    let report = control.candidate_root.recover_domain(token).unwrap();
+    assert!(report.worker_joined && report.accounting_complete);
+    assert!(control.candidate_root.test_eligible_complete());
+}

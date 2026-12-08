@@ -75,6 +75,12 @@ impl StreamControl {
         }
     }
 
+    /// True when control has marked this stream worker eligible to park
+    /// indefinitely on its condvar once in-flight requests drain.
+    pub fn is_idle_parked(&self) -> bool {
+        self.owner.stop.is_idle_parked()
+    }
+
     /// Stop and reclaim a matching callback page endpoint. Pair validation is
     /// performed before cached pages, queues or worker state are mutated.
     pub fn shutdown(self, mut pages: StreamCallbackPages) -> Result<PagePoolReport, ShutdownError> {

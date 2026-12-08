@@ -33,6 +33,7 @@ pub(crate) struct ClientEndpoints {
     midi_recording: crate::midi_recording::Control,
     route_transitions: route_transitions::RouteTransitionControl,
     pub(in crate::prepared) status: Arc<Status>,
+    pub(in crate::prepared) stream_idle: crate::candidate_custody::StreamIdleHandle,
     command_ticket: u64,
     #[cfg(all(test, feature = "allocation-probe"))]
     probe: Option<crate::native_callback_owner::DropProbe>,
@@ -67,6 +68,7 @@ impl Control {
         } = self;
         publication.status.split_endpoints.store(true, Release);
         let output_identity = publication.candidate_root.root_id();
+        let stream_idle = publication.candidate_root.stream_idle_handle();
         let status = Arc::clone(&publication.status);
         let resident_forwarding = publication
             .resident_forwarding
@@ -96,6 +98,7 @@ impl Control {
             midi_recording,
             route_transitions,
             status,
+            stream_idle,
             command_ticket,
             retained_receipt_target: None,
             #[cfg(all(test, feature = "allocation-probe"))]

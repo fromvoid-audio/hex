@@ -307,6 +307,28 @@ impl ConstructorStreamDomain {
             summary,
         })
     }
+    /// Park (`idle == true`) or resume (`idle == false`) this domain's stream
+    /// I/O worker via its control condvar when playback is stopped.
+    pub fn set_idle(&self, idle: bool) {
+        if let Some(control) = self
+            .pair
+            .as_ref()
+            .map(|(control, _)| control)
+            .or(self.loaned_control.as_ref())
+        {
+            control.set_idle(idle);
+        }
+    }
+
+    /// True when control has marked this domain's stream worker idle-parked.
+    pub fn is_idle_parked(&self) -> bool {
+        self.pair
+            .as_ref()
+            .map(|(control, _)| control)
+            .or(self.loaned_control.as_ref())
+            .is_some_and(StreamControl::is_idle_parked)
+    }
+
     pub(super) fn from_prepared_pair(
         pair: Option<(StreamControl, StreamCallbackPages)>,
         disposal: Option<PreparedStreamDisposal>,
@@ -590,5 +612,38 @@ mod tests {
         assert_eq!(Arc::as_ptr(&a.pair_id), a_id);
         a.shutdown(a_pages).unwrap();
         b.shutdown(b_pages).unwrap();
+    }
+
+    #[test]
+    fn constructor_domain_set_idle_parks_and_wakes_both_before_and_during_loan() {
+        let (control, pages) = pair();
+        let mut domain = ConstructorStreamDomain::try_new_with_readiness_limits_on_control(
+            control,
+            pages,
+            usize::MAX,
+            usize::MAX,
+            usize::MAX,
+            Some(StreamReadinessReservation {
+                extents_per_role: 1,
+            }),
+        )
+        .ok()
+        .unwrap();
+        assert!(!domain.is_idle_parked());
+        domain.set_idle(true);
+        assert!(domain.is_idle_parked());
+        domain.set_idle(false);
+        assert!(!domain.is_idle_parked());
+
+        let mut loan = Some(domain.loan_pages_on_control().unwrap());
+        domain.set_idle(true);
+        assert!(domain.is_idle_parked());
+        domain.set_idle(false);
+        assert!(!domain.is_idle_parked());
+
+        domain.return_pages_on_control(&mut loan).unwrap();
+        assert!(domain.advance_disposal_on_control().unwrap().is_none());
+        let report = domain.advance_disposal_on_control().unwrap().unwrap();
+        assert!(report.worker_joined && report.accounting_complete);
     }
 }

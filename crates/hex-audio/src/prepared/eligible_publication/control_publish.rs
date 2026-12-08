@@ -254,6 +254,7 @@ impl PublicationControl {
             },
         ) {
             Ok(ticket) => {
+                self.candidate_root.set_stream_domains_idle(false);
                 self.revision = revision;
                 self.status.submitted_revision.store(revision, Release);
                 Ok(ticket)
@@ -356,6 +357,7 @@ impl PublicationControl {
             },
         ) {
             Ok(ticket) => {
+                self.candidate_root.set_stream_domains_idle(false);
                 self.revision = revision;
                 self.status.submitted_revision.store(revision, Release);
                 Ok(ticket)
