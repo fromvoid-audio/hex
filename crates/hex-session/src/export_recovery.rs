@@ -362,10 +362,6 @@ impl ExportRecoveryJournal {
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 }
                 Err(error) => {
-                    eprintln!(
-                        "hex-session: failed to persist export recovery notice to {}: {error}",
-                        path.display()
-                    );
                     *self
                         .last_durable_error
                         .lock()

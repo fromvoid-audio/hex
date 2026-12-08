@@ -84,9 +84,12 @@ pub(super) fn last_result(target: &Path) -> Option<(&'static str, bool)> {
     let root = target.parent()?.join(".hex-update-runtime");
     plain_path(&root).ok()?;
     let root_meta = fs::symlink_metadata(&root).ok()?;
-    if !root_meta.is_dir()
+    let target_meta = fs::symlink_metadata(target).ok()?;
+    if root_meta.file_type().is_symlink()
+        || !root_meta.is_dir()
         || root_meta.mode() & 0o7777 != 0o700
-        || root_meta.uid() != fs::metadata(target).ok()?.uid()
+        || target_meta.file_type().is_symlink()
+        || root_meta.uid() != target_meta.uid()
     {
         return None;
     }
@@ -161,17 +164,18 @@ pub(super) fn last_result(target: &Path) -> Option<(&'static str, bool)> {
             Some("refused") => ("update failed · select it again to retry", true),
             _ => continue,
         };
-        if newest
-            .as_ref()
-            .is_none_or(|(previous, _)| modified > *previous)
-        {
-            newest = Some((modified, value));
+        if newest.as_ref().is_none_or(
+            |(previous, prev_name, _): &(std::time::SystemTime, String, _)| {
+                (modified, name) > (*previous, prev_name.as_str())
+            },
+        ) {
+            newest = Some((modified, name.to_owned(), value));
         }
     }
     if valid_dirs > RETAINED_RUNTIME_SESSIONS {
         prune_runtime_sessions(&root, root_meta.uid(), RETAINED_RUNTIME_SESSIONS);
     }
-    newest.map(|(_, result)| result)
+    newest.map(|(_, _, result)| result)
 }
 
 #[cfg(not(unix))]
@@ -426,8 +430,8 @@ pub(super) struct ReceiptFingerprint {
 
 fn receipt_fingerprint(path: &Path) -> io::Result<ReceiptFingerprint> {
     plain_path(path)?;
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() || metadata.len() > MAX_RECEIPT {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > MAX_RECEIPT {
         return Err(invalid("invalid update receipt"));
     }
     #[cfg(unix)]
@@ -673,6 +677,7 @@ mod tests {
         assert!(open_regular_nofollow(&link).is_err());
         assert!(open_regular_nofollow(&dir.0).is_err());
         assert!(receipt_digest(&link).is_err());
+        assert!(receipt_fingerprint(&link).is_err());
         let (_file, meta) = open_regular_nofollow(&real).unwrap();
         assert!(meta.is_file());
     }
@@ -697,5 +702,42 @@ mod tests {
         fs::create_dir(&linked_src).unwrap();
         symlink(&tool, linked_src.join("tool_link")).unwrap();
         assert!(copy_bundle(&linked_src, &dir.0.join("linked_dst")).is_err());
+    }
+
+    #[test]
+    fn last_result_rejects_symlink_target_and_tie_breaks_equal_mtimes_by_name() {
+        let dir = TestDir::new("last_result");
+        let canonical = fs::canonicalize(&dir.0).unwrap();
+        let target = canonical.join("Hex.app");
+        fs::create_dir(&target).unwrap();
+        let link_target = canonical.join("HexLink.app");
+        symlink(&target, &link_target).unwrap();
+
+        let runtime = canonical.join(".hex-update-runtime");
+        fs::create_dir(&runtime).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let a = runtime.join("00000000000000000000000000000001");
+        let b = runtime.join("00000000000000000000000000000002");
+        for session in [&a, &b] {
+            fs::create_dir(session).unwrap();
+            fs::set_permissions(session, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let a_res = a.join("result.json");
+        let b_res = b.join("result.json");
+        fs::write(&a_res, br#"{"version":1,"status":"refused"}"#).unwrap();
+        fs::write(&b_res, br#"{"version":1,"status":"installed"}"#).unwrap();
+        let same_time = fs::metadata(&a_res).unwrap().modified().unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&b_res)
+            .unwrap()
+            .set_modified(same_time)
+            .unwrap();
+
+        // Symlinked target is rejected.
+        assert_eq!(last_result(&link_target), None);
+        // Equal mtimes deterministically select the lexicographically higher session name.
+        assert_eq!(last_result(&target), Some(("update installed", false)));
     }
 }

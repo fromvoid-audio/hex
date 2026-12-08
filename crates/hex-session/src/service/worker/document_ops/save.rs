@@ -587,20 +587,25 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
     ControlFlow::Continue(())
 }
 
-#[test]
-fn export_reserves_untitled_recovery_and_its_siblings() {
-    let slot = Path::new("untitled.hex-journal");
-    for path in [
-        slot.to_owned(),
-        hex_storage::journal_lock_path(slot).unwrap(),
-        hex_storage::untitled_owner_path(slot).unwrap(),
-    ] {
-        assert!(is_recovery_destination(&path, None, Some(slot), None));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_reserves_untitled_recovery_and_its_siblings() {
+        let slot = Path::new("untitled.hex-journal");
+        for path in [
+            slot.to_owned(),
+            hex_storage::journal_lock_path(slot).unwrap(),
+            hex_storage::untitled_owner_path(slot).unwrap(),
+        ] {
+            assert!(is_recovery_destination(&path, None, Some(slot), None));
+        }
+        assert!(!is_recovery_destination(
+            Path::new("mix.wav"),
+            None,
+            Some(slot),
+            None
+        ));
     }
-    assert!(!is_recovery_destination(
-        Path::new("mix.wav"),
-        None,
-        Some(slot),
-        None
-    ));
 }
