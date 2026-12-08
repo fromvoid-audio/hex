@@ -408,19 +408,21 @@ impl Decoder {
         let mut out = [MpeExpressionEvent::AllNotesOff; 16];
         let count = mpe.decode_message_into(slice, &mut out);
         for event in &out[..count] {
-            if self.held_fault.is_none() {
-                match self.held.observe_mpe_event_with_token(
-                    &mut self.held_channels,
-                    *event,
-                    token_counter,
-                ) {
-                    Ok(changed) => self.held_changed |= changed,
-                    Err(fault) => {
-                        self.held.clear();
-                        self.held_channels.fill(0);
-                        self.held_fault = Some(fault);
-                        self.held_changed = true;
-                    }
+            if self.held_fault.is_some() {
+                break;
+            }
+            match self.held.observe_mpe_event_with_token(
+                &mut self.held_channels,
+                *event,
+                token_counter,
+            ) {
+                Ok(changed) => self.held_changed |= changed,
+                Err(fault) => {
+                    self.held.clear();
+                    self.held_channels.fill(0);
+                    self.held_fault = Some(fault);
+                    self.held_changed = true;
+                    break;
                 }
             }
             emit(*event);
@@ -1058,5 +1060,45 @@ mod tests {
         };
         let remaining: Vec<u8> = after_ch5_cc123.after(0).map(|n| n.pitch).collect();
         assert_eq!(remaining, vec![67]);
+    }
+
+    #[test]
+    fn byte_with_mpe_with_token_suppresses_emission_after_held_fault() {
+        let mut decoder = Decoder::default();
+        let mut mpe = MpeDecoder::new(crate::mpe::MpeConfig::default());
+        let emitted = std::cell::RefCell::new(Vec::new());
+        let mut token_counter = u64::MAX;
+
+        // NoteOn on MPE member channel 1 triggers token exhaustion fault and must NOT emit.
+        for byte in [0x91_u8, 60, 100] {
+            decoder.byte_with_mpe_with_token(
+                byte,
+                &mut mpe,
+                Controllers::default(),
+                &mut token_counter,
+                &|event| emitted.borrow_mut().push(event),
+            );
+        }
+        assert!(decoder.held_note_fault().is_some());
+        assert!(
+            emitted.borrow().is_empty(),
+            "faulted MPE NoteOn must not emit rogue note event: {:?}",
+            emitted.borrow()
+        );
+
+        // Subsequent NoteOn while held_fault is latched must also be suppressed.
+        for byte in [0x92_u8, 64, 100] {
+            decoder.byte_with_mpe_with_token(
+                byte,
+                &mut mpe,
+                Controllers::default(),
+                &mut token_counter,
+                &|event| emitted.borrow_mut().push(event),
+            );
+        }
+        assert!(
+            emitted.borrow().is_empty(),
+            "subsequent MPE NoteOn after held_fault must stay suppressed"
+        );
     }
 }

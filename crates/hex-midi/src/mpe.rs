@@ -153,7 +153,7 @@ pub enum MpeExpressionEvent {
         pitch: u8,
         velocity: u8,
     },
-    /// Per-note pitch offset in cents (`-4800..=4800`) attributed to the active
+    /// Per-note pitch offset in cents (`-9600..=9600`) attributed to the active
     /// note on `channel`.
     NotePitchBend {
         channel: u8,
@@ -202,7 +202,7 @@ pub struct MpeActiveNote {
     /// Per-note pitch bend range captured at NoteOn time so later zone bend-range
     /// changes do not retune already-held notes.
     pub pitch_bend_range_semitones: u8,
-    /// Most recent member-channel per-note pitch offset in cents (`-4800..=4800`).
+    /// Most recent member-channel per-note pitch offset in cents (`-9600..=9600`).
     pub member_bend_cents: i16,
     /// Monotonic occurrence token assigned by the decoder.
     pub occurrence_token: u64,
@@ -222,7 +222,7 @@ pub struct MpeDecoder {
     /// Sustain pedal (CC64 >= 64) state per channel (`0..=15`); master channel
     /// sustain holds every member channel in the zone.
     sustain_down: [bool; 16],
-    /// Current zone master-channel global pitch bend in cents (`-4800..=4800`).
+    /// Current zone master-channel global pitch bend in cents (`-9600..=9600`).
     master_bend_cents: i16,
     next_token: u64,
 }
@@ -277,7 +277,7 @@ impl MpeDecoder {
         true
     }
 
-    /// Current zone master-channel pitch bend offset in cents (`-4800..=4800`).
+    /// Current zone master-channel pitch bend offset in cents (`-9600..=9600`).
     pub const fn master_bend_cents(&self) -> i16 {
         self.master_bend_cents
     }

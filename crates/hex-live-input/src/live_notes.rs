@@ -57,7 +57,7 @@ pub enum LiveNoteEvent {
     PolyPressure { channel: u8, pitch: u8, value: u8 },
     /// Channel Control Change (including CC64 Sustain, CC11 Expression, and general CCs).
     ControlChange { channel: u8, cc: u8, value: u8 },
-    /// MPE per-note pitch bend (`-4800..=4800` cents) bound to the active note on
+    /// MPE per-note pitch bend (`-9600..=9600` cents) bound to the active note on
     /// `(channel, pitch)`.
     NotePitchBend { channel: u8, pitch: u8, cents: i16 },
     /// MPE per-note slide / timbre (`0..=127`, CC74) bound to the active note on
@@ -533,9 +533,10 @@ impl LiveNoteInput {
             && self.activation.load(Ordering::Acquire) == activation.0
     }
 
-    /// Copy at most 128 committed events without advancing the queue head.
-    /// A final activation check rejects mixed snapshots across reconnects.
-    pub fn snapshot(&self) -> Result<LiveNoteBatch, LiveNotePublishError> {
+    /// Copy at most 128 committed events into `out` without advancing the queue
+    /// head or zero-initializing the 128-slot arrays when idle (`available == 0`).
+    /// Returns the number of events written into `out`.
+    pub fn snapshot_into(&self, out: &mut LiveNoteBatch) -> Result<usize, LiveNotePublishError> {
         let raw = self.activation.load(Ordering::Acquire);
         let activation = LiveNoteActivation(raw);
         self.require_active(activation)?;
@@ -559,14 +560,6 @@ impl LiveNoteInput {
         let Some(end) = start.checked_add(len as u64) else {
             return Err(self.fault_activation(activation, LiveNotePublishError::IdentityExhausted));
         };
-        let mut batch = LiveNoteBatch {
-            events: [LiveNoteEvent::AllNotesOff; LIVE_NOTE_BATCH_CAPACITY],
-            timestamps: [0; LIVE_NOTE_BATCH_CAPACITY],
-            len,
-            activation,
-            start,
-            end,
-        };
         for offset in 0..len {
             let index = ((start + offset as u64) % LIVE_NOTE_INPUT_CAPACITY as u64) as usize;
             let word = self.slots[index].load(Ordering::Acquire);
@@ -577,10 +570,44 @@ impl LiveNoteInput {
                     self.fault_activation(activation, LiveNotePublishError::IdentityExhausted)
                 );
             };
-            batch.events[offset] = event;
-            batch.timestamps[offset] = timestamp_ns;
+            out.events[offset] = event;
+            out.timestamps[offset] = timestamp_ns;
         }
         self.require_active(activation)?;
+        out.len = len;
+        out.activation = activation;
+        out.start = start;
+        out.end = end;
+        Ok(len)
+    }
+
+    /// Return `Ok(None)` without initializing a `LiveNoteBatch` on the stack
+    /// when the queue is empty; otherwise populate and return the batch.
+    pub fn snapshot_non_empty(&self) -> Result<Option<LiveNoteBatch>, LiveNotePublishError> {
+        let raw = self.activation.load(Ordering::Acquire);
+        let activation = LiveNoteActivation(raw);
+        self.require_active(activation)?;
+        let start = self.head.load(Ordering::Relaxed);
+        let tail = self.tail.load(Ordering::Acquire);
+        self.require_active(activation)?;
+        if tail == start {
+            return Ok(None);
+        }
+        self.snapshot().map(Some)
+    }
+
+    /// Copy at most 128 committed events without advancing the queue head.
+    /// A final activation check rejects mixed snapshots across reconnects.
+    pub fn snapshot(&self) -> Result<LiveNoteBatch, LiveNotePublishError> {
+        let mut batch = LiveNoteBatch {
+            events: [LiveNoteEvent::AllNotesOff; LIVE_NOTE_BATCH_CAPACITY],
+            timestamps: [0; LIVE_NOTE_BATCH_CAPACITY],
+            len: 0,
+            activation: LiveNoteActivation(0),
+            start: 0,
+            end: 0,
+        };
+        self.snapshot_into(&mut batch)?;
         Ok(batch)
     }
 

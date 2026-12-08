@@ -402,7 +402,14 @@ mod platform {
             #[cfg(test)]
             outbox.notify_idle_wait();
             let mut check_presence = false;
-            match requests.recv_timeout(outbox.wait()) {
+            let received = if active.is_none() && !outbox.has_pending() {
+                requests
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                requests.recv_timeout(outbox.wait())
+            };
+            match received {
                 Ok(Request::Shutdown) => break,
                 Ok(Request::SetupChanged) => {
                     check_presence = true;
@@ -580,7 +587,14 @@ mod platform {
             outbox.flush(&events);
             #[cfg(test)]
             outbox.notify_idle_wait();
-            match requests.recv_timeout(outbox.wait()) {
+            let received = if !outbox.has_pending() {
+                requests
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                requests.recv_timeout(outbox.wait())
+            };
+            match received {
                 Ok(Request::Shutdown) => break,
                 Ok(Request::Command(
                     Command::Connect {

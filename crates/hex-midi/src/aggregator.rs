@@ -315,23 +315,34 @@ impl MultiPortAggregator {
     }
 
     /// Drain all queued per-port lock-free queues on the consumer thread and
-    /// deliver decoded updates. Returns the number of packets drained.
+    /// deliver decoded updates. Each port is bounded to `PORT_QUEUE_CAPACITY`
+    /// packets per pass so no single port can starve siblings or delay stop,
+    /// and each port's batch is delivered under one lock acquisition.
     pub fn drain_queued_ports(&self) -> usize {
         if self.notes.is_cancelled() {
             return 0;
         }
         let mut drained = 0usize;
-        let mut scratch = [0_u8; PORT_PACKET_MAX_BYTES];
+        let mut packet_buf = [[0_u8; PORT_PACKET_MAX_BYTES]; PORT_QUEUE_CAPACITY];
+        let mut packet_meta = [(0_u64, 0_usize); PORT_QUEUE_CAPACITY];
         for (port_index, queue) in self.port_queues.iter().enumerate() {
-            while let Some((timestamp_ticks, len)) = queue.pop_packet(&mut scratch) {
+            let mut count = 0usize;
+            while count < PORT_QUEUE_CAPACITY {
+                let Some((timestamp_ticks, len)) = queue.pop_packet(&mut packet_buf[count]) else {
+                    break;
+                };
+                packet_meta[count] = (timestamp_ticks, len);
+                count += 1;
+            }
+            if count > 0 {
                 self.deliver_timed_packets(
                     port_index,
-                    [TimedPacket {
-                        timestamp_ticks,
-                        data: &scratch[..len],
-                    }],
+                    (0..count).map(|i| TimedPacket {
+                        timestamp_ticks: packet_meta[i].0,
+                        data: &packet_buf[i][..packet_meta[i].1],
+                    }),
                 );
-                drained += 1;
+                drained += count;
                 if self.notes.is_cancelled() {
                     return drained;
                 }
@@ -339,9 +350,49 @@ impl MultiPortAggregator {
             if queue.take_overflowed() {
                 self.handle_port_queue_overflow(port_index);
                 drained += 1;
+                if self.notes.is_cancelled() {
+                    return drained;
+                }
             }
         }
         drained
+    }
+
+    fn reset_overflowed_port(
+        &self,
+        port_count: usize,
+        decoder: &mut Decoder,
+        mpe: Option<&mut MpeDecoder>,
+        current: &mut Controllers,
+        emitted_controllers: &mut Vec<Controllers>,
+        emit: &dyn Fn(NoteEvent),
+    ) {
+        if let Some(mpe) = mpe {
+            if port_count > 1 {
+                for ch in 0_u8..16 {
+                    if let Some(active) = mpe.active_note(ch) {
+                        emit(NoteEvent::Off {
+                            channel: ch,
+                            pitch: active.pitch,
+                            velocity: 0,
+                        });
+                    }
+                }
+                mpe.reset();
+                decoder.clear_held_and_framing();
+            } else {
+                mpe.reset();
+                *current = Controllers::default();
+                self.current_packed
+                    .store(pack_controllers(*current), Ordering::Release);
+                emitted_controllers.push(*current);
+                decoder.reset(emit);
+            }
+        } else if port_count > 1 {
+            decoder.reset_port_isolated(self.filter, emit);
+        } else {
+            decoder.reset(emit);
+        }
     }
 
     fn handle_port_queue_overflow(&self, port_index: usize) {
@@ -376,32 +427,19 @@ impl MultiPortAggregator {
                     });
                 }
             };
-            if let Some(mpe) = mpe_decoders.get_mut(port_index) {
-                if port_count > 1 {
-                    for ch in 0_u8..16 {
-                        if let Some(active) = mpe.active_note(ch) {
-                            emit(NoteEvent::Off {
-                                channel: ch,
-                                pitch: active.pitch,
-                                velocity: 0,
-                            });
-                        }
-                    }
-                    mpe.reset();
-                    decoder.clear_held_and_framing();
-                } else {
-                    mpe.reset();
-                    *current = Controllers::default();
-                    self.current_packed
-                        .store(pack_controllers(*current), Ordering::Release);
-                    emitted_controllers.push(*current);
-                    decoder.reset(&emit);
-                }
-            } else if port_count > 1 {
-                decoder.reset_port_isolated(self.filter, &emit);
+            let mpe = if self.mpe.is_some() {
+                mpe_decoders.get_mut(port_index)
             } else {
-                decoder.reset(&emit);
-            }
+                None
+            };
+            self.reset_overflowed_port(
+                port_count,
+                decoder,
+                mpe,
+                current,
+                &mut emitted_controllers,
+                &emit,
+            );
             if let Some(port_snapshot) = decoder.take_held_notes() {
                 *merged_through = (*merged_through).max(port_snapshot.through());
                 let merged = HeldNotes::merge_from(
@@ -570,27 +608,14 @@ impl MultiPortAggregator {
                         }
                     }
                     if overflow {
-                        if port_count > 1 {
-                            // Release only active notes owned by this overflowing MPE port.
-                            for ch in 0_u8..16 {
-                                if let Some(active) = mpe.active_note(ch) {
-                                    emit(NoteEvent::Off {
-                                        channel: ch,
-                                        pitch: active.pitch,
-                                        velocity: 0,
-                                    });
-                                }
-                            }
-                            mpe.reset();
-                            decoder.clear_held_and_framing();
-                        } else {
-                            mpe.reset();
-                            *current = Controllers::default();
-                            self.current_packed
-                                .store(pack_controllers(*current), Ordering::Release);
-                            emitted_controllers.push(*current);
-                            decoder.reset(&emit);
-                        }
+                        self.reset_overflowed_port(
+                            port_count,
+                            decoder,
+                            Some(mpe),
+                            current,
+                            &mut emitted_controllers,
+                            &emit,
+                        );
                     }
                 } else {
                     for &byte in accepted {
@@ -613,11 +638,14 @@ impl MultiPortAggregator {
                         }
                     }
                     if overflow {
-                        if port_count > 1 {
-                            decoder.reset_port_isolated(self.filter, &emit);
-                        } else {
-                            decoder.reset(&emit);
-                        }
+                        self.reset_overflowed_port(
+                            port_count,
+                            decoder,
+                            None,
+                            current,
+                            &mut emitted_controllers,
+                            &emit,
+                        );
                     }
                 }
                 true

@@ -251,8 +251,12 @@ impl Outbox {
         self.flush(events);
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        self.ports.is_some() || self.connection.is_some()
+    }
+
     pub(crate) fn wait(&self) -> Duration {
-        if self.ports.is_some() || self.connection.is_some() {
+        if self.has_pending() {
             RETRY_INTERVAL
         } else {
             IDLE_INTERVAL
