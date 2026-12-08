@@ -245,9 +245,11 @@ impl EditorView {
                 | Request::OpenWith { .. }
                 | Request::NewWithAudioMode { .. }
                 | Request::OpenWithAudioMode { .. }
-        ) && let Some(control) = &self.persistence.bounce_control
-        {
-            control.cancel();
+        ) {
+            self.clear_queued_bounces();
+            if let Some(control) = &self.persistence.bounce_control {
+                control.cancel();
+            }
         }
         let open_save = self.persistence.project_open.permits_save()
             && matches!(

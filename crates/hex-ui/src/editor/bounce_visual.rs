@@ -142,7 +142,7 @@ impl BounceTrackProgress {
 }
 
 impl EditorView {
-    pub(in crate::editor) fn is_track_bouncing_in_place(&self, track_id: TrackId) -> bool {
+    pub(in crate::editor) fn is_track_in_active_bounce(&self, track_id: TrackId) -> bool {
         self.persistence.bounce_control.is_some()
             && self
                 .persistence
@@ -155,19 +155,58 @@ impl EditorView {
                 })
     }
 
+    pub(in crate::editor) fn is_track_bouncing_in_place(&self, track_id: TrackId) -> bool {
+        self.is_track_in_active_bounce(track_id)
+            || self.persistence.queued_bounces.iter().any(|queued| {
+                queued.in_place_display.as_ref().is_some_and(|display| {
+                    display.project_generation == self.project_generation
+                        && (display.tracks.contains_key(&track_id)
+                            || display.dimmed_descendants.contains(&track_id))
+                })
+            })
+    }
+
     pub(in crate::editor) fn in_place_bounce_track(
         &self,
         track_id: TrackId,
     ) -> Option<BounceTrackProgress> {
-        let control = self.persistence.bounce_control.as_ref()?;
-        let display = self.persistence.in_place_bounce.as_ref()?;
-        if display.project_generation != self.project_generation {
-            return None;
+        if let Some(control) = self.persistence.bounce_control.as_ref()
+            && let Some(display) = self.persistence.in_place_bounce.as_ref()
+            && display.project_generation == self.project_generation
+            && let Some(visual) = display.tracks.get(&track_id)
+        {
+            return Some(Self::active_bounce_track_progress(control, visual));
         }
-        let visual = display.tracks.get(&track_id)?;
+        let visual = self.persistence.queued_bounces.iter().find_map(|queued| {
+            let display = queued.in_place_display.as_ref()?;
+            (display.project_generation == self.project_generation)
+                .then(|| display.tracks.get(&track_id))
+                .flatten()
+        })?;
+        let cancelling = self
+            .persistence
+            .bounce_control
+            .as_ref()
+            .is_some_and(hex_session::service::ExportControl::is_cancelled);
+        Some(BounceTrackProgress {
+            state: BounceItemState::Queued,
+            fraction: 0.0,
+            arrangement_span: visual.arrangement_span,
+            arrangement_fill_fraction: 0.0,
+            filled_bins: 0,
+            peaks: [0; BOUNCE_PREVIEW_BINS],
+            clear_only: visual.clear_only,
+            cancelling,
+        })
+    }
+
+    fn active_bounce_track_progress(
+        control: &hex_session::service::ExportControl,
+        visual: &BounceTrackVisual,
+    ) -> BounceTrackProgress {
         let cancelling = control.is_cancelled();
         if visual.clear_only {
-            return Some(BounceTrackProgress {
+            return BounceTrackProgress {
                 state: BounceItemState::Queued,
                 fraction: 0.0,
                 arrangement_span: None,
@@ -176,7 +215,7 @@ impl EditorView {
                 peaks: [0; BOUNCE_PREVIEW_BINS],
                 clear_only: true,
                 cancelling,
-            });
+            };
         }
         let mut all_done = !visual.item_indices.is_empty();
         let mut any_started = false;
@@ -214,7 +253,7 @@ impl EditorView {
             Some(progress) => (progress.fill_fraction, progress.filled_bins, progress.peaks),
             None => (0.0, 0, [0; BOUNCE_PREVIEW_BINS]),
         };
-        Some(BounceTrackProgress {
+        BounceTrackProgress {
             state,
             fraction,
             arrangement_span: visual.arrangement_span,
@@ -223,7 +262,7 @@ impl EditorView {
             peaks,
             clear_only: false,
             cancelling,
-        })
+        }
     }
 
     /// Arrangement lane overlay showing pending bounce footprint, live left-to-right

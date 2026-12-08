@@ -80,6 +80,7 @@ impl EditorView {
         visible_change |= self.submit_deferred_clip_move();
         visible_change |= self.submit_queued_section();
         visible_change |= self.drain_pending_browser_insertion(cx);
+        visible_change |= self.drain_queued_bounce();
         visible_change |= self.poll_editor_audio_events(cx);
         visible_change |= self.poll_export(cx);
         visible_change |= self.poll_bounce_progress();

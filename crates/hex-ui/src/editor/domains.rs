@@ -26,7 +26,7 @@ use super::{
 };
 use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, sync::Arc};
 
 /// Piano roll and MIDI clip editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct MidiEditorState {
@@ -242,6 +242,8 @@ pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) bounce_fraction: f32,
     pub(in crate::editor) bounce_progress_revision: u64,
     pub(in crate::editor) in_place_bounce: Option<super::bounce_visual::InPlaceBounceDisplay>,
+    /// Additional bounce requests queued while another bounce is already active.
+    pub(in crate::editor) queued_bounces: VecDeque<super::bounce::QueuedBounce>,
     /// `b` is held during the active Arrangement clip drag; release bounces.
     pub(in crate::editor) drag_bounce_held: bool,
     pub(in crate::editor) pending_bounce_drop: Option<super::bounce::PendingBounceDrop>,

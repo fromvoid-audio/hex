@@ -186,13 +186,20 @@ impl EditorView {
                     .children(feedback_paint),
             );
         }
-        if let Some(control) = &self.persistence.bounce_control {
-            let phase = if control.is_cancelled() {
-                "cancelling bounce"
-            } else if self.persistence.bounce_fraction == 1.0 {
-                "finishing bounce"
+        if self.persistence.bounce_control.is_some() || !self.persistence.queued_bounces.is_empty()
+        {
+            let phase = if let Some(control) = &self.persistence.bounce_control {
+                if control.is_cancelled() {
+                    "cancelling bounce".to_owned()
+                } else if !self.persistence.queued_bounces.is_empty() {
+                    self.active_bounce_status()
+                } else if self.persistence.bounce_fraction == 1.0 {
+                    "finishing bounce".to_owned()
+                } else {
+                    "bouncing audio · escape cancels".to_owned()
+                }
             } else {
-                "bouncing audio · escape cancels"
+                self.active_bounce_status()
             };
             bar = bar.child(
                 div()
@@ -204,6 +211,7 @@ impl EditorView {
                     .overflow_hidden()
                     .bg(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .tooltip(move |_, cx| {
+                        let phase = phase.clone();
                         cx.new(|_| super::super::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
                             description: theme::text(phase),
