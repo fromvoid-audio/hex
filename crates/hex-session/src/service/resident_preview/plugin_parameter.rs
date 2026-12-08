@@ -276,7 +276,7 @@ pub(in crate::service) fn operation_using(
         let prepared = Arc::clone(&snapshot.prepared);
         *current = Some(snapshot);
         *preview = None;
-        Ok(Some((Arc::new(session.project().clone()), prepared)))
+        Ok(Some((session.project_arc(), prepared)))
     })();
     if matches!(operation, PluginGesturePreparation::Begin { .. })
         && result.is_ok()

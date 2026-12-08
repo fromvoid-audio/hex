@@ -761,25 +761,80 @@ fn save_with_hooks(
     })
 }
 
+/// Open a regular file without following a final-component symbolic link or
+/// blocking on a FIFO/named pipe (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` on Unix).
+pub fn open_regular_nofollow(path: &Path) -> std::io::Result<(File, fs::Metadata)> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|errno| {
+            if errno == rustix::io::Errno::LOOP {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "symbolic links are not permitted",
+                )
+            } else {
+                std::io::Error::from_raw_os_error(errno.raw_os_error())
+            }
+        })?;
+        File::from(fd)
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "symbolic links are not permitted",
+            ));
+        }
+        File::open(path)?
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    Ok((file, metadata))
+}
+
+/// Synchronize a directory's entries to durable storage on Unix.
+pub fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
+        File::from(fd).sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub(crate) fn finish_publication(_temporary: &Path, path: &Path) -> Result<(), FinishError> {
     // Never unlink `temporary` by pathname after publication: exclusive rename
     // already consumed it, and non-consuming modes (`fclonefileat`, exclusive
     // copy) intentionally retain an isolated stage rather than risking deletion
     // of a concurrently substituted foreign file.
-    #[cfg(unix)]
-    let sync_error = {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        File::open(parent).and_then(|file| file.sync_all()).err()
-    };
-    #[cfg(not(unix))]
-    let sync_error: Option<std::io::Error> = {
-        let _ = path;
-        None
-    };
-    if let Some(error) = sync_error {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(error) = sync_directory(parent) {
         return Err(("synchronize the project directory", error));
     }
     Ok(())

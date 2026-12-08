@@ -304,10 +304,23 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-struct Temporary(PathBuf);
+struct Temporary(Option<PathBuf>);
+impl Temporary {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+    fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or_else(|| Path::new(""))
+    }
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 impl Drop for Temporary {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -337,18 +350,19 @@ fn publish_new(path: &Path, encode: impl FnOnce() -> Result<Vec<u8>, Error>) -> 
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let temporary = stage(parent, &bytes)?;
-    let published = crate::publication::publish_new(&temporary.0, path)?;
-    let cleanup_error = published
-        .staging_remains()
-        .then(|| fs::remove_file(&temporary.0).err())
-        .flatten();
-    #[cfg(unix)]
-    let sync_error = fs::File::open(parent)
-        .and_then(|file| file.sync_all())
-        .err();
-    #[cfg(not(unix))]
-    let sync_error = None;
+    let mut temporary = stage(parent, &bytes)?;
+    let published = crate::publication::publish_new(temporary.path(), path)?;
+    let cleanup_error = if published.staging_remains() {
+        let error = fs::remove_file(temporary.path()).err();
+        if error.is_none() {
+            temporary.disarm();
+        }
+        error
+    } else {
+        temporary.disarm();
+        None
+    };
+    let sync_error = crate::files::sync_directory(parent).err();
     if let Some(source) = cleanup_error.or(sync_error) {
         return Err(Error::PublishedButNotDurable {
             path: path.into(),
@@ -370,7 +384,7 @@ fn stage(parent: &Path, bytes: &[u8]) -> Result<Temporary, Error> {
             .open(&candidate)
         {
             Ok(file) => {
-                reserved = Some((Temporary(candidate), file));
+                reserved = Some((Temporary::new(candidate), file));
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

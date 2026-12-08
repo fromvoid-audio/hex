@@ -715,4 +715,51 @@ mod tests {
         assert_eq!(fs::read(&tmp_target).unwrap(), b"untouched-tmp-target");
         assert!(tmp_dir.path().join("catalog.json").is_file());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_abandoned_stages_ignores_symlinks_and_removes_real_stages() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_sentinel = outside.path().join("keep.txt");
+        fs::write(&outside_sentinel, b"do-not-delete").unwrap();
+
+        let catalog = DevicePackageCatalog::open_and_recover(dir.path()).unwrap();
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(staging.join("stage-real")).unwrap();
+        fs::write(staging.join("stage-real/junk"), b"stale").unwrap();
+        symlink(outside.path(), staging.join("stage-symlink")).unwrap();
+
+        catalog.clean_abandoned_stages().unwrap();
+
+        assert!(
+            !staging.join("stage-real").exists(),
+            "real abandoned stage directory must be removed"
+        );
+        assert!(
+            fs::symlink_metadata(staging.join("stage-symlink")).is_ok(),
+            "symlinked stage entry must not be traversed or removed"
+        );
+        assert_eq!(
+            fs::read(&outside_sentinel).unwrap(),
+            b"do-not-delete",
+            "symlink target directory contents must remain untouched"
+        );
+
+        // Symlinked staging root itself must also be ignored safely.
+        let dir2 = tempfile::tempdir().unwrap();
+        let catalog2 = DevicePackageCatalog::open_and_recover(dir2.path()).unwrap();
+        let _ = fs::remove_dir(dir2.path().join("staging"));
+        let outside_staging = tempfile::tempdir().unwrap();
+        fs::create_dir_all(outside_staging.path().join("stage-outside")).unwrap();
+        symlink(outside_staging.path(), dir2.path().join("staging")).unwrap();
+
+        catalog2.clean_abandoned_stages().unwrap();
+        assert!(
+            outside_staging.path().join("stage-outside").is_dir(),
+            "symlinked staging root must not be entered"
+        );
+    }
 }

@@ -204,13 +204,5 @@ pub(super) fn check_cancelled(cancelled: &impl Fn() -> bool) -> io::Result<()> {
 }
 
 pub(super) fn sync_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        File::open(path)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
+    crate::files::sync_directory(path)
 }

@@ -106,7 +106,8 @@ impl Session {
             })
             .ok_or(SessionError::Invalid("verified graph edit source changed"))?
             .context();
-        if state.project.as_ref() != self.project()
+        if (!Arc::ptr_eq(&state.project, &self.project_arc())
+            && state.project.as_ref() != self.project())
             || state.audio_authoring_revision(predecessor) != Some(state.revision)
         {
             return Err(SessionError::Invalid(
@@ -313,7 +314,7 @@ impl Session {
             .checked_add(1)
             .ok_or(SessionError::Invalid("editor revision exhausted"))?;
         let source = Arc::new(CanonicalAudioSourceSnapshot::capture(
-            &Arc::new(edit.project().clone()),
+            &edit.project_arc(),
             predecessor.project_generation,
             next,
             self,

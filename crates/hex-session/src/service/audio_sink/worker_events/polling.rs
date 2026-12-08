@@ -456,7 +456,7 @@ impl WorkerEvents {
                 && stopped_restore.is_none()
                 && !self.stopped_fence.active()
                 && self.stalled_outcomes.is_empty()
-                && self.audio.as_mut().is_some_and(|audio| audio.worker_idle());
+                && self.audio.as_mut().is_none_or(|audio| audio.worker_idle());
             self.idle_polls = if idle {
                 self.idle_polls.saturating_add(1)
             } else {
@@ -483,5 +483,54 @@ impl WorkerEvents {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    #[test]
+    fn audio_none_bounded_backs_off_idle_polls() {
+        let (event_tx, _event_rx) = mpsc::sync_channel(4);
+        let (req_tx, req_rx) = mpsc::sync_channel(4);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let mut events = WorkerEvents::new(event_tx, Arc::clone(&shutdown), None);
+        let document_intent = Arc::new(AtomicU64::new(0));
+        let mut recording_barrier = super::super::recording_barrier::State::default();
+        let context = hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 0,
+        };
+
+        // Disconnect the request sender after a short delay so `next_request`
+        // completes at least two idle timeouts with `audio: None, bounded: true`.
+        let dropper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(18));
+            drop(req_tx);
+        });
+        let received = events.next_request_with_control_poll(
+            ControlPollContext {
+                requests: &req_rx,
+                document_intent: &document_intent,
+                recording_barrier: &mut recording_barrier,
+                bounded: true,
+                plugin_effect: None,
+                device_gesture_active: false,
+                tuning_gesture_active: false,
+                device_insert: None,
+                stopped_restore: None,
+                context,
+            },
+            |_, _| ControlPoll::default(),
+        );
+        dropper.join().unwrap();
+        assert!(received.is_none());
+        assert!(
+            events.idle_polls >= 1,
+            "audio: None with bounded: true must increment idle_polls instead of spinning at 200 Hz, got {}",
+            events.idle_polls
+        );
     }
 }

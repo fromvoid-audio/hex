@@ -352,9 +352,7 @@ fn publish_staged_with(
                     .map_err(|e| format!("tuning saved but temporary cleanup failed · {e}"))?;
             }
         }
-        #[cfg(unix)]
-        fs::File::open(parent)
-            .and_then(|f| f.sync_all())
+        crate::files::sync_directory(parent)
             .or_else(|error| {
                 if matches!(
                     error.kind(),

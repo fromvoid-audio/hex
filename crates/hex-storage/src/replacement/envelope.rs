@@ -479,15 +479,7 @@ pub(super) fn publish_recovery(
 }
 
 pub(crate) fn sync_parent(parent: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        File::open(parent)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = parent;
-        Ok(())
-    }
+    crate::files::sync_directory(parent)
 }
 
 #[cfg(test)]

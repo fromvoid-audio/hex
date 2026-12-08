@@ -63,7 +63,8 @@ pub use error::{JournalChange, StorageError};
 pub use extended_attributes::MetadataWarning;
 pub use files::{
     FileToken, SaveNewOutcome, load, load_with_token, matches_any_existing_file,
-    same_existing_file, save_new, save_new_with_outcome, save_new_with_token,
+    open_regular_nofollow, same_existing_file, save_new, save_new_with_outcome,
+    save_new_with_token, sync_directory,
 };
 pub(crate) use framing::{
     DecodedDocument, encode_document, encode_document_with_capacity, inspect_document_header,

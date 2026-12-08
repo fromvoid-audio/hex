@@ -385,19 +385,21 @@ impl DevicePackageCatalog {
 
     pub(super) fn clean_abandoned_stages(&self) -> Result<(), PackageInstallError> {
         let staging = self.root.join("staging");
-        if !staging.exists() {
-            return Ok(());
+        match fs::symlink_metadata(&staging) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
         }
         for entry in fs::read_dir(&staging)? {
             let entry = entry?;
-            let path = entry.path();
-            if entry
+            let is_stage_dir = entry
                 .file_name()
                 .to_str()
                 .is_some_and(|name| name.starts_with("stage-"))
-                && path.is_dir()
-            {
-                let _ = fs::remove_dir_all(&path);
+                && entry.file_type()?.is_dir();
+            if is_stage_dir {
+                let _ = fs::remove_dir_all(entry.path());
             }
         }
         Ok(())
@@ -578,22 +580,7 @@ pub(super) fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageIns
 }
 
 fn sync_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use rustix::fs::{Mode, OFlags, open};
-        let fd = open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::empty(),
-        )
-        .map_err(|errno| io::Error::from_raw_os_error(errno.raw_os_error()))?;
-        File::from(fd).sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
+    crate::files::sync_directory(path)
 }
 
 const EXCLUSIVE_LOCK_TIMEOUT: Duration = Duration::from_millis(350);

@@ -170,6 +170,13 @@ impl StagedChange {
             Self::History(edge) => edge.project(),
         }
     }
+
+    pub(super) fn project_arc(&self) -> Arc<Project> {
+        match self {
+            Self::Command(edit) => edit.project_arc(),
+            Self::History(edge) => edge.project_arc(),
+        }
+    }
 }
 
 pub(super) struct Resident {
