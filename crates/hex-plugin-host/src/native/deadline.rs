@@ -9,11 +9,11 @@ use std::{
 
 use crate::protocol::Configuration;
 
-// The paired scheduling profile admits up to thirty-two concurrent native
-// instances so multi-VST3 sessions (such as 16+ plugin projects) do not starve
-// tail instances on ordinary scheduling. Further sources still load and process
-// using high-QoS ordinary scheduling.
-pub const MAX_DEADLINE_PAIRS: usize = 32;
+// The paired scheduling profile admits up to 128 concurrent native instances
+// so large multi-VST3 sessions (40-100+ active plugins, plus transient overlap
+// during live repatching) do not starve tail instances on ordinary scheduling.
+// Further sources still load and process using high-QoS ordinary scheduling.
+pub const MAX_DEADLINE_PAIRS: usize = 128;
 
 // Supported low-latency hardware periods admitted for Mach time-constraint
 // scheduling (500 us..=12 ms: covers 44.1/48/88.2/96 kHz at 64/128/256 frames
@@ -116,11 +116,17 @@ mod tests {
     fn permits_admit_up_to_cap_and_release_on_drop() {
         let _serial = PERMIT_TEST_LOCK.lock().unwrap();
         let cfg = config(256, 44_100.0);
+        const {
+            assert!(
+                MAX_DEADLINE_PAIRS >= 128,
+                "cap must admit at least 128 concurrent VST3 instances for large sessions"
+            );
+        }
         let baseline = RESERVED_PAIRS.load(Relaxed);
         let available = MAX_DEADLINE_PAIRS.saturating_sub(baseline);
         assert!(
-            available >= 16,
-            "cap must admit at least 16 concurrent VST3 instances"
+            available >= 64,
+            "cap must admit large multi-VST3 sessions without starving tail instances"
         );
         let mut permits = Vec::with_capacity(available);
         for _ in 0..available {

@@ -199,10 +199,11 @@ struct AudioLane {
     void run() {
         bool started = false;
         try {
-            // Match the Rust transport worker's high QoS baseline so
-            // instances beyond MAX_DEADLINE_PAIRS and post-idle wakeups
-            // stay off background/efficiency throttling.
-            if (!state.offline) (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+            // Elevate the live audio lane's non-RT baseline to user-interactive
+            // QoS so instances beyond MAX_DEADLINE_PAIRS and post-idle wakeups
+            // stay off background/efficiency throttling and are not deprioritized
+            // below host UI repaints.
+            if (!state.offline) (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
             started = state.instance.start_processing();
             if (!started) state.worker_failure.store(Processing);
             state.startup.store(started ? 1 : 2, std::memory_order_release);
