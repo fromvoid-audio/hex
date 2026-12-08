@@ -715,6 +715,8 @@ impl EditorView {
         } else if recovering_refused_time_copy {
             self.status = "restarting audio · time will be duplicated when ready".into();
         }
+        let bounce_had_error =
+            bounce_completed && (event.error.is_some() || event.project_replaced);
         if let Some(error) = event
             .error
             .filter(|_| !recovering_refused_time_copy && !recovering_refused_resize)
@@ -786,6 +788,13 @@ impl EditorView {
         }
         self.start_ahead_time_duplicate();
         self.continue_time_duplicate(time_duplicate_repeats);
+        if bounce_completed {
+            if bounce_had_error {
+                self.clear_queued_bounces();
+            } else {
+                self.drain_queued_bounce();
+            }
+        }
         successfully_opened_path
     }
 }

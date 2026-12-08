@@ -10,7 +10,39 @@ use gpui::{KeyUpEvent, Window};
 use hex_project::{BounceAdoption, BounceDrop, BounceTarget, TrackId};
 use hex_session::service::{Event, ExportControl, Request};
 
+/// Upper bound on bounces queued behind an active bounce.
+pub(in crate::editor) const MAX_QUEUED_BOUNCES: usize = hex_project::MAX_TRACKS;
+
 const DRAG_BOUNCE_HINT: &str = "b held · drop bounces the dragged clips · release b to move";
+
+/// A bounce request queued while another bounce is already in flight.
+///
+/// Re-validated against the newly committed project revision once the active
+/// bounce completes so each queued bounce runs atomically in FIFO order.
+pub(in crate::editor) struct QueuedBounce {
+    pub(in crate::editor) project_generation: u64,
+    pub(in crate::editor) target: BounceTarget,
+    pub(in crate::editor) in_place: bool,
+    pub(in crate::editor) adoption: BounceAdoption,
+    pub(in crate::editor) control: ExportControl,
+    pub(in crate::editor) in_place_display: Option<super::bounce_visual::InPlaceBounceDisplay>,
+    pub(in crate::editor) pending_drop: Option<PendingBounceDrop>,
+}
+
+impl QueuedBounce {
+    fn retire(mut self) {
+        self.control.cancel();
+        if let Some(drop) = self.pending_drop.take() {
+            drop.drag.retire();
+        }
+    }
+}
+
+enum BounceStart {
+    Started(ExportControl),
+    Queued,
+    Rejected,
+}
 
 /// Released bounce drop: the frozen destination keeps painting, with sources
 /// visible, until its own bounce job's terminal installs the adopted state.
@@ -67,6 +99,15 @@ impl EditorView {
                         .is_some_and(|active| active.same_job(&p.control))
             })
             .map(|p| &p.drag)
+            .or_else(|| {
+                self.persistence.queued_bounces.iter().find_map(|queued| {
+                    queued
+                        .pending_drop
+                        .as_ref()
+                        .filter(|p| p.drag.project_generation == self.project_generation)
+                        .map(|p| &p.drag)
+                })
+            })
     }
 
     /// Validate and submit a held-`b` drop; the sources never move.
@@ -109,16 +150,26 @@ impl EditorView {
         };
         active.copy_modifier.set(true);
         active.preview.set(Some(preview));
-        self.start_arrangement_bounce(target, false, BounceAdoption::Drop(drop));
-        match self.persistence.bounce_control.clone() {
-            Some(control) => {
+        match self.start_arrangement_bounce(target, false, BounceAdoption::Drop(drop)) {
+            BounceStart::Started(control) => {
                 self.persistence.pending_bounce_drop = Some(PendingBounceDrop {
                     drag: active,
                     control,
                     cursor_epoch: self.interaction.selection_intent_epoch,
                 });
             }
-            None => active.retire(),
+            BounceStart::Queued => {
+                if let Some(queued) = self.persistence.queued_bounces.back_mut() {
+                    queued.pending_drop = Some(PendingBounceDrop {
+                        drag: active,
+                        control: queued.control.clone(),
+                        cursor_epoch: self.interaction.selection_intent_epoch,
+                    });
+                } else {
+                    active.retire();
+                }
+            }
+            BounceStart::Rejected => active.retire(),
         }
     }
 
@@ -202,13 +253,8 @@ impl EditorView {
         self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks);
     }
 
-    fn start_arrangement_bounce(
-        &mut self,
-        target: BounceTarget,
-        in_place: bool,
-        adoption: BounceAdoption,
-    ) {
-        if self.edit_pending()
+    fn bounce_blocked_by_gesture(&self) -> bool {
+        self.edit_blocked_outside_request_queue()
             || self.interaction.arrangement_pan.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.browser.active_audio_drag.is_some()
@@ -224,7 +270,6 @@ impl EditorView {
             || self.timeline_nav.sections.held()
             || self.section_install_pending()
             || self.scrub_active()
-            || self.persistence.bounce_control.is_some()
             || self.midi_editor.note_gesture.is_some()
             || self.midi_editor.group_gesture.is_some()
             || self.midi_editor.stroke.is_some()
@@ -232,38 +277,98 @@ impl EditorView {
             || self.midi_editor.time_selection.gesture.is_some()
             || self.audio_detail.event.gesture.is_some()
             || self.clip_loop_held()
+    }
+
+    pub(in crate::editor) fn active_bounce_status(&self) -> String {
+        let queued = self.persistence.queued_bounces.len();
+        if self
+            .persistence
+            .bounce_control
+            .as_ref()
+            .is_some_and(ExportControl::is_cancelled)
         {
-            self.error = Some("finish or cancel the current edit before bouncing".into());
-            return;
+            "cancelling bounce".into()
+        } else if queued > 0 {
+            format!("bouncing audio · {queued} queued · escape cancels")
+        } else {
+            "bouncing audio · escape cancels".into()
         }
-        let Some(state) = &self.state else {
-            return;
-        };
-        let plan = match state
-            .project
-            .validate_bounce_adoption(&target, in_place, adoption)
-            .and_then(|()| state.project.plan_arrangement_bounce(&target, in_place))
-        {
-            Ok(plan) => plan,
-            Err(reason) => {
-                self.error = Some(reason.to_string().into());
-                return;
+    }
+
+    fn filter_in_place_bounce_target(
+        &self,
+        target: BounceTarget,
+        in_place: bool,
+    ) -> Result<BounceTarget, &'static str> {
+        if !in_place || !target.is_whole_track() {
+            return Ok(target);
+        }
+        match target {
+            BounceTarget::Track(id) => {
+                if self.is_track_in_active_bounce(id) {
+                    Err("track is already bouncing")
+                } else if self.is_track_bouncing_in_place(id) {
+                    Err("track is already queued to bounce")
+                } else {
+                    Ok(BounceTarget::Track(id))
+                }
             }
+            BounceTarget::Tracks(ids) => {
+                let remaining: Vec<_> = ids
+                    .into_iter()
+                    .filter(|id| !self.is_track_bouncing_in_place(*id))
+                    .collect();
+                match remaining.as_slice() {
+                    [] => Err("selected tracks are already bouncing or queued"),
+                    [only] => Ok(BounceTarget::Track(*only)),
+                    _ => Ok(BounceTarget::Tracks(remaining)),
+                }
+            }
+            other => Ok(other),
+        }
+    }
+
+    fn plan_bounce_display(
+        &self,
+        target: &BounceTarget,
+        in_place: bool,
+        adoption: BounceAdoption,
+    ) -> Result<Option<(u64, Option<super::bounce_visual::InPlaceBounceDisplay>)>, String> {
+        let Some(state) = &self.state else {
+            return Ok(None);
         };
-        let in_place_display = (in_place && target.is_whole_track())
+        let plan = state
+            .project
+            .validate_bounce_adoption(target, in_place, adoption)
+            .and_then(|()| state.project.plan_arrangement_bounce(target, in_place))
+            .map_err(|reason| reason.to_string())?;
+        let display = (in_place && target.is_whole_track())
             .then(|| {
                 super::bounce_visual::InPlaceBounceDisplay::from_plan(
                     self.project_generation,
                     &state.project,
-                    &target,
+                    target,
                     &plan,
                 )
             })
             .flatten();
-        let control = ExportControl::default();
+        Ok(Some((state.revision, display)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn submit_bounce_job(
+        &mut self,
+        revision: u64,
+        target: BounceTarget,
+        in_place: bool,
+        adoption: BounceAdoption,
+        control: ExportControl,
+        in_place_display: Option<super::bounce_visual::InPlaceBounceDisplay>,
+        pending_drop: Option<PendingBounceDrop>,
+    ) -> bool {
         if self.enqueue(Request::BounceArrangement {
             project_generation: self.project_generation,
-            revision: state.revision,
+            revision,
             target,
             in_place,
             adoption,
@@ -273,8 +378,172 @@ impl EditorView {
             self.persistence.bounce_progress_revision = 0;
             self.persistence.in_place_bounce = in_place_display;
             self.persistence.bounce_control = Some(control);
-            self.status = "bouncing audio · escape cancels".into();
+            if pending_drop.is_some() {
+                self.persistence.pending_bounce_drop = pending_drop;
+            }
+            self.status = self.active_bounce_status();
+            true
+        } else {
+            if let Some(drop) = pending_drop {
+                drop.drag.retire();
+            }
+            false
         }
+    }
+
+    fn start_arrangement_bounce(
+        &mut self,
+        target: BounceTarget,
+        in_place: bool,
+        adoption: BounceAdoption,
+    ) -> BounceStart {
+        let bounce_active = self.persistence.bounce_control.is_some()
+            || !self.persistence.queued_bounces.is_empty();
+        if bounce_active {
+            if self
+                .persistence
+                .bounce_control
+                .as_ref()
+                .is_some_and(ExportControl::is_cancelled)
+            {
+                self.error = Some("wait for bounce cancellation to finish".into());
+                return BounceStart::Rejected;
+            }
+            let max_in_flight = usize::from(self.persistence.bounce_control.is_some());
+            let non_bounce_requests = self
+                .worker_requests_pending
+                .saturating_add(self.pending_requests.len())
+                > max_in_flight;
+            if self.bounce_blocked_by_gesture() || non_bounce_requests {
+                self.error = Some("finish or cancel the current edit before bouncing".into());
+                return BounceStart::Rejected;
+            }
+            if self.persistence.queued_bounces.len() >= MAX_QUEUED_BOUNCES {
+                self.error = Some("bounce queue full · wait for active bounce to finish".into());
+                return BounceStart::Rejected;
+            }
+            let target = match self.filter_in_place_bounce_target(target, in_place) {
+                Ok(target) => target,
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    return BounceStart::Rejected;
+                }
+            };
+            let in_place_display = match self.plan_bounce_display(&target, in_place, adoption) {
+                Ok(Some((_, display))) => display,
+                Ok(None) => return BounceStart::Rejected,
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    return BounceStart::Rejected;
+                }
+            };
+            self.persistence.queued_bounces.push_back(QueuedBounce {
+                project_generation: self.project_generation,
+                target,
+                in_place,
+                adoption,
+                control: ExportControl::default(),
+                in_place_display,
+                pending_drop: None,
+            });
+            self.error = None;
+            self.status = self.active_bounce_status();
+            self.wake_poll();
+            return BounceStart::Queued;
+        }
+        if self.edit_pending() || self.bounce_blocked_by_gesture() {
+            self.error = Some("finish or cancel the current edit before bouncing".into());
+            return BounceStart::Rejected;
+        }
+        let (revision, in_place_display) =
+            match self.plan_bounce_display(&target, in_place, adoption) {
+                Ok(Some(planned)) => planned,
+                Ok(None) => return BounceStart::Rejected,
+                Err(reason) => {
+                    self.error = Some(reason.into());
+                    return BounceStart::Rejected;
+                }
+            };
+        let control = ExportControl::default();
+        if self.submit_bounce_job(
+            revision,
+            target,
+            in_place,
+            adoption,
+            control.clone(),
+            in_place_display,
+            None,
+        ) {
+            BounceStart::Started(control)
+        } else {
+            BounceStart::Rejected
+        }
+    }
+
+    /// Start the next queued bounce once the previous bounce has completed and
+    /// no transient edit or gesture is blocking admission.
+    pub(super) fn drain_queued_bounce(&mut self) -> bool {
+        if self.persistence.bounce_control.is_some() {
+            return false;
+        }
+        let mut changed = false;
+        while let Some(front) = self.persistence.queued_bounces.front() {
+            if front.project_generation != self.project_generation {
+                if let Some(stale) = self.persistence.queued_bounces.pop_front() {
+                    stale.retire();
+                    changed = true;
+                }
+            } else {
+                break;
+            }
+        }
+        if self.persistence.queued_bounces.is_empty()
+            || self.edit_pending()
+            || self.bounce_blocked_by_gesture()
+        {
+            return changed;
+        }
+        let Some(mut queued) = self.persistence.queued_bounces.pop_front() else {
+            return changed;
+        };
+        let planned = self.plan_bounce_display(&queued.target, queued.in_place, queued.adoption);
+        let Some((revision, in_place_display)) = (match planned {
+            Ok(planned) => planned,
+            Err(reason) => {
+                queued.retire();
+                self.clear_queued_bounces();
+                self.error = Some(reason.into());
+                return true;
+            }
+        }) else {
+            queued.retire();
+            self.clear_queued_bounces();
+            return true;
+        };
+        let pending_drop = queued.pending_drop.take();
+        if !self.submit_bounce_job(
+            revision,
+            queued.target,
+            queued.in_place,
+            queued.adoption,
+            queued.control.clone(),
+            in_place_display,
+            pending_drop,
+        ) {
+            queued.control.cancel();
+            self.clear_queued_bounces();
+        }
+        true
+    }
+
+    pub(super) fn clear_queued_bounces(&mut self) -> bool {
+        if self.persistence.queued_bounces.is_empty() {
+            return false;
+        }
+        while let Some(queued) = self.persistence.queued_bounces.pop_front() {
+            queued.retire();
+        }
+        true
     }
 
     pub(super) fn poll_bounce_progress(&mut self) -> bool {
@@ -296,10 +565,15 @@ impl EditorView {
     }
 
     pub(super) fn cancel_bounce(&mut self) -> bool {
+        let cleared_queue = self.clear_queued_bounces();
         if let Some(control) = &self.persistence.bounce_control
             && control.cancel()
         {
             self.status = "cancelling bounce".into();
+            return true;
+        }
+        if cleared_queue {
+            self.status = "bounce cancelled".into();
             return true;
         }
         false
@@ -307,8 +581,9 @@ impl EditorView {
 
     /// A refused or disconnected job has no terminal to release its UI.
     pub(super) fn abandon_bounce(&mut self) -> bool {
+        let cleared_queue = self.clear_queued_bounces();
         let Some(control) = self.persistence.bounce_control.take() else {
-            return false;
+            return cleared_queue;
         };
         control.cancel();
         self.persistence.bounce_fraction = 0.0;
@@ -1876,6 +2151,308 @@ mod tests {
                 v.state.as_ref().unwrap().project.snapshot().tracks,
                 bounced.tracks
             );
+        });
+    }
+
+    #[gpui::test]
+    fn bounce_in_place_while_another_bounce_is_active_queues_and_runs_sequentially(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (t0, t1, original) = editor.update(&mut visual, |v, cx| {
+            v.viewport = Some(crate::editor::viewport::Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            let state = v.state.as_ref().unwrap();
+            let t0 = state.project.tracks()[0].id();
+            let t1 = state.project.tracks()[1].id();
+            let rev = state.revision;
+            let generation = v.project_generation;
+            let original = state.project.snapshot();
+            // Trigger bounce #1 on t0.
+            v.bounce_tracks_in_place(&[t0], generation, rev);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_some());
+            assert!(v.is_track_in_active_bounce(t0));
+            assert_eq!(v.worker_requests_pending, 1);
+
+            // Trigger bounce #2 on t1 while bounce #1 is still in flight.
+            v.bounce_tracks_in_place(&[t1], generation, rev);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+            assert_eq!(v.status, "bouncing audio · 1 queued · escape cancels");
+            assert!(v.is_track_bouncing_in_place(t1));
+            assert_eq!(
+                v.in_place_bounce_track(t1).unwrap().state,
+                hex_session::service::BounceItemState::Queued
+            );
+
+            // Duplicate triggers on active/queued tracks are rejected without duplicating the queue.
+            v.bounce_tracks_in_place(&[t0], generation, rev);
+            assert_eq!(
+                v.error.as_ref().map(|e| e.to_string()).as_deref(),
+                Some("track is already bouncing")
+            );
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+            v.bounce_tracks_in_place(&[t1], generation, rev);
+            assert_eq!(
+                v.error.as_ref().map(|e| e.to_string()).as_deref(),
+                Some("track is already queued to bounce")
+            );
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+            v.error = None;
+            cx.notify();
+            (t0, t1, original)
+        });
+        visual.run_until_parked();
+        let sel = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-overlay-{}", t0.value())))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-overlay-{}", t1.value())))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-pending-{}", t1.value())))
+                .is_some()
+        );
+
+        // Drain both bounces sequentially.
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_none());
+            assert!(v.persistence.queued_bounces.is_empty());
+            assert!(v.persistence.in_place_bounce.is_none());
+            assert_eq!(v.status, "arrangement bounced to audio");
+            let p = &v.state.as_ref().unwrap().project;
+            for track_id in [t0, t1] {
+                let row = p.track(track_id).unwrap();
+                assert_eq!(row.clips().len(), 1);
+                assert!(row.midi_clips().is_empty());
+                assert!(row.devices().is_empty() && row.instrument().is_none());
+            }
+        });
+
+        // Each queued bounce commits its own clean undo step.
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.track(t0).unwrap().clips().len(), 1);
+            assert_eq!(p.track(t1).unwrap().midi_clips().len(), 1);
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                original.tracks
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn escape_cancels_active_bounce_and_clears_queued_bounces(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (t1, job) = editor.update(&mut visual, |v, cx| {
+            v.viewport = Some(crate::editor::viewport::Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            let state = v.state.as_ref().unwrap();
+            let t0 = state.project.tracks()[0].id();
+            let t1 = state.project.tracks()[1].id();
+            let rev = state.revision;
+            let generation = v.project_generation;
+            let target = hex_project::BounceTarget::Track(t0);
+            let plan = state
+                .project
+                .plan_arrangement_bounce(&target, true)
+                .unwrap();
+            let job = hex_session::service::ExportControl::default();
+            job.prepare_bounce_items(plan.len()).unwrap();
+            v.persistence.in_place_bounce =
+                crate::editor::bounce_visual::InPlaceBounceDisplay::from_plan(
+                    generation,
+                    &state.project,
+                    &target,
+                    &plan,
+                );
+            v.persistence.bounce_control = Some(job.clone());
+            v.bounce_tracks_in_place(&[t1], generation, rev);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+            cx.notify();
+            (t1, job)
+        });
+        visual.run_until_parked();
+        let sel = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-overlay-{}", t1.value())))
+                .is_some()
+        );
+
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        editor.update(&mut visual, |v, _| {
+            assert!(job.is_cancelled());
+            assert!(v.persistence.queued_bounces.is_empty());
+            assert_eq!(v.status, "cancelling bounce");
+            let rev = v.state.as_ref().unwrap().revision;
+            let generation = v.project_generation;
+            v.bounce_tracks_in_place(&[t1], generation, rev);
+            assert_eq!(
+                v.error.as_ref().map(|e| e.to_string()).as_deref(),
+                Some("wait for bounce cancellation to finish")
+            );
+            assert!(v.persistence.queued_bounces.is_empty());
+        });
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-track-overlay-{}", t1.value())))
+                .is_none()
+        );
+    }
+
+    #[gpui::test]
+    fn queued_clip_selection_bounce_runs_after_active_bounce_and_respects_other_edit_gates(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, _, midi, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let (t0, rev, generation) = editor.read_with(&visual, |v, _| {
+            let state = v.state.as_ref().unwrap();
+            (
+                state.project.tracks()[0].id(),
+                state.revision,
+                v.project_generation,
+            )
+        });
+
+        // A non-bounce pending edit still refuses bounce admission.
+        editor.update(&mut visual, |v, _| {
+            v.worker_requests_pending = 1;
+            v.bounce_tracks_in_place(&[t0], generation, rev);
+            assert_eq!(
+                v.error.as_ref().map(|e| e.to_string()).as_deref(),
+                Some("finish or cancel the current edit before bouncing")
+            );
+            assert!(v.persistence.bounce_control.is_none());
+            assert!(v.persistence.queued_bounces.is_empty());
+            v.worker_requests_pending = 0;
+            v.error = None;
+        });
+
+        // Start in-place bounce on t0, then queue a cmd-b selection bounce on the MIDI clip.
+        click(&mut visual, midi, false);
+        editor.update(&mut visual, |v, _| {
+            v.bounce_tracks_in_place(&[t0], generation, rev);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_some());
+        });
+        visual.simulate_keystrokes("cmd-b");
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+        });
+
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_none());
+            assert!(v.persistence.queued_bounces.is_empty());
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.tracks().len(), 3);
+            assert_eq!(p.track(t0).unwrap().clips().len(), 1);
+            assert!(p.track(t0).unwrap().devices().is_empty());
+            assert_eq!(p.tracks()[2].clips().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn active_bounce_failure_clears_queued_bounces_without_hiding_error(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        editor.update(&mut visual, |v, _| {
+            let state = std::sync::Arc::clone(v.state.as_ref().unwrap());
+            let t1 = state.project.tracks()[1].id();
+            let rev = state.revision;
+            let generation = v.project_generation;
+            let active = hex_session::service::ExportControl::default();
+            v.persistence.bounce_control = Some(active.clone());
+            v.worker_requests_pending = 1;
+            v.bounce_tracks_in_place(&[t1], generation, rev);
+            assert_eq!(v.persistence.queued_bounces.len(), 1);
+
+            let failed = hex_session::service::Event {
+                state,
+                playback: None,
+                status: None,
+                error: Some("simulated bounce failure".into()),
+                resident_edit_source_unavailable: None,
+                recovery_failure: None,
+                request_complete: true,
+                sampler_load_complete: None,
+                sampler_edit_complete: None,
+                plugin_effect_complete: Vec::new(),
+                device_insert_proposal_complete: None,
+                device_insert_confirmation: None,
+                device_insert_complete: None,
+                plugin_parameter_observation: false,
+                plugin_parameters: None,
+                plugin_parameter_conversion: None,
+                computer_keyboard_complete: None,
+                midi_take_complete: None,
+                device_automation_take_complete: None,
+                tuning_audition_complete: None,
+                live_expression_complete: None,
+                live_expression_note_only: None,
+                bounce_complete: Some(active),
+                audio_batch_complete: None,
+                audio_batch_failure: None,
+                import_truncation: None,
+                save_complete: false,
+                save_correlation: None,
+                document_format_upgrade_required: false,
+                save_confirmation_required: false,
+                open_complete: false,
+                project_replaced: false,
+                stopped_playback_restore_complete: false,
+                stopped_playback_restore_cancelled: false,
+                created: None,
+                duplicate_complete: false,
+                restore_complete: None,
+                device_preview: None,
+                tuning_preview: None,
+                tuning_gesture_ack: None,
+                tuning_gesture_request: false,
+                active_tuning_gesture: None,
+                tuning_library: None,
+                gesture_ack: None,
+                gesture_protocol_ack: false,
+                gesture_request: false,
+                active_device_gesture: None,
+            };
+            v.receive(failed);
+            assert!(v.persistence.bounce_control.is_none());
+            assert!(v.persistence.queued_bounces.is_empty());
+            assert_eq!(
+                v.error.as_ref().map(|e| e.to_string()).as_deref(),
+                Some("simulated bounce failure")
+            );
+            assert_eq!(v.status, "arrangement was not bounced");
         });
     }
 }
