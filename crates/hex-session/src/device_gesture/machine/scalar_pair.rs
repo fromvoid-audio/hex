@@ -155,7 +155,7 @@ impl GestureMachine {
         if sequence == 0 || sequence < active.sequence {
             return Err(SessionError::Invalid("device gesture commit is stale"));
         }
-        let before = session.project().clone();
+        let before = session.project_arc();
         let (_, prepared) = prepare(
             session,
             GesturePreparation::Commit(GestureSnapshot {
@@ -166,7 +166,7 @@ impl GestureMachine {
             }),
         )?
         .ok_or(SessionError::Invalid("gesture commit produced no revision"))?;
-        outcome.canonical_changed = session.project() != &before;
+        outcome.canonical_changed = session.project_changed_since(&before);
         outcome.playback = Some(prepared);
         self.active = None;
         Ok(())
@@ -194,7 +194,7 @@ impl GestureMachine {
         if sequence == 0 || sequence < active.sequence {
             return Err(SessionError::Invalid("device gesture commit is stale"));
         }
-        let before = session.project().clone();
+        let before = session.project_arc();
         let (_, prepared) = prepare(
             session,
             GesturePreparation::Commit(GestureSnapshot {
@@ -209,7 +209,7 @@ impl GestureMachine {
             }),
         )?
         .ok_or(SessionError::Invalid("gesture commit produced no revision"))?;
-        outcome.canonical_changed = session.project() != &before;
+        outcome.canonical_changed = session.project_changed_since(&before);
         outcome.playback = Some(prepared);
         self.active = None;
         Ok(())

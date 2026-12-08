@@ -96,7 +96,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::Edit(command) if !ctx.meta.pending_unit_originals.is_empty() => {
             let originals = std::mem::take(&mut ctx.meta.pending_unit_originals);
-            let before = ctx.worker.doc.session.project().clone();
+            let before = ctx.worker.doc.session.project_arc();
             match resident_audio::execute_command_with_originals(
                 &mut ctx.worker.doc.session,
                 command,
@@ -125,7 +125,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 },
                 &mut ctx.worker.media.resident_snapshot,
             ) {
-                Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
+                Ok((result, prepared)) if ctx.worker.doc.session.project_changed_since(&before) => {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
                     if !ctx.meta.replacing_catalog_instrument {
@@ -464,7 +464,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     stop_frame,
                 ) {
                     Ok(Some(command)) => {
-                        let before = ctx.worker.doc.session.project().clone();
+                        let before = ctx.worker.doc.session.project_arc();
                         match resident_audio::execute_command(
                             &mut ctx.worker.doc.session,
                             command,
@@ -491,7 +491,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             ),
                         ) {
                             Ok((result, prepared))
-                                if ctx.worker.doc.session.project() != &before =>
+                                if ctx.worker.doc.session.project_changed_since(&before) =>
                             {
                                 ctx.worker.doc.unsaved = true;
                                 ctx.outcome.canonical.replacement_revision = Some(prepared);

@@ -129,11 +129,11 @@ pub(super) fn default_preparation(
                     previous.map(Arc::as_ref),
                 )
             }?;
-            Ok(Some((Arc::new(session.project().clone()), prepared)))
+            Ok(Some((session.project_arc(), prepared)))
         }
-        GesturePreparation::Restore(_) => Ok(
-            previous.map(|prepared| (Arc::new(session.project().clone()), Arc::clone(prepared)))
-        ),
+        GesturePreparation::Restore(_) => {
+            Ok(previous.map(|prepared| (session.project_arc(), Arc::clone(prepared))))
+        }
     }
 }
 

@@ -110,22 +110,23 @@ impl WorkerLoop {
                             sink,
                             verified_available,
                         );
-                        let verified_gain_pending = verified_gain_lane.drive(
+                        let verified_gain_pending = verified_gain_lane.drive_for_session(
                             clip_audition,
                             state,
-                            session.project(),
+                            session,
                             context,
                             sink,
                             verified_available,
                         );
-                        let verified_play_start_pending = verified_play_start_lane.drive(
-                            clip_audition,
-                            state,
-                            session.project(),
-                            context,
-                            sink,
-                            verified_available,
-                        );
+                        let verified_play_start_pending = verified_play_start_lane
+                            .drive_for_session(
+                                clip_audition,
+                                state,
+                                session,
+                                context,
+                                sink,
+                                verified_available,
+                            );
                         let clip_pending = clip_audition_lane
                             .drive(clip_audition::AuditionDriveContext {
                             mailbox: clip_audition,

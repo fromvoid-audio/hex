@@ -609,7 +609,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             );
             match candidate {
                 Ok(prepared_cmd) => {
-                    let before = ctx.worker.doc.session.project().clone();
+                    let before = ctx.worker.doc.session.project_arc();
                     match resident_audio::execute_command_with_originals(
                         &mut ctx.worker.doc.session,
                         prepared_cmd.command,
@@ -638,7 +638,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         },
                         &mut ctx.worker.media.resident_snapshot,
                     ) {
-                        Ok((_, prepared)) if ctx.worker.doc.session.project() != &before => {
+                        Ok((_, prepared))
+                            if ctx.worker.doc.session.project_changed_since(&before) =>
+                        {
                             ctx.worker.doc.unsaved = true;
                             ctx.outcome.canonical.replacement_revision = Some(prepared);
                             ctx.outcome.status =

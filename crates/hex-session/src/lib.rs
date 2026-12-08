@@ -430,6 +430,19 @@ impl Session {
         self.editor.project_arc()
     }
 
+    /// Validate and stage one preview command without constructing a throwaway
+    /// `Editor` or cloning `Project` on no-ops.
+    pub(crate) fn stage_preview(&self, command: Command) -> Result<Arc<Project>, SessionError> {
+        self.editor.stage_preview(command).map_err(Into::into)
+    }
+
+    /// Compare the current canonical project against a captured `before` handle,
+    /// using an `O(1)` `Arc::ptr_eq` fast path before falling back to value equality.
+    pub(crate) fn project_changed_since(&self, before: &Arc<Project>) -> bool {
+        let after = self.project_arc();
+        !Arc::ptr_eq(before, &after) && *after != **before
+    }
+
     /// Monotonic history revision incremented on every committed edit, undo, or redo.
     pub fn history_revision(&self) -> u64 {
         self.editor.history_revision()

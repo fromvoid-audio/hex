@@ -392,15 +392,12 @@ impl TuningGestureMachine {
                         previous.map(Arc::as_ref),
                         |source, target, prepared| finish(source, target, prepared),
                     )?;
-                    Ok(Some((Arc::new(session.project().clone()), prepared)))
+                    Ok(Some((session.project_arc(), prepared)))
                 }
                 TuningPreparation::Restore => {
                     if let Some(prepared) = previous {
                         finish(session.project(), session.project(), prepared)?;
-                        Ok(Some((
-                            Arc::new(session.project().clone()),
-                            Arc::clone(prepared),
-                        )))
+                        Ok(Some((session.project_arc(), Arc::clone(prepared))))
                     } else {
                         Ok(None)
                     }
@@ -518,7 +515,7 @@ impl TuningGestureMachine {
                     return Err(SessionError::Invalid("tuning gesture update is stale"));
                 }
                 if terminal {
-                    let before = session.project().clone();
+                    let before = session.project_arc();
                     let (_, prepared) = prepare(
                         session,
                         TuningPreparation::Commit(TuningGestureSnapshot {
@@ -528,7 +525,7 @@ impl TuningGestureMachine {
                         }),
                     )?
                     .ok_or(SessionError::Invalid("tuning commit produced no revision"))?;
-                    outcome.canonical_changed = session.project() != &before;
+                    outcome.canonical_changed = session.project_changed_since(&before);
                     outcome.playback = Some(prepared);
                     self.active = None;
                     self.initial = None;

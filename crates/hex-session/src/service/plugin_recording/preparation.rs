@@ -671,7 +671,7 @@ impl Preparation<'_> {
                 "canonical plugin playback is unavailable",
             ))?;
             Ok(Some((
-                Arc::new(session.project().clone()),
+                session.project_arc(),
                 Arc::clone(&prepared.prepared),
             )))
         })();

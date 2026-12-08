@@ -582,19 +582,15 @@ impl Session {
             | crate::device_gesture::GesturePreparation::UnchangedPairPreview(draft) => {
                 let command = crate::device_gesture::command_for_snapshot(self, draft)?;
                 self.validate_prepared_command(&command)?;
-                let mut preview = hex_project::Editor::new(self.project().clone(), 1)?;
-                preview.execute(command)?;
+                let candidate = self.stage_preview(command)?;
                 let prepared = self.prepare_verified_edit_revision(
-                    preview.project(),
+                    &candidate,
                     previous.map(Arc::as_ref),
                     context,
                     None,
                     sink,
                 )?;
-                Ok(Some((
-                    Arc::new(preview.project().clone()),
-                    Arc::new(prepared),
-                )))
+                Ok(Some((candidate, Arc::new(prepared))))
             }
             crate::device_gesture::GesturePreparation::Commit(draft) => {
                 let command = crate::device_gesture::command_for_snapshot(self, draft)?;
@@ -611,11 +607,10 @@ impl Session {
                     sink,
                 )?;
                 self.editor.commit_staged_edit(edit)?;
-                Ok(Some((Arc::new(self.project().clone()), Arc::new(prepared))))
+                Ok(Some((self.project_arc(), Arc::new(prepared))))
             }
             crate::device_gesture::GesturePreparation::Restore(_) => {
-                Ok(previous
-                    .map(|prepared| (Arc::new(self.project().clone()), Arc::clone(prepared))))
+                Ok(previous.map(|prepared| (self.project_arc(), Arc::clone(prepared))))
             }
         }
     }

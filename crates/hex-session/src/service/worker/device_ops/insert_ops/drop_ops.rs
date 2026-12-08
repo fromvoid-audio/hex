@@ -269,7 +269,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             };
             match command {
                 Ok(prepared) => {
-                    let before_project = ctx.worker.doc.session.project().clone();
+                    let before_project = ctx.worker.doc.session.project_arc();
                     match resident_audio::device_insert::submit_browser_edit_with_originals(
                         &mut ctx.worker.doc.session,
                         prepared.command,
@@ -308,7 +308,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 Some("device edit pending · waiting for audio".into());
                         }
                         Ok(BrowserEdit::Applied(_, prepared))
-                            if ctx.worker.doc.session.project() != &before_project =>
+                            if ctx
+                                .worker
+                                .doc
+                                .session
+                                .project_changed_since(&before_project) =>
                         {
                             ctx.worker.doc.unsaved = true;
                             ctx.outcome.canonical.replacement_revision = Some(prepared);

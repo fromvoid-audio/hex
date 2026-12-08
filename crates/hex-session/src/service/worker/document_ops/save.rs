@@ -379,86 +379,95 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.doc.recovery.as_deref(),
                 )
             });
-            match (ctx.worker.doc.document.as_mut(), image) {
-                (None, _) => {
-                    ctx.outcome.error =
-                        Some("cannot save current project before it has a file path".into())
-                }
-                (_, Err(reason)) => ctx.outcome.error = Some(reason),
-                (Some(_), Ok(_)) if stale_consent => {
-                    ctx.outcome.error = Some("project changed · format upgrade cancelled".into());
-                }
-                (Some(handle), Ok(image))
-                    if !consent
-                        && (handle.token.requires_schema_upgrade_for(&image.project)
-                            || handle.saved_quality.needs_confirmation(&image.project)) =>
-                {
-                    ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
-                        confirmation_required: true,
-                    });
-                    ctx.outcome.error = Some(
-                        if handle.saved_quality.needs_confirmation(&image.project) {
-                            "saving makes this file incompatible with older hex readers and enables vector interpolation and antialiasing (higher quality); use save as to preserve it, or explicitly confirm overwrite"
-                        } else {
-                            "saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite"
-                        }
-                        .into(),
-                    );
-                }
-                (Some(handle), Ok(image)) => {
-                    match hex_storage::prepare_replacement_within(
-                        &handle.path,
-                        &handle.token,
-                        &image.project,
-                        ctx.worker.io.events.legacy_reader_limit(),
-                    ) {
-                        Ok(prepared) if !consent && prepared.requires_confirmation() => {
+            match image {
+                Err(reason) => ctx.outcome.error = Some(reason),
+                Ok(image) => {
+                    if let Some(handle) = ctx.worker.doc.document.as_mut() {
+                        if !consent
+                            && (handle.token.requires_schema_upgrade_for(&image.project)
+                                || handle.saved_quality.needs_confirmation(&image.project))
+                        {
                             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
                                 confirmation_required: true,
                             });
-                            ctx.outcome.error = Some("saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite".into());
-                        }
-                        Ok(prepared) => {
-                            match image
-                                .collect(&save_cancellation)
-                                .and_then(|()| prepared.publish().map_err(project_save::display))
-                            {
-                                Ok(outcome) => {
-                                    let commit =
-                                        apply_current_save_outcome(handle, outcome, &image.project);
-                                    ctx.worker.doc.unsaved = commit.dirty;
-                                    save_committed = !commit.dirty;
-                                    ctx.outcome.status = Some(commit.status);
-                                    ctx.outcome.error = commit.error;
-                                    ctx.worker.doc.state = view_state_bound(
-                                        &ctx.worker.doc.session,
-                                        Arc::clone(&ctx.worker.media.midi_preview),
-                                        ctx.worker.doc.revision,
-                                        ctx.worker.doc.project_generation,
-                                        ctx.worker.doc.unsaved,
-                                        ctx.worker
-                                            .doc
-                                            .document
-                                            .as_ref()
-                                            .map(|current| current.path.as_path()),
-                                        ctx.worker.doc.state.canonical_audio_source.as_ref().map(
-                                            |source| {
-                                                (
-                                                    Arc::clone(source),
-                                                    ctx.worker.doc.state.comparison_audio.clone(),
-                                                )
-                                            },
-                                        ),
-                                    );
+                            ctx.outcome.error = Some(
+                                if handle.saved_quality.needs_confirmation(&image.project) {
+                                    "saving makes this file incompatible with older hex readers and enables vector interpolation and antialiasing (higher quality); use save as to preserve it, or explicitly confirm overwrite"
+                                } else {
+                                    "saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite"
                                 }
-                                Err(reason) => ctx.outcome.error = Some(reason),
+                                .into(),
+                            );
+                        } else {
+                            match hex_storage::prepare_replacement_within(
+                                &handle.path,
+                                &handle.token,
+                                &image.project,
+                                ctx.worker.io.events.legacy_reader_limit(),
+                            ) {
+                                Ok(prepared) if !consent && prepared.requires_confirmation() => {
+                                    ctx.outcome.payload =
+                                        OutcomePayload::Document(DocumentOutcome::Save {
+                                            confirmation_required: true,
+                                        });
+                                    ctx.outcome.error = Some("saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite".into());
+                                }
+                                Ok(prepared) => {
+                                    match image.collect(&save_cancellation).and_then(|()| {
+                                        prepared.publish().map_err(project_save::display)
+                                    }) {
+                                        Ok(outcome) => {
+                                            let commit = apply_current_save_outcome(
+                                                handle,
+                                                outcome,
+                                                &image.project,
+                                            );
+                                            ctx.worker.doc.unsaved = commit.dirty;
+                                            save_committed = !commit.dirty;
+                                            ctx.outcome.status = Some(commit.status);
+                                            ctx.outcome.error = commit.error;
+                                            ctx.worker.doc.state = view_state_bound(
+                                                &ctx.worker.doc.session,
+                                                Arc::clone(&ctx.worker.media.midi_preview),
+                                                ctx.worker.doc.revision,
+                                                ctx.worker.doc.project_generation,
+                                                ctx.worker.doc.unsaved,
+                                                ctx.worker
+                                                    .doc
+                                                    .document
+                                                    .as_ref()
+                                                    .map(|current| current.path.as_path()),
+                                                ctx.worker
+                                                    .doc
+                                                    .state
+                                                    .canonical_audio_source
+                                                    .as_ref()
+                                                    .map(|source| {
+                                                        (
+                                                            Arc::clone(source),
+                                                            ctx.worker
+                                                                .doc
+                                                                .state
+                                                                .comparison_audio
+                                                                .clone(),
+                                                        )
+                                                    }),
+                                            );
+                                        }
+                                        Err(reason) => ctx.outcome.error = Some(reason),
+                                    }
+                                }
+                                Err(reason) => {
+                                    ctx.outcome.error =
+                                        Some(hex_storage::text::lowercase_outside_verbatim(
+                                            &reason.to_string(),
+                                        ))
+                                }
                             }
                         }
-                        Err(reason) => {
-                            ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
-                                &reason.to_string(),
-                            ))
-                        }
+                    } else {
+                        ctx.outcome.error =
+                            Some("cannot save current project before it has a file path".into());
                     }
                 }
             }

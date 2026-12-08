@@ -75,7 +75,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 });
             match command {
                 Ok(prepared) => {
-                    let before_project = ctx.worker.doc.session.project().clone();
+                    let before_project = ctx.worker.doc.session.project_arc();
                     match resident_audio::device_insert::submit_browser_edit_with_originals(
                         &mut ctx.worker.doc.session,
                         prepared.command,
@@ -112,7 +112,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 Some("device edit pending · waiting for audio".into());
                         }
                         Ok(BrowserEdit::Applied(result, prepared))
-                            if ctx.worker.doc.session.project() != &before_project =>
+                            if ctx
+                                .worker
+                                .doc
+                                .session
+                                .project_changed_since(&before_project) =>
                         {
                             ctx.worker.doc.unsaved = true;
                             ctx.outcome.canonical.replacement_revision = Some(prepared);
@@ -171,7 +175,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 });
             match replacement {
                 Ok(prepared) => {
-                    let before_project = ctx.worker.doc.session.project().clone();
+                    let before_project = ctx.worker.doc.session.project_arc();
                     let ordinary = ctx
                         .worker
                         .doc
@@ -231,7 +235,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                 Some("device replacement pending · waiting for audio".into());
                         }
                         Ok(BrowserEdit::Applied(_, prepared))
-                            if ctx.worker.doc.session.project() != &before_project =>
+                            if ctx
+                                .worker
+                                .doc
+                                .session
+                                .project_changed_since(&before_project) =>
                         {
                             ctx.worker.doc.unsaved = true;
                             ctx.outcome.canonical.replacement_revision = Some(prepared);
@@ -271,7 +279,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             );
             match command {
                 Ok(command) => {
-                    let before = ctx.worker.doc.session.project().clone();
+                    let before = ctx.worker.doc.session.project_arc();
                     let outcome = if ctx.worker.io.events.resident_publication_enabled()
                         && (ctx.worker.doc.session.uses_ordinary_worker_publication()
                             || ctx.worker.media.resident_snapshot.is_some())
@@ -347,7 +355,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         )
                     };
                     match outcome {
-                        Ok((_, outcome)) if ctx.worker.doc.session.project() != &before => {
+                        Ok((_, outcome))
+                            if ctx.worker.doc.session.project_changed_since(&before) =>
+                        {
                             ctx.worker.doc.unsaved = true;
                             if outcome.metadata_only {
                                 ctx.outcome.canonical.comparison_changed = true;
