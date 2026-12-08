@@ -102,9 +102,16 @@ impl RawMapping {
         set_cloexec(fd.as_raw_fd())?;
 
         // SAFETY: `fd` is a valid writable shared-memory descriptor.
-        let truncated = unsafe { libc::ftruncate(fd.as_raw_fd(), REGION_BYTES as libc::off_t) };
-        if truncated != 0 {
-            return Err(io::Error::last_os_error());
+        loop {
+            let truncated = unsafe { libc::ftruncate(fd.as_raw_fd(), REGION_BYTES as libc::off_t) };
+            if truncated == 0 {
+                break;
+            }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(err);
         }
 
         #[cfg(target_os = "linux")]
@@ -470,25 +477,35 @@ fn create_backing_fd() -> io::Result<(OwnedFd, bool)> {
             ));
         };
         // SAFETY: `c_name` is a valid NUL-terminated string.
-        let opened = unsafe {
-            libc::shm_open(
-                c_name.as_ptr(),
-                libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
-                0o600 as libc::c_uint,
-            )
-        };
-        if opened >= 0 {
-            // Immediately unlink so no named shm object leaks even on SIGKILL.
-            // SAFETY: `c_name` is the exact name just created above.
-            unsafe {
-                let _ = libc::shm_unlink(c_name.as_ptr());
+        let opened = loop {
+            let res = unsafe {
+                libc::shm_open(
+                    c_name.as_ptr(),
+                    libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+                    0o600 as libc::c_uint,
+                )
+            };
+            if res >= 0 {
+                break Ok(res);
             }
-            fd_raw = opened;
-            break;
-        }
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EEXIST) {
-            return Err(err);
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            break Err(err);
+        };
+        match opened {
+            Ok(opened) => {
+                // Immediately unlink so no named shm object leaks even on SIGKILL.
+                // SAFETY: `c_name` is the exact name just created above.
+                unsafe {
+                    let _ = libc::shm_unlink(c_name.as_ptr());
+                }
+                fd_raw = opened;
+                break;
+            }
+            Err(err) if err.raw_os_error() == Some(libc::EEXIST) => continue,
+            Err(err) => return Err(err),
         }
     }
     if fd_raw < 0 {
