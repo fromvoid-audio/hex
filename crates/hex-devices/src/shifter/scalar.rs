@@ -28,6 +28,7 @@ pub(super) struct ShifterScalar {
     pub(super) delay_frames_smooth: f64,
     pub(super) lfo_phase: [f64; 2],
     pub(super) lfo_cycle: [u64; 2],
+    pub(super) lfo_osc: [crate::quadrature::UnitPhasor; 2],
     pub(super) env_level: f64,
     pub(super) tone_state: [f64; 2],
     pub(super) tempo_micro_bpm: u32,
@@ -57,6 +58,9 @@ pub(super) struct ShifterScalar {
     pub(super) output_linear: f64,
     pub(super) cached_pitch_semi: [f64; 2],
     pub(super) cached_pitch_ratio: [f64; 2],
+    pub(super) cached_lfo_stereo: f64,
+    pub(super) lfo_stereo_sin: f64,
+    pub(super) lfo_stereo_cos: f64,
 }
 
 impl ShifterScalar {
@@ -104,6 +108,12 @@ impl ShifterScalar {
         } else {
             2.0_f64.powf(semi_r / 12.0)
         };
+        let lfo_stereo = f64::from(settings.lfo_stereo_amount);
+        let (lfo_stereo_sin, lfo_stereo_cos) = if lfo_stereo == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (TAU * lfo_stereo).sin_cos()
+        };
         Ok(Self {
             controls: crate::parameter_binding::Controls::new(settings, admitted),
             targets: settings,
@@ -117,6 +127,7 @@ impl ShifterScalar {
             delay_frames_smooth: initial_delay,
             lfo_phase: [0.0; 2],
             lfo_cycle: [0; 2],
+            lfo_osc: [crate::quadrature::UnitPhasor::zero(); 2],
             env_level: 0.0,
             tone_state: [0.0; 2],
             tempo_micro_bpm: FALLBACK_TEMPO_MICRO_BPM,
@@ -146,6 +157,9 @@ impl ShifterScalar {
             output_linear: compute_output_linear(output_gain_db),
             cached_pitch_semi: [semi_l, semi_r],
             cached_pitch_ratio: [ratio_l, ratio_r],
+            cached_lfo_stereo: lfo_stereo,
+            lfo_stereo_sin,
+            lfo_stereo_cos,
         })
     }
 
@@ -192,6 +206,21 @@ impl ShifterScalar {
             self.cached_pitch_ratio[ch] = 2.0_f64.powf(semi / 12.0);
         }
         self.cached_pitch_ratio[ch]
+    }
+
+    #[inline(always)]
+    pub(super) fn lfo_stereo_rotation_for(&mut self, lfo_stereo: f64) -> (f64, f64) {
+        if lfo_stereo != self.cached_lfo_stereo {
+            self.cached_lfo_stereo = lfo_stereo;
+            let (s, c) = if lfo_stereo == 0.0 {
+                (0.0, 1.0)
+            } else {
+                (TAU * lfo_stereo).sin_cos()
+            };
+            self.lfo_stereo_sin = s;
+            self.lfo_stereo_cos = c;
+        }
+        (self.lfo_stereo_sin, self.lfo_stereo_cos)
     }
 
     #[inline]

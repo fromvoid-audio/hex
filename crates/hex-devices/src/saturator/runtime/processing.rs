@@ -3,17 +3,11 @@
 use super::*;
 
 impl SaturatorRuntime {
-    pub(super) fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
-        let mut scratch = SaturatorBlockScratch::default();
-        self.process_block_settled_with_scratch(frames, bypassed, &mut scratch);
-    }
-
-    pub(super) fn process_block_settled_with_scratch(
-        &mut self,
-        frames: &mut [StereoFrame],
-        bypassed: bool,
-        scratch: &mut SaturatorBlockScratch,
-    ) {
+    #[inline]
+    fn try_advance_quiescent_silent(&mut self, frames: &[StereoFrame]) -> bool {
+        if frames.is_empty() {
+            return true;
+        }
         if self.is_quiescent()
             && frames
                 .iter()
@@ -24,6 +18,26 @@ impl SaturatorRuntime {
                 .silent_frames
                 .saturating_add(frames.len().min(u32::MAX as usize) as u32)
                 .min(self.tail_limit);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if self.try_advance_quiescent_silent(frames) {
+            return;
+        }
+        let mut scratch = SaturatorBlockScratch::default();
+        self.process_block_settled_with_scratch(frames, bypassed, &mut scratch);
+    }
+
+    pub(super) fn process_block_settled_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        scratch: &mut SaturatorBlockScratch,
+    ) {
+        if self.try_advance_quiescent_silent(frames) {
             return;
         }
         if !bypassed && !self.gains_settled() {

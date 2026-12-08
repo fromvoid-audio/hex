@@ -37,7 +37,7 @@ struct SubBlockSample {
     filter_env_amount_st: f64,
     shaper_drive_pct: f64,
     shaper_wet_pct: f64,
-    filter_drive_db: f64,
+    filter_drive_linear: f64,
     pan_override: Option<f32>,
     base_filter_triplet: [f32; 3],
 }
@@ -66,7 +66,7 @@ impl Default for SubBlockSample {
             filter_env_amount_st: 0.0,
             shaper_drive_pct: 0.0,
             shaper_wet_pct: 100.0,
-            filter_drive_db: 0.0,
+            filter_drive_linear: 1.0,
             pan_override: None,
             base_filter_triplet: [1000.0, 0.0, 0.0],
         }
@@ -169,7 +169,7 @@ struct NonUniformBase {
     base_filter_env_amount_st: f64,
     base_shaper_drive_pct: f64,
     base_shaper_wet_pct: f64,
-    base_filter_drive_db: f64,
+    base_filter_drive_linear: f64,
     rate_f64: f64,
     step_per_hz: f64,
     needs_companion_beat: bool,
@@ -248,7 +248,9 @@ impl Runtime {
         let base_filter_env_amount_st = f64::from(self.factory.settings.filter_env.amount());
         let base_shaper_drive_pct = f64::from(self.factory.settings.filter_shaper.shaper_drive);
         let base_shaper_wet_pct = f64::from(self.factory.settings.filter_shaper.shaper_dry_wet);
-        let base_filter_drive_db = f64::from(self.factory.settings.filter_shaper.filter_drive);
+        let base_filter_drive_linear = filter_shaper::filter_drive_linear(f64::from(
+            self.factory.settings.filter_shaper.filter_drive,
+        ));
         let pitch_env_active = self.factory.settings.pitch_env.enabled();
         let filter_env_active =
             self.factory.settings.filter.armed && self.factory.settings.filter_env.amount() != 0.0;
@@ -355,7 +357,7 @@ impl Runtime {
             base_filter_env_amount_st,
             base_shaper_drive_pct,
             base_shaper_wet_pct,
-            base_filter_drive_db,
+            base_filter_drive_linear,
             rate_f64,
             step_per_hz,
             needs_companion_beat,
@@ -475,7 +477,7 @@ impl Runtime {
                     filter_env_amount_st: base_filter_env_amount_st,
                     shaper_drive_pct: base_shaper_drive_pct,
                     shaper_wet_pct: base_shaper_wet_pct,
-                    filter_drive_db: base_filter_drive_db,
+                    filter_drive_linear: base_filter_drive_linear,
                     pan_override: None,
                     base_filter_triplet,
                 };

@@ -1,4 +1,5 @@
 //! Voice-outer / sample-inner sub-block rendering and output accumulation.
+use super::voice::VoiceCachedFilter;
 use super::*;
 
 impl Runtime {
@@ -76,7 +77,7 @@ impl Runtime {
             } else {
                 None
             };
-            let mut voice_cached_filter: Option<([f32; 3], crate::operator_filter::Frame)> = None;
+            let mut voice_cached_filter: VoiceCachedFilter = None;
             let voice_id = voice.id;
             let base_steps = if quality {
                 voice.pitch_steps
@@ -455,8 +456,7 @@ impl Runtime {
                 } else {
                     None
                 };
-                let mut voice_cached_filter: Option<([f32; 3], crate::operator_filter::Frame)> =
-                    None;
+                let mut voice_cached_filter: VoiceCachedFilter = None;
                 let base_steps = if quality {
                     fade.voice.pitch_steps
                 } else {

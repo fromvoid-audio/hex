@@ -67,6 +67,7 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
         let Self {
             base,
             controls,
+            static_cache,
             target_frame,
             frame,
             ramp,
@@ -105,6 +106,7 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
             || *silent_frames >= limit;
         self.base = *base;
         self.controls = *controls;
+        self.static_cache = *static_cache;
         self.target_frame = *target_frame;
         self.frame = *frame;
         self.ramp = *ramp;
@@ -144,6 +146,7 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
         let Self {
             base: _,
             controls: _,
+            static_cache: _,
             target_frame,
             frame,
             ramp,
@@ -227,9 +230,12 @@ impl FilterRuntime {
         let mut rng_r = 0x94D0_49BB_1331_11EBu64;
         let init_l = next_xorshift64(&mut rng_l);
         let init_r = next_xorshift64(&mut rng_r);
+        let static_cache =
+            StaticModeCache::from_settings(&base.settings, f64::from(base.rate), base.mode);
         Self {
             base,
             controls: crate::parameter_binding::Controls::new(base.settings, base.admitted),
+            static_cache,
             target_frame: base.frame,
             frame: base.frame,
             ramp: 0,
@@ -299,6 +305,13 @@ impl FilterRuntime {
                 self.ramp = rate.div_ceil(200);
             }
         }
+        if settings.0[CUTOFF] != previous.0[CUTOFF]
+            || settings.0[RESONANCE] != previous.0[RESONANCE]
+            || settings.0[MORPH] != previous.0[MORPH]
+        {
+            self.static_cache =
+                StaticModeCache::from_settings(&settings, sample_rate, self.base.mode);
+        }
         if settings.0[DRIVE] != previous.0[DRIVE] {
             self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0);
         }
@@ -347,6 +360,10 @@ impl FilterRuntime {
                 } else if next_frame != self.target_frame {
                     self.target_frame = next_frame;
                     self.ramp = rate.div_ceil(200);
+                }
+                if slot_idx != MIX {
+                    self.static_cache =
+                        StaticModeCache::from_settings(&settings, sample_rate, self.base.mode);
                 }
             }
             DRIVE => self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0),

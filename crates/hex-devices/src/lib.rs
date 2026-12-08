@@ -22,6 +22,7 @@ mod inline_owned;
 pub use inline_owned::{InlineOwnedRuntime, InlineRuntimeState};
 mod oversampling;
 mod parameter_binding;
+mod quadrature;
 mod response;
 
 pub use response::{NativeResponseError, native_effect_frequency_response};

@@ -79,6 +79,8 @@ impl ShifterRuntime {
             StereoMode::Phase => s.lfo_cycle[0],
             StereoMode::Spin => s.lfo_cycle[1],
         };
+        let (osc_sin_l, osc_cos_l) = s.lfo_osc[0].advance(inc_l);
+        let (osc_sin_r, _) = s.lfo_osc[1].advance(inc_r);
         let next_l = s.lfo_phase[0] + inc_l;
         if next_l >= 1.0 {
             let wraps = next_l.floor() as u64;
@@ -137,6 +139,19 @@ impl ShifterRuntime {
 
         let (lfo_val_l, lfo_val_r) = if lfo_amount == 0.0 {
             (0.0, 0.0)
+        } else if matches!(targets.lfo_waveform, LfoWaveform::Sine) && lfo_duty == 0.0 {
+            let r_val = match targets.lfo_stereo_mode {
+                StereoMode::Phase => {
+                    if lfo_stereo == 0.0 {
+                        osc_sin_l
+                    } else {
+                        let (rot_sin, rot_cos) = s.lfo_stereo_rotation_for(lfo_stereo);
+                        osc_sin_l * rot_cos + osc_cos_l * rot_sin
+                    }
+                }
+                StereoMode::Spin => osc_sin_r,
+            };
+            (osc_sin_l * lfo_amount, r_val * lfo_amount)
         } else {
             let phase_r = match targets.lfo_stereo_mode {
                 StereoMode::Phase => (phase_l + lfo_stereo).rem_euclid(1.0),

@@ -449,6 +449,9 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
+        if frames.is_empty() {
+            return;
+        }
         if self.faulted {
             frames.fill([0.0; 2]);
             return;

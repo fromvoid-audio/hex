@@ -495,6 +495,15 @@ impl FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         bypassed: bool,
     ) {
+        if frames.is_empty() {
+            return;
+        }
+        if self.ramp == 0
+            && self.silent_frames >= max_tail_frames_u32(self.base.rate)
+            && self.process_quiescent_silent_block(frames, clock)
+        {
+            return;
+        }
         let mut scratch = FilterBlockScratch::default();
         self.process_frames_with_scratch(frames, clock, bypassed, &mut scratch);
     }
@@ -515,12 +524,7 @@ impl FilterRuntime {
         {
             return;
         }
-        let sample_rate = f64::from(self.base.rate);
-        let cache = StaticModeCache::from_settings(
-            self.controls.effective_ref(),
-            sample_rate,
-            self.base.mode,
-        );
+        let cache = self.static_cache;
         if self.ramp == 0
             && self.lfo_depth == 0.0
             && let Some(step_l) = self.constant_lfo_step_for_block(clock, frames.len())
@@ -632,6 +636,9 @@ impl FilterRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut scratch = FilterBlockScratch::default();
         self.process_automated_with_scratch(frames, clock, values, bypassed, &mut scratch)
     }
@@ -668,7 +675,6 @@ impl FilterRuntime {
             self.process_frames_with_scratch(frames, clock, bypassed, scratch);
             return Ok(());
         }
-        let sample_rate = f64::from(self.base.rate);
         if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
             && frames.len() <= 256
         {
@@ -713,14 +719,8 @@ impl FilterRuntime {
                 self.retarget_from_settings(next_effective, old, immediate_frame)?;
                 self.controls.install(next);
             }
-            let mut cache = StaticModeCache::from_settings(
-                self.controls.effective_ref(),
-                sample_rate,
-                self.base.mode,
-            );
+            let mut cache = self.static_cache;
             self.dispatch_frame(&mut frames[0], clock, 0, &cache, bypassed);
-            let cache_depends_on_slot =
-                self.base.mode >= 6 && matches!(varying_slot, CUTOFF | RESONANCE | MORPH);
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
                 if let Some(slot_idx) = self.controls.update_initialized_single_varying(
                     &BINDINGS,
@@ -730,20 +730,13 @@ impl FilterRuntime {
                 )? {
                     let effective = *self.controls.effective_ref();
                     self.retarget_single_slot(slot_idx, effective, sr_frame_mask)?;
-                    if cache_depends_on_slot {
-                        cache =
-                            StaticModeCache::from_settings(&effective, sample_rate, self.base.mode);
-                    }
+                    cache = self.static_cache;
                 }
                 self.dispatch_frame(frame, clock, offset, &cache, bypassed);
             }
             return Ok(());
         }
-        let mut cache = StaticModeCache::from_settings(
-            self.controls.effective_ref(),
-            sample_rate,
-            self.base.mode,
-        );
+        let mut cache = self.static_cache;
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -757,8 +750,7 @@ impl FilterRuntime {
                     || (next_effective.0[MIX] != old.0[MIX] && sr_mix);
                 self.retarget_from_settings(next_effective, old, immediate_frame)?;
                 self.controls.install(next);
-                cache =
-                    StaticModeCache::from_settings(&next_effective, sample_rate, self.base.mode);
+                cache = self.static_cache;
             }
             self.dispatch_frame(frame, clock, offset, &cache, bypassed);
         }
