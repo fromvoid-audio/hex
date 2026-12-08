@@ -55,6 +55,17 @@ fn spectrum_plot_bounds_switches_cleanly_between_compact_and_calibrated_axes() {
         spectrum_plot_bounds(compact, true),
         Bounds::new(point(px(4.0), px(4.0)), size(px(392.0), px(10.0)))
     );
+    // Just below MIN_AXES_HEIGHT (48 px) stays compact; at 48 px switches to calibrated axes.
+    let below_threshold = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(47.0)));
+    assert_eq!(
+        spectrum_plot_bounds(below_threshold, true),
+        Bounds::new(point(px(4.0), px(4.0)), size(px(392.0), px(39.0)))
+    );
+    let at_threshold = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(48.0)));
+    assert_eq!(
+        spectrum_plot_bounds(at_threshold, true),
+        Bounds::new(point(px(6.0), px(6.0)), size(px(360.0), px(24.0)))
+    );
     let expanded = Bounds::new(point(px(10.0), px(20.0)), size(px(600.0), px(120.0)));
     assert_eq!(
         spectrum_plot_bounds(expanded, true),

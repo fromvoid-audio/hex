@@ -129,10 +129,14 @@ impl Default for SpectrumPlotConfig {
     }
 }
 
+fn uses_axes(bounds: Bounds<Pixels>, show_axes: bool) -> bool {
+    show_axes && f32::from(bounds.size.height) >= MIN_AXES_HEIGHT
+}
+
 /// Exact inner curve rectangle inside the spectrum canvas bounds, shared
 /// between rendering and pointer-to-frequency/dB coordinate conversion.
 pub fn spectrum_plot_bounds(bounds: Bounds<Pixels>, show_axes: bool) -> Bounds<Pixels> {
-    let use_axes = show_axes && f32::from(bounds.size.height) >= MIN_AXES_HEIGHT;
+    let use_axes = uses_axes(bounds, show_axes);
     let (left, right, top, bottom) = if use_axes {
         (
             AXIS_LEFT_INSET,
@@ -200,8 +204,7 @@ pub fn layered_spectrum_plot_with_config(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
-                    let use_axes =
-                        config.show_axes && f32::from(bounds.size.height) >= MIN_AXES_HEIGHT;
+                    let use_axes = uses_axes(bounds, config.show_axes);
                     let plot = spectrum_plot_bounds(bounds, use_axes);
                     if plot.size.width <= px(0.0) || plot.size.height <= px(0.0) {
                         return;

@@ -4,8 +4,8 @@
 //! unreported clipping between UI observations or retain history after the meter unmounts.
 use gpui::{App, IntoElement, MouseButton, RenderOnce, Window, div, prelude::*, px, rgb};
 
-const CLIP_LATCH_STATE_TAG: usize = 0xC110;
-const CLIP_DIV_ID_TAG: usize = 0xC111;
+pub(crate) const CLIP_LATCH_STATE_TAG: usize = 0xC110;
+pub(crate) const CLIP_DIV_ID_TAG: usize = 0xC111;
 
 struct ClipLatch {
     latched: bool,

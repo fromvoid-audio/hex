@@ -232,14 +232,24 @@ impl MeterSelector {
     }
 
     pub(crate) fn element_id(&self, tag: usize) -> gpui::ElementId {
-        match self {
-            Self::Plain(id) => (id.clone(), tag).into(),
-            Self::Side(id, side) => {
-                let side_offset = if *side == "right" { 100 } else { 50 };
-                (id.clone(), tag + side_offset).into()
+        // Pack `tag` in the upper bits so distinct tags (such as 0xC110 / 0xC111)
+        // never collide across channels or stereo sides.
+        let base = tag.wrapping_shl(16);
+        let slot = match self {
+            Self::Plain(_) => 0,
+            Self::Side(_, side) => {
+                if *side == "right" {
+                    2
+                } else {
+                    1
+                }
             }
-            Self::Channel(id, index) => (id.clone(), tag + 1_000 + *index).into(),
-        }
+            Self::Channel(_, index) => 0x0100usize.wrapping_add(*index),
+        };
+        let id = match self {
+            Self::Plain(id) | Self::Side(id, _) | Self::Channel(id, _) => id.clone(),
+        };
+        (id, base | (slot & 0xFFFF)).into()
     }
 }
 
@@ -532,5 +542,25 @@ mod tests {
             .resolve_60db_amplitude(0.8)
             .is_none()
         );
+    }
+
+    #[test]
+    fn meter_selector_element_ids_never_collide_across_tags_and_channels() {
+        use crate::meter_clip::{CLIP_DIV_ID_TAG, CLIP_LATCH_STATE_TAG};
+        let base: SharedString = "meter".into();
+        let mut seen = std::collections::HashSet::new();
+        for selector in [
+            super::MeterSelector::Plain(base.clone()),
+            super::MeterSelector::Side(base.clone(), "left"),
+            super::MeterSelector::Side(base.clone(), "right"),
+            super::MeterSelector::Channel(base.clone(), 0),
+            super::MeterSelector::Channel(base.clone(), 1),
+            super::MeterSelector::Channel(base.clone(), 2),
+            super::MeterSelector::Channel(base, 15),
+        ] {
+            for tag in [CLIP_LATCH_STATE_TAG, CLIP_DIV_ID_TAG] {
+                assert!(seen.insert(selector.element_id(tag)));
+            }
+        }
     }
 }

@@ -165,7 +165,11 @@ impl<V: 'static> SplitterInput<V> {
             gesture.cursor(),
             move |input, window, cx| {
                 let intent = if let Some(moved) = input.downcast_ref::<MouseMoveEvent>() {
-                    Some(gesture.event(moved.position, window, false))
+                    if moved.pressed_button == Some(MouseButton::Left) {
+                        Some(gesture.event(moved.position, window, false))
+                    } else {
+                        Some(SplitterEvent::Cancel(SplitterCancel::CaptureLost))
+                    }
                 } else if let Some(up) = input.downcast_ref::<MouseUpEvent>() {
                     (up.button == MouseButton::Left)
                         .then(|| gesture.event(up.position, window, true))
@@ -221,11 +225,11 @@ impl<V: 'static> SplitterInput<V> {
         }
     }
     pub fn handle(&self, id: SharedString, config: SplitterHandleConfig) -> Stateful<Div> {
-        let selector = id.to_string();
+        let selector = id.clone();
         let binding = self.clone();
         let handle = div()
             .id(id)
-            .debug_selector(move || selector.clone())
+            .debug_selector(move || selector.to_string())
             .flex_shrink_0()
             .bg(rgb(config.color));
         let handle = match config.axis {

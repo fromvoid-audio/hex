@@ -51,8 +51,8 @@ impl gpui::Render for TextInput {
                 .child(
                     div()
                         .debug_selector({
-                            let id = format!("{}-text", self.config.id);
-                            move || id.clone()
+                            let id = self.config.id.clone();
+                            move || format!("{id}-text")
                         })
                         .flex_1()
                         .min_w_0()
