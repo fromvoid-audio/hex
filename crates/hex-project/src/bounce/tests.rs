@@ -3130,3 +3130,101 @@ fn bounce_planning_validates_incoming_and_inplace_outgoing_device_output_routes(
             .is_ok()
     );
 }
+
+#[test]
+fn in_place_bounce_commit_resets_out_section_count_and_preserves_undo() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    for (name, path) in [("solo", "solo.wav"), ("member", "member.wav")] {
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: path.into(),
+                sample_rate: 48_000,
+                frames: 200,
+            }))
+            .unwrap();
+    }
+    let solo = editor.project().tracks()[0].id();
+    let member = editor.project().tracks()[1].id();
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[member]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected group");
+    };
+    let fx = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap(),
+        1,
+        b"out".to_vec(),
+    )
+    .unwrap();
+    for owner in [
+        crate::DeviceChainOwner::Track(solo),
+        crate::DeviceChainOwner::Track(group),
+    ] {
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertDeviceInSection {
+                owner,
+                section: crate::DeviceChainSection::Out,
+                before: None,
+                state: fx.clone(),
+            }))
+            .unwrap();
+    }
+    assert_eq!(editor.project().track(solo).unwrap().out_device_count(), 1);
+    assert_eq!(editor.project().track(group).unwrap().out_device_count(), 1);
+
+    // 1. Whole-track in-place bounce clears devices and resets out_device_count.
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(solo),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: solo,
+                start: 0,
+                frames: 200,
+                path: "solo_in_place.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert_eq!(editor.project().track(solo).unwrap().out_device_count(), 0);
+    // Subsequent main-section insert stays in the main section (not out).
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: solo,
+            before: None,
+            state: fx.clone(),
+        }))
+        .unwrap();
+    assert_eq!(editor.project().track(solo).unwrap().out_device_count(), 0);
+    assert!(editor.undo());
+    assert!(editor.undo());
+    assert_eq!(editor.project().track(solo).unwrap().out_device_count(), 1);
+
+    // 2. In-place group collapse resets the collapsed group's out_device_count.
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(group),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: group,
+                start: 0,
+                frames: 200,
+                path: "bus_in_place.wav".into(),
+            }],
+        }))
+        .unwrap();
+    let collapsed = editor.project().track(group).unwrap();
+    assert!(!collapsed.is_group());
+    assert!(collapsed.devices().is_empty());
+    assert_eq!(collapsed.out_device_count(), 0);
+    assert!(editor.undo());
+    assert_eq!(editor.project().track(group).unwrap().out_device_count(), 1);
+}

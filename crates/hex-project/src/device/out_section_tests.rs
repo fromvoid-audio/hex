@@ -392,3 +392,61 @@ fn clipboard_paste_in_section_and_snapshot_validation() {
     }
     assert!(Project::from_snapshot(bad_split).is_err());
 }
+
+#[test]
+fn retain_device_chain_out_sections_after_projection_tracks_surviving_chains() {
+    let (mut editor, track_a, ret) = editor_with_track_and_return();
+    let Created::Track(track_b) = editor
+        .execute(Command::from(TrackCommand::AddTrack { name: "b".into() }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+
+    for owner in [
+        DeviceChainOwner::Track(track_a),
+        DeviceChainOwner::Track(track_b),
+        DeviceChainOwner::Return(ret),
+        DeviceChainOwner::Main,
+    ] {
+        insert_section(&mut editor, owner, DeviceChainSection::Out, None, "out");
+    }
+
+    // Removing track_b, return tracks, and main devices drops only their entries
+    // while keeping track_a's out-section metadata intact.
+    let mut projected = editor.project().snapshot();
+    projected.tracks.retain(|track| track.id == track_a.value());
+    projected.return_tracks.clear();
+    projected.main_devices.clear();
+    projected.retain_automatic_track_names_after_projection();
+    projected.retain_device_chain_out_sections_after_projection();
+    assert_eq!(
+        projected.device_chain_out_sections,
+        vec![DeviceChainOutSectionSnapshot {
+            owner: DeviceChainOwnerSnapshot::Track(track_a.value()),
+            count: 1,
+        }]
+    );
+    let restored = Project::from_snapshot(projected.clone()).unwrap();
+    assert_eq!(restored.track(track_a).unwrap().out_device_count(), 1);
+    assert_eq!(restored.main_out_device_count(), 0);
+
+    // Clearing a surviving track's device chain drops its out-section entry too.
+    let mut cleared = projected.clone();
+    cleared.tracks[0].devices.clear();
+    cleared.retain_device_chain_out_sections_after_projection();
+    assert!(cleared.device_chain_out_sections.is_empty());
+    let restored_cleared = Project::from_snapshot(cleared).unwrap();
+    assert_eq!(
+        restored_cleared.track(track_a).unwrap().out_device_count(),
+        0
+    );
+
+    // Projection is not a validation repair: an invalid count on a populated
+    // chain stays untouched and is still rejected by Project::from_snapshot.
+    let mut malformed = projected;
+    malformed.device_chain_out_sections[0].count = 99;
+    malformed.retain_device_chain_out_sections_after_projection();
+    assert_eq!(malformed.device_chain_out_sections[0].count, 99);
+    assert!(Project::from_snapshot(malformed).is_err());
+}

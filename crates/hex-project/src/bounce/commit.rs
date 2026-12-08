@@ -169,6 +169,7 @@ pub(super) fn commit_planned(
                     .find(|t| t.id == item.track)
                     .ok_or(Invalid("bounce track changed"))?;
                 owner.devices.clear();
+                owner.out_device_count = 0;
                 owner.instrument = None;
                 owner.instrument_position = None;
                 owner.midi_processor = None;
@@ -352,6 +353,7 @@ pub(super) fn commit_planned(
                         .find(|t| t.id == track)
                         .ok_or(Invalid("bounce track changed"))?;
                     owner.devices.clear();
+                    owner.out_device_count = 0;
                     owner.instrument = None;
                     owner.instrument_position = None;
                     owner.midi_processor = None;
@@ -441,6 +443,7 @@ fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<Trac
     let owner = project.track_mut(group)?;
     owner.kind = crate::TrackKind::Ordinary;
     owner.devices.clear();
+    owner.out_device_count = 0;
     owner.group_output_mutes = Default::default();
     Ok(group)
 }

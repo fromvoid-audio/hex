@@ -780,3 +780,47 @@ fn clip_conversion_prints_instrument_parameter_automation() {
         "automated instrument conversion changed PCM: {error}"
     );
 }
+
+#[test]
+fn clip_conversion_succeeds_with_out_section_devices_on_track_return_and_main() {
+    let folder = Folder::new();
+    let (mut session, track, clip) = fixture();
+    let Created::ReturnTrack(ret) = session
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let fx = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    for owner in [
+        hex_project::DeviceChainOwner::Track(track),
+        hex_project::DeviceChainOwner::Return(ret),
+        hex_project::DeviceChainOwner::Main,
+    ] {
+        session
+            .command(Command::from(
+                hex_project::DeviceCommand::InsertDeviceInSection {
+                    owner,
+                    section: hex_project::DeviceChainSection::Out,
+                    before: None,
+                    state: fx.clone(),
+                },
+            ))
+            .unwrap();
+    }
+    let before = session.compile_prepared_revision(None).unwrap();
+    session
+        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .unwrap();
+    assert_eq!(
+        session.project().track(track).unwrap().out_device_count(),
+        1
+    );
+    assert_eq!(session.project().main_out_device_count(), 1);
+}

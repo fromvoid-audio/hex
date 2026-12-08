@@ -293,6 +293,36 @@ impl Snapshot {
         self.automatic_track_names.retain(|id| live.contains(id));
     }
 
+    /// Keep far-right device-chain `out` section metadata aligned after an
+    /// intentional render projection removed owners or cleared an owner's
+    /// device chain. Owners whose chains remain populated keep their original
+    /// count intact so `Project::from_snapshot` still validates every boundary;
+    /// this is not a decoder repair or validation substitute.
+    pub fn retain_device_chain_out_sections_after_projection(&mut self) {
+        if self.device_chain_out_sections.is_empty() {
+            return;
+        }
+        let main_has_devices = !self.main_devices.is_empty();
+        let populated_returns: BTreeSet<u64> = self
+            .return_tracks
+            .iter()
+            .filter(|ret| !ret.devices.is_empty())
+            .map(|ret| ret.id)
+            .collect();
+        let populated_tracks: BTreeSet<u64> = self
+            .tracks
+            .iter()
+            .filter(|track| !track.devices.is_empty())
+            .map(|track| track.id)
+            .collect();
+        self.device_chain_out_sections
+            .retain(|entry| match entry.owner {
+                DeviceChainOwnerSnapshot::Main => main_has_devices,
+                DeviceChainOwnerSnapshot::Return(id) => populated_returns.contains(&id),
+                DeviceChainOwnerSnapshot::Track(id) => populated_tracks.contains(&id),
+            });
+    }
+
     /// Keep alias references aligned after an intentional render projection of
     /// a snapshot captured from a validated Project. Removed placements release
     /// membership; a surviving source keeps its original identity and payload.

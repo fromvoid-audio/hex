@@ -286,6 +286,7 @@ fn isolated_source(
     // The converted clip still passes through the canonical Main chain.
     // Exclude it only from this disposable instrument-source render.
     snapshot.main_devices.clear();
+    snapshot.retain_device_chain_out_sections_after_projection();
     snapshot.audio_feeds.clear();
     snapshot.midi_routes.clear();
     snapshot.return_feeds.clear();
