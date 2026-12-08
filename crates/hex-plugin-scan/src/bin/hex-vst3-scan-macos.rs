@@ -56,7 +56,7 @@ fn run() -> i32 {
             Duration::from_millis(deadline),
             wait_for_plugin,
             Some(stdin.as_fd()),
-            || owner::stdin_cancelled(wait_for_plugin),
+            || owner::stdin_cancellation_status(wait_for_plugin),
         )
     });
     let (mut report, mut pending) = match result {

@@ -124,7 +124,7 @@ fn open_readonly_nofollow(path: &Path) -> std::io::Result<fs::File> {
     loop {
         match open(
             path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         ) {
             Ok(fd) => return Ok(fs::File::from(fd)),

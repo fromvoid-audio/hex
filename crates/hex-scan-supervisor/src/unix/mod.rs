@@ -109,7 +109,7 @@ pub(crate) fn wait_for_exit_or_grace(pid: Pid, grace: Duration) -> bool {
 ///
 /// Returns `(cancelled, disconnected)` where `disconnected` is `true` when the
 /// descriptor has reached EOF or `POLLHUP`.
-fn poll_fd_cancellation<Fd: AsFd + Read>(
+pub fn poll_fd_cancellation<Fd: AsFd + Read>(
     reader: &mut Fd,
     cancel_on_disconnect: bool,
 ) -> Result<(bool, bool), String> {
@@ -159,11 +159,18 @@ pub fn fd_cancelled<Fd: AsFd + Read>(
     poll_fd_cancellation(reader, cancel_on_disconnect).map(|(cancelled, _)| cancelled)
 }
 
+/// Poll stdin for cancellation, returning `(cancelled, disconnected)`.
+/// When `disconnected` is `true`, stdin has reached EOF or `POLLHUP` and
+/// callers that tolerate disconnected stdin should stop polling it.
+pub fn stdin_cancellation_status(cancel_on_disconnect: bool) -> Result<(bool, bool), String> {
+    let mut input = std::io::stdin();
+    poll_fd_cancellation(&mut input, cancel_on_disconnect)
+}
+
 /// Poll stdin for cancellation. A terminal is optional; readiness polling never
 /// changes its file flags.
 pub fn stdin_cancelled(cancel_on_disconnect: bool) -> Result<bool, String> {
-    let mut input = std::io::stdin();
-    fd_cancelled(&mut input, cancel_on_disconnect)
+    stdin_cancellation_status(cancel_on_disconnect).map(|(cancelled, _)| cancelled)
 }
 
 pub(crate) fn drain(
@@ -476,7 +483,7 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
             remaining,
         );
         let timeout = rustix::event::Timespec {
-            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(0),
+            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(wait_slice.subsec_nanos()),
         };
         let stdin = (!stdin_disconnected).then(std::io::stdin);
@@ -512,7 +519,7 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
         }
         let wait_slice = remaining.min(Duration::from_millis(25));
         let timeout = rustix::event::Timespec {
-            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(0),
+            tv_sec: i64::try_from(wait_slice.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(wait_slice.subsec_nanos()),
         };
         // Event-driven wait: SIGCHLD wakes `poll(2)` immediately with EINTR.
