@@ -106,6 +106,66 @@ fn acquire_exclusive_lock(
     Err("another window is updating the plugin catalog; retry".into())
 }
 
+#[cfg(unix)]
+fn open_retry_eintr(
+    path: &Path,
+    flags: rustix::fs::OFlags,
+    mode: rustix::fs::Mode,
+) -> Result<rustix::fd::OwnedFd, rustix::io::Errno> {
+    loop {
+        match rustix::fs::open(path, flags, mode) {
+            Ok(fd) => return Ok(fd),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn open_lock_file_nofollow(path: &Path) -> Result<File, String> {
+    use rustix::fs::{Mode, OFlags};
+    match open_retry_eintr(
+        path,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::ROTH,
+    ) {
+        Ok(fd) => Ok(File::from(fd)),
+        Err(rustix::io::Errno::LOOP) => Err("linked plugin catalog path refused".into()),
+        Err(err) => Err(format!(
+            "plugin catalog lock unavailable: {}",
+            std::io::Error::from(err)
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn open_lock_file_nofollow(path: &Path) -> Result<File, String> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| format!("plugin catalog lock unavailable: {e}"))
+}
+
+#[cfg(unix)]
+fn open_directory_nofollow(path: &Path) -> std::io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    open_retry_eintr(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map(File::from)
+    .map_err(std::io::Error::from)
+}
+
+#[cfg(not(unix))]
+fn open_directory_nofollow(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
 /// One nonblocking writer reservation (with bounded retry on transient lock
 /// contention), fresh read, mutation and atomic replace. The closure runs under
 /// the catalog lock, never while foreign code executes.
@@ -118,13 +178,7 @@ pub fn update(
     fs::create_dir_all(directory).map_err(|e| format!("plugin catalog folder failed: {e}"))?;
     let lock_file_path = lock_path(path);
     plain(&lock_file_path)?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_file_path)
-        .map_err(|e| format!("plugin catalog lock unavailable: {e}"))?;
+    let lock = open_lock_file_nofollow(&lock_file_path)?;
     acquire_exclusive_lock(&lock, LOCK_RETRY_ATTEMPTS, LOCK_RETRY_BASE)?;
     let mut catalog = Catalog::load(path)?;
     change(&mut catalog)?;
@@ -164,9 +218,51 @@ pub fn update(
     drop(file);
     fs::rename(&temporary.0, path)
         .map_err(|e| format!("plugin catalog publication failed; previous file kept: {e}"))?;
-    let warning = File::open(directory)
+    let warning = open_directory_nofollow(directory)
         .and_then(|f| f.sync_all())
         .err()
         .map(|e| format!("plugin catalog replaced; durability unconfirmed: {e}"));
     Ok(Publication { catalog, warning })
+}
+
+#[cfg(all(test, unix))]
+mod nofollow_tests {
+    use super::*;
+
+    #[test]
+    fn lock_file_and_directory_opens_refuse_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "hex-plugin-catalog-nofollow-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let target_file = base.join("target.txt");
+        fs::write(&target_file, b"ok").unwrap();
+        let link_file = base.join("catalog.json.lock");
+        std::os::unix::fs::symlink(&target_file, &link_file).unwrap();
+
+        let lock_err = open_lock_file_nofollow(&link_file).unwrap_err();
+        assert!(
+            lock_err.contains("linked"),
+            "expected symlink refusal, got: {lock_err}"
+        );
+
+        let real_dir = base.join("real_dir");
+        fs::create_dir_all(&real_dir).unwrap();
+        let link_dir = base.join("link_dir");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+        assert!(
+            open_directory_nofollow(&link_dir).is_err(),
+            "directory sync open must refuse symlinked directories"
+        );
+        assert!(
+            open_directory_nofollow(&target_file).is_err(),
+            "directory sync open must refuse non-directory files"
+        );
+        assert!(open_directory_nofollow(&real_dir).is_ok());
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

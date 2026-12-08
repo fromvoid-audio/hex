@@ -19,5 +19,5 @@ serde_json = "=1.0.151"
 fs2 = "=0.4.3"
 
 [target.'cfg(unix)'.dependencies]
-# Bounded scanner output/diagnostic pipe readiness polling only; no process/signal feature here.
-rustix = { version = "=1.1.5", features = ["event"] }
+# Bounded scanner pipe readiness polling and atomic O_NOFOLLOW/O_DIRECTORY catalog opens; no process/signal feature here.
+rustix = { version = "=1.1.5", features = ["event", "fs"] }
