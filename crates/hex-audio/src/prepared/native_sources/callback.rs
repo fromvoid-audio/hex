@@ -267,6 +267,13 @@ impl Callback {
     }
     pub(in super::super) fn return_requested_native_sources(&mut self) {
         self.flush_held_native_return();
+        // A request stays set until its endpoint returns. A request arriving
+        // after this poll will be observed at the next callback boundary.
+        if !self.plugins.native_sources().has_requested_return()
+            && !self.plugins.paused_native_sources().has_requested_return()
+        {
+            return;
+        }
         let paused_endpoints = self.plugins.paused_native_sources().has_endpoints();
         for index in 0..hex_lattice::MAX_STATEFUL_PROCESSORS {
             if !self.plugins.can_return_native_endpoint() {
