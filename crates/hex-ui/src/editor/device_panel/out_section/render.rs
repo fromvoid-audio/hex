@@ -127,24 +127,46 @@ fn finish_out_pane(
     rail: Stateful<Div>,
 ) -> Vec<AnyElement> {
     let active_theme = theme::ActiveTheme::get(cx);
+    let border_width = if view.device_panel.out_section.is_resizing() {
+        OUT_RESIZE_BORDER_WIDTH
+    } else {
+        OUT_BORDER_WIDTH
+    };
+    let border = div()
+        .debug_selector(|| "device-out-border".into())
+        .absolute()
+        .inset_0()
+        .border_t(px(border_width))
+        .border_l(px(border_width))
+        .border_b(px(border_width))
+        .border_r_0()
+        .rounded_tl(px(OUT_BORDER_RADIUS))
+        .rounded_bl(px(OUT_BORDER_RADIUS))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Primary,
+        )));
     let pane = div()
         .id("device-out-section")
         .debug_selector(|| "device-out-section".into())
+        .relative()
         .w(px(out_width))
         .h_full()
         .flex_shrink_0()
         .flex()
         .flex_col()
+        .pl(px(OUT_CONTENT_LEFT_INSET))
+        .rounded_tl(px(OUT_BORDER_RADIUS))
+        .rounded_bl(px(OUT_BORDER_RADIUS))
         .bg(rgb(theme::color_in(
             active_theme,
             theme::PaletteRole::Surface,
         )))
-        .child(rail);
+        .child(rail)
+        .child(border)
+        .child(render_resize_handle(cx));
 
-    vec![
-        render_resize_handle(view, cx).into_any_element(),
-        pane.into_any_element(),
-    ]
+    vec![pane.into_any_element()]
 }
 
 pub(in crate::editor::device_panel) fn render_track_out(

@@ -75,6 +75,94 @@ fn all_owners_fixture(
     (handle, editor, track, group_track, return_id, utility)
 }
 
+fn assert_out_c_border(visual: &mut VisualTestContext, resizing: bool) {
+    let pane = visual
+        .debug_bounds("device-out-section")
+        .expect("out section bounds");
+    let border_bounds = visual
+        .debug_bounds("device-out-border")
+        .expect("out section C-shape border");
+    let panel = visual.debug_bounds("device-panel").expect("device panel");
+    let scroll = visual
+        .debug_bounds("device-out-scroll")
+        .expect("out scroll rail");
+    let handle = visual
+        .debug_bounds("device-out-resize-handle")
+        .expect("out resize handle");
+
+    assert_eq!(
+        border_bounds, pane,
+        "C-shape border must frame the out pane"
+    );
+    assert!(
+        (pane.right() - panel.right()).abs() <= px(0.5),
+        "C-shape must extend flush to the right edge of the device panel: pane={pane:?} panel={panel:?}"
+    );
+    assert!(
+        handle.left() < pane.left() && pane.left() < handle.right(),
+        "resize handle must straddle the C-shape's left vertical edge: handle={handle:?} pane={pane:?}"
+    );
+    assert!(
+        handle.right() <= scroll.left(),
+        "resize handle must not overlap the out scroll rail: handle={handle:?} scroll={scroll:?}"
+    );
+
+    let scale = visual.update(|window, _| window.scale_factor());
+    let expected_width = px(if resizing {
+        super::super::out_section::OUT_RESIZE_BORDER_WIDTH
+    } else {
+        super::super::out_section::OUT_BORDER_WIDTH
+    })
+    .scale(scale);
+    let expected_radius = px(super::super::out_section::OUT_BORDER_RADIUS).scale(scale);
+    let expected_color =
+        gpui::Hsla::from(rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)));
+
+    let (color, widths, _) = visual
+        .rendered_border("device-out-border")
+        .expect("painted C-shape primary border");
+    assert_eq!(
+        visual
+            .rendered_quad_paint_layers("device-out-border", false)
+            .len(),
+        1,
+        "only the out-section surface background should fill the pane bounds; border overlay stays transparent"
+    );
+    assert_eq!(
+        color, expected_color,
+        "C-shape border must use primary color"
+    );
+    assert_eq!(
+        [widths.top, widths.right, widths.bottom, widths.left],
+        [
+            expected_width,
+            px(0.0).scale(scale),
+            expected_width,
+            expected_width,
+        ],
+        "C-shape border must stroke top, left, and bottom while staying open on the right"
+    );
+
+    let (corners, _) = visual
+        .rendered_surface_geometry("device-out-section")
+        .expect("rounded out section geometry");
+    assert_eq!(
+        [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ],
+        [
+            expected_radius,
+            px(0.0).scale(scale),
+            px(0.0).scale(scale),
+            expected_radius,
+        ],
+        "C-shape must curve into top-left and bottom-left corners and stay square on the right"
+    );
+}
+
 #[gpui::test]
 fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
     cx: &mut TestAppContext,
@@ -89,6 +177,7 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
     assert!(visual.debug_bounds("device-out-header").is_none());
     assert!(visual.debug_bounds("device-out-collapsed").is_none());
     assert!(visual.debug_bounds("device-out-section").is_none());
+    assert!(visual.debug_bounds("device-out-border").is_none());
     assert!(visual.debug_bounds("device-out-resize-handle").is_none());
     let status = visual
         .debug_bounds("editor-status-bar")
@@ -119,6 +208,7 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
         (0.30..=0.40).contains(&initial_ratio),
         "default out section ratio should be ~35%, got {initial_ratio}"
     );
+    assert_out_c_border(&mut visual, false);
 
     // Stays open across ordinary track, group track, return track, and Main.
     for owner in [
@@ -133,6 +223,7 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
             "out section should remain open on {owner:?}"
         );
         assert!(visual.debug_bounds("device-out-resize-handle").is_some());
+        assert_out_c_border(&mut visual, false);
     }
 
     // Drag vertical divider left to widen the out section.
@@ -140,6 +231,8 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
         .debug_bounds("device-out-resize-handle")
         .expect("resize handle");
     visual.simulate_mouse_down(divider.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_out_c_border(&mut visual, true);
     visual.simulate_mouse_move(
         point(divider.center().x - px(140.0), divider.center().y),
         MouseButton::Left,
@@ -160,10 +253,12 @@ fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
         initial_out.size.width,
         widened.size.width
     );
+    assert_out_c_border(&mut visual, false);
 
     // Collapse globally via the far-right status bar toggle and confirm it stays collapsed across owners.
     click_selector(&mut visual, "device-out-toggle");
     assert!(visual.debug_bounds("device-out-section").is_none());
+    assert!(visual.debug_bounds("device-out-border").is_none());
     assert!(visual.debug_bounds("device-out-collapsed").is_none());
     assert!(visual.debug_bounds("device-out-toggle").is_some());
     for owner in [
