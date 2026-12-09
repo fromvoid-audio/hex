@@ -11,6 +11,43 @@ use hex_session::device_gesture::PluginParameterValue;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
+pub(super) struct LatencyNotice {
+    pub(super) source: AppliedAudioSource,
+    at: Instant,
+    repeats: u32,
+}
+
+impl LatencyNotice {
+    const BASE_RETRY: Duration = Duration::from_millis(150);
+    const MAX_RETRY: Duration = Duration::from_secs(5);
+
+    pub(super) fn next_for(
+        previous: Option<Self>,
+        active: AppliedAudioSource,
+        now: Instant,
+    ) -> Option<Self> {
+        match previous {
+            Some(last) if last.source == active => {
+                let shift = last.repeats.min(6);
+                let wait = Self::BASE_RETRY
+                    .checked_mul(1u32 << shift)
+                    .map_or(Self::MAX_RETRY, |delay| delay.min(Self::MAX_RETRY));
+                (now.saturating_duration_since(last.at) >= wait).then_some(Self {
+                    source: active,
+                    at: now,
+                    repeats: last.repeats.saturating_add(1),
+                })
+            }
+            _ => Some(Self {
+                source: active,
+                at: now,
+                repeats: 0,
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct PendingRead {
     pub(super) recovery: bool,
     pub(super) source: AppliedAudioSource,
@@ -352,13 +389,9 @@ impl Plugins {
             self.observe_recording_order(binding, batch.edits.as_slice());
             if requested_recovery
                 && batch.pending_latency_restart.is_some()
-                && self.latency_notice.is_none_or(|(last, at)| {
-                    last != active
-                        || now.saturating_duration_since(at)
-                            >= std::time::Duration::from_millis(150)
-                })
+                && let Some(next_notice) = LatencyNotice::next_for(self.latency_notice, active, now)
             {
-                self.latency_notice = Some((active, now));
+                self.latency_notice = Some(next_notice);
                 return ReceiptProgress::Recover(active);
             }
             if live && batch.edits.ready != 0 && !batch.edits.as_slice().is_empty() {
@@ -796,5 +829,55 @@ mod tests {
             ),
             Err(NativeControlError::StoppedEditWorkerFailed)
         ));
+    }
+
+    #[test]
+    fn latency_notice_backs_off_for_same_source_and_resets_on_new_source() {
+        let source_a = AppliedAudioSource {
+            context: AudioSourceContext {
+                project_generation: 2,
+                editor_revision: 10,
+            },
+            output_identity: 1,
+            audio_revision: 100,
+        };
+        let source_b = AppliedAudioSource {
+            audio_revision: 101,
+            ..source_a
+        };
+        let start = Instant::now();
+
+        let n0 = LatencyNotice::next_for(None, source_a, start).expect("first notice emits");
+        assert!(
+            LatencyNotice::next_for(Some(n0), source_a, start + Duration::from_millis(149))
+                .is_none()
+        );
+
+        // Expected capped exponential backoff: 150ms, 300ms, 600ms, 1200ms, 2400ms, 4800ms, 5000ms.
+        let mut current = n0;
+        let mut now = start;
+        for expected_ms in [150u64, 300, 600, 1_200, 2_400, 4_800, 5_000, 5_000] {
+            assert!(
+                LatencyNotice::next_for(
+                    Some(current),
+                    source_a,
+                    now + Duration::from_millis(expected_ms - 1),
+                )
+                .is_none(),
+                "must not fire before {expected_ms}ms"
+            );
+            now += Duration::from_millis(expected_ms);
+            current = LatencyNotice::next_for(Some(current), source_a, now)
+                .unwrap_or_else(|| panic!("must fire at {expected_ms}ms"));
+        }
+
+        // A new applied source resets backoff and emits immediately.
+        let reset = LatencyNotice::next_for(Some(current), source_b, now)
+            .expect("new source emits immediately");
+        assert_eq!(reset.source, source_b);
+        assert!(
+            LatencyNotice::next_for(Some(reset), source_b, now + Duration::from_millis(150))
+                .is_some()
+        );
     }
 }

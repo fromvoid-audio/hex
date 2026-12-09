@@ -71,19 +71,25 @@ impl EditorView {
             } => (project, output),
             LatencyRebuild::Unresolved { .. } => return false,
         };
-        if self.project_generation != project.generation
+        let same_project_and_output = self.project_generation == project.generation
+            && self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.output_identity())
+                == Some(output);
+        if !same_project_and_output
             || self
                 .state
                 .as_ref()
                 .is_none_or(|state| state.revision != project.revision)
-            || self
-                .audio
-                .as_ref()
-                .and_then(|audio| audio.control.output_identity())
-                != Some(output)
         {
             // A newer revision or output publishes on its own; its admission
-            // reports any further refusal.
+            // reports any further refusal. Clear the once-per-run waiting guard
+            // only when the project or output changes, not on ordinary edits
+            // while a live plugin latency restart stays pending.
+            if !same_project_and_output {
+                self.audio_pub.latency_waiting_notified = None;
+            }
             self.audio_pub.latency_rebuild = None;
             return self.clear_latency_waiting();
         }
@@ -118,6 +124,7 @@ impl EditorView {
                     && self.audio_pub.applied_project_revision == Some(project.revision)
                 {
                     self.audio_pub.latency_rebuild = None;
+                    self.audio_pub.latency_waiting_notified = None;
                     return self.clear_latency_waiting();
                 }
                 if !playing && runtime_audio.is_none() {
@@ -125,6 +132,7 @@ impl EditorView {
                     // the kept cursor. Republish the refused current revision
                     // once rather than leaving audio on the old graph.
                     self.audio_pub.latency_rebuild = None;
+                    self.audio_pub.latency_waiting_notified = None;
                     self.clear_latency_waiting();
                     if self.enqueue(Request::RepublishPausedPlayback) {
                         self.status = "applying latency change at the paused cursor".into();
@@ -148,8 +156,16 @@ impl EditorView {
                         })
                     })
                 {
-                    return self.error.is_none()
-                        && replace_error(&mut self.error, LATENCY_EDIT_WAITING);
+                    let key = (project.generation, output);
+                    if self.audio_pub.latency_waiting_notified == Some(key) {
+                        return false;
+                    }
+                    if self.error.is_none() && replace_error(&mut self.error, LATENCY_EDIT_WAITING)
+                    {
+                        self.audio_pub.latency_waiting_notified = Some(key);
+                        return true;
+                    }
+                    return false;
                 }
                 let Some(status) = self.audio.as_ref().and_then(|audio| audio.control.status())
                 else {
@@ -307,6 +323,7 @@ impl EditorView {
         if !self.enqueue(Request::RestoreStoppedPlayback) {
             return false;
         }
+        self.audio_pub.latency_waiting_notified = None;
         self.clear_latency_waiting();
         self.audio_pub.stopped_playback_restore =
             Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
@@ -375,6 +392,7 @@ impl EditorView {
 
     pub(in super::super) fn queue_stopped_playback_restore(&mut self) {
         if self.enqueue(Request::RestoreStoppedPlayback) {
+            self.audio_pub.latency_waiting_notified = None;
             self.audio_pub.stopped_playback_restore =
                 Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
             crate::editor::device_panel::vst3_parameters::refresh(self);

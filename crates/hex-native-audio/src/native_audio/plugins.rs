@@ -286,7 +286,7 @@ pub(crate) struct Plugins {
     retiring_replay_restore: Option<retiring_replay::ReplayRestore>,
     // Each Session replay attempt consumes this witness at its terminal.
     retiring_replay_stopped: bool,
-    latency_notice: Option<(hex_audio::prepared::AppliedAudioSource, std::time::Instant)>,
+    latency_notice: Option<parameter_touches::LatencyNotice>,
     #[cfg(all(test, feature = "allocation-probe"))]
     presentation: Option<hex_audio::plugin_effects::EffectPresentation>,
     #[cfg(all(test, feature = "allocation-probe"))]

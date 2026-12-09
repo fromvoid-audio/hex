@@ -260,6 +260,7 @@ impl EditorView {
         );
         // Stop restores the refused revision below, or a pending edit
         // publishes it while stopped.
+        self.audio_pub.latency_waiting_notified = None;
         self.clear_latency_waiting();
         self.midi_editor.step.cancel_pending();
         // Stop explicitly discards voice histories. A previously refused edit

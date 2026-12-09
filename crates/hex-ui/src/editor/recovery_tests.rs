@@ -2790,13 +2790,40 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
         assert_eq!(view.error.as_deref(), Some(LATENCY_EDIT_WAITING));
         assert!(!view.tick_latency_rebuild());
 
+        // Subsequent UI actions that clear view.error (e.g. selecting a track)
+        // must not re-emit LATENCY_EDIT_WAITING during the same playback run.
+        view.error = None;
+        assert!(!view.tick_latency_rebuild());
+        assert!(view.error.is_none());
+
+        // An ordinary edit advancing state.revision followed by another native
+        // latency notice on the same project/output must not re-spam the error.
+        view.audio_pub.latency_rebuild = Some(LatencyRebuild::Waiting {
+            project: ProjectRevision {
+                generation: 0,
+                revision: revision + 1,
+            },
+            output: output_id,
+            runtime_audio: Some(applied.audio_revision),
+        });
+        assert!(!view.tick_latency_rebuild());
+        assert!(view.audio_pub.latency_rebuild.is_none());
+        view.audio_pub.latency_rebuild = Some(LatencyRebuild::Waiting {
+            project,
+            output: output_id,
+            runtime_audio: Some(applied.audio_revision),
+        });
+        assert!(!view.tick_latency_rebuild());
+        assert!(view.error.is_none());
+
         // A newer action error is not clobbered by the waiting notice.
         view.error = Some("bounce failed".into());
         assert!(!view.tick_latency_rebuild());
         assert_eq!(view.error.as_deref(), Some("bounce failed"));
 
         // Once stopped or paused, native latency restart restores immediately
-        // instead of remaining stuck in LATENCY_EDIT_WAITING.
+        // instead of remaining stuck in LATENCY_EDIT_WAITING, and resets the
+        // once-per-run waiting guard for future playback runs.
         view.error = Some(LATENCY_EDIT_WAITING.into());
         view.audio
             .as_ref()
@@ -2807,6 +2834,7 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
             .store(false, Release);
         assert!(view.tick_latency_rebuild());
         assert!(view.error.is_none());
+        assert!(view.audio_pub.latency_waiting_notified.is_none());
         assert_eq!(
             view.audio_pub.stopped_playback_restore,
             Some(StoppedPlaybackRestore::Preparing)
