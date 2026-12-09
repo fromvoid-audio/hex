@@ -83,9 +83,10 @@ impl Callback {
             }
             previous.clear_stream_roles(domain_pages);
         }
-        // A fresh seek keeps its reconstructed transport and
-        // internal DSP. Retained workers still need their gate
-        // identities after the final fence/cancellation decision.
+        // A quantized Arrangement jump adopts the live graph's warm DSP chains,
+        // PDC delay rings, and monotonic clock when topologies match; otherwise
+        // (or for ordinary fresh seeks) it keeps its reconstructed cold runtime.
+        let mut warm_quantized_jump = false;
         if matches!(
             next.policy,
             PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
@@ -96,8 +97,18 @@ impl Callback {
             .and_then(ActivePublication::ordinary_mut)
             && next.control_context_generation == previous.control_context_generation
         {
-            next.playback
-                .inherit_metronome_for_fresh_seek(&previous.playback);
+            if matches!(
+                next.policy,
+                PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+            ) {
+                warm_quantized_jump = next
+                    .playback
+                    .adopt_warm_state_for_quantized_jump(&mut previous.playback);
+            }
+            if !warm_quantized_jump {
+                next.playback
+                    .inherit_metronome_for_fresh_seek(&previous.playback);
+            }
             next.playback
                 .cut_retained_foreign_gates_for_fresh_seek(&mut previous.playback);
         }
@@ -185,10 +196,10 @@ impl Callback {
         let clear_empty_native_epoch =
             matches!(next.policy, PublicationPolicy::InstallUnderNativeEpoch(_));
         let reset_audible = verified_handoff
-            || matches!(
+            || (matches!(
                 next.policy,
                 PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
-            );
+            ) && !warm_quantized_jump);
         if let Some((previous, successor, epoch)) = ctx.monitor_handoff {
             self.capture
                 .input_monitor_mut()
@@ -204,6 +215,8 @@ impl Callback {
         if reset_audible {
             self.transport.audible_clock_mut().clear();
         }
+        self.transport
+            .set_last_install_kept_audible_clock(!reset_audible);
         self.release_current_quantum_pins();
         // Publish actual inherited-tail requirements before the
         // old graph can be destroyed on control and release its

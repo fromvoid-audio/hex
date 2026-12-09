@@ -306,7 +306,8 @@ impl SessionPlayback {
             || track.has_gain_automation()
             || mixer_recording_track
             || smoothing
-            || self.telemetry.device_metering;
+            || self.telemetry.device_metering
+            || self.jump_crossfade_active(performance_frame);
         let ordered = has_source_effects
             || power_off_slot.is_some()
             || shared_source
@@ -443,6 +444,9 @@ impl SessionPlayback {
                     },
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            if let Some(&last) = captured[..output.len()].last() {
+                quantized_jump::record_track_source_frame(&mut self.scratch.routes[index], last);
+            }
             if let Some(capture) = io.capture.as_mut() {
                 capture.add(capture_id, frame_offset, &captured[..output.len()])?;
             }
@@ -465,6 +469,7 @@ impl SessionPlayback {
                 )?;
             }
         }
+        let before_last = output.last().copied().unwrap_or([0.0; 2]);
         render_route_source_chunk(
             RouteSourceContext {
                 revision: &self.revision,
@@ -491,7 +496,17 @@ impl SessionPlayback {
             output,
             io.pages.as_deref_mut(),
             SourceStage::Whole,
-        )
+        )?;
+        if let Some(&after_last) = output.last() {
+            quantized_jump::record_track_source_frame(
+                &mut self.scratch.routes[index],
+                [
+                    after_last[0] - before_last[0],
+                    after_last[1] - before_last[1],
+                ],
+            );
+        }
+        Ok(())
     }
 }
 

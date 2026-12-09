@@ -86,6 +86,14 @@ impl SessionPlayback {
         self.clocks.arrangement_frame = arrangement_frame;
         self.clocks.arrangement_loop_pass = arrangement_loop_pass;
         self.clocks.interactive_start_frame = None;
+        if let Some(fade) = self.device_transitions.jump_crossfade
+            && !fade.active_at(performance_frame)
+        {
+            self.device_transitions.jump_crossfade = None;
+            for route in &mut self.route_state.routes {
+                route.jump_crossfade_outgoing = None;
+            }
+        }
         self.route_state.pending_shared_chase = None;
         self.route_state.pending_shared_live = None;
         if route_changed {

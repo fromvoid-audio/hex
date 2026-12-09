@@ -142,6 +142,13 @@ impl Metronome {
         }
     }
 
+    /// Preserve the in-flight delayed click ring across a warm quantized jump
+    /// while re-anchoring `expected_frame` so the destination downbeat triggers.
+    pub(super) fn inherit_for_quantized_jump(&mut self, previous: &Self) {
+        self.inherit(previous, true);
+        self.expected_frame = None;
+    }
+
     /// Push one undelayed click sample and return the one now audible.
     fn delayed(&mut self, sample: f32) -> f32 {
         let Some(slot) = self.delay.get_mut(self.delay_cursor) else {

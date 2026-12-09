@@ -249,6 +249,8 @@ impl SessionPlayback {
                 current_first_frame: false,
                 retired_browser_start: None,
                 audio_release: None,
+                last_source_frame: SourceFrameBits::default(),
+                jump_crossfade_outgoing: None,
             });
         }
         crate::mutable_instrument::validate_prepared_graph_budget(
@@ -675,6 +677,7 @@ impl SessionPlayback {
                 native_removal: None,
                 main_pass_delay: None,
                 return_fade: None,
+                jump_crossfade: None,
             },
         })
     }

@@ -493,7 +493,7 @@ impl SessionPlayback {
 
     /// Exact owning frontier after the caller has preflighted the mapped
     /// clock and its origin transfer. The displaced owner stays in previous.
-    pub(super) fn swap_compensation_owner(
+    pub(in crate::session_playback) fn swap_compensation_owner(
         &mut self,
         previous: &mut Self,
     ) -> Result<(), SessionPlaybackError> {

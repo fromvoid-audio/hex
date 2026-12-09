@@ -57,6 +57,12 @@ impl SessionPlayback {
             io.pages.as_deref_mut(),
             SourceStage::audio(audition),
         )?;
+        quantized_jump::apply_or_record_track_source(
+            &mut self.scratch.routes[index],
+            self.device_transitions.jump_crossfade,
+            performance_frame,
+            render_output,
+        );
         if let Some(input) = ctx
             .live_audio
             .filter(|input| input.track == self.scratch.routes[index].id)
@@ -416,6 +422,12 @@ impl SessionPlayback {
             io.pages.as_deref_mut(),
             SourceStage::Whole,
         )?;
+        quantized_jump::apply_or_record_track_source(
+            &mut self.scratch.routes[index],
+            self.device_transitions.jump_crossfade,
+            performance_frame,
+            render_output,
+        );
         if metered_instrument {
             track.instrument_meter.observe_mixed(
                 render_output,

@@ -344,6 +344,12 @@ impl SessionPlayback {
                                     fast_miss = true;
                                     return false;
                                 }
+                                if let Some(&last) = audio.last() {
+                                    quantized_jump::record_track_source_frame(
+                                        &mut self.scratch.routes[index],
+                                        last,
+                                    );
+                                }
                                 let Some(compensation) = self.compensation.as_mut() else {
                                     fast_err = Some(SessionPlaybackError::DeviceRuntime);
                                     return false;

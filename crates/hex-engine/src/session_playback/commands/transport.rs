@@ -5,6 +5,7 @@ use crate::MidiTiming;
 impl SessionPlayback {
     pub(in crate::session_playback) fn stop_transport(&mut self) -> bool {
         self.device_transitions.main_pass_delay = None;
+        self.device_transitions.jump_crossfade = None;
         self.aux_routers.browser_audition.voices = Default::default();
         self.foreign_arrangement.cut();
         if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
@@ -62,6 +63,8 @@ impl SessionPlayback {
         for route in &mut self.route_state.routes {
             route.current_first_frame = false;
             route.audio_release = None;
+            route.last_source_frame = SourceFrameBits::default();
+            route.jump_crossfade_outgoing = None;
             changed |= route.pending.take().is_some();
             changed |= route.owner.note_chase() != crate::NoteChase::On;
             if let RouteOwner::Session { clip, origin, .. } = route.owner {
@@ -293,6 +296,7 @@ impl SessionPlayback {
         if let Some(delay) = self.device_transitions.main_pass_delay.as_mut() {
             delay.reset();
         }
+        self.device_transitions.jump_crossfade = None;
         self.foreign_arrangement.cut();
         if let Some(router) = self.aux_routers.processor_midi_router.as_deref_mut() {
             router.request_release_flush();
@@ -302,6 +306,8 @@ impl SessionPlayback {
         }
         for route in &mut self.route_state.routes {
             route.audio_release = None;
+            route.last_source_frame = SourceFrameBits::default();
+            route.jump_crossfade_outgoing = None;
         }
         self.analytic_state.analytic_continuations.fill(None);
         self.scratch.analytic_continuations.fill(None);

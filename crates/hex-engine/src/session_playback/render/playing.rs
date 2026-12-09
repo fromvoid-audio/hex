@@ -220,6 +220,7 @@ impl SessionPlayback {
                 }
                 if scalar.is_none()
                     && self.aux_routers.multi_output_router.is_none()
+                    && !self.jump_crossfade_active(performance_frame)
                     && span_limit >= 3 * 256
                     && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
                         output,

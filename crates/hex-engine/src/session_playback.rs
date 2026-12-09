@@ -237,6 +237,11 @@ struct TrackRoute {
     retired_browser_start: Option<u64>,
     /// Outgoing Session audio clip still fading; see `audio_release`.
     audio_release: Option<audio_release::AudioRouteRelease>,
+    /// Last pre-FX Arrangement source sample rendered on this track; seeds
+    /// the seam crossfade across a quantized section/locator jump.
+    last_source_frame: SourceFrameBits,
+    /// Outgoing sample held for an active quantized-jump seam crossfade.
+    jump_crossfade_outgoing: Option<SourceFrameBits>,
 }
 
 #[derive(Clone, Copy)]
@@ -662,6 +667,8 @@ fn append_release(
 mod gain_recording;
 pub use gain_recording::MixerRecordingControl;
 mod native_parameter_input;
+mod quantized_jump;
+use quantized_jump::{ArrangementJumpCrossfade, SourceFrameBits};
 #[cfg(test)]
 mod return_feed_tests;
 

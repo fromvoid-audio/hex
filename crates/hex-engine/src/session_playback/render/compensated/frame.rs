@@ -277,6 +277,12 @@ impl SessionPlayback {
                                         self.aux_routers.browser_audition.voices.for_track(&route),
                                     ),
                                 )?;
+                                quantized_jump::apply_or_record_track_source(
+                                    &mut self.scratch.routes[index],
+                                    self.device_transitions.jump_crossfade,
+                                    performance_frame,
+                                    &mut audio,
+                                );
                             }
                             // An ordinary arrangement audio track without a MIDI
                             // source cannot contribute instrument samples. Shared

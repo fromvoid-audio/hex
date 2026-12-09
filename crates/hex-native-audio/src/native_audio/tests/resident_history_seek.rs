@@ -318,7 +318,16 @@ fn streamed_pending_history_case(section: bool) {
             let status = h.audio.as_ref().unwrap().status().unwrap();
             assert!(status.playing.load(Acquire));
             assert!((129..513).contains(&status.position.load(Acquire)));
-            assert_eq!(h.render(), [[0.25; 2]; 64]);
+            let block = h.render();
+            if request_id == 1 {
+                assert_eq!(block, [[0.25; 2]; 64]);
+            } else {
+                // While already playing, the section jump applies the 128-frame
+                // seam crossfade (64 frames in `h.applied`, 64 frames here),
+                // then settles cleanly at full level on the following block.
+                assert!(block.windows(2).all(|w| (w[1][0] - w[0][0]).abs() < 0.01));
+                assert_eq!(h.render(), [[0.25; 2]; 64]);
+            }
         }
         applied = installed;
         let retried = h.run(if request_id == 1 {
@@ -717,8 +726,16 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                 .control
                 .command(PlaybackCommand::Play)
                 .unwrap();
-            for _ in 0..8 {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                h.pump();
                 h.render();
+                let status = h.audio.as_ref().unwrap().status().unwrap();
+                if status.position.load(Acquire) >= 512 {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "initial playback did not start");
+                std::thread::yield_now();
             }
             let mut intent = h.seek_intent(1, edited.state.revision, None, None);
             intent.destination_frame = 16_000;
@@ -736,7 +753,14 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
             else {
                 panic!("section publication must be submitted")
             };
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut old_pos_before_cut = h
+                .audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .position
+                .load(Acquire);
             let first = loop {
                 h.pump();
                 let pcm = h.render();
@@ -744,6 +768,7 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                 if status.applied_revision.load(Acquire) == audio_revision {
                     break pcm;
                 }
+                old_pos_before_cut = status.position.load(Acquire);
                 assert_eq!(status.applied_revision.load(Acquire), applied);
                 assert!(
                     Instant::now() < deadline,
@@ -753,7 +778,12 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
             };
             let status = h.audio.as_ref().unwrap().status().unwrap();
             assert_eq!(status.position.load(Acquire), 16_064);
-            assert_eq!(status.audible_position.load(Acquire), 16_000);
+            // Warm Main limiter keeps draining Section A's buffered 288-frame
+            // tail without a cold reset or silence dropout.
+            assert_eq!(
+                status.audible_position.load(Acquire),
+                old_pos_before_cut + 64 - 288
+            );
             assert!(first.iter().flatten().all(|sample| sample.is_finite()));
             let mut heard = false;
             for block in 2..=12 {
@@ -764,12 +794,190 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                 }
                 let elapsed = block * 64;
                 assert_eq!(status.position.load(Acquire), 16_000 + elapsed % 384);
-                assert_eq!(
-                    status.audible_position.load(Acquire),
-                    16_000 + elapsed.saturating_sub(288) % 384
-                );
+                let expected_audible = if elapsed < 288 {
+                    old_pos_before_cut + elapsed - 288
+                } else {
+                    16_000 + (elapsed - 288) % 384
+                };
+                assert_eq!(status.audible_position.load(Acquire), expected_audible);
             }
             assert!(heard, "streamed audio must be heard after the delay fills");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without_cut() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let _native = native_fixture();
+            let files = Files::new();
+            let mut h = ResidentHarness::with_frame_limit(4);
+            assert!(h.next().error.is_none());
+            let mut applied = h.applied(0).0;
+            let imported = h.run(Request::ImportToNewTrack {
+                path: files.wav(48_000, 32_768),
+                before_track: None,
+                start: 0,
+            });
+            applied = h.applied(applied).0;
+            assert!(
+                imported
+                    .state
+                    .canonical_audio_source
+                    .as_ref()
+                    .unwrap()
+                    .sources()
+                    .values()
+                    .any(|source| matches!(
+                        source,
+                        hex_session::AudioSourceBinding::VerifiedFile(_)
+                    ))
+            );
+            let configured = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 16_000,
+                    end: 16_384,
+                    enabled: true,
+                },
+            )));
+            assert!(configured.error.is_none(), "{:?}", configured.error);
+            applied = h.applied(applied).0;
+            let limiter = hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.limiter"),
+            )
+            .unwrap();
+            let limiter = hex_engine::patch_native_device_parameter(
+                &limiter,
+                ParameterId::from_static(6),
+                ParameterValue::Choice(2),
+            )
+            .unwrap();
+            let edited = h.run(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: limiter,
+                },
+            )));
+            assert!(edited.error.is_none(), "{:?}", edited.error);
+            applied = h.applied(applied).0;
+
+            // Start playback and let page 0 load + fill the 288-frame Main limiter.
+            h.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .command(PlaybackCommand::Play)
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                h.pump();
+                let pcm = h.render();
+                let status = h.audio.as_ref().unwrap().status().unwrap();
+                if status.position.load(Acquire) >= 1_024
+                    && pcm.iter().flatten().any(|sample| sample.abs() > 0.01)
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "playback did not warm up");
+                std::thread::yield_now();
+            }
+            let pre_launch_pos = h
+                .audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .position
+                .load(Acquire);
+            assert!(pre_launch_pos < 3_000, "must launch before 1/32 boundary");
+
+            let mut intent = h.seek_intent(1, edited.state.revision, None, None);
+            intent.destination_frame = 16_000;
+            intent.section = Some(hex_session::arrangement_seek::SectionLaunch {
+                region: hex_project::LoopRegion::new(16_000, 16_384, true).unwrap(),
+                quantization: hex_engine::LaunchQuantization::ThirtySecond,
+            });
+            h.service.submit_resident_arrangement_seek(intent).unwrap();
+            let submitted = h.next();
+            assert!(submitted.error.is_none(), "{:?}", submitted.error);
+            let hex_session::service::ResidentPublicationAcceptance::Submitted {
+                audio_revision,
+                ..
+            } = h.seek_result().result.unwrap()
+            else {
+                panic!("section publication must be submitted")
+            };
+
+            // Render across the 3_000-frame quantized boundary and 10 blocks after.
+            let mut switched_audible = None;
+            let mut post_switch_blocks = 0usize;
+            let mut all_post_blocks_loud = true;
+            loop {
+                h.pump();
+                let pcm = h.render();
+                assert!(pcm.iter().flatten().all(|sample| sample.is_finite()));
+                let status = h.audio.as_ref().unwrap().status().unwrap();
+                if status.applied_revision.load(Acquire) == audio_revision {
+                    assert!(
+                        !status.stream_buffering.load(Acquire),
+                        "prewarmed quantized section launch must not buffer"
+                    );
+                    if switched_audible.is_none() {
+                        switched_audible = Some(status.audible_position.load(Acquire));
+                    }
+                    // Every block across the cut and the 288-frame Main limiter
+                    // window must remain continuously audible with zero silence cut.
+                    let peak = pcm
+                        .iter()
+                        .flatten()
+                        .map(|sample| sample.abs())
+                        .fold(0.0_f32, f32::max);
+                    if peak < 0.01 {
+                        all_post_blocks_loud = false;
+                    }
+                    post_switch_blocks += 1;
+                    if post_switch_blocks >= 10 {
+                        break;
+                    }
+                } else {
+                    assert_eq!(status.applied_revision.load(Acquire), applied);
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "quantized streamed section did not install"
+                );
+                std::thread::yield_now();
+            }
+            assert!(
+                all_post_blocks_loud,
+                "warm quantized section launch must have zero silence dropout across Main limiter latency"
+            );
+            // At the first post-cut block, Main limiter is still smoothly draining
+            // Section A's final 288 buffered frames (around 2_700..3_000), NOT
+            // reset cold to 16_000.
+            let audible_at_cut = switched_audible.unwrap();
+            assert!(
+                audible_at_cut < 16_000 && audible_at_cut >= 2_500,
+                "audible playhead must drain warm Section A tail through Main latency before 16_000 (got {audible_at_cut})"
+            );
+            // After 10 * 64 = 640 > 288 frames, audible playhead is cleanly in Section B.
+            let final_audible = h
+                .audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .audible_position
+                .load(Acquire);
+            assert!(
+                (16_000..16_384).contains(&final_audible),
+                "audible playhead must arrive cleanly inside Section B (got {final_audible})"
+            );
         })
         .unwrap()
         .join()

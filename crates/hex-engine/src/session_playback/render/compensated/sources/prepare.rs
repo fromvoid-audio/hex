@@ -364,6 +364,12 @@ impl SessionPlayback {
                     prep.window.interactive_onset_floor,
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            quantized_jump::apply_or_record_track_source(
+                &mut self.scratch.routes[index],
+                self.device_transitions.jump_crossfade,
+                prep.window.performance_frame,
+                output,
+            );
             *instruments
                 .get_mut(index)
                 .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
@@ -375,6 +381,12 @@ impl SessionPlayback {
                 if let Some(fade) = prep.loop_fade {
                     fade.apply(prep.window.arrangement_frame, output);
                 }
+                quantized_jump::apply_or_record_track_source(
+                    &mut self.scratch.routes[index],
+                    self.device_transitions.jump_crossfade,
+                    prep.window.performance_frame,
+                    output,
+                );
             }
             *eligible
                 .get_mut(index)

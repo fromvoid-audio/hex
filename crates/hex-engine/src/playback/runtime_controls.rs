@@ -424,6 +424,28 @@ impl Playback {
         }
     }
 
+    /// At an accepted quantized Arrangement jump between compatible playing
+    /// graphs, adopt `previous`'s warm DSP chains, PDC delay rings, live
+    /// instrument release tails, metronome latency ring, and monotonic
+    /// performance clock, seeding a click-free pre-FX seam crossfade.
+    ///
+    /// Returns `true` when warm state was adopted (so the caller should keep
+    /// its audible-position delay history continuous instead of clearing it).
+    pub fn adopt_warm_state_for_quantized_jump(&mut self, previous: &mut Self) -> bool {
+        let adopted = match (self.runtime.session_mut(), previous.runtime.session_mut()) {
+            (Some(next), Some(old)) => next.adopt_warm_state_for_quantized_jump(old),
+            _ => false,
+        };
+        if adopted
+            && self.metronome_supported()
+            && previous.metronome_supported()
+            && let (Some(dst), Some(src)) = (self.metronome.as_mut(), previous.metronome.as_ref())
+        {
+            dst.inherit_for_quantized_jump(src);
+        }
+        adopted
+    }
+
     pub(super) fn reset_metronome(&mut self) {
         if let Some(metronome) = self.metronome.as_mut() {
             metronome.reset();

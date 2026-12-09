@@ -481,6 +481,7 @@ impl SessionPlayback {
             streak >= c.horizon()
         });
         let parallel_wave_allowed = stamps_uniform_for_wave
+            && !self.jump_crossfade_active(ctx.performance_frame)
             && wave_io
                 .wave
                 .as_deref()
