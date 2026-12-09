@@ -115,19 +115,43 @@ pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>)
 /// Worker event receipt is distinct from actual callback application. Retain
 /// exact resource-free correlation and avoid formatting private paths/errors.
 pub(crate) fn record_audio_backend_event(cx: &mut App, event: &crate::EditorAudioEvent) {
-    use crate::{EditorAudioEvent as E, EditorPublicationState as P};
-    let Some(diagnostics) = cx.try_global::<SessionDiagnostics>() else {
-        return;
-    };
-    if !diagnostics
-        .audio_flags
-        .contains(AudioDiagnosticsFlags::PUBLICATION)
-    {
+    use crate::EditorAudioEvent as E;
+    if cx.try_global::<SessionDiagnostics>().is_none() {
         return;
     }
-    let Ok(handle) = &diagnostics.handle else {
-        return;
-    };
+    cx.update_global::<SessionDiagnostics, _>(|diagnostics, _| {
+        if !diagnostics
+            .audio_flags
+            .contains(AudioDiagnosticsFlags::PUBLICATION)
+        {
+            return;
+        }
+        match event {
+            E::NativeLatencyRestart { source } => {
+                if diagnostics.last_native_latency_restart == Some(*source) {
+                    return;
+                }
+                diagnostics.last_native_latency_restart = Some(*source);
+            }
+            E::Opened { .. }
+            | E::OutputRebound { .. }
+            | E::OutputReleased { .. }
+            | E::RelinquishClient { .. } => {
+                diagnostics.last_native_latency_restart = None;
+            }
+            _ => {}
+        }
+        if let Ok(handle) = &diagnostics.handle {
+            record_audio_backend_event_with_handle(handle, event);
+        }
+    });
+}
+
+fn record_audio_backend_event_with_handle(
+    handle: &DiagnosticsHandle,
+    event: &crate::EditorAudioEvent,
+) {
+    use crate::{EditorAudioEvent as E, EditorPublicationState as P};
     let level = match event {
         E::Unavailable { .. }
         | E::PluginEditorRetirementIssue {

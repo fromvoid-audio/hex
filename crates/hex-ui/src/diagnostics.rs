@@ -50,6 +50,7 @@ struct SessionDiagnostics {
     action_observer: Option<Arc<DiagnosticObserver>>,
     audio_snapshot: Option<AudioSnapshot>,
     audio_losses: Option<(u64, u64, u64)>,
+    last_native_latency_restart: Option<hex_audio::prepared::AppliedAudioSource>,
     handle: Result<DiagnosticsHandle, String>,
     last_view: String,
     /// Retained buffer for the next view snapshot; reused on every tick.
@@ -67,6 +68,7 @@ pub fn install_session_log(cx: &mut App, handle: Result<DiagnosticsHandle, Strin
         action_observer: None,
         audio_snapshot: None,
         audio_losses: None,
+        last_native_latency_restart: None,
         handle,
         last_view: String::new(),
         view_scratch: String::new(),
@@ -1011,5 +1013,55 @@ mod tests {
         ));
         assert!(contents.contains("outcome=finished"));
         assert!(!contents.contains("outcome=cancelled"));
+    }
+
+    #[gpui::test]
+    fn duplicate_native_latency_restart_logs_once_per_source_until_output_rebinds(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-native-latency-dedup");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
+        let source_a = hex_audio::prepared::AppliedAudioSource {
+            context: hex_engine::AudioSourceContext {
+                project_generation: 2,
+                editor_revision: 290,
+            },
+            audio_revision: 6422,
+            output_identity: 2,
+        };
+        let source_b = hex_audio::prepared::AppliedAudioSource {
+            audio_revision: 6423,
+            ..source_a
+        };
+        cx.update(|cx| {
+            install_session_log(cx, Ok(log.handle()));
+            install_audio_diagnostics(cx, AudioDiagnosticsFlags::PUBLICATION);
+            let event_a = crate::EditorAudioEvent::NativeLatencyRestart { source: source_a };
+            record_audio_backend_event(cx, &event_a);
+            record_audio_backend_event(cx, &event_a);
+            record_audio_backend_event(cx, &event_a);
+            record_audio_backend_event(
+                cx,
+                &crate::EditorAudioEvent::NativeLatencyRestart { source: source_b },
+            );
+            record_audio_backend_event(
+                cx,
+                &crate::EditorAudioEvent::OutputRebound {
+                    project_generation: 2,
+                    output_identity: 2,
+                },
+            );
+            record_audio_backend_event(
+                cx,
+                &crate::EditorAudioEvent::NativeLatencyRestart { source: source_b },
+            );
+        });
+        log.shutdown().unwrap();
+        let contents = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            contents.matches("stage=native_latency_restart").count(),
+            3,
+            "expected 1 log for source_a, 1 for source_b, and 1 after OutputRebound; got:\n{contents}"
+        );
     }
 }

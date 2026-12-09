@@ -323,6 +323,10 @@ pub(in crate::editor) struct AudioPublicationState {
     /// playback run so a failed restore never spin-loops on every tick.
     pub(in crate::editor) vst3_pause_reset_attempted: bool,
     pub(in crate::editor) latency_rebuild: Option<super::audio_admission::LatencyRebuild>,
+    /// Tracks `(project_generation, output_identity)` once `LATENCY_EDIT_WAITING`
+    /// has been displayed for the active playback run so subsequent track clicks,
+    /// ordinary edits, or repeated native latency notices do not re-emit it.
+    pub(in crate::editor) latency_waiting_notified: Option<(u64, u64)>,
     pub(in crate::editor) paused_republish: Option<super::audio_admission::PausedRepublish>,
     // Play requested while the stopped restore renews effects (for example
     // vst3); it starts once that restore settles (Pulse #3784).
@@ -380,6 +384,7 @@ impl AudioPublicationState {
             vst3_dsp_dirty: false,
             vst3_pause_reset_attempted: false,
             latency_rebuild: None,
+            latency_waiting_notified: None,
             paused_republish: None,
             deferred_play: None,
             deferred_toggle_play: None,

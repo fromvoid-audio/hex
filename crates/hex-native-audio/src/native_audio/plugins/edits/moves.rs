@@ -52,7 +52,7 @@ impl Plugins {
                 .is_some_and(|read| read.recovery && read.source != predecessor)
             || self
                 .latency_notice
-                .is_some_and(|(installed, _)| installed == predecessor)
+                .is_some_and(|notice| notice.source == predecessor)
         {
             return Ok(None);
         }
@@ -186,7 +186,7 @@ impl Plugins {
                 .is_some_and(|read| read.recovery && read.source != predecessor)
             || self
                 .latency_notice
-                .is_some_and(|(source, _)| source == predecessor)
+                .is_some_and(|notice| notice.source == predecessor)
             || source.pending_touch.is_some()
         {
             return Err("running vst3 move requires one settled instrument route".into());
@@ -271,7 +271,7 @@ impl Plugins {
                 .is_some_and(|read| read.recovery && read.source != predecessor)
             || self
                 .latency_notice
-                .is_some_and(|(installed, _)| installed == predecessor)
+                .is_some_and(|notice| notice.source == predecessor)
             || original.pending_touch.is_some()
         {
             return Ok(None);
