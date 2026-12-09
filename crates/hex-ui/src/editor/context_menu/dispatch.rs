@@ -10,6 +10,10 @@ impl EditorView {
     ) {
         self.dismiss_context_menu(window, cx);
         match action {
+            EditorContextAction::RestartAudioEngine => {
+                self.recover_audio();
+                cx.notify();
+            }
             EditorContextAction::SourcePicker(choice) => choice.perform(self, window, cx),
             EditorContextAction::SourceManager(action) => action.perform(self, window, cx),
             EditorContextAction::HistoryPlayback(action) => {
@@ -645,6 +649,7 @@ impl EditorView {
                         .is_some_and(|state| utility_device_exists(&state.project, action.device));
                     !owner_matches || !device_exists || action.generation != self.project_generation
                 }
+                EditorContextAction::RestartAudioEngine => false,
                 EditorContextAction::ProjectTargetGain { generation, .. } => {
                     *generation != self.project_generation
                 }

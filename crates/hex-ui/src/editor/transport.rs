@@ -80,7 +80,6 @@ impl EditorView {
             automation_style.hover_background = style.accent;
             automation_style.hover_text = Some(style.accent_text);
         }
-        let output_label = self.output_label();
         let keyboard_description = format!(
             "computer midi keyboard · m · base midi {} · velocity {} · z/x octave · c/v velocity",
             self.recording.computer_keyboard.base_pitch, self.recording.computer_keyboard.velocity
@@ -440,38 +439,7 @@ impl EditorView {
             .items_center()
             .gap(px(2.0))
             .min_w_0()
-            .child(self.control_icon(
-                "⟳",
-                "restart default audio output · stays stopped",
-                |view, _, _| view.recover_audio(),
-                cx,
-            ))
-            .child(
-                div()
-                    .id("audio output status")
-                    .debug_selector(|| "audio output status".into())
-                    // Keep enough width for 'offline' while bounding long device names.
-                    .w(px(150.0))
-                    .max_w(px(150.0))
-                    .min_w(px(56.0))
-                    // Keep a definite wrap width during GPUI's second layout
-                    // pass so ellipsis is shaped for the allocated flex width.
-                    .line_clamp(1)
-                    .text_ellipsis()
-                    .text_xs()
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                    .tooltip({
-                        let description = theme::text(&output_label);
-                        move |_, cx| {
-                            cx.new(|_| MiniTooltip {
-                                kind: crate::tooltips::Kind::Identification,
-                                description: description.clone(),
-                            })
-                            .into()
-                        }
-                    })
-                    .child(theme::text(&output_label)),
-            );
+            .child(self.audio_status_pill(cx));
         if self.state().is_none() && self.service.startup_failure().is_none() {
             audio_status = audio_status.child(
                 div()
