@@ -1,6 +1,9 @@
 //! One local numeric draft; only commit reaches the canonical worker.
 use super::*;
 use gpui::{Entity, Subscription};
+use hex_ui_model::tempo_input_value::{
+    BPM_DISPLAY_DECIMALS, MAX_BPM, MIN_BPM, clamp_display_bpm, format_bpm, tempo_value,
+};
 use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
     NumericControlPresentation, NumericEventPhase, NumericScale, NumericSpec,
@@ -63,7 +66,7 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
                     .unwrap_or(BeatTime::ZERO),
             )
         });
-    let value = f64::from(value.micro_bpm()) / 1_000_000.0;
+    let value = clamp_display_bpm(value);
     let key = (id, view.project_generation, state.revision);
     if view
         .audio_detail
@@ -81,19 +84,20 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
     let binding = if let Some(binding) = view.audio_detail.sample_bpm_control.as_ref() {
         binding
     } else {
-        let spec = NumericSpec::new(1.0, 1000.0, value, NumericScale::Linear, 6, Some("bpm"))
-            .and_then(|spec| spec.with_keyboard_steps(1.0, 0.1))
-            .map(|spec| {
-                spec.with_codec(
-                    |v| {
-                        format!("{v:.6}")
-                            .trim_end_matches('0')
-                            .trim_end_matches('.')
-                            .to_owned()
-                    },
-                    |s| s.trim().trim_end_matches("bpm").trim().parse::<f64>().ok(),
-                )
-            });
+        let spec = NumericSpec::new(
+            MIN_BPM,
+            MAX_BPM,
+            value,
+            NumericScale::Linear,
+            BPM_DISPLAY_DECIMALS,
+            Some("bpm"),
+        )
+        .and_then(|spec| spec.with_keyboard_steps(1.0, 0.1))
+        .map(|spec| {
+            spec.with_codec(format_bpm, |s| {
+                s.trim().trim_end_matches("bpm").trim().parse::<f64>().ok()
+            })
+        });
         let config = spec.and_then(|spec| {
             NumericControlConfig::new(
                 "audio-sample-bpm",
@@ -181,12 +185,9 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
         .debug_selector(|| "audio-sample-bpm-field".into())
 }
 fn parse_bpm(value: f64) -> Result<hex_project::Tempo, hex_project::Invalid> {
-    if !value.is_finite() || !(1.0..=1000.0).contains(&value) {
-        return Err(hex_project::Invalid(
-            "sample bpm must be finite and within 1..1000",
-        ));
-    }
-    hex_project::Tempo::new((value * 1_000_000.0).round() as u32)
+    tempo_value(value).ok_or(hex_project::Invalid(
+        "sample bpm must be finite and within 1..=999.99",
+    ))
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -201,11 +202,13 @@ mod tests {
             0.0,
             -1.0,
             0.999,
+            999.991,
+            1000.0,
             1000.001,
         ] {
             assert!(parse_bpm(value).is_err());
         }
-        for value in [1.0, 60.0, 123.456789, 1000.0] {
+        for value in [1.0, 60.0, 123.456789, 999.99] {
             assert_eq!(
                 parse_bpm(value).unwrap().micro_bpm(),
                 (value * 1_000_000.0).round() as u32
@@ -264,6 +267,12 @@ mod ui_tests {
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_input("nan");
+        visual.simulate_keystrokes("enter");
+        editor.read_with(cx, |view, _| {
+            assert!(view.test_probes.last_enqueued_edit.is_none())
+        });
+        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_input("1000");
         visual.simulate_keystrokes("enter");
         editor.read_with(cx, |view, _| {
             assert!(view.test_probes.last_enqueued_edit.is_none())

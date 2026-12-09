@@ -36,8 +36,9 @@ fn project_tempo_layout_is_first_compact_and_keeps_neighbors_at_supported_widths
             let play = visual.debug_bounds(PLAY_BUTTON).unwrap();
             let output = visual.debug_bounds("audio output status").unwrap();
             assert!(tempo.left() >= toolbar.left() + px(crate::theme::TITLEBAR_LEADING_INSET));
+            assert_eq!(tempo_value.size.width, px(40.0));
             assert!(tempo.size.width <= tempo_value.size.width + px(10.0));
-            assert!(tempo.size.width <= px(56.0));
+            assert!(tempo.size.width <= px(50.0));
             assert!(tempo.right() <= tuning.origin.x && tuning.right() < play.origin.x);
             assert!(play.right() <= toolbar.right());
             assert!(output.right() <= toolbar.right());
@@ -165,7 +166,17 @@ fn project_tempo_direct_input_validation_cancel_focus_and_canonical_commit(
         .expect("direct top-left project tempo input");
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-    for invalid in ["", "nan", "inf", "0.999999", "1000.000001", "-12", "abc"] {
+    for invalid in [
+        "",
+        "nan",
+        "inf",
+        "0.999999",
+        "999.990001",
+        "1000",
+        "1000.000001",
+        "-12",
+        "abc",
+    ] {
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_keystrokes("backspace");
         visual.simulate_input(invalid);
@@ -235,6 +246,112 @@ fn project_tempo_direct_input_validation_cancel_focus_and_canonical_commit(
     assert_eq!(model.project().tempo_map(), project.tempo_map());
     assert!(model.redo());
     assert_eq!(model.project().tempo_map(), changed.tempo_map());
+
+    // Exact upper bound (999.99 BPM, five digits plus decimal point) is accepted.
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    let bounds = visual
+        .debug_bounds("project-tempo-value")
+        .expect("direct top-left project tempo input");
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("999.99");
+    visual.simulate_keystrokes("enter");
+    let max_command = editor.read_with(cx, |view, _| {
+        view.test_probes
+            .last_enqueued_edit
+            .clone()
+            .expect("999.99 BPM command")
+    });
+    assert!(
+        matches!((max_command).as_track(), Some(hex_project::TrackCommand::SetProjectTempo { tempo }) if tempo.micro_bpm() == 999_990_000)
+    );
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.surfaces
+                .transport
+                .read(cx)
+                .state
+                .tempo_control
+                .as_ref()
+                .unwrap()
+                .entity
+                .read(cx)
+                .display_text(),
+            "999.99"
+        );
+    });
+}
+
+#[gpui::test]
+fn project_tempo_legacy_1000_bpm_opens_and_displays_clamped_without_mutating_project(
+    cx: &mut TestAppContext,
+) {
+    cx.update(bind_editor_keys);
+    let mut model =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+    model
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(1_000_000_000).unwrap(),
+            },
+        ))
+        .unwrap();
+    let (handle, editor) =
+        clip_drag_ui_test::editor_window(cx, model.project().clone(), Default::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let bounds = visual
+        .debug_bounds("project-tempo-value")
+        .expect("legacy 1000 BPM project must still render tempo control");
+    assert_eq!(bounds.size.width, px(40.0));
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.state()
+                .unwrap()
+                .project
+                .tempo_map()
+                .tempo_at(hex_project::BeatTime::ZERO)
+                .micro_bpm(),
+            1_000_000_000
+        );
+        assert_eq!(
+            view.surfaces
+                .transport
+                .read(cx)
+                .state
+                .tempo_control
+                .as_ref()
+                .unwrap()
+                .entity
+                .read(cx)
+                .display_text(),
+            "999.99"
+        );
+        assert!(view.test_probes.last_enqueued_edit.is_none());
+    });
+    // Cancelling leaves the legacy 1000 BPM project untouched.
+    begin(&mut visual);
+    visual.simulate_keystrokes("escape");
+    editor.read_with(&visual, |view, _| {
+        assert!(view.test_probes.last_enqueued_edit.is_none());
+    });
+    // Explicitly committing 999.99 replaces the legacy 1000 BPM value.
+    begin(&mut visual);
+    visual.simulate_input("999.99");
+    visual.simulate_keystrokes("enter");
+    let command = editor.read_with(&visual, |view, _| {
+        view.test_probes
+            .last_enqueued_edit
+            .clone()
+            .expect("explicit 999.99 commit on legacy 1000 BPM project")
+    });
+    assert!(
+        matches!(command.as_track(), Some(hex_project::TrackCommand::SetProjectTempo { tempo }) if tempo.micro_bpm() == 999_990_000)
+    );
 }
 
 #[gpui::test]
