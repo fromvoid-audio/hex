@@ -21,7 +21,7 @@ pub(super) fn attach_pointer_handlers(
             else {
                 return;
             };
-            view.advance_selection_intent();
+            view.advance_audio_event_selection_intent();
             view.audio_detail.focus.focus(window);
             let Some((clip_id, root, _)) = view.event_context() else {
                 return;
@@ -347,7 +347,7 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
                 return;
             }
             if !view.cancel_audio_loop_gesture() {
-                view.advance_selection_intent();
+                view.advance_audio_event_selection_intent();
                 view.audio_detail.event.gesture = None;
                 view.audio_detail.event.range = None;
                 view.sync_held_play_start_audition();

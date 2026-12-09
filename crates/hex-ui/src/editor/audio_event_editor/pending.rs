@@ -11,7 +11,7 @@ pub(super) struct Pending {
     pub(super) preview: AudioEvents,
     pub(super) placement: Option<std::sync::Arc<placement::Preview>>,
     receipt: Receipt,
-    intent: Option<u64>,
+    intent: Option<(u64, u64)>,
     before: Selection,
     pub(super) clipboard: Option<Clipboard>,
     pub(super) waveform: Option<waveform_preview::Preview>,
@@ -82,7 +82,7 @@ impl EditorView {
         if placement.is_some() && self.audio_detail.event.viewport.is_none() {
             self.store_event_camera(self.event_frame_window(&root));
         }
-        self.advance_selection_intent();
+        self.advance_audio_event_selection_intent();
         let before = Selection {
             cursor: self.audio_detail.event.cursor,
             selected: self.audio_detail.event.selected,
@@ -134,7 +134,7 @@ impl EditorView {
             preview,
             placement,
             receipt: Receipt::new(self.project_generation),
-            intent: self.interaction.selection_intent_epoch,
+            intent: self.audio_event_selection_intent(),
             before,
             clipboard: None,
             waveform: None,
@@ -174,7 +174,7 @@ impl EditorView {
         }
         if self.audio_detail.event.owner == Some(p.owner)
             && p.intent.is_some()
-            && p.intent == self.interaction.selection_intent_epoch
+            && p.intent == self.audio_event_selection_intent()
         {
             self.audio_detail.event.cursor = p.before.cursor;
             self.audio_detail.event.selected = p.before.selected;
@@ -207,7 +207,7 @@ impl EditorView {
                 if self.audio_detail.event.owner == Some(p.owner)
                     && self.detail_clip_id() == Some(p.owner.0)
                     && p.intent.is_some()
-                    && p.intent == self.interaction.selection_intent_epoch
+                    && p.intent == self.audio_event_selection_intent()
                 {
                     if let AudioEventEdit::Duplicate { event, start } = p.operation {
                         // A negative destination becomes the new retained origin.

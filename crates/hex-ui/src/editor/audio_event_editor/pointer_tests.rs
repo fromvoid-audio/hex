@@ -310,6 +310,106 @@ fn lost_event_pointers_never_commit_or_activate_late_release(cx: &mut TestAppCon
     }
 }
 
+#[gpui::test]
+fn retained_detail_context_survives_audio_event_time_selection_and_edits(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (_files, mut visual, editor, clip) = open(cx);
+
+    // Switch from whole-clip selection to a retained Arrangement detail context
+    // (as created when placing the point cursor or time selection inside a clip body).
+    let workspace_epoch = editor.update(&mut visual, |view, cx| {
+        view.set_detail_context(Some(clip));
+        assert_eq!(view.selected_clip, None);
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        cx.notify();
+        view.interaction.selection_intent_epoch
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 1. Selecting time inside the audio events editor must NOT retire detail_context.
+    select(&mut visual, 0.2, 0.5);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_clip, None);
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        assert_eq!(view.interaction.selection_intent_epoch, workspace_epoch);
+        let (start, end) = view
+            .audio_detail
+            .event
+            .range
+            .expect("time selection range should be established");
+        assert!(start < end, "time selection range must be non-empty");
+    });
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 2. Pressing Escape clears the event range without dropping the clip view.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        assert_eq!(view.audio_detail.event.range, None);
+        assert_eq!(view.interaction.selection_intent_epoch, workspace_epoch);
+    });
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 3. Cmd+A selects all event time without dropping the clip view.
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        assert!(view.audio_detail.event.range.is_some());
+        assert_eq!(view.interaction.selection_intent_epoch, workspace_epoch);
+    });
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 4. Dragging a fade handle keeps detail_context alive.
+    focus_events(&mut visual);
+    fade_key(&mut visual, true);
+    let fade_handle = visual
+        .debug_bounds("audio-event-fade-out-top-1")
+        .expect("fade handle")
+        .center();
+    visual.simulate_mouse_down(fade_handle, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(fade_handle, MouseButton::Left, Modifiers::default());
+    fade_key(&mut visual, false);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        assert_eq!(view.interaction.selection_intent_epoch, workspace_epoch);
+    });
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 5. Committing an audio event edit (delete range) and receiving the worker ACK
+    //    must keep detail_context alive across the revision bump.
+    select(&mut visual, 0.25, 0.5);
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_clip, None);
+        assert_eq!(view.detail_clip_id(), Some(clip));
+        assert_eq!(view.interaction.selection_intent_epoch, workspace_epoch);
+    });
+    assert!(visual.debug_bounds("audio-events-waveform").is_some());
+    assert!(visual.debug_bounds("clip-detail-empty").is_none());
+
+    // 6. A real workspace selection intent still retires detail_context as designed.
+    editor.update(&mut visual, |view, cx| {
+        view.advance_selection_intent();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.detail_clip_id(), None);
+    });
+    assert!(visual.debug_bounds("clip-detail-empty").is_some());
+}
+
 /// Actual editor input/paint; cancellation and worker processing are not timed.
 #[gpui::test]
 #[ignore = "manual optimized audio-event pointer profile; no native acceptance"]
