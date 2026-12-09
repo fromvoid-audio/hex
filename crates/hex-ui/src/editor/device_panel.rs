@@ -91,12 +91,14 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
 ) -> bool {
     let needs_root = device_meter::tick_hovered_isolated(view, cx);
     compressor_panel::display::tick_isolated(view, cx);
+    gate_panel::display::tick_isolated(view, cx);
     needs_root
 }
 
 pub(in crate::editor) fn sync_target_gain(view: &EditorView, cx: &mut Context<EditorView>) {
     device_meter::sync_target_gain(view, cx);
     compressor_panel::display::sync_target_gain(view, cx);
+    gate_panel::display::sync_target_gain(view, cx);
 }
 
 /// Push live EQ / EQ8 analyzer traces directly into mounted `ResponseGraph`

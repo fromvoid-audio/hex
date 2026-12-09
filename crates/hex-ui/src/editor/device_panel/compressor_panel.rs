@@ -1,8 +1,8 @@
 //! Compact Compressor composition using the shared Lattice controls and plot.
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
-    effect_preview, effective_parameter_value, numeric_display::NumericDisplayCodec,
-    parameter_control_with_presentation,
+    effect_preview, effective_parameter_value, finalize_controls_except_graph,
+    numeric_display::NumericDisplayCodec, parameter_control_with_presentation,
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
@@ -10,6 +10,7 @@ use hex_devices::device_previews::CompressorTransferCurve;
 use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
+use hex_session::device_gesture::GestureTarget;
 
 pub(super) mod display;
 pub(super) mod sidechain;
@@ -157,25 +158,38 @@ pub(super) fn render_body(
         .flatten();
     let curve =
         (mode == display::Mode::Curve).then(|| preview(view, device, model.state(), device_view));
-    let threshold_db = device_view
-        .parameters
-        .iter()
-        .find(|parameter| parameter.descriptor.id == THRESHOLD)
-        .and_then(|parameter| {
-            match effective_parameter_value(
-                view,
-                ParameterKey {
-                    device,
-                    parameter: THRESHOLD,
-                },
-                parameter.value,
-            ) {
-                ParameterValue::Float(db) => Some(db),
-                _ => None,
-            }
-        });
-    let reading = super::device_meter::compressor_reading(view, model);
-    let graph = display::render(view, cx, device, mode, reading, threshold_db, curve);
+    let effective_float = |view: &mut EditorView, id: ParameterId| {
+        device_view
+            .parameters
+            .iter()
+            .find(|parameter| parameter.descriptor.id == id)
+            .and_then(|parameter| {
+                match effective_parameter_value(
+                    view,
+                    ParameterKey {
+                        device,
+                        parameter: id,
+                    },
+                    parameter.value,
+                ) {
+                    ParameterValue::Float(value) if value.is_finite() => Some(value),
+                    _ => None,
+                }
+            })
+    };
+    let threshold_db = effective_float(view, THRESHOLD);
+    let output_db = effective_float(view, OUTPUT);
+    let reading = super::device_meter::dynamics_reading(view, model);
+    let graph = display::render(
+        view,
+        cx,
+        device,
+        mode,
+        reading,
+        threshold_db,
+        output_db,
+        curve,
+    );
     let tabs = display::mode_buttons(view, cx, device, mode);
     let field = |label: &str, control: Div| {
         div()
@@ -291,4 +305,109 @@ pub(super) fn render_body(
             format!("device-body-{}", device.value()).into(),
         ))
         .debug_selector(move || format!("device-body-{}", device.value()))
+}
+
+fn handle_display_event(
+    view: &mut EditorView,
+    device: DeviceId,
+    display_id: gpui::EntityId,
+    event: display::CompressorDisplayEvent,
+    cx: &mut Context<EditorView>,
+) {
+    let parameter = match event.target {
+        display::HandleTarget::Threshold => THRESHOLD,
+        display::HandleTarget::Output => OUTPUT,
+    };
+    let key = ParameterKey { device, parameter };
+    let target = GestureTarget::DeviceParameter { device, parameter };
+    if event.phase == display::HandlePhase::Reset {
+        if !finalize_controls_except_graph(view, cx, display_id) {
+            return;
+        }
+        if view.device_panel.gesture.snapshot().is_some()
+            || view.device_panel.gesture.has_pending_terminal()
+        {
+            return;
+        }
+        let Some(canonical) = view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(device))
+            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        else {
+            return;
+        };
+        let current = effective_parameter_value(view, key, canonical);
+        let default = ParameterValue::Float(event.target.default_db());
+        if current == default {
+            return;
+        }
+        if let Err(error) = view.begin_device_gesture(target, current) {
+            view.device_panel.message = Some(error.to_owned());
+            cx.notify();
+            return;
+        }
+        view.device_panel.pending_values.insert(key, default);
+        let result = view
+            .change_device_gesture(default)
+            .and_then(|()| view.finish_device_gesture(default));
+        if let Err(error) = result {
+            view.device_panel.pending_values.remove(&key);
+            let _ = view.cancel_device_gesture();
+            view.device_panel.message = Some(error.to_owned());
+        }
+        cx.notify();
+        return;
+    }
+    if event.phase == display::HandlePhase::Begin {
+        if !finalize_controls_except_graph(view, cx, display_id) {
+            return;
+        }
+        if view.device_panel.gesture.snapshot().is_some() {
+            return;
+        }
+        let Some(canonical) = view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(device))
+            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        else {
+            return;
+        };
+        let initial = effective_parameter_value(view, key, canonical);
+        if let Err(error) = view.begin_device_gesture(target, initial) {
+            view.device_panel.message = Some(error.to_owned());
+            cx.notify();
+            return;
+        }
+        view.device_panel.pending_values.insert(key, initial);
+        cx.notify();
+        return;
+    }
+    let Some(snapshot) = view.device_panel.gesture.snapshot() else {
+        return;
+    };
+    if snapshot.target != target || view.device_panel.gesture.has_pending_terminal() {
+        return;
+    }
+    if event.phase == display::HandlePhase::Cancel {
+        view.device_panel.pending_values.remove(&key);
+        let _ = view.cancel_device_gesture();
+        cx.notify();
+        return;
+    }
+    if !event.value_db.is_finite() {
+        return;
+    }
+    let value = ParameterValue::Float(event.value_db);
+    view.device_panel.pending_values.insert(key, value);
+    let result = match event.phase {
+        display::HandlePhase::Change => view.change_device_gesture(value),
+        display::HandlePhase::Commit => view.finish_device_gesture(value),
+        _ => return,
+    };
+    if let Err(error) = result {
+        view.device_panel.message = Some(error.to_owned());
+    }
+    cx.notify();
 }

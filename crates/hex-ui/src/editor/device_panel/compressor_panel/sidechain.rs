@@ -224,7 +224,21 @@ pub(in crate::editor) fn drop_track_key(
     if eligible {
         submit(view, device, Some(source), cx);
     } else {
-        view.error = Some("track cannot feed this compressor sidechain".into());
+        let message = match view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(device))
+            .map(|entry| entry.state().type_id())
+        {
+            Some(id) if id == hex_lattice_contract::DeviceTypeId::from_static("hex.gate") => {
+                "track cannot feed this gate sidechain"
+            }
+            Some(id) if id == hex_lattice_contract::DeviceTypeId::from_static("hex.compressor") => {
+                "track cannot feed this compressor sidechain"
+            }
+            _ => "track cannot feed this sidechain",
+        };
+        view.error = Some(message.into());
         cx.notify();
     }
     true

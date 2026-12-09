@@ -219,7 +219,7 @@ pub(in crate::editor) fn render_effect(
             } else if device_view.type_id.as_str() == Ok("hex.filter") {
                 filter_panel::render_body(view, cx, device, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.gate") {
-                gate_panel::render_body(view, cx, device_id, device_view)
+                gate_panel::render_body(view, cx, device, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
                 auto_pan_panel::render_body(view, cx, device_id, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.chorus") {

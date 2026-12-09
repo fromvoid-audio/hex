@@ -66,6 +66,13 @@ impl NativeDeviceMetadata for GateDefinition {
     ) -> Result<NativeDeviceState, DeviceContractError> {
         crate::parameter_binding::patch_parameter(&BINDINGS, state, id, value, decode, encode)
     }
+    fn patch_parameters(
+        &self,
+        state: &NativeDeviceState,
+        snapshot: &hex_lattice_contract::DeviceParameterSnapshot,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        crate::parameter_binding::patch_parameters(&BINDINGS, state, snapshot, decode, encode)
+    }
     fn parameter_semantics_for_state(
         &self,
         state: &NativeDeviceState,

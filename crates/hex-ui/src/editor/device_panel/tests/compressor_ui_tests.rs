@@ -113,6 +113,7 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     let start = threshold.center();
     let moved = point(start.x, start.y - px(25.0));
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
@@ -825,4 +826,169 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     let internal = visual.debug_bounds(option(0)).unwrap().center();
     visual.simulate_click(internal, Modifiers::default());
     pump_until(&editor, cx, |view| source(view).is_none());
+}
+
+#[gpui::test]
+fn compressor_threshold_and_output_handles_drag_preview_commit_reset_and_undo(
+    cx: &mut TestAppContext,
+) {
+    let service = Service::new(48_000, 8, 8_000_000).expect("service");
+    let _ = receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "handles".into(),
+            },
+        )))
+        .expect("track");
+    let Created::Track(track) = receive_service_event(&service).created.expect("track") else {
+        panic!("track")
+    };
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+                "hex.compressor",
+            )),
+            before: None,
+        })
+        .expect("compressor");
+    let state = receive_service_event(&service).state;
+    let device = state.project.track(track).expect("track").devices()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1000.0), px(640.0)));
+    visual.run_until_parked();
+
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
+    };
+    let read_param = |cx: &mut TestAppContext, param: u32| -> f32 {
+        editor.read_with(cx, |view, _| {
+            let state = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            match hex_engine::native_device_parameter(
+                state,
+                hex_lattice_contract::ParameterId::from_static(param),
+            )
+            .unwrap()
+            {
+                ParameterValue::Float(v) => v,
+                other => panic!("expected float, got {other:?}"),
+            }
+        })
+    };
+    let wait_idle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0
+                && view.pending_requests.is_empty()
+                && view.device_panel.gesture.snapshot().is_none()
+                && view.device_panel.gesture_barriers.is_empty()
+        });
+    };
+
+    // 1. Input meter Threshold handle drag down lowers threshold and commits one Undo step.
+    let initial_thresh = read_param(cx, 1);
+    let thresh_handle = visual
+        .debug_bounds(selector("compressor-threshold-handle"))
+        .expect("input threshold handle");
+    let start = thresh_handle.center();
+    let moved = point(start.x, start.y + px(24.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(
+            view.device_panel.gesture.snapshot().is_some(),
+            "threshold handle drag drives canonical device gesture"
+        );
+    });
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    let lowered_thresh = read_param(cx, 1);
+    assert!(
+        lowered_thresh < initial_thresh - 5.0,
+        "expected lowered threshold, got {lowered_thresh} vs {initial_thresh}"
+    );
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!((read_param(cx, 1) - initial_thresh).abs() < 1e-4);
+
+    // 2. Output meter handle drag up raises makeup/output gain; double-click resets to 0 dB.
+    let initial_output = read_param(cx, 6);
+    let out_handle = visual
+        .debug_bounds(selector("compressor-output-handle"))
+        .expect("output gain handle");
+    let out_start = out_handle.center();
+    let out_moved = point(out_start.x, out_start.y - px(26.0));
+    visual.simulate_mouse_down(out_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(out_moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(out_moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    let raised_output = read_param(cx, 6);
+    assert!(
+        raised_output > initial_output + 3.0,
+        "expected raised output gain, got {raised_output} vs {initial_output}"
+    );
+    let out_after = visual
+        .debug_bounds(selector("compressor-output-handle"))
+        .expect("moved output handle");
+    visual.simulate_mouse_down(out_after.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(out_after.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: out_after.center(),
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!(
+        (read_param(cx, 6) - 0.0).abs() < 1e-4,
+        "double-click resets output gain to 0 dB"
+    );
+
+    // 3. Transfer curve threshold node drags horizontally.
+    let curve_handle = visual
+        .debug_bounds(selector("compressor-curve-threshold-handle"))
+        .expect("curve threshold handle");
+    let c_start = curve_handle.center();
+    let c_moved = point(c_start.x - px(24.0), c_start.y);
+    visual.simulate_mouse_down(c_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(c_moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(c_moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!(read_param(cx, 1) < initial_thresh - 3.0);
+
+    // 4. Activity view threshold handle drags vertically.
+    let activity_tab = visual
+        .debug_bounds(selector("compressor-view-activity"))
+        .expect("activity tab");
+    visual.simulate_click(activity_tab.center(), Modifiers::default());
+    visual.run_until_parked();
+    let before_act = read_param(cx, 1);
+    let act_handle = visual
+        .debug_bounds(selector("compressor-activity-threshold-handle"))
+        .expect("activity threshold handle");
+    let a_start = act_handle.center();
+    let a_moved = point(a_start.x, a_start.y - px(20.0));
+    visual.simulate_mouse_down(a_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(a_moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(a_moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!(read_param(cx, 1) > before_act + 3.0);
 }

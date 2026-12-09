@@ -149,6 +149,20 @@ pub(crate) fn patch_parameter<C>(
     encode(settings)
 }
 
+pub(crate) fn patch_parameters<C>(
+    bindings: &[Binding<C>],
+    state: &hex_lattice_contract::NativeDeviceState,
+    snapshot: &hex_lattice_contract::DeviceParameterSnapshot,
+    decode: fn(&hex_lattice_contract::NativeDeviceState) -> Result<C, Error>,
+    encode: fn(C) -> Result<hex_lattice_contract::NativeDeviceState, Error>,
+) -> Result<hex_lattice_contract::NativeDeviceState, Error> {
+    let mut settings = decode(state)?;
+    for &(id, value) in snapshot.entries() {
+        binding(bindings, id)?.write(&mut settings, value)?;
+    }
+    encode(settings)
+}
+
 pub(crate) fn parameter_semantics_for_state<C>(
     bindings: &[Binding<C>],
     state: &hex_lattice_contract::NativeDeviceState,
