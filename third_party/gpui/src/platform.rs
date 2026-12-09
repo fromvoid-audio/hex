@@ -691,7 +691,13 @@ impl PlatformTextSystem for NoopTextSystem {
         Ok((raster_bounds.size, Vec::new()))
     }
 
-    fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {
+    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        let mut utf8_offset = 0;
+        for run in runs {
+            let end = utf8_offset + run.len;
+            let _ = &text[utf8_offset..end];
+            utf8_offset = end;
+        }
         let mut position = px(0.);
         let metrics = self.font_metrics(FontId(0));
         let em_width = font_size

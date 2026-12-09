@@ -647,3 +647,16 @@ Confined to `src/platform/mac/window.rs`.
   `extra_capture_owners` when `modal_mouse_scopes.len() == existing_scopes`,
   preventing double-dispatch when a prompt paints its own `.modal_mouse()` scope.
 Confined to `src/window.rs`.
+
+9 December truncated text re-measure run-preservation fix:
+- `TextLayout::layout` clones `runs` per `truncate_line` call instead of mutating
+  the captured `Vec<TextRun>` inside its `request_measured_layout` closure. When
+  Taffy measures a `.line_clamp(1).text_ellipsis()` flex child at a narrower width
+  before a wider width (for example, `audio output status` during window resize),
+  the wider pass no longer inherits the stale truncated byte length, preventing
+  UTF-8 char-boundary panics in DirectWrite (`direct_write.rs`) and CoreText
+  (`mac/text_system.rs`).
+- `NoopTextSystem::layout_line` validates each `FontRun` slice against `text` so
+  headless GPUI tests enforce the same UTF-8 char-boundary invariant as native
+  shapers.
+Confined to `src/elements/text.rs` and `src/platform.rs`.

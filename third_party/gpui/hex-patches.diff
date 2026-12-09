@@ -2121,6 +2121,32 @@ index 4d4e176..6085ff9 100644
  impl<E> Styled for Stateful<E>
  where
      E: Styled,
+diff --git a/src/elements/text.rs b/src/elements/text.rs
+index 5d34ccf..cdf64b7 100644
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -337 +337 @@ impl TextLayout {
+-        let mut runs = if let Some(runs) = runs {
++        let runs = if let Some(runs) = runs {
+@@ -381,2 +381,4 @@ impl TextLayout {
+-                let text = if let Some(truncate_width) = truncate_width {
+-                    line_wrapper.truncate_line(
++                let mut truncated_runs;
++                let (text, runs) = if let Some(truncate_width) = truncate_width {
++                    truncated_runs = runs.clone();
++                    let text = line_wrapper.truncate_line(
+@@ -386,2 +388,3 @@ impl TextLayout {
+-                        &mut runs,
+-                    )
++                        &mut truncated_runs,
++                    );
++                    (text, truncated_runs.as_slice())
+@@ -389 +392 @@ impl TextLayout {
+-                    text.clone()
++                    (text.clone(), runs.as_slice())
+@@ -398 +401 @@ impl TextLayout {
+-                        &runs,
++                        runs,
 diff --git a/src/gpui.rs b/src/gpui.rs
 index 805dbbd..79bf062 100644
 --- a/src/gpui.rs
@@ -5541,19 +5567,13 @@ index af71dfe..c741c0d 100644
          CursorStyle::ResizeUp
          | CursorStyle::ResizeDown
 diff --git a/src/platform.rs b/src/platform.rs
-index 047a005..63b7423 100644
+index 047a005..96a2917 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
-@@ -1,3 +1,5 @@
+@@ -0,0 +1,2 @@
 +#[cfg(any(target_os = "macos", test))]
 +mod accessibility_bridge;
- mod app_menu;
- mod keyboard;
- mod keystroke;
-@@ -219,6 +221,13 @@ pub(crate) trait Platform: 'static {
-         &self,
-         options: PathPromptOptions,
-     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>>;
+@@ -221,0 +224,7 @@ pub(crate) trait Platform: 'static {
 +    fn prompt_for_paths_with_directory(
 +        &self,
 +        options: PathPromptOptions,
@@ -5561,13 +5581,7 @@ index 047a005..63b7423 100644
 +    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
 +        self.prompt_for_paths(options)
 +    }
-     fn prompt_for_new_path(
-         &self,
-         directory: &Path,
-@@ -229,6 +238,14 @@ pub(crate) trait Platform: 'static {
-     fn open_with_system(&self, path: &Path);
- 
-     fn on_quit(&self, callback: Box<dyn FnMut()>);
+@@ -231,0 +241,8 @@ pub(crate) trait Platform: 'static {
 +    /// Hex patch: consulted when the OS asks whether the app may terminate.
 +    /// The callback returns true when it defers the answer to
 +    /// [`Platform::reply_to_quit`]; false terminates immediately. Platforms
@@ -5576,13 +5590,7 @@ index 047a005..63b7423 100644
 +    /// Hex patch: answer a request deferred by the `on_should_quit` callback.
 +    /// Ignored when no request is pending.
 +    fn reply_to_quit(&self, _terminate: bool) {}
-     fn on_reopen(&self, callback: Box<dyn FnMut()>);
- 
-     fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap);
-@@ -489,6 +506,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-     fn is_fullscreen(&self) -> bool;
-     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
-     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
+@@ -491,0 +509,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 +    fn publish_accessibility(&self, _nodes: Vec<crate::AccessibilityNode>, _refused: bool) {}
 +    /// Revoke before accepted close callbacks or UI-owned resources are released.
 +    fn revoke_accessibility(&self) {}
@@ -5591,70 +5599,43 @@ index 047a005..63b7423 100644
 +        _callback: Box<dyn FnMut(crate::AccessibilityRequest) -> bool>,
 +    ) {
 +    }
-     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
-     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);
-     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>);
-@@ -498,6 +523,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-     fn on_close(&self, callback: Box<dyn FnOnce()>);
-     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
-     fn draw(&self, scene: &Scene);
+@@ -500,0 +526,3 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 +    fn capture_rgba(&self, _scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
 +        Err("offscreen GPU frame capture is unsupported on this platform".into())
 +    }
-     fn completed_frame(&self) {}
-     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
- 
-@@ -1226,6 +1254,7 @@ impl Default for WindowOptions {
-                 title: Default::default(),
-                 appears_transparent: Default::default(),
-                 traffic_light_position: Default::default(),
+@@ -666 +694,7 @@ impl PlatformTextSystem for NoopTextSystem {
+-    fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {
++    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++        let mut utf8_offset = 0;
++        for run in runs {
++            let end = utf8_offset + run.len;
++            let _ = &text[utf8_offset..end];
++            utf8_offset = end;
++        }
+@@ -1228,0 +1263 @@ impl Default for WindowOptions {
 +                hide_native_window_controls: Default::default(),
-             }),
-             focus: true,
-             show: true,
-@@ -1255,6 +1284,10 @@ pub struct TitlebarOptions {
- 
-     /// The position of the macOS traffic light buttons
-     pub traffic_light_position: Option<Point<Pixels>>,
+@@ -1257,0 +1293,4 @@ pub struct TitlebarOptions {
 +
 +    /// Hide the standard macOS close, minimize, and zoom buttons.
 +    /// This does not change the native titlebar or window movement/resizing flags.
 +    pub hide_native_window_controls: bool,
- }
- 
- /// The kind of window to create
-@@ -1409,6 +1442,10 @@ pub enum CursorStyle {
-     /// The default cursor
-     Arrow,
- 
+@@ -1411,0 +1451,4 @@ pub enum CursorStyle {
 +    /// A persistent invisible cursor for a window-scoped pointer adjustment.
 +    /// macOS uses a transparent image, without changing NSCursor hide counts.
 +    Hidden,
 +
-     /// A text input cursor
-     /// corresponds to the CSS cursor value `text`
-     IBeam,
-@@ -1437,10 +1474,20 @@ pub enum CursorStyle {
-     /// corresponds to the CSS cursor value `e-resize`
-     ResizeRight,
- 
+@@ -1439,0 +1483,6 @@ pub enum CursorStyle {
 +    /// A bracket cursor for trimming an item from its left edge.
 +    ResizeLeftBracket,
 +
 +    /// A bracket cursor for trimming an item from its right edge.
 +    ResizeRightBracket,
 +
-     /// A resize cursor to the left and right
-     /// corresponds to the CSS cursor value `ew-resize`
-     ResizeLeftRight,
- 
+@@ -1443,0 +1493,4 @@ pub enum CursorStyle {
 +    /// Repeat/loop editing cursor. macOS caches original circular-arrow artwork;
 +    /// other platforms retain a horizontal resize fallback.
 +    Loop,
 +
-     /// A resize up cursor
-     /// corresponds to the CSS cursor value `n-resize`
-     ResizeUp,
 diff --git a/src/scene.rs b/src/scene.rs
 index 758d06e..8ab8b76 100644
 --- a/src/scene.rs
