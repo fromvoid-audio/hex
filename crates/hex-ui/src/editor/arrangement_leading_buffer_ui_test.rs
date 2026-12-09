@@ -47,6 +47,13 @@ fn arrangement_leading_buffer_aligns_all_rows_and_clamps_pointer_interactions(
         .expect("visible leading buffer must render");
     assert_eq!(buffer.left(), surface.left());
     assert_eq!(buffer.size.width, px(LEADING_BUFFER_WIDTH));
+    assert!(buffer.size.width <= px(4.0));
+    assert!(
+        visual
+            .rendered_border("arrangement-leading-buffer")
+            .is_none(),
+        "leading buffer must not paint a vertical border line next to frame 0"
+    );
     assert_eq!(buffer.top(), surface.top());
     assert_eq!(buffer.bottom(), surface.bottom());
 
@@ -132,7 +139,7 @@ fn arrangement_leading_buffer_aligns_all_rows_and_clamps_pointer_interactions(
     assert_eq!(cursor.frame, 0);
 
     // 5. Clicking inside the leading buffer at loop rail height starts a loop-start resize at frame 0.
-    let loop_buffer_pt = point(buffer.right() - px(3.0), loop_rail.center().y);
+    let loop_buffer_pt = point(buffer.center().x, loop_rail.center().y);
     visual.simulate_mouse_down(loop_buffer_pt, MouseButton::Left, Modifiers::default());
     assert!(
         editor.read_with(&visual, |view, _| view
@@ -157,6 +164,12 @@ fn arrangement_leading_buffer_aligns_all_rows_and_clamps_pointer_interactions(
     let ruler_panned = visual.debug_bounds("timeline-ruler").unwrap();
     let lane_panned = visual.debug_bounds(lane_sel).unwrap();
     assert_eq!(buffer_panned.size.width, px(LEADING_BUFFER_WIDTH));
+    assert!(
+        visual
+            .rendered_border("arrangement-leading-buffer")
+            .is_none(),
+        "panned leading buffer must not paint a vertical border line"
+    );
     assert!((ruler_panned.left() - buffer_panned.right()).abs() <= px(0.5));
     assert!((lane_panned.left() - buffer_panned.right()).abs() <= px(0.5));
     // Clicking the leading buffer at track height while panned places edit cursor at viewport.start (48_000).

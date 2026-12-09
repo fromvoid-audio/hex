@@ -12,7 +12,7 @@ mod ruler_and_grid;
 
 use ruler_and_grid::{loop_guides, timeline_grid_layer, vertical_timeline_guide};
 /// Visible leading gutter width before frame `0` (bar `1`) in the Arrangement timeline.
-pub(super) const LEADING_BUFFER_WIDTH: f32 = 12.0;
+pub(super) const LEADING_BUFFER_WIDTH: f32 = 4.0;
 
 /// True when `x` lies inside `[left - LEADING_BUFFER_WIDTH, left + width)` (including the leading buffer).
 pub(super) fn timeline_x_in_bounds_or_buffer(x: f32, left: f32, width: f32) -> bool {
@@ -536,15 +536,6 @@ impl EditorView {
             .bg(rgb(theme::color_in(
                 active_theme,
                 theme::PaletteRole::Surface,
-            )))
-            .border_r_1()
-            .border_color(rgb(theme::color_in(
-                active_theme,
-                if viewport.start == 0 {
-                    theme::PaletteRole::Muted
-                } else {
-                    theme::PaletteRole::Border
-                },
             )));
         let timeline_column = div()
             .id("arrangement-timeline-column")
