@@ -270,7 +270,12 @@ impl Element for NumericTextElement {
             .width
             .max(px(1.0));
         let cursor_x = line.x_for_index(case.display_offset(source, input.edit.cursor()));
-        let max_x = (bounds.size.width - cell_width).max(px(0.0));
+        let caret_width = if input.editing.is_editing() && selected.is_empty() {
+            cell_width
+        } else {
+            px(0.0)
+        };
+        let max_x = (bounds.size.width - caret_width).max(px(0.0));
         let shift = if cursor_x > max_x {
             cursor_x - max_x
         } else if cursor_x < px(0.0) {
@@ -582,5 +587,60 @@ mod tests {
             selection_tint(style(0xee8844))
         );
         assert_ne!(selection_tint(style(0x55ddee)), style(0x303030).surface);
+    }
+
+    #[gpui::test]
+    fn selecting_all_text_in_tight_inline_value_does_not_shift_origin(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let spec = crate::NumericSpec::new(
+            1.0,
+            999.99,
+            120.0,
+            crate::NumericScale::Linear,
+            2,
+            None::<String>,
+        )
+        .unwrap();
+        let config = crate::NumericControlConfig::new(
+            "tight-inline",
+            "bpm",
+            crate::NumericControlKind::HorizontalSlider,
+            spec,
+            999.99,
+            ControlStyle {
+                font_size: 9.0,
+                ..style(0x55ddee)
+            },
+        )
+        .unwrap()
+        .with_presentation(crate::NumericControlPresentation::InlineValue);
+        let (handle, control) = {
+            let window = cx.add_window(|_, cx| {
+                let mut control = crate::NumericControl::from_config(cx, config);
+                control.set_inline_value_width(42.0, cx).unwrap();
+                control
+            });
+            (*window, window.root(cx).unwrap())
+        };
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let field = visual.debug_bounds("tight-inline-value").unwrap();
+        assert_eq!(field.size.width, gpui::px(40.0));
+        visual.simulate_click(field.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+        control.read_with(cx, |control, _| {
+            assert!(control.is_editing());
+            assert_eq!(control.display_text(), "999.99");
+            let bounds = control.last_bounds.expect("painted numeric bounds");
+            let line = control.last_layout.as_ref().expect("shaped numeric line");
+            if line.width <= bounds.size.width {
+                assert_eq!(
+                    control.last_origin_x,
+                    Some(bounds.left()),
+                    "selecting full text that fits must not shift left for an unrendered block caret"
+                );
+            }
+        });
     }
 }

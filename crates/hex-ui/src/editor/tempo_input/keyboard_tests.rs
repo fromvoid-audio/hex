@@ -171,8 +171,9 @@ fn project_steps_preserve_bounds_precision_cancel_invalid_and_composition(cx: &m
     begin(&mut visual, "project-tempo-value");
     for (text, keys, expected) in [
         ("1", "down cmd-down", "1"),
-        ("1000", "up cmd-up", "1000"),
-        ("120.123456", "up cmd-down", "121.023456"),
+        ("999.99", "up cmd-up", "999.99"),
+        ("999.5", "up", "999.99"),
+        ("120.12", "up cmd-down", "121.02"),
         ("120", "shift-up", "120.1"),
         ("120", "shift-down", "119.9"),
         ("120", "cmd-up", "120.1"),
@@ -183,19 +184,21 @@ fn project_steps_preserve_bounds_precision_cancel_invalid_and_composition(cx: &m
         assert_eq!(project_text(&editor, &visual), expected);
     }
     visual.simulate_keystrokes("cmd-a");
-    visual.simulate_input("120.123456");
+    visual.simulate_input("120.12");
     for _ in 0..100 {
         visual.simulate_keystrokes("shift-up");
     }
-    assert_eq!(project_text(&editor, &visual), "130.123456");
+    assert_eq!(project_text(&editor, &visual), "130.12");
     for _ in 0..100 {
         visual.simulate_keystrokes("shift-down");
     }
-    assert_eq!(project_text(&editor, &visual), "120.123456");
-    visual.simulate_keystrokes("cmd-a");
-    visual.simulate_input("nan");
-    visual.simulate_keystrokes("up cmd-down");
-    assert_eq!(project_text(&editor, &visual), "nan");
+    assert_eq!(project_text(&editor, &visual), "120.12");
+    for invalid in ["nan", "1000"] {
+        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_input(invalid);
+        visual.simulate_keystrokes("up cmd-down");
+        assert_eq!(project_text(&editor, &visual), invalid);
+    }
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("120");
     visual.update(|window, cx| {
@@ -302,7 +305,7 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
     });
     begin(&mut visual, "audio-sample-bpm-value");
     visual.simulate_keystrokes("cmd-a");
-    visual.simulate_input("120.123456");
+    visual.simulate_input("120.12");
     visual.simulate_keystrokes("up shift-up cmd-down down shift-down");
     editor.read_with(&visual, |view, _| {
         assert_eq!(
@@ -329,7 +332,7 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
     };
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
-        assert_eq!(tempo(view), 120_023_456);
+        assert_eq!(tempo(view), 120_020_000);
         assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetAudioClipSampleBpm{clip: actual, ..}) if actual==clip));
     });
     let changed = editor.read_with(&visual, |view, _| {
@@ -348,7 +351,7 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
-        assert_eq!(tempo(view), 120_023_456);
+        assert_eq!(tempo(view), 120_020_000);
         assert_eq!(
             format!("{:?}", view.state.as_ref().unwrap().project),
             changed
@@ -357,5 +360,5 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
     begin(&mut visual, "audio-sample-bpm-value");
     visual.simulate_keystrokes("up cmd-up escape");
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |view, _| assert_eq!(tempo(view), 120_023_456));
+    editor.read_with(&visual, |view, _| assert_eq!(tempo(view), 120_020_000));
 }

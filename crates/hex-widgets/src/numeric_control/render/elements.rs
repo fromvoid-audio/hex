@@ -139,6 +139,7 @@ pub(in super::super) fn value_field_sized(
         .flex()
         .w(width)
         .h(height)
+        .overflow_hidden()
         .rounded(px(crate::CONTROL_CORNER_RADIUS))
         .px(px(2.0))
         .items_center()

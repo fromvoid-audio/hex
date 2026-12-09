@@ -10,7 +10,15 @@ use hex_widgets::{
 };
 
 mod value;
-use value::tempo_value;
+use value::{
+    BPM_DISPLAY_DECIMALS, MAX_BPM, MAX_INPUT_MICRO_BPM, MIN_BPM, clamp_display_bpm, format_bpm,
+    tempo_value,
+};
+
+/// Tight inline width for the widest canonical BPM display (`999.99`: five
+/// digits plus decimal point = 32.4 px in 9 px Ioskeley Mono, plus 2 px outer
+/// focus inset, 2 px inner border, and 4 px horizontal padding = 40.4 px).
+const PROJECT_TEMPO_INLINE_WIDTH: f32 = 42.0;
 
 pub(in crate::editor) struct PendingProjectTempo {
     tempo: hex_project::Tempo,
@@ -128,23 +136,21 @@ impl EditorView {
             .as_ref()
             .map(PendingProjectTempo::tempo)
             .unwrap_or_else(|| state.project.tempo_map().tempo_at(BeatTime::ZERO));
-        let value = f64::from(tempo.micro_bpm()) / 1_000_000.0;
+        let value = clamp_display_bpm(tempo);
         let enabled = !self.edit_pending();
-        let replaces_points = state.project.tempo_map().points().len() > 1;
+        let replaces_points =
+            state.project.tempo_map().points().len() > 1 || tempo.micro_bpm() > MAX_INPUT_MICRO_BPM;
         if tempo_control.is_none() {
-            let spec = NumericSpec::new(1.0, 1000.0, 120.0, NumericScale::Linear, 6, Some("bpm"))
-                .and_then(|spec| spec.with_keyboard_steps(1.0, 0.1))
-                .map(|spec| {
-                    spec.with_codec(
-                        |value| {
-                            format!("{value:.6}")
-                                .trim_end_matches('0')
-                                .trim_end_matches('.')
-                                .to_owned()
-                        },
-                        |text| text.trim().parse::<f64>().ok(),
-                    )
-                });
+            let spec = NumericSpec::new(
+                MIN_BPM,
+                MAX_BPM,
+                120.0,
+                NumericScale::Linear,
+                BPM_DISPLAY_DECIMALS,
+                Some("bpm"),
+            )
+            .and_then(|spec| spec.with_keyboard_steps(1.0, 0.1))
+            .map(|spec| spec.with_codec(format_bpm, |text| text.trim().parse::<f64>().ok()));
             let config = spec.and_then(|spec| {
                 NumericControlConfig::new(
                     "project-tempo",
@@ -157,12 +163,14 @@ impl EditorView {
             });
             let Ok(config) = config else { return div() };
             let entity = cx.new(|cx| {
-                NumericControl::from_config(
+                let mut control = NumericControl::from_config(
                     cx,
                     config
                         .with_command_fine_steps()
                         .with_presentation(NumericControlPresentation::InlineValue),
-                )
+                );
+                let _ = control.set_inline_value_width(PROJECT_TEMPO_INLINE_WIDTH, cx);
+                control
             });
             let subscription =
                 cx.subscribe(&entity, move |view, _, event: &NumericControlEvent, cx| {
