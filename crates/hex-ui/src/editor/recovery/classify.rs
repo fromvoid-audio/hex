@@ -39,6 +39,8 @@ pub(super) fn is_track_switch_edit(request: &Request) -> bool {
         Some(
             TrackCommand::ToggleSolo { .. }
                 | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ClearAllSolos
                 | TrackCommand::ToggleMute(_)
                 | TrackCommand::ToggleTracksMute(_)
                 | TrackCommand::Mute { .. }
@@ -198,9 +200,12 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
 pub(super) fn deferred_graph_edit_waiting_status(request: &Request) -> &'static str {
     match request {
         Request::Edit(command) => match command.as_track() {
-            Some(TrackCommand::ToggleSolo { .. } | TrackCommand::ToggleSoloTracks { .. }) => {
-                "restarting audio · solo will update when ready"
-            }
+            Some(
+                TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ClearAllSolos,
+            ) => "restarting audio · solo will update when ready",
             Some(
                 TrackCommand::ToggleMute(_)
                 | TrackCommand::ToggleTracksMute(_)
@@ -217,9 +222,12 @@ pub(super) fn deferred_graph_edit_waiting_status(request: &Request) -> &'static 
 pub(super) fn deferred_graph_edit_applying_status(request: &Request) -> &'static str {
     match request {
         Request::Edit(command) => match command.as_track() {
-            Some(TrackCommand::ToggleSolo { .. } | TrackCommand::ToggleSoloTracks { .. }) => {
-                "updating solo"
-            }
+            Some(
+                TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ClearAllSolos,
+            ) => "updating solo",
             Some(
                 TrackCommand::ToggleMute(_)
                 | TrackCommand::ToggleTracksMute(_)
@@ -490,10 +498,12 @@ pub(super) fn request_is_current_for_recovery(
                 | TrackCommand::ToggleMute(track)
                 | TrackCommand::Mute { track, .. } => state.project.track(*track).is_some(),
                 TrackCommand::ToggleSoloTracks { tracks, .. }
+                | TrackCommand::IsolateSoloTracks { tracks }
                 | TrackCommand::ToggleTracksMute(tracks) => tracks
                     .ids()
                     .iter()
                     .all(|track| state.project.track(*track).is_some()),
+                TrackCommand::ClearAllSolos => true,
                 TrackCommand::SetTrackGains { gains } => {
                     !gains.is_empty()
                         && gains

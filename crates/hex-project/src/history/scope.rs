@@ -46,6 +46,8 @@ pub(super) fn command_validation_scope(
             | TrackCommand::ToggleTracksMute(..)
             | TrackCommand::ToggleSolo { .. }
             | TrackCommand::ToggleSoloTracks { .. }
+            | TrackCommand::IsolateSoloTracks { .. }
+            | TrackCommand::ClearAllSolos
             | TrackCommand::ReturnGain { .. }
             | TrackCommand::ReturnMute { .. } => CommandValidationScope::PureMixer,
             // Only a level change on an existing send preserves routing topology.

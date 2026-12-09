@@ -211,3 +211,67 @@ fn stale_selected_solo_preserves_project_and_redo() {
     assert!(editor.redo());
     assert!(editor.project().track(second).unwrap().soloed());
 }
+
+#[test]
+fn isolate_solo_tracks_enables_selection_disables_others_and_clear_all_solos_resets() {
+    let (mut editor, [first, second, third]) = setup();
+    for track in [first, second] {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: false,
+            }))
+            .unwrap();
+    }
+    let before_isolate = editor.project().clone();
+    // Isolating an already-soloed track keeps it soloed and clears every other track.
+    let single = hex_project::TrackSelectionIds::new(&[first]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::IsolateSoloTracks { tracks: single },
+        ))
+        .unwrap();
+    assert!(editor.project().track(first).unwrap().soloed());
+    assert!(!editor.project().track(second).unwrap().soloed());
+    assert!(!editor.project().track(third).unwrap().soloed());
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before_isolate);
+    assert!(editor.redo());
+
+    // Isolating a multi-track selection enables every selected track and clears others.
+    let pair = hex_project::TrackSelectionIds::new(&[second, third]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::IsolateSoloTracks { tracks: pair },
+        ))
+        .unwrap();
+    assert!(!editor.project().track(first).unwrap().soloed());
+    assert!(editor.project().track(second).unwrap().soloed());
+    assert!(editor.project().track(third).unwrap().soloed());
+
+    // ClearAllSolos disables every solo atomically with single-step Undo/Redo.
+    let before_clear = editor.project().clone();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ClearAllSolos))
+        .unwrap();
+    assert!(editor.project().tracks().iter().all(|t| !t.soloed()));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before_clear);
+    assert!(editor.redo());
+    assert!(editor.project().tracks().iter().all(|t| !t.soloed()));
+
+    // Stale selection refuses atomically before mutating.
+    let stale = hex_project::TrackSelectionIds::new(&[first, third]).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(third)))
+        .unwrap();
+    let before_stale = editor.project().clone();
+    assert!(
+        editor
+            .execute(Command::from(
+                hex_project::TrackCommand::IsolateSoloTracks { tracks: stale }
+            ))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &before_stale);
+}

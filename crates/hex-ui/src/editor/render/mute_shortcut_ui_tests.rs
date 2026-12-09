@@ -437,12 +437,12 @@ fn s_solos_during_knob_focus_and_mid_drag_and_yields_to_numeric_text_entry(
     visual.run_until_parked();
     visual.simulate_keystrokes("s");
     wait_for_soloed(&editor, &mut visual, track, true);
-    // Hardware key repeat (`is_held: true`) and modified combos (`alt-s`, `ctrl-s`) must not toggle solo.
+    // Hardware key repeat (`is_held: true`) and unrelated modified combos (`ctrl-s`, `shift-alt-s`) must not toggle solo.
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("s").unwrap(),
         is_held: true,
     });
-    for modified in ["alt-s", "ctrl-s"] {
+    for modified in ["ctrl-s", "shift-alt-s"] {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(modified).unwrap(),
             is_held: false,
@@ -458,7 +458,8 @@ fn s_solos_during_knob_focus_and_mid_drag_and_yields_to_numeric_text_entry(
             .unwrap()
             .soloed()
     }));
-    visual.simulate_keystrokes("s");
+    // `alt-s` clears active solo even while a device knob is focused.
+    visual.simulate_keystrokes("alt-s");
     wait_for_soloed(&editor, &mut visual, track, false);
 
     // 2. Actively dragging a device knob: `s` solos and unsolos mid-drag without
@@ -542,6 +543,9 @@ fn s_solos_from_sibling_eq_graph_browser_and_unmounted_focus_and_yields_to_searc
     visual.simulate_keystrokes("s");
     wait_for_soloed(&editor, &mut visual, track, true);
     visual.simulate_keystrokes("shift-s");
+    flush(&editor, &mut visual);
+    wait_for_soloed(&editor, &mut visual, track, true);
+    visual.simulate_keystrokes("alt-s");
     wait_for_soloed(&editor, &mut visual, track, false);
 
     // 2. Browser results focus (`hex_browser`): `s` toggles solo.
@@ -610,4 +614,103 @@ fn s_solos_from_sibling_eq_graph_browser_and_unmounted_focus_and_yields_to_searc
             view.settings.missing_media = None;
         });
     });
+}
+
+#[gpui::test]
+fn s_toggles_additively_shift_s_isolates_and_alt_s_clears_all_solos(cx: &mut TestAppContext) {
+    let (handle, editor, track1, _device) =
+        open_hosted_device_window(cx, hex_devices::utility::UTILITY_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(720.0)));
+    visual.run_until_parked();
+
+    // Add two more tracks so we have 3 tracks total.
+    for name in ["track 2", "track 3"] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() }
+            ))));
+        });
+        flush(&editor, &mut visual);
+    }
+    let [t1, t2, t3] = editor.read_with(&visual, |view, _| {
+        let tracks = view.state.as_ref().unwrap().project.tracks();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].id(), track1);
+        [tracks[0].id(), tracks[1].id(), tracks[2].id()]
+    });
+    let solo_states = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            [
+                project.track(t1).unwrap().soloed(),
+                project.track(t2).unwrap().soloed(),
+                project.track(t3).unwrap().soloed(),
+            ]
+        })
+    };
+    let wait_for_states = |visual: &mut VisualTestContext, expected: [bool; 3]| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            flush(&editor, visual);
+            if solo_states(visual) == expected {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for solo states {expected:?}, got {:?}",
+                solo_states(visual)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let select_tracks = |visual: &mut VisualTestContext, ids: &[hex_project::TrackId]| {
+        editor.update(visual, |view, cx| {
+            view.selected_track = ids.first().copied();
+            view.tracks.selection.replace(ids);
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+
+    // Select t1 and press `s` -> enables t1.
+    select_tracks(&mut visual, &[t1]);
+    visual.simulate_keystrokes("s");
+    wait_for_states(&mut visual, [true, false, false]);
+
+    // Select t2 and press `s` -> enables t2 WITHOUT disabling t1.
+    select_tracks(&mut visual, &[t2]);
+    visual.simulate_keystrokes("s");
+    wait_for_states(&mut visual, [true, true, false]);
+
+    // Press `s` again on t2 -> disables t2 WITHOUT disabling t1.
+    visual.simulate_keystrokes("s");
+    wait_for_states(&mut visual, [true, false, false]);
+
+    // Re-enable t2 with `s`, then press `shift-s` on t1 (already soloed alongside t2)
+    // -> keeps t1 soloed and disables t2.
+    visual.simulate_keystrokes("s");
+    wait_for_states(&mut visual, [true, true, false]);
+    select_tracks(&mut visual, &[t1]);
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [true, false, false]);
+
+    // Multi-track selection [t2, t3] + `shift-s` -> enables both and disables t1.
+    select_tracks(&mut visual, &[t2, t3]);
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [false, true, true]);
+
+    // `alt-s` disables all solos.
+    visual.simulate_keystrokes("alt-s");
+    wait_for_states(&mut visual, [false, false, false]);
+
+    // `alt-s` when nothing is soloed is a clean no-op (does not enqueue a history edit).
+    let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
+    visual.simulate_keystrokes("alt-s");
+    flush(&editor, &mut visual);
+    assert_eq!(solo_states(&visual), [false, false, false]);
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision),
+        revision
+    );
 }

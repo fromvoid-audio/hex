@@ -2,14 +2,14 @@
 
 use super::super::device_automation::RangeEdit;
 use super::super::{
-    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CaptureAutomation, CaptureMidi,
+    AddMidiClip, AddMidiTrack, AddTrack, CaptureAutomation, CaptureMidi, ClearSolo,
     ConsolidateSelection, CopyArrangementTime, CopyTimeSelection, CutArrangementTime,
     CutTimeSelection, DeleteArrangementTime, DeleteClip, DeleteSectionMarker,
     DuplicateArrangementTime, DuplicateClip, EditorView, ExportProject, FitTimeline,
-    GroupSelection, InsertArrangementTime, InsertTimeSelection, KeepRollingAudioCapture,
-    LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight, NextTrack, PanTimelineLeft,
-    PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit, RemoveTrack, SetScopeEnd,
-    SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop, ToggleMute,
+    GroupSelection, InsertArrangementTime, InsertTimeSelection, IsolateSolo,
+    KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
+    NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
+    RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop, ToggleMute,
     ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
     WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
@@ -550,7 +550,7 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            view.toggle_selected_tracks_solo(true);
+            view.toggle_selected_tracks_solo(false);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleRollingRecorderIsolation, _, cx| {
@@ -561,7 +561,7 @@ impl EditorView {
             view.keep_rolling_capture();
             cx.notify();
         }))
-        .on_action(cx.trace(|view, _: &AdditiveSolo, window, cx| {
+        .on_action(cx.trace(|view, _: &IsolateSolo, window, cx| {
             if super::solo_key_blocked_by_context(&window.context_stack()) {
                 return;
             }
@@ -569,7 +569,14 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            view.toggle_selected_tracks_solo(false);
+            view.isolate_selected_tracks_solo();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ClearSolo, window, cx| {
+            if super::solo_key_blocked_by_context(&window.context_stack()) {
+                return;
+            }
+            view.clear_all_solos();
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &PreviousTrack, window, cx| {

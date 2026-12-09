@@ -416,6 +416,22 @@ impl Project {
                 }
                 Ok(Created::None)
             }
+            TrackCommand::IsolateSoloTracks { tracks } => {
+                let ids = tracks.ids();
+                if ids.iter().any(|id| self.track(*id).is_none()) {
+                    return Err(Invalid("solo selection no longer exists"));
+                }
+                for track in &mut self.tracks {
+                    track.soloed = ids.contains(&track.id());
+                }
+                Ok(Created::None)
+            }
+            TrackCommand::ClearAllSolos => {
+                for track in &mut self.tracks {
+                    track.soloed = false;
+                }
+                Ok(Created::None)
+            }
             TrackCommand::SetLoopRegion {
                 start,
                 end,
