@@ -319,7 +319,7 @@ impl EditorView {
 
     pub(super) fn event_select_all(&mut self) {
         if let Some((_, root, _)) = self.event_context() {
-            self.advance_selection_intent();
+            self.advance_audio_event_selection_intent();
             self.audio_detail.event.range = Some((editor_bounds(&root).0, editor_bounds(&root).1));
             self.audio_detail.event.cursor = editor_bounds(&root).0;
         }

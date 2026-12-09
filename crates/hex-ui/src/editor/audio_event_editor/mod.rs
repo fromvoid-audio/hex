@@ -139,10 +139,30 @@ fn content_bounds(root: &AudioClipEdit) -> (u64, u64) {
         editor_bounds(root)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EventIntentEpoch(Option<u64>);
+
+impl Default for EventIntentEpoch {
+    fn default() -> Self {
+        Self(Some(0))
+    }
+}
+
+impl EventIntentEpoch {
+    fn advance(&mut self) {
+        self.0 = self.0.and_then(|epoch| epoch.checked_add(1));
+    }
+
+    fn current(self) -> Option<u64> {
+        self.0
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     owner: Option<(ClipId, u64)>,
     revision: u64,
+    selection_intent: EventIntentEpoch,
     pub(super) source_view: bool,
     viewport: Option<Viewport>,
     negative_pan: u64,
@@ -291,6 +311,24 @@ enum Kind {
 }
 
 impl EditorView {
+    /// Advance clip-local audio-event selection intent without advancing the
+    /// workspace `selection_intent_epoch`, which would retire a retained
+    /// Arrangement `detail_context` and clear the clip editor.
+    pub(super) fn advance_audio_event_selection_intent(&mut self) {
+        self.interaction.escape_stop_armed = false;
+        self.audio_detail.event.selection_intent.advance();
+    }
+
+    /// Combined `(workspace, clip-local)` selection intent epoch so either an
+    /// Arrangement selection change or a newer clip-local selection supersedes
+    /// pending audio-event ACK side effects.
+    pub(super) fn audio_event_selection_intent(&self) -> Option<(u64, u64)> {
+        Some((
+            self.interaction.selection_intent_epoch?,
+            self.audio_detail.event.selection_intent.current()?,
+        ))
+    }
+
     fn event_context(&self) -> Option<(ClipId, AudioClipEdit, u64)> {
         let state = self.state.as_ref()?;
         let clip = self.detail_clip_id()?;
@@ -425,5 +463,23 @@ impl EditorView {
             .iter()
             .find(|e| e.id == selected)
             .map(|e| (e.start, e.end))
+    }
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod intent_epoch_tests {
+    use super::EventIntentEpoch;
+
+    #[test]
+    fn event_intent_epoch_advances_monotonically_and_exhausts_without_wrapping() {
+        let mut epoch = EventIntentEpoch::default();
+        assert_eq!(epoch.current(), Some(0));
+        epoch.advance();
+        assert_eq!(epoch.current(), Some(1));
+        epoch = EventIntentEpoch(Some(u64::MAX));
+        epoch.advance();
+        assert_eq!(epoch.current(), None);
+        epoch.advance();
+        assert_eq!(epoch.current(), None);
     }
 }
