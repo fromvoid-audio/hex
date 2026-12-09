@@ -3492,8 +3492,13 @@ fn warped_musical_event_after_play_start_keeps_unshifted_event_waveform() {
     // Sanity check: moving Play Start shifted the outer Arrangement waveform so
     // frame 512 is silent in outer playback, while the forward preview root keeps
     // the impulse stationary at frame 512.
+    let outer_offset = view.offset as usize;
     assert!(
-        outer_waveform.peaks_for_frames(508, 516).unwrap()[0].max < 0.05,
+        outer_waveform
+            .peaks_for_frames(outer_offset + 508, outer_offset + 516)
+            .unwrap()[0]
+            .max
+            < 0.05,
         "outer waveform must be shifted past the impulse after moving Play Start"
     );
     assert!(

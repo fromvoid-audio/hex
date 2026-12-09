@@ -69,6 +69,11 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
                     clip.edit = Some(Arc::new(edit));
                 }
             } else {
+                if edit.repeat_lead_in.is_some() {
+                    return Err(Invalid(
+                        "reversing a looped audio clip with a play-start lead-in is not yet supported",
+                    ));
+                }
                 let length = edit
                     .placement
                     .map_or(edit.view_end - edit.view_start, |p| p.outer_length.length());

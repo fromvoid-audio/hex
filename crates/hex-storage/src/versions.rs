@@ -39,7 +39,7 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = GROUP_TRACK_LIMIT_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
@@ -50,6 +50,13 @@ pub const NEWEST_SCHEMA_VERSION: u32 = GROUP_TRACK_LIMIT_SCHEMA_VERSION;
 pub const fn is_capability_manifest_schema(version: u32) -> bool {
     version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
 }
+/// Schema144 persists optional retained unlooped `loop_range` bounds and looped
+/// `repeat_lead_in` offsets on audio clip edits (`audio_clip_loop_lead_in`
+/// capability) on top of the unified capability manifest layout. Older
+/// schema143 readers refuse schema144 cleanly; historical schemas `<= 143`
+/// migrate with `loop_range = None` and `repeat_lead_in = None`, and projects
+/// without those fields keep their oldest compatible schema.
+pub const AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION: u32 = 144;
 /// Schema143 persists optional visual-only group track-count warning limits
 /// (`1..=999`, `group_track_limit` capability) on top of the unified capability
 /// manifest layout. Older schema142 readers refuse schema143 cleanly;

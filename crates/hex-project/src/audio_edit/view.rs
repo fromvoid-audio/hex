@@ -88,6 +88,7 @@ pub struct AudioViewProjection<'a> {
     first_read: i128,
     end: i128,
     view_start: u64,
+    lead_in: u64,
     cycle: u64,
     audible: u64,
     phase: u64,

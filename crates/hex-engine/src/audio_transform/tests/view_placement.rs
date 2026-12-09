@@ -1623,3 +1623,43 @@ fn musical_outer_fade_reuses_cached_pcm_and_peaks_across_recompiles() {
     );
     assert_ne!(view0.audio.frames(), view2.audio.frames());
 }
+
+#[test]
+fn repeat_lead_in_renders_contiguous_intro_then_wraps_to_loop_region() {
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
+    let base = prepare(&editor, &media, &context);
+    let source = render(&base, 0, 8_000, 128);
+
+    // Loop [2000, 4000) with play_start = 500 (lead_in = 1500) over 8000 frames:
+    // pass 0 plays source[500..4000] (3500 frames), pass 1 plays source[2000..4000] (2000),
+    // pass 2 plays source[2000..4000] (2000), pass 3 plays source[2000..2500] (500).
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                    start: 2_000,
+                    end: 4_000,
+                    looping: true,
+                },
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position: 500 },
+            },
+        ))
+        .unwrap();
+    let prepared = prepare(&editor, &media, &context);
+    let actual = render(&prepared, 0, 8_000, 97);
+    let mut expected = Vec::with_capacity(8_000);
+    expected.extend_from_slice(&source[500..4_000]);
+    expected.extend_from_slice(&source[2_000..4_000]);
+    expected.extend_from_slice(&source[2_000..4_000]);
+    expected.extend_from_slice(&source[2_000..2_500]);
+    assert_eq!(actual, expected);
+}

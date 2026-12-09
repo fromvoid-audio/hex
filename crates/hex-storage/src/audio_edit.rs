@@ -281,6 +281,11 @@ impl TryFrom<AudioClipEdit> for AudioEditDto {
     type Error = StorageError;
     fn try_from(edit: AudioClipEdit) -> Result<Self, Self::Error> {
         let d = &edit.domain;
+        if edit.loop_range.is_some() || edit.repeat_lead_in.is_some() {
+            return Err(StorageError::Invalid(
+                "older schema cannot save audio clip loop ranges or repeat lead-in",
+            ));
+        }
         d.fade_clock
             .require_supported()
             .map_err(|error| StorageError::Invalid(error.0))?;
@@ -555,6 +560,8 @@ impl TryFrom<AudioEditDto> for AudioClipEdit {
             }),
             view_start: dto.view_start,
             view_end: dto.view_end,
+            loop_range: None,
+            repeat_lead_in: None,
             timing: match dto.timing {
                 Timing::Frames => AudioClipTiming::Frames,
                 Timing::Musical { start_raw } => {

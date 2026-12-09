@@ -163,15 +163,45 @@ impl AudioClipEdit {
             |projection| Ok(projection.origin_beat_raw),
         )
     }
+    /// Retained loop brace `[loop_start, loop_end)` in `domain.clock` units.
+    /// Active repeats use `view_start..view_end`; unlooped views retain an
+    /// optional independent dimmed loop brace in `loop_range`.
+    pub fn loop_bounds(&self) -> (u64, u64) {
+        if self
+            .placement
+            .is_some_and(|placement| placement.mode == AudioViewMode::Repeat)
+        {
+            (self.view_start, self.view_end)
+        } else {
+            self.loop_range.unwrap_or((self.view_start, self.view_end))
+        }
+    }
+
+    /// Clip-editor end marker position in `domain.clock` units. Unlooped clips
+    /// end at `view_end`; looped clips display a single cycle aligned with
+    /// `view_end` (`loop_end`).
+    pub fn clip_end_position(&self) -> u64 {
+        self.view_end
+    }
+
+    /// Whether this view's placement is currently repeating (falling back to
+    /// the legacy `clip.looping()` flag when no placement exists).
+    pub fn is_view_looping(&self, clip_looping: bool) -> bool {
+        self.placement.map_or(clip_looping, |placement| {
+            placement.mode == AudioViewMode::Repeat
+        })
+    }
+
     /// Recover the carrier reference from a processing origin without changing
     /// the retained crop, repeat phase or directed read base.
     pub(crate) fn reference_for_processing_origin(&self, origin: i128) -> Result<i128, Invalid> {
-        let (delta, start, phase) = self.content_view.map_or_else(
+        let (delta, start, phase, lead_in) = self.content_view.map_or_else(
             || {
                 (
                     0,
                     self.view_start,
                     self.placement.map_or(0, |p| p.cycle_phase),
+                    self.repeat_lead_in.unwrap_or(0),
                 )
             },
             |view| {
@@ -179,6 +209,7 @@ impl AudioClipEdit {
                     view.base_start_delta,
                     view.base_view_start,
                     view.base_placement.map_or(0, |p| p.cycle_phase),
+                    0,
                 )
             },
         );
@@ -187,6 +218,7 @@ impl AudioClipEdit {
             .checked_sub(delta)
             .and_then(|origin| origin.checked_sub(i128::from(lead)))
             .and_then(|origin| origin.checked_add(i128::from(start)))
+            .and_then(|origin| origin.checked_sub(i128::from(lead_in)))
             .and_then(|origin| origin.checked_add(i128::from(phase)))
             .ok_or(Invalid("audio frozen reference overflow"))
     }
@@ -315,6 +347,8 @@ impl AudioClipEdit {
             }),
             view_start: 0,
             view_end: clip.duration,
+            loop_range: None,
+            repeat_lead_in: None,
             timing: AudioClipTiming::Frames,
             placement: None,
         }
@@ -485,24 +519,27 @@ impl AudioClipEdit {
                 "audio reference placement exceeds bounded beat range",
             ));
         }
-        let (start, view_start, phase) = if let Some(view) = self.content_view {
+        let (start, view_start, phase, lead_in) = if let Some(view) = self.content_view {
             (
                 start
                     .checked_add(view.base_start_delta)
                     .ok_or(Invalid("audio base reference overflow"))?,
                 view.base_view_start,
                 view.base_placement.map_or(0, |p| p.cycle_phase),
+                0,
             )
         } else {
             (
                 start,
                 self.view_start,
                 self.placement.map_or(0, |p| p.cycle_phase),
+                self.repeat_lead_in.unwrap_or(0),
             )
         };
         let lead = self.placement.map_or(0, |p| p.mode.leading_ticks());
         start
             .checked_add(i128::from(lead))
+            .and_then(|origin| origin.checked_add(i128::from(lead_in)))
             .and_then(|origin| origin.checked_sub(i128::from(view_start)))
             .and_then(|origin| origin.checked_sub(i128::from(phase)))
             .ok_or(Invalid("audio projection origin overflow"))

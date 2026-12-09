@@ -424,7 +424,12 @@ fn audio_clip_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
             let p = &v.state.as_ref().unwrap().project;
             assert!(p.loop_region().is_none());
             let r = p.clip(clip).unwrap().audio_event_root();
-            (r.view_start, r.view_end)
+            assert_eq!(
+                (r.view_start, r.view_end),
+                (0, 96_000),
+                "unlooped clip scope shortcuts must not shift play_start or clip_end"
+            );
+            r.loop_bounds()
         })
     };
 

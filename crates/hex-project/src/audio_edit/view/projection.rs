@@ -7,6 +7,7 @@ pub(super) struct ProjectionParts {
     pub placement: Option<AudioViewPlacement>,
     pub displacement: i128,
     pub repeat_period: Option<u64>,
+    pub lead_in: u64,
 }
 
 impl<'a> AudioViewProjection<'a> {
@@ -49,6 +50,7 @@ impl<'a> AudioViewProjection<'a> {
                 placement: Some(placement),
                 displacement: self.displacement,
                 repeat_period: Some(period),
+                lead_in: 0,
             },
         )
     }
@@ -176,6 +178,7 @@ impl<'a> AudioViewProjection<'a> {
                 placement,
                 displacement,
                 repeat_period: edit.and_then(|edit| edit.repeat_period),
+                lead_in: edit.and_then(|edit| edit.repeat_lead_in).unwrap_or(0),
             },
         )
     }
@@ -199,6 +202,7 @@ impl<'a> AudioViewProjection<'a> {
                 placement,
                 displacement,
                 repeat_period: None,
+                lead_in: 0,
             },
         )
     }
@@ -218,6 +222,7 @@ impl<'a> AudioViewProjection<'a> {
             placement,
             displacement,
             repeat_period,
+            lead_in,
         } = parts;
         let (view_start, view_end) = (view.start, view.end);
         let audible = view_end
@@ -253,6 +258,17 @@ impl<'a> AudioViewProjection<'a> {
         if length == 0 || (mode == AudioViewMode::Repeat && phase >= cycle) {
             return Err(Invalid("audio outer length or cycle phase is invalid"));
         }
+        if lead_in > 0
+            && (mode != AudioViewMode::Repeat
+                || phase != 0
+                || cycle != audible
+                || lead_in > view_start
+                || clip
+                    .audio_edit()
+                    .is_some_and(|edit| edit.content_view.is_some()))
+        {
+            return Err(Invalid("invalid audio repeat play-start lead-in"));
+        }
         let leading = mode.leading_ticks();
         if matches!(mode, AudioViewMode::OnceWithLead(_))
             && (!beat_clock || leading == 0 || leading >= length || phase >= cycle)
@@ -266,13 +282,20 @@ impl<'a> AudioViewProjection<'a> {
         // Exhausted Once views retain an unwrapped cursor. Do not subtract
         // phase from cycle or form a physical in-root position in this branch.
         let exhausted = mode == AudioViewMode::Once && phase >= cycle;
-        let first_end = first_read + i128::from(cycle) - i128::from(phase);
+        let first_end = first_read + i128::from(cycle) + i128::from(lead_in) - i128::from(phase);
+        let first_pass = if lead_in > 0 {
+            cycle
+                .checked_add(lead_in)
+                .ok_or(Invalid("audio repeat lead-in overflow"))?
+        } else {
+            cycle.saturating_sub(phase)
+        };
         let mut count = if exhausted {
             0
         } else if mode == AudioViewMode::Repeat && cycle != audible {
             repeat_spans::AudibleRepeats::new(length, phase, cycle, audible)?.count()
-        } else if mode == AudioViewMode::Repeat && length > cycle - phase {
-            1 + (length - (cycle - phase)).div_ceil(cycle)
+        } else if mode == AudioViewMode::Repeat && length > first_pass {
+            1 + (length - first_pass).div_ceil(cycle)
         } else {
             1
         };
@@ -338,6 +361,7 @@ impl<'a> AudioViewProjection<'a> {
             first_read,
             end,
             view_start,
+            lead_in,
             cycle,
             audible,
             phase,
@@ -548,14 +572,16 @@ impl<'a> AudioViewProjection<'a> {
             },
             |(window, _, _)| Ok(window),
         )?;
-        window
-            .repeat_cycles(
-                self.cycle
-                    .checked_sub(self.phase)
-                    .ok_or(Invalid("audio repeat phase exceeds cycle"))?,
-                self.cycle,
-            )
-            .map(Some)
+        let first = if self.lead_in > 0 {
+            self.cycle
+                .checked_add(self.lead_in)
+                .ok_or(Invalid("audio repeat lead-in overflow"))?
+        } else {
+            self.cycle
+                .checked_sub(self.phase)
+                .ok_or(Invalid("audio repeat phase exceeds cycle"))?
+        };
+        window.repeat_cycles(first, self.cycle).map(Some)
     }
     // An unwarped root loops in rendered source frames even when its retained
     // directed read is beat-anchored. Keep the read and destination clocks
@@ -614,7 +640,9 @@ impl<'a> AudioViewProjection<'a> {
     /// Technical placement origin in the declared domain clock, even for
     /// silence. A retained occurrence may carry a separate processing origin.
     pub fn root_origin(&self) -> i128 {
-        self.first_read - i128::from(self.view_start) - i128::from(self.phase)
+        self.first_read + i128::from(self.lead_in)
+            - i128::from(self.view_start)
+            - i128::from(self.phase)
     }
     pub(super) fn frame(&self, position: i128) -> Result<i128, Invalid> {
         let frame = if self.beat_clock {
@@ -636,20 +664,50 @@ impl<'a> AudioViewProjection<'a> {
             .ok_or(Invalid("audio occurrence index overflow"))?;
         let length = u64::try_from(self.end - self.first_read)
             .map_err(|_| Invalid("audio repeat window length overflow"))?;
-        let spans =
-            repeat_spans::AudibleRepeats::new(length, self.phase, self.cycle, self.audible)?;
-        if source_index >= spans.count() {
-            return Err(Invalid("audio occurrence exceeds repeat window"));
-        }
-        let span = spans
-            .span(source_index)
-            .ok_or(Invalid("audio occurrence exceeds repeat window"))?;
-        let offset = i128::from(span.cycle_index)
-            .checked_mul(i128::from(self.cycle))
-            .ok_or(Invalid("audio occurrence origin overflow"))?;
+        let (offset, elapsed_start, elapsed_end) = if self.lead_in > 0 {
+            let first_pass = self
+                .cycle
+                .checked_add(self.lead_in)
+                .ok_or(Invalid("audio repeat lead-in overflow"))?;
+            if source_index == 0 {
+                (0_i128, 0_u64, first_pass.min(length))
+            } else {
+                let repeat_index = source_index - 1;
+                let elapsed_start = first_pass
+                    .checked_add(
+                        repeat_index
+                            .checked_mul(self.cycle)
+                            .ok_or(Invalid("audio occurrence elapsed overflow"))?,
+                    )
+                    .ok_or(Invalid("audio occurrence elapsed overflow"))?;
+                if elapsed_start >= length {
+                    return Err(Invalid("audio occurrence exceeds repeat window"));
+                }
+                let elapsed_end = elapsed_start
+                    .checked_add(self.cycle)
+                    .map_or(length, |end| end.min(length));
+                let offset = i128::from(source_index)
+                    .checked_mul(i128::from(self.cycle))
+                    .ok_or(Invalid("audio occurrence origin overflow"))?;
+                (offset, elapsed_start, elapsed_end)
+            }
+        } else {
+            let spans =
+                repeat_spans::AudibleRepeats::new(length, self.phase, self.cycle, self.audible)?;
+            if source_index >= spans.count() {
+                return Err(Invalid("audio occurrence exceeds repeat window"));
+            }
+            let span = spans
+                .span(source_index)
+                .ok_or(Invalid("audio occurrence exceeds repeat window"))?;
+            let offset = i128::from(span.cycle_index)
+                .checked_mul(i128::from(self.cycle))
+                .ok_or(Invalid("audio occurrence origin overflow"))?;
+            (offset, span.elapsed_start, span.elapsed_end)
+        };
         let root_origin = self.root_origin() + offset;
-        let begin = self.first_read + i128::from(span.elapsed_start);
-        let end = self.first_read + i128::from(span.elapsed_end);
+        let begin = self.first_read + i128::from(elapsed_start);
+        let end = self.first_read + i128::from(elapsed_end);
         let destination_start = u64::try_from(self.frame(begin)?)
             .map_err(|_| Invalid("audio occurrence precedes project"))?;
         let destination_end = u64::try_from(self.frame(end)?)

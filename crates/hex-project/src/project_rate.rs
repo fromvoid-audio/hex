@@ -337,6 +337,17 @@ impl RateChange<'_> {
             };
             edit.view_start = relative(start)?;
             edit.view_end = relative(end)?.min(edit.domain.clock.length());
+            edit.loop_range = edit
+                .loop_range
+                .map(|(ls, le)| {
+                    Ok::<_, Invalid>((
+                        self.relative_frame(group_start, ls)?,
+                        self.relative_frame(group_start, le)?
+                            .min(edit.domain.clock.length()),
+                    ))
+                })
+                .transpose()?
+                .filter(|&(ls, le)| ls < le && (ls, le) != (edit.view_start, edit.view_end));
             let readable = span(edit.view_start, edit.view_end)?;
             if readable < duration {
                 // The media root can round one frame shorter than the
@@ -353,8 +364,30 @@ impl RateChange<'_> {
         let cycle_origin = group_start.checked_add(origin).ok_or(Invalid(
             "grouped audio cycle origin exceeds the frame range",
         ))?;
+        let old_lead_in = edit.repeat_lead_in;
         edit.view_start = self.relative_frame(group_start, origin)?;
         edit.view_end = self.relative_frame(group_start, edit.view_end)?;
+        edit.loop_range = edit
+            .loop_range
+            .map(|(ls, le)| {
+                Ok::<_, Invalid>((
+                    self.relative_frame(group_start, ls)?,
+                    self.relative_frame(group_start, le)?
+                        .min(edit.domain.clock.length()),
+                ))
+            })
+            .transpose()?
+            .filter(|&(ls, le)| ls < le && (ls, le) != (edit.view_start, edit.view_end));
+        edit.repeat_lead_in = old_lead_in
+            .map(|lead| {
+                let old_play = origin
+                    .checked_sub(lead)
+                    .ok_or(Invalid("audio repeat lead-in precedes root"))?;
+                let new_play = self.relative_frame(group_start, old_play)?;
+                Ok::<_, Invalid>(edit.view_start.checked_sub(new_play).filter(|&n| n > 0))
+            })
+            .transpose()?
+            .flatten();
         edit.repeat_period = edit
             .repeat_period
             .map(|period| self.relative_frame(cycle_origin, period))

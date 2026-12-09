@@ -10,11 +10,13 @@ pub(super) fn arrangement_destination(
         return Ok(None);
     };
     let timeline_offset = if !clip.looping() && clip.content_view().is_none() {
-        let (scope_start, scope_end) = clip.scope_range().ok_or("midi source timing is invalid")?;
-        if source_beat < scope_start || source_beat >= scope_end {
+        let (play_start, play_end) = clip
+            .one_shot_range()
+            .ok_or("midi source timing is invalid")?;
+        if source_beat < play_start || source_beat >= play_end {
             return Err("cue is outside this clip's playable time");
         }
-        source_beat.raw() - scope_start.raw()
+        source_beat.raw() - play_start.raw()
     } else {
         let playback = clip
             .source_playback()
@@ -222,7 +224,7 @@ mod tests {
             ))
             .unwrap();
         let clip = editor.project().midi_clip(clip_id).unwrap();
-        assert_eq!(clip.scope_range(), Some((beat(0), beat(4))));
+        assert_eq!(clip.one_shot_range(), Some((beat(0), beat(4))));
         // Playback marker remains visible past loop_end (0.5b) and source_length (1.25b).
         assert_eq!(
             arrangement_source_beat(clip, BeatTime::from_ratio(3, 4).unwrap()),

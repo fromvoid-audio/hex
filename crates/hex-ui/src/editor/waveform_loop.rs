@@ -37,15 +37,20 @@ pub(super) fn loop_waveform_view(
                 .ok()
                 .and_then(|view| view.play_start_position().ok().flatten())
                 .map(|position| AudioViewResizeOperation::PlayStart { position }),
+            request.preview.audio_edit().map(|edit| {
+                let (start, end) = edit.loop_bounds();
+                AudioViewResizeOperation::ScopeRange {
+                    start,
+                    end,
+                    looping: edit.is_view_looping(request.preview.looping()),
+                }
+            }),
             request
                 .preview
                 .audio_edit()
-                .map(|edit| AudioViewResizeOperation::ScopeRange {
-                    start: edit.view_start,
-                    end: edit.view_end,
-                    looping: edit
-                        .placement
-                        .is_some_and(|p| p.mode == hex_project::AudioViewMode::Repeat),
+                .filter(|edit| !edit.is_view_looping(request.preview.looping()))
+                .map(|edit| AudioViewResizeOperation::ClipEnd {
+                    position: edit.view_end,
                 }),
         ]
         .into_iter()
@@ -160,6 +165,7 @@ mod marker_tests {
         );
         for operation in [
             AudioViewResizeOperation::PlayStart { position: 2 },
+            AudioViewResizeOperation::ClipEnd { position: 6 },
             AudioViewResizeOperation::ScopeRange {
                 start: 2,
                 end: 6,
@@ -193,18 +199,51 @@ mod marker_tests {
                 accepted_origin: 0,
                 retimed: false,
             };
-            assert_eq!(
-                projection
-                    .peaks_with_detail(&waveform, preview.start()..preview.start() + 1, 0)
-                    .unwrap()[0]
-                    .max,
-                0.2
-            );
-            if matches!(operation, AudioViewResizeOperation::PlayStart { .. }) {
-                assert!(
-                    projection.peaks_with_detail(&waveform, 6..8, 0).is_none(),
-                    "finite read leaves the fixed gate's tail silent"
-                );
+            match operation {
+                AudioViewResizeOperation::PlayStart { .. } => {
+                    assert_eq!(preview.duration(), 6);
+                    assert_eq!(
+                        projection
+                            .peaks_with_detail(&waveform, preview.start()..preview.start() + 1, 0)
+                            .unwrap()[0]
+                            .max,
+                        0.2
+                    );
+                }
+                AudioViewResizeOperation::ClipEnd { .. } => {
+                    assert_eq!(preview.duration(), 6);
+                    assert_eq!(
+                        projection
+                            .peaks_with_detail(&waveform, preview.start()..preview.start() + 1, 0)
+                            .unwrap()[0]
+                            .max,
+                        0.0
+                    );
+                }
+                AudioViewResizeOperation::ScopeRange { .. } => {
+                    // ScopeRange preserves play_start = 0 via repeat_lead_in = 2, so
+                    // pass 0 plays source[0..6] and wraps to source[2..4] at frames 6..8.
+                    assert_eq!(preview.duration(), 8);
+                    assert_eq!(
+                        projection
+                            .peaks_with_detail(&waveform, preview.start()..preview.start() + 1, 0)
+                            .unwrap()[0]
+                            .max,
+                        0.0
+                    );
+                    assert_eq!(
+                        projection
+                            .peaks_with_detail(
+                                &waveform,
+                                preview.start() + 6..preview.start() + 7,
+                                0
+                            )
+                            .unwrap()[0]
+                            .max,
+                        0.2
+                    );
+                }
+                _ => unreachable!(),
             }
         }
     }

@@ -54,6 +54,24 @@ pub(super) fn retime(
     }
     edit.view_start = scale(edit.view_start, numerator, denominator)?;
     edit.view_end = scale(edit.view_end, numerator, denominator)?;
+    edit.loop_range = edit
+        .loop_range
+        .map(|(ls, le)| {
+            Ok::<_, Invalid>((
+                scale(ls, numerator, denominator)?,
+                scale(le, numerator, denominator)?,
+            ))
+        })
+        .transpose()?
+        .filter(|&(ls, le)| ls < le && (ls, le) != (edit.view_start, edit.view_end));
+    edit.repeat_lead_in = edit
+        .repeat_lead_in
+        .map(|lead| {
+            let scaled = scale(lead, numerator, denominator)?.min(edit.view_start);
+            Ok::<_, Invalid>((scaled > 0).then_some(scaled))
+        })
+        .transpose()?
+        .flatten();
     if let Some(placement) = &mut edit.placement {
         placement.outer_length = AudioDomainClock::Beats(BeatTime::from_raw(scale(
             placement.outer_length.length(),

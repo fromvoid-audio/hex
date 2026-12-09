@@ -6,9 +6,19 @@ fn marker_fraction(visual: &mut VisualTestContext) -> f32 {
     let marker = visual.debug_bounds("audio-play-start-marker").unwrap();
     f32::from(marker.left() - body.left()) / f32::from(body.size.width)
 }
-/// Playback start slips the read while the arrangement gate stays fixed.
+/// Playback start keeps Arrangement clip.start fixed (slip semantics):
+/// looped clips retain their exact Arrangement duration; unlooped clips end at
+/// `clip_end` (`duration = clip_end - play_start`, no silent tail).
 fn assert_region_fixed(span: (u64, u64), source: &hex_project::Clip) {
-    assert_eq!((source.start(), source.duration()), span);
+    assert_eq!(source.start(), span.0);
+    let looping = source.audio_edit().map_or(source.looping(), |edit| {
+        edit.is_view_looping(source.looping())
+    });
+    if looping {
+        assert_eq!(source.duration(), span.1);
+    } else {
+        assert!(source.duration() > 0 && source.duration() <= span.1);
+    }
 }
 fn terminal(
     visual: &mut VisualTestContext,
@@ -456,13 +466,14 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
             let state = v.state.as_ref().unwrap();
             let source = state.project.clip(clip).unwrap();
             let root = source.audio_event_root();
-            assert_eq!((root.view_start, root.view_end), (first, last));
             let position = AudioViewProjection::new(source, state.project.tempo_map())
                 .unwrap()
                 .play_start_position()
                 .unwrap()
                 .unwrap();
             assert!((i128::from(position) - i128::from(expected)).abs() <= 1);
+            assert_eq!((root.view_start, root.view_end), (position, last));
+            assert_eq!(root.loop_bounds(), (first, last));
             assert_eq!(v.audio_detail.event.cursor, cursor);
             let root_first = root
                 .root_frame_at(first, state.project.tempo_map())
@@ -474,15 +485,9 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
             assert_region_fixed(span, source);
             let pcm = render_accepted_event(v, clip);
             assert_eq!(
-                &pcm[..before_pcm.len() - skip],
+                pcm,
                 &before_pcm[skip..],
-                "prepared audio shifts to the fixed gate start: {scenario}"
-            );
-            assert_eq!(pcm.len(), before_pcm.len());
-            assert!(
-                pcm[before_pcm.len() - skip..]
-                    .iter()
-                    .all(|frame| *frame == [0.0; 2])
+                "unlooped play start slips audio to clip.start and ends at clip_end without silent tail: {scenario}"
             );
             assert!(matches!(
                 (v.test_probes.last_enqueued_edit)
@@ -992,9 +997,14 @@ fn live_musical_outside_start_release_keeps_a_readable_source_quantum(cx: &mut T
             "the first placed sample must remain readable"
         );
         let first_end = projection.occurrence(0).unwrap().destination_end;
+        assert_eq!(
+            first_end,
+            source.start() + source.duration(),
+            "unlooped play start ends cleanly at clip_end without silent tail"
+        );
         assert!(
-            first_end < source.start() + source.duration(),
-            "the shifted finite read ends before the fixed gate"
+            source.duration() < span.1,
+            "slipping unlooped play start shortens duration to clip_end - play_start"
         );
         state.project.snapshot()
     });
@@ -1465,4 +1475,236 @@ fn looped_audio_without_placement_drags_play_start_with_delayed_ack_and_undo(
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), after);
         });
     }
+}
+
+#[gpui::test]
+fn audio_clip_end_drag_resizes_unlooped_clip_through_delayed_ack_and_keeps_grid_and_loop_fixed(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    editor.update(&mut visual, |v, cx| {
+        v.audio_detail.event.grid = SnapGrid::Off;
+        // Set a retained dimmed loop brace [12_000, 48_000) first so we verify
+        // ClipEnd edits never disturb the loop brace, play_start, or grid.
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: 12_000,
+                    end: 48_000,
+                    looping: false,
+                },
+            }
+        ))));
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let grid_before = editor.read_with(&visual, |v, _| {
+        let root = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_event_root();
+        v.display_event_project_window(&root).unwrap()
+    });
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let end_handle = visual.debug_bounds("audio-clip-end-handle").unwrap();
+    let clip_selector = Box::leak(format!("clip-visual-{}", clip.value()).into_boxed_str());
+    let original_clip_bounds = visual.debug_bounds(clip_selector).unwrap();
+    let drag_target = point(body.left() + body.size.width * 0.75, end_handle.center().y);
+
+    visual.simulate_mouse_down(end_handle.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(drag_target, MouseButton::Left, Modifiers::default());
+    repaint(&mut visual, &editor);
+    let held_end_x = visual.debug_bounds("audio-clip-end-marker").unwrap().left();
+    let held_clip_bounds = visual.debug_bounds(clip_selector).unwrap();
+    assert!(
+        held_clip_bounds.size.width < original_clip_bounds.size.width,
+        "dragging audio clip end must shrink Arrangement clip preview live"
+    );
+    assert_eq!(held_clip_bounds.left(), original_clip_bounds.left());
+    editor.read_with(&visual, |v, _| {
+        let root = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_event_root();
+        assert_eq!(
+            v.display_event_project_window(&root).unwrap(),
+            grid_before,
+            "dragging clip end must not shift the clip editor grid"
+        );
+    });
+
+    visual.simulate_mouse_up(drag_target, MouseButton::Left, Modifiers::default());
+    let event = terminal(&mut visual, &editor);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    for _ in 0..3 {
+        repaint(&mut visual, &editor);
+        assert_eq!(
+            visual.debug_bounds("audio-clip-end-marker").unwrap().left(),
+            held_end_x,
+            "pending receipt must hold clip-end marker without release flicker"
+        );
+        assert_eq!(
+            visual.debug_bounds(clip_selector).unwrap(),
+            held_clip_bounds,
+            "pending receipt must hold Arrangement clip preview without release flicker"
+        );
+    }
+
+    editor.update(&mut visual, |v, cx| {
+        v.receive(event);
+        cx.notify();
+    });
+    repaint(&mut visual, &editor);
+    editor.read_with(&visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let root = c.audio_event_root();
+        assert_eq!(c.start(), 0);
+        assert!(c.duration() < 96_000 && c.duration() > 48_000);
+        assert_eq!(root.view_start, 0);
+        assert_eq!(root.view_end, c.duration());
+        assert_eq!(root.loop_bounds(), (12_000, 48_000));
+        assert_eq!(
+            v.display_event_project_window(&root).unwrap(),
+            grid_before,
+            "accepted clip-end edit must leave the clip editor grid unchanged"
+        );
+    });
+
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+}
+
+#[gpui::test]
+fn audio_looped_play_start_lead_in_and_scope_start_preserve_grid_and_alignment(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    editor.update(&mut visual, |v, cx| {
+        v.audio_detail.event.grid = SnapGrid::Off;
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: 24_000,
+                    end: 72_000,
+                    looping: true,
+                },
+            }
+        ))));
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+
+    // 1. Scope start moved past play_start (0) created repeat_lead_in = 24_000
+    // without moving play_start or shifting the grid, and dimmed ClipEnd aligns
+    // with single-cycle loop_end (72_000).
+    let grid_at_zero = editor.read_with(&visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let root = c.audio_event_root();
+        assert_eq!((c.start(), c.duration()), (0, 96_000));
+        assert_eq!(root.loop_bounds(), (24_000, 72_000));
+        assert_eq!(root.repeat_lead_in, Some(24_000));
+        assert_eq!(v.audio_play_start_position(), Some(0));
+        assert_eq!(v.audio_clip_end_position(), Some((72_000, false)));
+        v.display_event_project_window(&root).unwrap()
+    });
+    assert!(
+        visual.debug_bounds("audio-clip-end-readonly").is_some(),
+        "looping audio clip displays a single-cycle read-only clip-end marker at loop_end"
+    );
+
+    // 2. Dragging PlayStart inside the lead-in region [0, 24_000) updates
+    // repeat_lead_in through delayed ACK without release flicker.
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let start_handle = visual.debug_bounds("audio-play-start-handle").unwrap();
+    let lead_target = point(
+        body.left() + body.size.width * 0.125,
+        start_handle.center().y,
+    );
+    visual.simulate_mouse_down(
+        start_handle.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(lead_target, MouseButton::Left, Modifiers::default());
+    repaint(&mut visual, &editor);
+    let held_fraction = marker_fraction(&mut visual);
+    visual.simulate_mouse_up(lead_target, MouseButton::Left, Modifiers::default());
+    let event = terminal(&mut visual, &editor);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    for _ in 0..3 {
+        repaint(&mut visual, &editor);
+        assert!(
+            (marker_fraction(&mut visual) - held_fraction).abs() < 0.004,
+            "pending receipt must hold lead-in play start without release flicker"
+        );
+    }
+    editor.update(&mut visual, |v, cx| {
+        v.receive(event);
+        cx.notify();
+    });
+    repaint(&mut visual, &editor);
+    let grid_at_lead = editor.read_with(&visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let root = c.audio_event_root();
+        assert_eq!((c.start(), c.duration()), (0, 96_000));
+        assert_eq!(root.loop_bounds(), (24_000, 72_000));
+        let play_start = v.audio_play_start_position().unwrap();
+        assert!(play_start > 0 && play_start < 24_000);
+        assert_eq!(root.repeat_lead_in, Some(24_000 - play_start));
+        let grid = v.display_event_project_window(&root).unwrap();
+        assert_ne!(
+            grid, grid_at_zero,
+            "slipping PlayStart must realign the clip editor grid"
+        );
+        grid
+    });
+
+    // 3. Moving the loop start edge again leaves play_start AND the grid fixed!
+    let loop_start_handle = visual.debug_bounds("audio-loop-start").unwrap();
+    let loop_shift = point(
+        loop_start_handle.center().x + body.size.width * 0.125,
+        loop_start_handle.center().y,
+    );
+    visual.simulate_mouse_down(
+        loop_start_handle.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(loop_shift, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(loop_shift, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let root = c.audio_event_root();
+        assert!(root.view_start > 24_000);
+        assert_eq!(
+            v.display_event_project_window(&root).unwrap(),
+            grid_at_lead,
+            "adjusting the scope bar start must never shift the clip editor grid"
+        );
+    });
+
+    // Undo twice returns cleanly to `before`.
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
 }

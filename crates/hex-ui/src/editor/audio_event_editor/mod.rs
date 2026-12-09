@@ -77,7 +77,7 @@ pub(in crate::editor) fn prepared_event_root_waveform<'a>(
 /// display bounds never extend the Arrangement window or alter playback.
 /// Units remain the root's declared AudioDomainClock.
 pub(in crate::editor) fn editor_bounds(root: &AudioClipEdit) -> (u64, u64) {
-    if root.placement.is_some() {
+    if root.placement.is_some() || root.loop_range.is_some() {
         (0, root.domain.clock.length())
     } else if root
         .domain
@@ -277,6 +277,9 @@ enum Kind {
     PlayStart {
         position: u64,
         recovery_attempted: bool,
+    },
+    ClipEnd {
+        position: u64,
     },
     RangeMove {
         start: u64,

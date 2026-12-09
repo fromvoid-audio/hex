@@ -155,6 +155,15 @@ pub(crate) fn extend_frame_left(clip: &Clip, frame: u64) -> Result<Option<Clip>,
     domain.events = Some(Arc::new(events));
     edit.view_start = 0;
     edit.view_end = end;
+    if let Some((ls, le)) = edit.loop_range {
+        let ls = ls
+            .checked_add(lead)
+            .ok_or(Invalid("audio loop prefix overflow"))?;
+        let le = le
+            .checked_add(lead)
+            .ok_or(Invalid("audio loop prefix overflow"))?;
+        edit.loop_range = ((ls, le) != (edit.view_start, edit.view_end)).then_some((ls, le));
+    }
     if let Some(placement) = &mut edit.placement {
         placement.cycle_phase = 0;
         placement.outer_length = AudioDomainClock::Frames(duration);

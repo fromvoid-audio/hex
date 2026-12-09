@@ -339,6 +339,10 @@ pub(super) struct AudioEditSer<'a> {
     domain: AudioDomainSer<'a>,
     view_start: u64,
     view_end: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    loop_range: Option<[u64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeat_lead_in: Option<u64>,
     timing: TimingDto,
     placement: Option<PlacementDto>,
 }
@@ -357,6 +361,10 @@ pub(super) struct AudioEditDe {
     domain: AudioDomainDe,
     view_start: u64,
     view_end: u64,
+    #[serde(default)]
+    loop_range: Option<[u64; 2]>,
+    #[serde(default)]
+    repeat_lead_in: Option<u64>,
     timing: TimingDto,
     #[serde(deserialize_with = "required_option")]
     placement: Option<PlacementDto>,
@@ -388,6 +396,8 @@ impl<'a> AudioEditSer<'a> {
             },
             view_start: edit.view_start,
             view_end: edit.view_end,
+            loop_range: edit.loop_range.map(|(start, end)| [start, end]),
+            repeat_lead_in: edit.repeat_lead_in,
             timing: match &edit.timing {
                 AudioClipTiming::Frames => TimingDto::Frames,
                 AudioClipTiming::Musical(start) => TimingDto::Musical {
@@ -458,6 +468,8 @@ impl AudioEditDe {
             domain: Arc::new(domain),
             view_start: self.view_start,
             view_end: self.view_end,
+            loop_range: self.loop_range.map(|[start, end]| (start, end)),
+            repeat_lead_in: self.repeat_lead_in,
             timing,
             placement: self.placement.map(AudioViewPlacement::from),
         })

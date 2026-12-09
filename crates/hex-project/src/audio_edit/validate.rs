@@ -128,6 +128,26 @@ impl AudioClipEdit {
         if self.view_start >= self.view_end || self.view_end > domain.clock.length() {
             return Err(Invalid("audio crop must be inside its retained domain"));
         }
+        if let Some((loop_start, loop_end)) = self.loop_range
+            && (loop_start >= loop_end
+                || loop_end > domain.clock.length()
+                || self
+                    .placement
+                    .is_some_and(|p| p.mode == AudioViewMode::Repeat))
+        {
+            return Err(Invalid("invalid retained audio loop range"));
+        }
+        if let Some(lead_in) = self.repeat_lead_in
+            && (lead_in == 0
+                || lead_in > self.view_start
+                || self.repeat_period.is_some()
+                || self.content_view.is_some()
+                || self.placement.is_none_or(|placement| {
+                    placement.mode != AudioViewMode::Repeat || placement.cycle_phase != 0
+                }))
+        {
+            return Err(Invalid("invalid audio repeat play-start lead-in"));
+        }
         if !outer_fade && domain.fade_start >= domain.clock.length() {
             return Err(Invalid("audio fade starts outside its domain"));
         }

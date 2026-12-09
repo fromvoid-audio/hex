@@ -2,13 +2,26 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioViewResizeOperation {
-    /// Slip the first read cursor in the retained root clock. The arrangement
-    /// gate and both cycle markers stay fixed; finite reads leave a silent tail
-    /// when the new cursor reaches the cycle end before the outer gate ends.
+    /// Slip the first read cursor in the retained root clock while keeping the
+    /// Arrangement clip start fixed.
+    /// - When unlooped: moves `view_start` to `position` inside `[0, view_end)`,
+    ///   keeps `view_end` (`clip_end`) and any retained `loop_range` fixed, and
+    ///   updates `outer_length` to `view_end - position`.
+    /// - When looped: keeps the arrangement gate and both cycle markers fixed,
+    ///   allowing `position` anywhere in `[0, view_end)` (including a lead-in
+    ///   before `view_start` via `repeat_lead_in`).
+    ///
     /// Aligned frame-clock directed repeats retain their finite read window.
     /// A live musical request that rounds to an empty first read resolves to
-    /// the last complete destination-frame quantum in the retained cycle.
+    /// the last complete destination-frame quantum.
     PlayStart {
+        position: u64,
+    },
+    /// Move an unlooped forward clip's end marker without moving Arrangement
+    /// `start`, `play_start`, or the retained loop brace. Sets `view_end` to
+    /// `position` inside `(play_start, clock.length()]` and updates
+    /// `outer_length` to `position - play_start`.
+    ClipEnd {
         position: u64,
     },
     /// Select a processing-root cycle while keeping the arrangement gate.
@@ -17,11 +30,11 @@ pub enum AudioViewResizeOperation {
         end: u64,
         looping: bool,
     },
-    /// Set the scope to the selected processing-root cycle. When `looping` is
-    /// enabled, the clip keeps its arrangement gate; unlooped scope edits align
-    /// the gate with the new range.
-    /// Scope movement is independent of the first read cursor. Keep an
-    /// existing play start inside the new scope, otherwise use the scope start.
+    /// Set the clip editor's loop brace (`[start, end)`) and looping flag.
+    /// Arrangement `start` and `outer_length` always stay fixed, and an
+    /// existing `play_start` stays fixed whenever `< end` (creating a lead-in
+    /// when `looping` is on and `play_start < start`). When unlooped, edits
+    /// update only the dimmed retained `loop_range`.
     /// Frozen processing keeps its original source clock and exact gate frames.
     /// Positions use this clip's AudioDomainClock (frames or raw BeatTime).
     /// Source processing, hidden events and original media remain retained.
@@ -61,6 +74,10 @@ pub struct AudioViewResize {
     pub(super) content_override: Option<AudioContentView>,
     // Owner-only destination start when the cycle markers move the gate.
     pub(super) outer_start: Option<u64>,
+    // Owner-only retained dimmed loop brace when unlooped.
+    pub(super) loop_range: Option<(u64, u64)>,
+    // Owner-only positive ticks before `view_start` when a Repeat begins early.
+    pub(super) repeat_lead_in: Option<u64>,
 }
 
 // A live phase changes the processing origin. The final source tick under
@@ -101,14 +118,13 @@ fn readable_musical_start(
 fn frozen_gate_carrier(
     edit: &AudioClipEdit,
     tempo: &TempoMap,
-    view_start: u64,
+    play_start: u64,
     placement: &mut AudioViewPlacement,
     gate: (u64, u64),
 ) -> Result<(i128, i128), Invalid> {
     let reference = edit
         .processing_origin()?
-        .checked_add(i128::from(view_start))
-        .and_then(|value| value.checked_add(i128::from(placement.cycle_phase)))
+        .checked_add(i128::from(play_start))
         .ok_or(Invalid("frozen audio carrier reference overflow"))?;
     let first = audio_projection_frame(tempo, reference)?;
     let displacement = i128::from(gate.0)
@@ -188,42 +204,61 @@ pub fn preview_view_resize(
         },
     );
     let start = reference_start_raw.unwrap_or(i128::from(clip.start));
+    let length_clock = |n| match clock {
+        AudioDomainClock::Frames(_) => AudioDomainClock::Frames(n),
+        AudioDomainClock::Beats(_) => AudioDomainClock::Beats(BeatTime::from_raw(n)),
+    };
+    let old_lead_in = clip
+        .audio_edit()
+        .and_then(|edit| edit.repeat_lead_in)
+        .unwrap_or(0);
+    let old_loop = clip
+        .audio_edit()
+        .map_or((view_start, view_end), AudioClipEdit::loop_bounds);
+    let was_looping = old.map_or(clip.looping(), |p| p.mode == AudioViewMode::Repeat);
     if let AudioViewResizeOperation::PlayStart { position } = operation {
         if let Some(content) = clip.audio_edit().and_then(|edit| edit.content_view) {
             return directed_start::preview(clip, position, content);
         }
-        if position < view_start || position >= view_end {
-            return Err(Invalid("play start must be inside the retained cycle"));
+        if position >= view_end {
+            return Err(Invalid("play start must precede clip end"));
         }
         let position = if matches!(clock, AudioDomainClock::Beats(_))
             && clip
                 .audio_edit()
                 .is_some_and(|edit| matches!(edit.timing, AudioClipTiming::Musical(_)))
         {
-            readable_musical_start(tempo, start, view_start..view_end, position)?
+            readable_musical_start(tempo, start, 0..view_end, position)?
         } else {
             position
         };
-        let outer_length = old.map_or(
-            match clock {
-                AudioDomainClock::Frames(_) => AudioDomainClock::Frames(view_end - view_start),
-                AudioDomainClock::Beats(_) => {
-                    AudioDomainClock::Beats(BeatTime::from_raw(view_end - view_start))
-                }
-            },
-            |p| p.outer_length,
-        );
+        let (new_view_start, outer_length, cycle_phase, repeat_lead_in, loop_range) = if was_looping
+        {
+            let outer_length = old.map_or(length_clock(view_end - view_start), |p| p.outer_length);
+            let (cycle_phase, repeat_lead_in) = if position < view_start {
+                (0, Some(view_start - position))
+            } else {
+                (position - view_start, None)
+            };
+            (view_start, outer_length, cycle_phase, repeat_lead_in, None)
+        } else {
+            let loop_range = (old_loop != (position, view_end)).then_some(old_loop);
+            (
+                position,
+                length_clock(view_end - position),
+                0,
+                None,
+                loop_range,
+            )
+        };
         let mut placement = AudioViewPlacement {
-            mode: old.map_or(
-                if clip.looping() {
-                    AudioViewMode::Repeat
-                } else {
-                    AudioViewMode::Once
-                },
-                |p| p.mode,
-            ),
+            mode: if was_looping {
+                AudioViewMode::Repeat
+            } else {
+                AudioViewMode::Once
+            },
             outer_length,
-            cycle_phase: position - view_start,
+            cycle_phase,
         };
         let mut reference_start_raw = reference_start_raw;
         let mut start = start;
@@ -231,28 +266,50 @@ pub fn preview_view_resize(
         if let Some(edit) = clip.audio_edit()
             && matches!(edit.timing, AudioClipTiming::Frozen { .. })
         {
-            let end = clip
-                .start()
-                .checked_add(clip.duration())
-                .ok_or(Invalid("frozen play start end overflow"))?;
-            let (reference, moved) =
-                frozen_gate_carrier(edit, tempo, view_start, &mut placement, (clip.start(), end))?;
-            reference_start_raw = Some(reference);
-            displacement = moved;
-            start = reference;
+            if was_looping {
+                let end = clip
+                    .start()
+                    .checked_add(clip.duration())
+                    .ok_or(Invalid("frozen play start end overflow"))?;
+                let (reference, moved) = frozen_gate_carrier(
+                    edit,
+                    tempo,
+                    position,
+                    &mut placement,
+                    (clip.start(), end),
+                )?;
+                reference_start_raw = Some(reference);
+                displacement = moved;
+                start = reference;
+            } else {
+                let reference = edit
+                    .processing_origin()?
+                    .checked_add(i128::from(position))
+                    .ok_or(Invalid("frozen play start reference overflow"))?;
+                let first = audio_projection_frame(tempo, reference)?;
+                displacement = i128::from(clip.start())
+                    .checked_sub(first)
+                    .ok_or(Invalid("frozen play start displacement overflow"))?;
+                reference_start_raw = Some(reference);
+                start = reference;
+            }
         }
-        let projected = AudioViewProjection::from_parts(
+        let projected = AudioViewProjection::from_parts_with_period(
             clip,
             tempo,
-            clock,
-            view_start..view_end,
-            start,
-            Some(placement),
-            displacement,
+            projection::ProjectionParts {
+                clock,
+                view: new_view_start..view_end,
+                start,
+                placement: Some(placement),
+                displacement,
+                repeat_period: None,
+                lead_in: repeat_lead_in.unwrap_or(0),
+            },
         )?;
         let (frame_start, frame_end) = projected.outer_frame_bounds();
         return Ok(AudioViewResize {
-            view_start,
+            view_start: new_view_start,
             view_end,
             reference_start_raw,
             placement,
@@ -262,14 +319,66 @@ pub fn preview_view_resize(
             play_start_position: Some(position),
             content_override: None,
             outer_start: None,
+            loop_range,
+            repeat_lead_in,
+        });
+    }
+    if let AudioViewResizeOperation::ClipEnd { position } = operation {
+        if was_looping
+            || clip
+                .audio_edit()
+                .is_some_and(|edit| edit.content_view.is_some())
+        {
+            return Err(Invalid(
+                "clip end is only editable on forward unlooped audio clips",
+            ));
+        }
+        let play_start = if old_lead_in > 0 {
+            view_start
+                .checked_sub(old_lead_in)
+                .ok_or(Invalid("audio play start precedes root"))?
+        } else {
+            view_start
+                .checked_add(old.map_or(0, |p| p.cycle_phase))
+                .ok_or(Invalid("audio play start overflow"))?
+        };
+        if position <= play_start || position > clock.length() {
+            return Err(Invalid(
+                "clip end must follow play start inside its retained root",
+            ));
+        }
+        let loop_range = (old_loop != (play_start, position)).then_some(old_loop);
+        let placement = AudioViewPlacement {
+            mode: AudioViewMode::Once,
+            outer_length: length_clock(position - play_start),
+            cycle_phase: 0,
+        };
+        let projected = AudioViewProjection::from_parts(
+            clip,
+            tempo,
+            clock,
+            play_start..position,
+            start,
+            Some(placement),
+            displacement,
+        )?;
+        let (frame_start, frame_end) = projected.outer_frame_bounds();
+        return Ok(AudioViewResize {
+            view_start: play_start,
+            view_end: position,
+            reference_start_raw,
+            placement,
+            repeat_period: None,
+            frame_start,
+            frame_end,
+            play_start_position: None,
+            content_override: None,
+            outer_start: None,
+            loop_range,
+            repeat_lead_in: None,
         });
     }
     if let AudioViewResizeOperation::CycleRange {
-        start: first,
-        end: last,
-        looping,
-    }
-    | AudioViewResizeOperation::ScopeRange {
         start: first,
         end: last,
         looping,
@@ -280,53 +389,20 @@ pub fn preview_view_resize(
                 "clip scope must be a positive interval inside its retained root",
             ));
         }
-        let length_clock = |n| match clock {
-            AudioDomainClock::Frames(_) => AudioDomainClock::Frames(n),
-            AudioDomainClock::Beats(_) => AudioDomainClock::Beats(BeatTime::from_raw(n)),
-        };
         let unchanged_range = (first, last) == (view_start, view_end);
-        let aligns_scope = matches!(operation, AudioViewResizeOperation::ScopeRange { .. });
-        let moves_gate = aligns_scope && !unchanged_range && !looping;
         let old_phase = old.map_or(0, |p| p.cycle_phase);
-        let phase = if !aligns_scope {
-            if unchanged_range {
-                old_phase % (last - first)
-            } else {
-                0
-            }
-        } else if unchanged_range {
-            if looping {
-                old_phase % (last - first)
-            } else {
-                old_phase
-            }
-        } else {
-            view_start
-                .checked_add(old_phase)
-                .filter(|cursor| (first..last).contains(cursor))
-                .map_or(0, |cursor| cursor - first)
-        };
-        // Enabling or editing a repeat keeps the arrangement gate fixed.
-        let shift = if moves_gate {
-            i128::from(first) - i128::from(view_start)
+        let phase = if unchanged_range {
+            old_phase % (last - first)
         } else {
             0
         };
-        let start = start
-            .checked_add(shift)
-            .ok_or(Invalid("clip scope placement overflow"))?;
-        let mut reference_start_raw = reference_start_raw.map(|_| start);
-        let mut placement = AudioViewPlacement {
+        let placement = AudioViewPlacement {
             mode: if looping {
                 AudioViewMode::Repeat
             } else {
                 AudioViewMode::Once
             },
-            outer_length: if moves_gate {
-                length_clock(last - first)
-            } else {
-                old.map_or(length_clock(view_end - view_start), |p| p.outer_length)
-            },
+            outer_length: old.map_or(length_clock(view_end - view_start), |p| p.outer_length),
             cycle_phase: phase,
         };
         let projected = AudioViewProjection::from_parts(
@@ -339,16 +415,6 @@ pub fn preview_view_resize(
             displacement,
         )?;
         let (frame_start, frame_end) = projected.outer_frame_bounds();
-        if aligns_scope
-            && !unchanged_range
-            && let Some(edit) = clip.audio_edit()
-            && matches!(edit.timing, AudioClipTiming::Frozen { .. })
-        {
-            let (reference, _) =
-                frozen_gate_carrier(edit, tempo, first, &mut placement, (frame_start, frame_end))?;
-            reference_start_raw = Some(reference);
-        }
-
         return Ok(AudioViewResize {
             view_start: first,
             view_end: last,
@@ -359,7 +425,139 @@ pub fn preview_view_resize(
             frame_end,
             play_start_position: None,
             content_override: None,
-            outer_start: moves_gate.then_some(frame_start),
+            outer_start: None,
+            loop_range: None,
+            repeat_lead_in: None,
+        });
+    }
+    if let AudioViewResizeOperation::ScopeRange {
+        start: first,
+        end: last,
+        looping,
+    } = operation
+    {
+        if first >= last || last > clock.length() {
+            return Err(Invalid(
+                "clip scope must be a positive interval inside its retained root",
+            ));
+        }
+        let old_phase = old.map_or(0, |p| p.cycle_phase);
+        let old_play_start = if old_lead_in > 0 {
+            view_start
+                .checked_sub(old_lead_in)
+                .ok_or(Invalid("audio play start precedes root"))?
+        } else {
+            view_start
+                .checked_add(old_phase)
+                .ok_or(Invalid("audio play start overflow"))?
+        };
+        if !looping {
+            let (new_view_start, new_view_end, new_phase) = if was_looping {
+                if old_lead_in > 0 {
+                    (old_play_start, view_end, 0)
+                } else {
+                    (view_start, view_end, old_phase)
+                }
+            } else {
+                (view_start, view_end, old_phase)
+            };
+            let loop_range =
+                ((first, last) != (new_view_start, new_view_end)).then_some((first, last));
+            let placement = AudioViewPlacement {
+                mode: AudioViewMode::Once,
+                outer_length: old.map_or(length_clock(new_view_end - new_view_start), |p| {
+                    p.outer_length
+                }),
+                cycle_phase: new_phase,
+            };
+            let projected = AudioViewProjection::from_parts(
+                clip,
+                tempo,
+                clock,
+                new_view_start..new_view_end,
+                start,
+                Some(placement),
+                displacement,
+            )?;
+            let (frame_start, frame_end) = projected.outer_frame_bounds();
+            return Ok(AudioViewResize {
+                view_start: new_view_start,
+                view_end: new_view_end,
+                reference_start_raw,
+                placement,
+                repeat_period: None,
+                frame_start,
+                frame_end,
+                play_start_position: None,
+                content_override: None,
+                outer_start: None,
+                loop_range,
+                repeat_lead_in: None,
+            });
+        }
+        // Enabling or editing an active loop brace keeps Arrangement bounds fixed
+        // and keeps play_start fixed whenever it precedes the new loop end
+        // (creating a lead-in when play_start < first).
+        let (resolved_play_start, cycle_phase, repeat_lead_in) = if old_play_start < first {
+            (old_play_start, 0, Some(first - old_play_start))
+        } else if old_play_start < last {
+            (old_play_start, old_play_start - first, None)
+        } else {
+            (first, 0, None)
+        };
+        let mut reference_start_raw = reference_start_raw;
+        let mut start = start;
+        let mut displacement = displacement;
+        let mut placement = AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: old.map_or(length_clock(view_end - view_start), |p| p.outer_length),
+            cycle_phase,
+        };
+        if let Some(edit) = clip.audio_edit()
+            && matches!(edit.timing, AudioClipTiming::Frozen { .. })
+        {
+            let end = clip
+                .start()
+                .checked_add(clip.duration())
+                .ok_or(Invalid("frozen loop scope end overflow"))?;
+            let (reference, moved) = frozen_gate_carrier(
+                edit,
+                tempo,
+                resolved_play_start,
+                &mut placement,
+                (clip.start(), end),
+            )?;
+            reference_start_raw = Some(reference);
+            displacement = moved;
+            start = reference;
+        }
+        let projected = AudioViewProjection::from_parts_with_period(
+            clip,
+            tempo,
+            projection::ProjectionParts {
+                clock,
+                view: first..last,
+                start,
+                placement: Some(placement),
+                displacement,
+                repeat_period: None,
+                lead_in: repeat_lead_in.unwrap_or(0),
+            },
+        )?;
+        let (frame_start, frame_end) = projected.outer_frame_bounds();
+        return Ok(AudioViewResize {
+            view_start: first,
+            view_end: last,
+            reference_start_raw,
+            placement,
+            repeat_period: None,
+            frame_start,
+            frame_end,
+            play_start_position: None,
+            content_override: None,
+            outer_start: None,
+            loop_range: None,
+            repeat_lead_in,
         });
     }
     let project_frame = match operation {
@@ -368,7 +566,8 @@ pub fn preview_view_resize(
         | AudioViewResizeOperation::CycleEnd { project_frame } => project_frame,
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
-        | AudioViewResizeOperation::PlayStart { .. } => {
+        | AudioViewResizeOperation::PlayStart { .. }
+        | AudioViewResizeOperation::ClipEnd { .. } => {
             return Err(Invalid("clip-local audio operation was not resolved"));
         }
     };
@@ -378,20 +577,19 @@ pub fn preview_view_resize(
         i128::from(project_frame)
     };
     let delta = position - start;
-    let length_clock = |n| match clock {
-        AudioDomainClock::Frames(_) => AudioDomainClock::Frames(n),
-        AudioDomainClock::Beats(_) => AudioDomainClock::Beats(BeatTime::from_raw(n)),
-    };
     let mut placement = old.unwrap_or(AudioViewPlacement {
         mode: AudioViewMode::Repeat,
         outer_length: length_clock(view_end - view_start),
         cycle_phase: 0,
     });
     let mut repeat_period = clip.audio_edit().and_then(|edit| edit.repeat_period);
+    let mut repeat_lead_in = clip.audio_edit().and_then(|edit| edit.repeat_lead_in);
+    let mut loop_range = clip.audio_edit().and_then(|edit| edit.loop_range);
     match operation {
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
-        | AudioViewResizeOperation::PlayStart { .. } => {
+        | AudioViewResizeOperation::PlayStart { .. }
+        | AudioViewResizeOperation::ClipEnd { .. } => {
             return Err(Invalid("clip-local audio operation was not resolved"));
         }
         AudioViewResizeOperation::OuterEnd { .. }
@@ -405,7 +603,10 @@ pub fn preview_view_resize(
                 // A corner drag is explicit activation. Ordinary outer edits
                 // preserve a Once cursor, including an exhausted silent tail.
                 placement.mode = AudioViewMode::Repeat;
-                placement.cycle_phase %= repeat_period.unwrap_or(view_end - view_start);
+                loop_range = None;
+                if repeat_lead_in.is_none() {
+                    placement.cycle_phase %= repeat_period.unwrap_or(view_end - view_start);
+                }
             }
         }
         AudioViewResizeOperation::CycleEnd { .. } => {
@@ -415,7 +616,12 @@ pub fn preview_view_resize(
             if placement.mode == AudioViewMode::Repeat && delta <= 0 {
                 return Err(Invalid("repeat boundary must follow clip start"));
             }
-            let cycle = u64::try_from(delta + i128::from(placement.cycle_phase))
+            let signed_phase = if let Some(lead) = repeat_lead_in {
+                -i128::from(lead)
+            } else {
+                i128::from(placement.cycle_phase)
+            };
+            let cycle = u64::try_from(delta + signed_phase)
                 .ok()
                 .filter(|n| *n > 0)
                 .ok_or(Invalid("audio cycle end must follow selected start"))?;
@@ -425,6 +631,7 @@ pub fn preview_view_resize(
             if requested_end > clock.length() {
                 if !matches!(clock, AudioDomainClock::Frames(_))
                     || placement.mode != AudioViewMode::Repeat
+                    || repeat_lead_in.is_some()
                 {
                     return Err(Invalid(
                         "silent repeat gaps require a forward frame-clock repeat",
@@ -439,8 +646,15 @@ pub fn preview_view_resize(
                 view_end = requested_end;
                 repeat_period = None;
             }
-            if placement.mode == AudioViewMode::Repeat {
+            if placement.mode == AudioViewMode::Repeat && repeat_lead_in.is_none() {
                 placement.cycle_phase %= cycle;
+            }
+            if placement.mode == AudioViewMode::Repeat || loop_range == Some((view_start, view_end))
+            {
+                loop_range = None;
+            }
+            if repeat_lead_in.is_some_and(|lead| lead > view_start) {
+                repeat_lead_in = None;
             }
         }
     }
@@ -454,6 +668,7 @@ pub fn preview_view_resize(
             placement: Some(placement),
             displacement,
             repeat_period,
+            lead_in: repeat_lead_in.unwrap_or(0),
         },
     )?;
     let (frame_start, frame_end) = projected.outer_frame_bounds();
@@ -468,6 +683,8 @@ pub fn preview_view_resize(
         play_start_position: None,
         content_override: None,
         outer_start: None,
+        loop_range,
+        repeat_lead_in,
     })
 }
 
@@ -499,6 +716,7 @@ pub(in super::super) fn trim_placement(
         .ok_or(Invalid("audio outer end overflow"))?;
     let first_read = old_start + i128::from(placement.mode.leading_ticks());
     let mut view_start = edit.view_start;
+    let mut repeat_lead_in = edit.repeat_lead_in;
     let (new_start, new_length) = match edge {
         TrimEdge::Right => (
             old_start,
@@ -512,10 +730,24 @@ pub(in super::super) fn trim_placement(
                 .checked_sub(position)
                 .filter(|n| *n > 0)
                 .ok_or(Invalid("audio trim must retain positive length"))?;
-            let phase = i128::from(placement.cycle_phase) + position - first_read;
+            let signed_start = if let Some(lead) = repeat_lead_in {
+                -i128::from(lead)
+            } else {
+                i128::from(placement.cycle_phase)
+            };
+            let phase = signed_start + position - first_read;
             let cycle = edit.view_end - edit.view_start;
             placement.cycle_phase = if placement.mode == AudioViewMode::Repeat {
-                phase.rem_euclid(i128::from(cycle)) as u64
+                if phase < 0
+                    && let Ok(lead) = u64::try_from(-phase)
+                    && lead <= view_start
+                {
+                    repeat_lead_in = Some(lead);
+                    0
+                } else {
+                    repeat_lead_in = None;
+                    phase.rem_euclid(i128::from(cycle)) as u64
+                }
             } else if placement.mode.leading_ticks() > 0 && position < first_read {
                 let lead = u64::try_from(first_read - position)
                     .map_err(|_| Invalid("audio trim lead exceeds range"))?;
@@ -546,6 +778,10 @@ pub(in super::super) fn trim_placement(
         .audio_edit_mut()
         .ok_or(Invalid("audio placement has no root"))?;
     next.view_start = view_start;
+    next.repeat_lead_in = repeat_lead_in;
+    if next.loop_range == Some((next.view_start, next.view_end)) {
+        next.loop_range = None;
+    }
     next.placement = Some(placement);
     if edit.reference_start_raw().is_some() {
         next.set_reference_start_raw(Some(new_start))?;
@@ -575,10 +811,18 @@ pub fn preview_audio_view_resize(
         && if let Some(content) = next.content_override {
             clip.audio_edit().and_then(|edit| edit.content_view) == Some(content)
         } else {
-            clip.audio_edit()
-                .and_then(|edit| edit.placement)
-                .map_or(0, |p| p.cycle_phase)
-                == next.placement.cycle_phase
+            let old_play_start = AudioViewProjection::new(clip, tempo)
+                .ok()
+                .and_then(|p| p.play_start_position().ok().flatten());
+            old_play_start == next.play_start_position
+                && clip.audio_edit().and_then(|e| e.repeat_lead_in) == next.repeat_lead_in
+                && clip.audio_edit().map_or(0, |e| e.view_start) == next.view_start
+                && clip.audio_edit().map_or(clip.duration(), |e| e.view_end) == next.view_end
+                && clip
+                    .audio_edit()
+                    .and_then(|e| e.placement)
+                    .map_or(0, |p| p.cycle_phase)
+                    == next.placement.cycle_phase
         };
     let preview = materialize_view_resize(clip, tempo, asset_playback_frames, next)?;
     if unchanged_start {
@@ -611,6 +855,8 @@ fn materialize_view_resize(
     let value = Arc::make_mut(&mut edit);
     value.view_start = next.view_start;
     value.view_end = next.view_end;
+    value.loop_range = next.loop_range;
+    value.repeat_lead_in = next.repeat_lead_in;
     value.set_reference_start_raw(next.reference_start_raw)?;
     value.placement = Some(next.placement);
     value.repeat_period = next.repeat_period;

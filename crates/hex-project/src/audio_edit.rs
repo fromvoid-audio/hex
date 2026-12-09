@@ -321,6 +321,14 @@ pub struct AudioClipEdit {
     pub domain: Arc<AudioClipDomain>,
     pub view_start: u64,
     pub view_end: u64,
+    /// Retained dimmed loop brace `[start, end)` when the clip is unlooped and
+    /// its loop markers differ from `view_start..view_end`.
+    pub loop_range: Option<(u64, u64)>,
+    /// Positive ticks before `view_start` where a `Repeat` view begins reading
+    /// (`play_start = view_start - lead_in`), allowing a lead-in into the loop.
+    /// Valid only with `placement.mode == AudioViewMode::Repeat`,
+    /// `cycle_phase == 0`, `repeat_period.is_none()`, and `content_view.is_none()`.
+    pub repeat_lead_in: Option<u64>,
     pub timing: AudioClipTiming,
     pub placement: Option<AudioViewPlacement>,
 }

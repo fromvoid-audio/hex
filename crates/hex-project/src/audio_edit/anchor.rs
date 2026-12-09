@@ -19,6 +19,7 @@ impl AudioClipEdit {
             return Ok(());
         }
         let phase = self.placement.map_or(0, |p| p.cycle_phase);
+        let lead_in = self.repeat_lead_in.unwrap_or(0);
         let origin_frame = if let Some(view) = self.content_view {
             reference_start
                 .checked_add(view.base_start_delta)
@@ -28,7 +29,7 @@ impl AudioClipEdit {
                 })
                 .ok_or(Invalid("audio content anchor origin overflow"))?
         } else {
-            reference_start - i128::from(self.view_start) - i128::from(phase)
+            reference_start + i128::from(lead_in) - i128::from(self.view_start) - i128::from(phase)
         };
         let origin_beat = audio_projection_beat(tempo, origin_frame)?;
         let beat_at = |frame: u64| -> Result<u64, Invalid> {
@@ -40,6 +41,24 @@ impl AudioClipEdit {
         let length = beat_at(self.domain.clock.length())?;
         let start = beat_at(self.view_start)?;
         let end = beat_at(self.view_end)?;
+        let loop_range = self
+            .loop_range
+            .map(|(ls, le)| Ok::<_, Invalid>((beat_at(ls)?, beat_at(le)?)))
+            .transpose()?;
+        let new_lead_in = self
+            .repeat_lead_in
+            .map(|lead| {
+                let play_start_beat = beat_at(
+                    self.view_start
+                        .checked_sub(lead)
+                        .ok_or(Invalid("audio repeat lead-in precedes root"))?,
+                )?;
+                start
+                    .checked_sub(play_start_beat)
+                    .filter(|n| *n > 0)
+                    .ok_or(Invalid("audio repeat lead-in beat span invalid"))
+            })
+            .transpose()?;
         let (fade_start, author_origin, local_start) = if self.domain.fade_clock
             == AudioClipFadeClock::Outer
         {
@@ -81,10 +100,13 @@ impl AudioClipEdit {
                         )
                         .map_err(|_| Invalid("audio outer beat span overflow"))?,
                     )),
-                    cycle_phase: u64::try_from(outer_start - origin_beat - i128::from(start))
-                        .map_err(|_| {
-                            Invalid("audio consumed offset is not representable in beats")
-                        })?,
+                    cycle_phase: if new_lead_in.is_some() {
+                        0
+                    } else {
+                        u64::try_from(outer_start - origin_beat - i128::from(start)).map_err(
+                            |_| Invalid("audio consumed offset is not representable in beats"),
+                        )?
+                    },
                 })
             })
             .transpose()?;
@@ -133,6 +155,8 @@ impl AudioClipEdit {
         });
         self.view_start = start;
         self.view_end = end;
+        self.loop_range = loop_range.filter(|&range| range != (start, end));
+        self.repeat_lead_in = new_lead_in;
         self.timing = AudioClipTiming::Musical(tempo.frame_to_beat(clip_start)?);
         self.placement = placement;
         self.sync_content_length()?;
@@ -179,6 +203,29 @@ impl AudioClipEdit {
             return Err(Invalid("disable warp before frame anchoring"));
         }
         let (origin_frame, length, start, end) = self.projected_domain(tempo)?;
+        let loop_range = self
+            .loop_range
+            .map(|(ls, le)| {
+                Ok::<_, Invalid>((
+                    self.root_frame_at(ls, tempo)?,
+                    self.root_frame_at(le, tempo)?,
+                ))
+            })
+            .transpose()?;
+        let new_lead_in = self
+            .repeat_lead_in
+            .map(|lead| {
+                let play_start = self
+                    .view_start
+                    .checked_sub(lead)
+                    .ok_or(Invalid("audio repeat lead-in precedes root"))?;
+                let play_frame = self.root_frame_at(play_start, tempo)?;
+                start
+                    .checked_sub(play_frame)
+                    .filter(|n| *n > 0)
+                    .ok_or(Invalid("audio repeat lead-in frame span invalid"))
+            })
+            .transpose()?;
         let placement = self
             .placement
             .map(|p| -> Result<_, Invalid> {
@@ -193,10 +240,12 @@ impl AudioClipEdit {
                     Ok(AudioViewPlacement {
                         mode: p.mode,
                         outer_length: AudioDomainClock::Frames(last - first),
-                        cycle_phase: u64::try_from(
-                            i128::from(first) - origin_frame - i128::from(start),
-                        )
-                        .map_err(|_| Invalid("audio phase frame span invalid"))?,
+                        cycle_phase: if new_lead_in.is_some() {
+                            0
+                        } else {
+                            u64::try_from(i128::from(first) - origin_frame - i128::from(start))
+                                .map_err(|_| Invalid("audio phase frame span invalid"))?
+                        },
                     })
                 } else {
                     Ok(p)
@@ -266,6 +315,8 @@ impl AudioClipEdit {
         domain.fade_projection = None;
         self.view_start = start;
         self.view_end = end;
+        self.loop_range = loop_range.filter(|&range| range != (start, end));
+        self.repeat_lead_in = new_lead_in;
         self.timing = AudioClipTiming::Frames;
         self.placement = placement;
         self.sync_content_length()?;

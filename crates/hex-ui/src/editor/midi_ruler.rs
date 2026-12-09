@@ -78,7 +78,7 @@ impl EditorView {
             self.midi_editor.ruler.cancel();
         }
     }
-    fn begin_midi_start(
+    fn begin_midi_ruler_marker(
         &mut self,
         context: Context,
         x: f32,
@@ -88,14 +88,31 @@ impl EditorView {
         if self.interaction.time_selection_key_held
             || !x.is_finite()
             || self.midi_ruler_context(context.bounds) != Some(context)
-            || context
-                .x(context.values.source_start)
-                .is_none_or(|marker| (marker - x).abs() > 7.0)
         {
             return false;
         }
+        let start_hit = context
+            .x(context.values.source_start)
+            .filter(|marker| (marker - x).abs() <= 7.0);
+        let end_hit = context
+            .play_start_region
+            .then(|| context.x(context.values.clip_end))
+            .flatten()
+            .filter(|marker| (marker - x).abs() <= 7.0);
+        let handle = match (start_hit, end_hit) {
+            (Some(a), Some(b)) => {
+                if x <= a / 2.0 + b / 2.0 {
+                    Handle::Start
+                } else {
+                    Handle::ClipEnd
+                }
+            }
+            (Some(_), None) => Handle::Start,
+            (None, Some(_)) => Handle::ClipEnd,
+            (None, None) => return false,
+        };
         // A marker hit must not fall through to time selection if admission is refused.
-        let _ = self.begin_midi_ruler(context, x, Handle::Start, window, cx);
+        let _ = self.begin_midi_ruler(context, x, handle, window, cx);
         true
     }
     fn begin_midi_ruler(
@@ -297,6 +314,9 @@ impl EditorView {
             Handle::Start => clip
                 .with_play_start(hex_project::BeatTime::from_raw(g.preview.source_start))
                 .ok(),
+            Handle::ClipEnd => clip
+                .with_clip_end(hex_project::BeatTime::from_raw(g.preview.clip_end))
+                .ok(),
             Handle::LoopStart | Handle::LoopEnd | Handle::LoopBody => clip
                 .with_scope_range(
                     hex_project::BeatTime::from_raw(g.preview.loop_start),
@@ -336,21 +356,45 @@ impl EditorView {
             })
             .or_else(|| self.midi_clip().map(|source| source.source_start().raw()))
     }
+    /// Returns `(clip_end_raw, editable)` for Arrangement MIDI clips. Unlooped
+    /// forward clips expose a draggable clip-end marker; looped clips show a
+    /// dimmed single-cycle end indicator aligned with `loop_end`.
+    fn midi_display_clip_end(&self) -> Option<(u64, bool)> {
+        let state = self.state.as_ref()?;
+        let id = self.detail_clip_id()?;
+        let arrangement = state.project.midi_clip(id)?;
+        let values = self
+            .midi_editor
+            .ruler
+            .gesture
+            .filter(|gesture| gesture.context.clip == id)
+            .map(|gesture| gesture.preview)
+            .or_else(|| self.pending_clip_loop_midi(id))
+            .unwrap_or_else(|| SourceValues::from_clip(arrangement));
+        let editable = !values.looping && arrangement.content_view().is_none();
+        Some((values.clip_end, editable))
+    }
     pub(super) fn midi_source_ruler(&mut self, cx: &mut ViewContext<Self>) -> Div {
         let start = self.midi_editor.piano_beat_start;
         let span = self.midi_editor.piano_beat_span.raw().max(1);
         let marker = self.midi_display_play_start();
+        let clip_end_marker = self.midi_display_clip_end();
         let rendered = self.midi_ruler_context(CanvasBounds {
             x: 0.0,
             y: 0.0,
             width: 1.0,
             height: 1.0,
         });
-        let active = self
+        let active_start = self
             .midi_editor
             .ruler
             .gesture
             .is_some_and(|gesture| gesture.handle == Handle::Start);
+        let active_end = self
+            .midi_editor
+            .ruler
+            .gesture
+            .is_some_and(|gesture| gesture.handle == Handle::ClipEnd);
         let time_selection = self.midi_time_selection_bounds();
         let start_marker_enabled = !self.interaction.time_selection_key_held;
         let active_theme = theme::ActiveTheme::get(cx);
@@ -366,8 +410,9 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("clip timeline"),
-                    description: "click: cue playback · drag: select time · drag marker: set start"
-                        .into(),
+                    description:
+                        "click: cue playback · drag: select time · drag markers: set start/end"
+                            .into(),
                 })
                 .into()
             });
@@ -438,6 +483,43 @@ impl EditorView {
                             ));
                         }
                     }
+                    let mut resize_cursor = false;
+                    if let Some((end_at, editable)) = clip_end_marker
+                        && let Some(offset) = i128::from(end_at)
+                            .checked_sub(start)
+                            .filter(|offset| *offset >= 0 && *offset <= i128::from(span))
+                    {
+                        let x =
+                            bounds.origin.x + px((offset as f64 / span as f64) as f32 * b.width);
+                        let hovered = editable
+                            && start_marker_enabled
+                            && hitbox.is_hovered(window)
+                            && !window.is_pointer_dragging()
+                            && (f32::from(window.mouse_position().x - x)).abs() <= 7.0;
+                        let marker_color = rgb(paint_theme.color(if !editable {
+                            theme::PaletteRole::Muted
+                        } else if active_end || hovered {
+                            theme::PaletteRole::Text
+                        } else {
+                            theme::PaletteRole::Primary
+                        }));
+                        let y = bounds.origin.y + px(10.0);
+                        let mut path = PathBuilder::fill();
+                        path.move_to(point(x, y));
+                        path.line_to(point(x - px(6.0), y + px(3.0)));
+                        path.line_to(point(x, y + px(6.0)));
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, marker_color);
+                        }
+                        window.paint_quad(fill(
+                            Bounds::new(point(x, bounds.origin.y), size(px(1.0), px(b.height))),
+                            marker_color,
+                        ));
+                        if active_end || hovered {
+                            resize_cursor = true;
+                        }
+                    }
                     if let Some(marker) = marker
                         .and_then(|marker| i128::from(marker).checked_sub(start))
                         .filter(|offset| *offset >= 0 && *offset <= i128::from(span))
@@ -448,7 +530,7 @@ impl EditorView {
                             && hitbox.is_hovered(window)
                             && !window.is_pointer_dragging()
                             && (f32::from(window.mouse_position().x - x)).abs() <= 7.0;
-                        let marker_color = rgb(paint_theme.color(if active || hovered {
+                        let marker_color = rgb(paint_theme.color(if active_start || hovered {
                             theme::PaletteRole::Text
                         } else {
                             theme::PaletteRole::Primary
@@ -466,27 +548,37 @@ impl EditorView {
                             Bounds::new(point(x, bounds.origin.y), size(px(1.0), px(b.height))),
                             marker_color,
                         ));
-                        if active || hovered {
-                            window.set_cursor_style(gpui::CursorStyle::ResizeLeftRight, &hitbox);
-                        } else if !start_marker_enabled {
-                            window.set_cursor_style(gpui::CursorStyle::IBeam, &hitbox);
+                        if active_start || hovered {
+                            resize_cursor = true;
                         }
+                    }
+                    if resize_cursor {
+                        window.set_cursor_style(gpui::CursorStyle::ResizeLeftRight, &hitbox);
+                    } else if !start_marker_enabled {
+                        window.set_cursor_style(gpui::CursorStyle::IBeam, &hitbox);
                     }
                     let hover_entity = entity.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if !phase.bubble() {
                             return;
                         }
-                        let hovered = !window.is_pointer_dragging()
-                            && bounds.contains(&event.position)
-                            && marker
-                                .and_then(|at| i128::from(at).checked_sub(start))
+                        let over_tick = |at: Option<u64>| {
+                            at.and_then(|at| i128::from(at).checked_sub(start))
                                 .filter(|at| *at >= 0 && *at <= i128::from(span))
                                 .is_some_and(|at| {
                                     let x = bounds.left()
                                         + bounds.size.width * (at as f64 / span as f64) as f32;
                                     (f32::from(event.position.x - x)).abs() <= 7.0
-                                });
+                                })
+                        };
+                        let hovered = !window.is_pointer_dragging()
+                            && bounds.contains(&event.position)
+                            && (over_tick(marker)
+                                || over_tick(
+                                    clip_end_marker
+                                        .filter(|(_, editable)| *editable)
+                                        .map(|(at, _)| at),
+                                ));
                         hover_entity.update(cx, |view, cx| {
                             let hovered = hovered && !view.interaction.time_selection_key_held;
                             if view.midi_editor.ruler.marker_hovered != hovered {
@@ -518,7 +610,7 @@ impl EditorView {
                             if let Some(context) = rendered.map(|context| Context {
                                 bounds: b,
                                 ..context
-                            }) && (view.begin_midi_start(
+                            }) && (view.begin_midi_ruler_marker(
                                 context,
                                 f32::from(event.position.x),
                                 window,

@@ -242,6 +242,13 @@ pub(super) fn add_foreground_overlays(
                 .bg(rgb(active_theme.color(theme::PaletteRole::Primary))),
         );
     }
+    body = body.children(view.audio_clip_end_marker(
+        frame.root,
+        frame.root_window,
+        frame.placement.map_or(0, |p| p.origin_shift()),
+        render_window,
+        cx,
+    ));
     body = body.children(view.audio_play_start_marker(
         frame.root,
         frame.root_window,

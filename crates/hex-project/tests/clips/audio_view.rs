@@ -2042,7 +2042,31 @@ fn play_start_preserves_cycle_outer_span_and_history_in_both_clocks() {
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), after);
-        for position in [old.view_start - 1, old.view_end, u64::MAX] {
+        // Lead-in before view_start is valid for repeating audio clips; >= view_end is refused.
+        let lead_in = old.view_start - 1;
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation: AudioViewResizeOperation::PlayStart { position: lead_in },
+                },
+            ))
+            .unwrap();
+        let with_lead = editor.project().clip(id).unwrap();
+        assert_eq!(
+            (with_lead.start(), with_lead.duration()),
+            (clip.start(), clip.duration())
+        );
+        assert_eq!(with_lead.audio_edit().unwrap().repeat_lead_in, Some(1));
+        let lead_proj = AudioViewProjection::new(with_lead, editor.project().tempo_map()).unwrap();
+        assert_eq!(lead_proj.play_start_position().unwrap(), Some(lead_in));
+        assert_eq!(
+            lead_proj.root_position_for_frame(clip.start()).unwrap(),
+            Some(lead_in)
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), after);
+        for position in [old.view_end, u64::MAX] {
             assert!(
                 editor
                     .execute(Command::from(
@@ -2099,19 +2123,26 @@ fn once_play_start_keeps_its_region_and_shifts_material() {
             let next = editor.project().clip(id).unwrap().clone();
             assert_eq!(next, expected, "{name}");
             assert_eq!(
-                (next.start(), next.duration()),
-                (clip.start(), clip.duration()),
-                "play start changes the read, not the arrangement gate: {name}"
+                next.start(),
+                clip.start(),
+                "play start slips without moving arrangement start: {name}"
             );
             let root = next.audio_edit().unwrap();
             assert_eq!(
-                (root.view_start, root.view_end, root.placement.unwrap().mode),
-                (old.view_start, old.view_end, AudioViewMode::Once)
+                (root.view_end, root.placement.unwrap().mode),
+                (old.view_end, AudioViewMode::Once)
             );
+            assert_eq!(root.placement.unwrap().cycle_phase, 0);
+            assert_eq!(root.loop_bounds(), old.loop_bounds());
             assert!(std::sync::Arc::ptr_eq(&root.domain, &old.domain));
             let projection = AudioViewProjection::new(&next, &tempo).unwrap();
             let start = projection.play_start_position().unwrap().unwrap();
             assert!(start.abs_diff(target) <= 1, "{name}: {start} {target}");
+            assert_eq!(root.view_start, start);
+            assert_eq!(
+                root.placement.unwrap().outer_length.length(),
+                old.view_end - start
+            );
             assert_eq!(
                 projection.root_position_for_frame(next.start()).unwrap(),
                 Some(start),
@@ -2139,9 +2170,14 @@ fn once_play_start_at_project_start_can_slip_to_earlier_source() {
         ))
         .unwrap();
     let next = editor.project().clip(id).unwrap();
+    let old_end = before.audio_edit().unwrap().view_end;
     assert_eq!(
         (next.start(), next.duration()),
-        (before.start(), before.duration())
+        (before.start(), old_end - 17_999)
+    );
+    assert_eq!(
+        next.audio_edit().unwrap().loop_bounds(),
+        before.audio_edit().unwrap().loop_bounds()
     );
     assert_eq!(
         AudioViewProjection::new(next, editor.project().tempo_map())
@@ -2197,8 +2233,9 @@ fn ordinary_once_play_start_slips_inside_its_region_and_keeps_media_crop() {
             clip.source_length(),
             clip.looping()
         ),
-        (0, 100, 0, 100, false)
+        (0, 60, 0, 100, false)
     );
+    assert_eq!(clip.audio_edit().unwrap().loop_bounds(), (0, 100));
     let p = AudioViewProjection::new(clip, editor.project().tempo_map()).unwrap();
     assert_eq!(p.root_position_for_frame(0).unwrap(), Some(40));
     assert_eq!(p.root_position_for_frame(59).unwrap(), Some(99));
@@ -2465,16 +2502,22 @@ fn musical_play_start_at_the_last_tick_retains_a_readable_first_quantum() {
                 .unwrap();
             let next = editor.project().clip(id).unwrap();
             assert_eq!(next, &preview);
-            assert_eq!(
-                next.start() + next.duration(),
-                clip.start() + clip.duration()
-            );
             assert_eq!(next.start(), clip.start());
+            if repeat {
+                assert_eq!(
+                    next.start() + next.duration(),
+                    clip.start() + clip.duration()
+                );
+            } else {
+                assert!(next.duration() > 0);
+            }
             let next_root = next.audio_event_root();
-            assert_eq!(
-                (next_root.view_start, next_root.view_end),
-                (root.view_start, root.view_end)
-            );
+            assert_eq!(next_root.view_end, root.view_end);
+            if repeat {
+                assert_eq!(next_root.view_start, root.view_start);
+            } else {
+                assert_eq!(next_root.loop_bounds(), root.loop_bounds());
+            }
             let projection = AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
             assert!(
                 !projection.has_subframe_intro(),
@@ -2740,17 +2783,17 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
 }
 
 #[test]
-fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() {
+fn scope_changes_keep_arrangement_bounds_and_play_start_across_looping_states() {
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
         for looping in [true, false] {
-            for (mut editor, id, first, last, unlooped_bounds) in [
+            for (mut editor, id, first, last) in [
                 {
                     let (e, id) = frame_fixture(mode);
-                    (e, id, 24_000, 40_000, (12_000, 28_000))
+                    (e, id, 24_000, 40_000)
                 },
                 {
                     let (e, id) = beat_fixture_in(mode);
-                    (e, id, 3 * Q, 4 * Q, (48_000, 72_000))
+                    (e, id, 3 * Q, 4 * Q)
                 },
                 {
                     let (mut e, id) = beat_fixture_in(mode);
@@ -2758,16 +2801,17 @@ fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() 
                         tempo: Tempo::new(60_000_000).unwrap(),
                     }))
                     .unwrap();
-                    (e, id, 3 * Q, 4 * Q, (72_000, 96_000))
+                    (e, id, 3 * Q, 4 * Q)
                 },
             ] {
                 let before = editor.project().snapshot();
-                let old = editor.project().clip(id).unwrap();
-                let expected = if looping {
-                    (old.start(), old.start() + old.duration())
-                } else {
-                    unlooped_bounds
-                };
+                let old = editor.project().clip(id).unwrap().clone();
+                let old_play_start = AudioViewProjection::new(&old, editor.project().tempo_map())
+                    .unwrap()
+                    .play_start_position()
+                    .unwrap()
+                    .unwrap();
+                let expected = (old.start(), old.start() + old.duration());
                 editor
                     .execute(Command::from(
                         hex_project::ClipCommand::ResizeAudioClipView {
@@ -2783,7 +2827,7 @@ fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() 
                 let next = editor.project().clip(id).unwrap();
                 assert_eq!((next.start(), next.start() + next.duration()), expected);
                 let edit = next.audio_edit().unwrap();
-                assert_eq!((edit.view_start, edit.view_end), (first, last));
+                assert_eq!(edit.loop_bounds(), (first, last));
                 assert_eq!(
                     edit.placement.unwrap().mode,
                     if looping {
@@ -2794,9 +2838,14 @@ fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() 
                 );
                 let projection =
                     AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
+                // Existing play_start < last is preserved (as a lead-in if < first when looping).
+                assert_eq!(
+                    projection.play_start_position().unwrap(),
+                    Some(old_play_start)
+                );
                 assert_eq!(
                     projection.root_position_for_frame(next.start()).unwrap(),
-                    Some(first)
+                    Some(old_play_start)
                 );
                 let after = editor.project().snapshot();
                 assert_eq!(
@@ -2812,7 +2861,7 @@ fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() 
     }
 
     // Enabling looping on a shorter scope for a fresh unlooped audio clip (no prior AudioClipEdit)
-    // preserves its Arrangement start and duration while looping the selected cycle.
+    // preserves its Arrangement start, duration, and play_start (as lead-in when play_start < start).
     let (mut editor, id) = base(false);
     let before = editor.project().snapshot();
     let old = editor.project().clip(id).unwrap();
@@ -2833,13 +2882,16 @@ fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() 
     assert_eq!((next.start(), next.duration()), expected);
     let edit = next.audio_edit().unwrap();
     assert_eq!((edit.view_start, edit.view_end), (24_000, 48_000));
+    assert_eq!(edit.repeat_lead_in, Some(24_000));
     assert_eq!(edit.placement.unwrap().mode, AudioViewMode::Repeat);
+    let proj = AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
+    assert_eq!(proj.play_start_position().unwrap(), Some(0));
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot(), before);
 }
 
 #[test]
-fn slipped_play_start_and_scope_gate_move_independently() {
+fn slipped_play_start_clip_end_and_loop_brace_move_independently() {
     for timing in ["frames", "musical", "frozen"] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
@@ -2884,12 +2936,9 @@ fn slipped_play_start_and_scope_gate_move_independently() {
             position(120),
         );
         let frozen_origin = (timing == "frozen").then(|| root.processing_origin().unwrap());
+        // Set clip end to 100 and play start to 40: Arrangement clip is [0, 60) reading 40..100.
         for operation in [
-            AudioViewResizeOperation::ScopeRange {
-                start: 0,
-                end: hundred,
-                looping: false,
-            },
+            AudioViewResizeOperation::ClipEnd { position: hundred },
             AudioViewResizeOperation::PlayStart { position: cursor },
         ] {
             editor
@@ -2898,13 +2947,9 @@ fn slipped_play_start_and_scope_gate_move_independently() {
                 ))
                 .unwrap();
         }
-        // Extending the end leaves both the gate start and play start alone.
-        // Translating the complete scope then moves its gate independently.
-        for (first, last, expected, play_start) in [
-            (0, end, (0, 110), cursor),
-            (one, end + one, (1, 110), cursor),
-            (sixty, limit, (60, 60), sixty),
-        ] {
+        // Moving the dimmed loop brace while unlooped never changes Arrangement start/duration
+        // or play_start.
+        for (first, last) in [(0, end), (one, end + one), (sixty, limit)] {
             let before = editor.project().snapshot();
             let original = editor.project().clip(clip).unwrap();
             let operation = AudioViewResizeOperation::ScopeRange {
@@ -2921,17 +2966,18 @@ fn slipped_play_start_and_scope_gate_move_independently() {
                 ))
                 .unwrap();
             let next = editor.project().clip(clip).unwrap();
-            assert_eq!((next.start(), next.duration()), expected, "{timing}");
+            assert_eq!((next.start(), next.duration()), (0, 60), "{timing}");
             assert_eq!(next, &preview);
+            assert_eq!(next.audio_edit().unwrap().loop_bounds(), (first, last));
             let projection = AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
             assert_eq!(
                 projection.play_start_position().unwrap(),
-                Some(play_start),
+                Some(cursor),
                 "{timing}"
             );
             assert_eq!(
                 projection.root_position_for_frame(next.start()).unwrap(),
-                Some(play_start),
+                Some(cursor),
                 "{timing}"
             );
             if let Some(origin) = frozen_origin {
@@ -2950,5 +2996,185 @@ fn slipped_play_start_and_scope_gate_move_independently() {
             assert!(editor.redo());
             assert_eq!(editor.project().snapshot(), after);
         }
+        // Enabling looping on [sixty, limit) keeps play_start at cursor (40 < 60 => lead-in!)
+        // and keeps Arrangement duration fixed at 60.
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: true,
+            }))
+            .unwrap();
+        let looped = editor.project().clip(clip).unwrap();
+        assert_eq!((looped.start(), looped.duration()), (0, 60), "{timing}");
+        let edit = looped.audio_edit().unwrap();
+        assert_eq!(edit.loop_bounds(), (sixty, limit));
+        assert_eq!(edit.repeat_lead_in, Some(sixty - cursor));
+        let proj = AudioViewProjection::new(looped, editor.project().tempo_map()).unwrap();
+        assert_eq!(proj.play_start_position().unwrap(), Some(cursor));
+        // Disabling looping restores the dimmed loop brace and keeps play_start.
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: false,
+            }))
+            .unwrap();
+        let unlooped = editor.project().clip(clip).unwrap();
+        assert_eq!(unlooped.audio_edit().unwrap().loop_bounds(), (sixty, limit));
+        assert_eq!(
+            AudioViewProjection::new(unlooped, editor.project().tempo_map())
+                .unwrap()
+                .play_start_position()
+                .unwrap(),
+            Some(cursor)
+        );
     }
+}
+
+#[test]
+fn repeat_lead_in_projects_contiguous_first_pass_wrapping_and_left_trim() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "lead-in".into(),
+            path: "never-opened.wav".into(),
+            sample_rate: 48_000,
+            frames: 200,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    // Loop [40, 80) (40-frame cycle), play_start at 10 (30-frame lead-in => first pass 70 frames).
+    // Extend outer length to 170 frames: pass 0 = 10..80 (70f), pass 1 = 40..80 (40f),
+    // pass 2 = 40..80 (40f), pass 3 = 40..60 (20f).
+    for operation in [
+        AudioViewResizeOperation::ScopeRange {
+            start: 40,
+            end: 80,
+            looping: true,
+        },
+        AudioViewResizeOperation::PlayStart { position: 10 },
+        AudioViewResizeOperation::OuterEnd { project_frame: 170 },
+    ] {
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+            ))
+            .unwrap();
+    }
+    let c = editor.project().clip(clip).unwrap();
+    let tempo = editor.project().tempo_map();
+    let proj = AudioViewProjection::new(c, tempo).unwrap();
+    assert_eq!(proj.play_start_position().unwrap(), Some(10));
+    assert_eq!(proj.occurrence_count(), 4);
+    let o0 = proj.occurrence(0).unwrap();
+    assert_eq!(
+        (
+            o0.root_start,
+            o0.root_end,
+            o0.destination_start,
+            o0.destination_end
+        ),
+        (10, 80, 0, 70)
+    );
+    let o1 = proj.occurrence(1).unwrap();
+    assert_eq!(
+        (
+            o1.root_start,
+            o1.root_end,
+            o1.destination_start,
+            o1.destination_end
+        ),
+        (40, 80, 70, 110)
+    );
+    let o2 = proj.occurrence(2).unwrap();
+    assert_eq!(
+        (
+            o2.root_start,
+            o2.root_end,
+            o2.destination_start,
+            o2.destination_end
+        ),
+        (40, 80, 110, 150)
+    );
+    let o3 = proj.occurrence(3).unwrap();
+    assert_eq!(
+        (
+            o3.root_start,
+            o3.root_end,
+            o3.destination_start,
+            o3.destination_end
+        ),
+        (40, 60, 150, 170)
+    );
+    for (frame, expected) in [
+        (0, Some(10)),
+        (29, Some(39)),
+        (30, Some(40)),
+        (69, Some(79)),
+        (70, Some(40)),
+        (109, Some(79)),
+        (110, Some(40)),
+        (169, Some(59)),
+        (170, None),
+    ] {
+        assert_eq!(
+            proj.root_position_for_frame(frame).unwrap(),
+            expected,
+            "frame {frame}"
+        );
+    }
+    let seams = proj.repeat_boundaries().unwrap().unwrap();
+    assert_eq!(seams.count(), 3);
+    assert_eq!(
+        (seams.boundary(0), seams.boundary(1), seams.boundary(2)),
+        (Some(70), Some(110), Some(150))
+    );
+    assert_eq!(
+        proj.root_ranges_for_frames(20..50).unwrap(),
+        [Some(30..60), None]
+    );
+    assert_eq!(
+        proj.root_ranges_for_frames(60..80).unwrap(),
+        [Some(40..50), Some(70..80)]
+    );
+
+    // Left-trimming into the lead-in shortens the lead-in cleanly.
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+            clip,
+            edge: TrimEdge::Left,
+            frame: 15,
+        }))
+        .unwrap();
+    let trimmed = editor.project().clip(clip).unwrap();
+    assert_eq!(trimmed.audio_edit().unwrap().repeat_lead_in, Some(15));
+    assert_eq!(
+        AudioViewProjection::new(trimmed, editor.project().tempo_map())
+            .unwrap()
+            .play_start_position()
+            .unwrap(),
+        Some(25)
+    );
+    // Left-trimming past the lead-in transitions cleanly into normal cycle_phase.
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+            clip,
+            edge: TrimEdge::Left,
+            frame: 40,
+        }))
+        .unwrap();
+    let past = editor.project().clip(clip).unwrap();
+    assert_eq!(past.audio_edit().unwrap().repeat_lead_in, None);
+    assert_eq!(
+        past.audio_edit().unwrap().placement.unwrap().cycle_phase,
+        10
+    );
+    assert_eq!(
+        AudioViewProjection::new(past, editor.project().tempo_map())
+            .unwrap()
+            .play_start_position()
+            .unwrap(),
+        Some(50)
+    );
 }
