@@ -585,6 +585,7 @@ pub(super) fn same_shell(
             tags,
             kind,
             parent_group,
+            group_track_limit,
             color,
             gain_lane,
             balance_lane,
@@ -620,6 +621,7 @@ pub(super) fn same_shell(
         } = &**content;
         kind == &b.kind
             && parent_group == &b.parent_group
+            && group_track_limit == &b.group_track_limit
             && output_destination == &b.output_destination
             && input_monitoring == &b.input_monitoring
             && color == &b.color

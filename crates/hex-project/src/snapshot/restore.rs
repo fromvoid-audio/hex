@@ -56,7 +56,24 @@ impl Project {
         let track_midi_processor_entries = std::mem::take(&mut snapshot.track_midi_processors);
         let device_chain_out_section_entries =
             std::mem::take(&mut snapshot.device_chain_out_sections);
+        let group_track_limit_entries = std::mem::take(&mut snapshot.group_track_limits);
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
+        if group_track_limit_entries.len() > MAX_TRACKS
+            || group_track_limit_entries
+                .windows(2)
+                .any(|pair| pair[0].track >= pair[1].track)
+            || group_track_limit_entries
+                .iter()
+                .any(|entry| !(1..=crate::MAX_GROUP_TRACK_LIMIT).contains(&entry.limit))
+        {
+            return Err(Invalid(
+                "group track limits must have unique ascending track ids with limits in 1..=999",
+            ));
+        }
+        let mut group_track_limits_map: BTreeMap<u64, u16> = group_track_limit_entries
+            .into_iter()
+            .map(|entry| (entry.track, entry.limit))
+            .collect();
         if device_chain_out_section_entries.len() > MAX_TRACKS + crate::MAX_RETURN_TRACKS + 1
             || device_chain_out_section_entries
                 .windows(2)
@@ -429,9 +446,18 @@ impl Project {
                 }
                 track.out_device_count = count;
             }
+            if let Some(limit) = group_track_limits_map.remove(&track.id.value()) {
+                if !track.is_group() {
+                    return Err(Invalid("group track limit requires a group track"));
+                }
+                track.group_track_limit = Some(limit);
+            }
         }
         if !track_out_device_counts.is_empty() {
             return Err(Invalid("track out section owner is missing"));
+        }
+        if !group_track_limits_map.is_empty() {
+            return Err(Invalid("group track limit owner is missing"));
         }
         project.session = session.into();
         project.loop_region = snapshot.loop_region;

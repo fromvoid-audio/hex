@@ -321,6 +321,11 @@ impl Project {
             }
         }
     }
+    /// True when any group track carries a visual track-count warning limit.
+    pub fn has_group_track_limits(&self) -> bool {
+        self.tracks.iter().any(|t| t.group_track_limit().is_some())
+    }
+
     /// True when any track, return track, or Main chain holds at least one `out` device.
     pub fn has_out_section_devices(&self) -> bool {
         self.main_out_device_count() > 0

@@ -55,24 +55,59 @@ pub(super) struct TrackNameState {
     edit: Option<NameEdit>,
     scope: Option<(u64, u64)>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderEditMode {
+    Name,
+    Tags,
+    GroupTrackLimit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HeaderEditKind {
+    Name,
+    Tags(Vec<hex_project::TrackTag>),
+    GroupTrackLimit(Option<u16>),
+}
+
 struct NameEdit {
     target: Target,
     generation: u64,
     revision: u64,
     original: String,
-    tags: Option<Vec<hex_project::TrackTag>>,
+    kind: HeaderEditKind,
     input: Entity<TextInput>,
     _blur: Subscription,
 }
 impl NameEdit {
     fn matches(&self, project: &Project) -> bool {
-        match &self.tags {
-            Some(tags) => {
+        match &self.kind {
+            HeaderEditKind::Name => self.target.name(project) == Some(self.original.as_str()),
+            HeaderEditKind::Tags(tags) => {
                 matches!(self.target, Target::Track(id) if project.track(id).is_some_and(|track| track.tags() == tags.as_slice()))
             }
-            None => self.target.name(project) == Some(self.original.as_str()),
+            HeaderEditKind::GroupTrackLimit(limit) => {
+                matches!(self.target, Target::Track(id) if project.track(id).is_some_and(|track| track.is_group() && track.group_track_limit() == *limit))
+            }
         }
     }
+}
+pub(super) fn parse_group_track_limit(text: &str) -> Result<Option<u16>, hex_project::Invalid> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let value = trimmed.parse::<u16>().map_err(|_| {
+        hex_project::Invalid("group track limit must be 1 to 999 (or empty to clear)")
+    })?;
+    if value == 0 {
+        return Ok(None);
+    }
+    if value > hex_project::MAX_GROUP_TRACK_LIMIT {
+        return Err(hex_project::Invalid(
+            "group track limit must be 1 to 999 (or empty to clear)",
+        ));
+    }
+    Ok(Some(value))
 }
 pub(super) fn parse_tags(text: &str) -> Result<Vec<hex_project::TrackTag>, hex_project::Invalid> {
     if text.trim().is_empty() {
@@ -303,7 +338,8 @@ impl EditorView {
             self.focus.focus(window);
         }
         if let Some(edit) = &self.tracks.name.edit
-            && ((edit.tags.is_none() && !edit.target.name_editing_supported(self.mode))
+            && ((matches!(edit.kind, HeaderEditKind::Name)
+                && !edit.target.name_editing_supported(self.mode))
                 || edit.generation != self.project_generation
                 || !self.state.as_ref().is_some_and(|state| {
                     state.revision == edit.revision && edit.matches(&state.project)
@@ -315,11 +351,12 @@ impl EditorView {
                 self.focus.focus(window);
             }
         }
-        // An inline tag input can lose actual window focus before GPUI delivers
-        // its deferred blur notification. Retire only this current tag draft;
-        // no hidden edit may keep the shared header/loop guards active.
+        // Inline tag and group-limit inputs can lose actual window focus before
+        // GPUI delivers their deferred blur notification. Retire only this
+        // current draft; no hidden edit may keep header/loop guards active.
         if self.tracks.name.edit.as_ref().is_some_and(|edit| {
-            edit.tags.is_some() && !edit.input.read(cx).focus_handle().is_focused(window)
+            !matches!(edit.kind, HeaderEditKind::Name)
+                && !edit.input.read(cx).focus_handle().is_focused(window)
         }) {
             self.commit_track_name(false, cx);
         }
@@ -366,24 +403,53 @@ impl EditorView {
                 state.revision == revision && state.project.track(track).is_some()
             })
         {
-            self.begin_header_text(Target::Track(track), true, window, cx);
+            self.begin_header_text(Target::Track(track), HeaderEditMode::Tags, window, cx);
+        }
+    }
+    pub(super) fn begin_group_track_limit(
+        &mut self,
+        track: TrackId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.track(track))
+            .is_some_and(Track::is_group)
+        {
+            self.begin_header_text(
+                Target::Track(track),
+                HeaderEditMode::GroupTrackLimit,
+                window,
+                cx,
+            );
         }
     }
     fn begin_name_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_header_text(target, false, window, cx);
+        self.begin_header_text(target, HeaderEditMode::Name, window, cx);
     }
     fn begin_header_text(
         &mut self,
         target: Target,
-        tags: bool,
+        mode: HeaderEditMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if tags && !self.track_view_change_available(cx) {
-            self.error = Some("finish or cancel the current edit before editing tags".into());
+        let blocked_message = match mode {
+            HeaderEditMode::Tags => Some("finish or cancel the current edit before editing tags"),
+            HeaderEditMode::GroupTrackLimit => {
+                Some("finish or cancel the current edit before editing group track limit")
+            }
+            HeaderEditMode::Name => None,
+        };
+        if let Some(message) = blocked_message
+            && !self.track_view_change_available(cx)
+        {
+            self.error = Some(message.into());
             return;
         }
-        if (!tags && !target.name_editing_supported(self.mode))
+        if (mode == HeaderEditMode::Name && !target.name_editing_supported(self.mode))
             || self.edit_pending()
             || self.tracks.name.edit.is_some()
             || self.interaction.clip_name_edit.is_some()
@@ -405,34 +471,42 @@ impl EditorView {
         let Some(state) = &self.state else {
             return;
         };
-        let original_tags = if tags {
-            let Target::Track(track) = target else { return };
-            let Some(track) = state.project.track(track) else {
-                return;
-            };
-            Some(track.tags().to_vec())
-        } else {
-            None
-        };
-        let Some(original) = original_tags
-            .as_ref()
-            .map(|tags| {
-                tags.iter()
+        let (kind, original) = match mode {
+            HeaderEditMode::Name => {
+                let Some(original) = target.name(&state.project).map(str::to_owned) else {
+                    return;
+                };
+                (HeaderEditKind::Name, original)
+            }
+            HeaderEditMode::Tags => {
+                let Target::Track(track) = target else { return };
+                let Some(track) = state.project.track(track) else {
+                    return;
+                };
+                let tags = track.tags().to_vec();
+                let original = tags
+                    .iter()
                     .map(|tag| tag.as_str())
                     .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .or_else(|| target.name(&state.project).map(str::to_owned))
-        else {
-            return;
+                    .join(", ");
+                (HeaderEditKind::Tags(tags), original)
+            }
+            HeaderEditMode::GroupTrackLimit => {
+                let Target::Track(track) = target else { return };
+                let Some(track) = state.project.track(track).filter(|t| t.is_group()) else {
+                    return;
+                };
+                let limit = track.group_track_limit();
+                let original = limit.map_or_else(String::new, |value| value.to_string());
+                (HeaderEditKind::GroupTrackLimit(limit), original)
+            }
         };
         let revision = state.revision;
-        // This existing name-input mode preserves case/Unicode and selects all.
-        let input = cx.new(|cx| {
-            if tags {
-                browser_input::tags(original.clone(), cx)
-            } else {
-                browser_input::name(original.clone(), cx)
+        let input = cx.new(|cx| match mode {
+            HeaderEditMode::Name => browser_input::name(original.clone(), cx),
+            HeaderEditMode::Tags => browser_input::tags(original.clone(), cx),
+            HeaderEditMode::GroupTrackLimit => {
+                browser_input::group_track_limit(original.clone(), cx)
             }
         });
         let focus = input.read(cx).focus_handle().clone();
@@ -454,7 +528,7 @@ impl EditorView {
             generation: self.project_generation,
             revision,
             original,
-            tags: original_tags,
+            kind,
             input,
             _blur: blur,
         });
@@ -465,16 +539,16 @@ impl EditorView {
         let Some(edit) = self.tracks.name.edit.take() else {
             return;
         };
-        let name = edit.input.read(cx).text().to_owned();
+        let text = edit.input.read(cx).text().to_owned();
         if edit.generation == self.project_generation
             && !self.edit_pending()
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == edit.revision && edit.matches(&state.project)
             })
-            && name != edit.original
+            && text != edit.original
         {
-            if edit.tags.is_some() {
-                match (edit.target, parse_tags(&name)) {
+            match &edit.kind {
+                HeaderEditKind::Tags(_) => match (edit.target, parse_tags(&text)) {
                     (Target::Track(track), Ok(tags)) => {
                         self.enqueue_device_barrier(Request::Edit(Command::from(
                             hex_project::TrackCommand::SetTrackTags { track, tags },
@@ -487,11 +561,32 @@ impl EditorView {
                         }
                     }
                     _ => {}
+                },
+                HeaderEditKind::GroupTrackLimit(original_limit) => {
+                    match (edit.target, parse_group_track_limit(&text)) {
+                        (Target::Track(track), Ok(limit)) => {
+                            if limit != *original_limit {
+                                self.enqueue_device_barrier(Request::Edit(Command::from(
+                                    hex_project::TrackCommand::SetGroupTrackLimit { track, limit },
+                                )));
+                            }
+                        }
+                        (_, Err(error)) => {
+                            self.error = Some(error.to_string().into());
+                            if keep_invalid {
+                                self.tracks.name.edit = Some(edit);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
-            } else if name.trim().is_empty() {
-                self.error = Some("track name must not be empty".into());
-            } else {
-                self.enqueue(Request::Edit(edit.target.rename(name)));
+                HeaderEditKind::Name => {
+                    if text.trim().is_empty() {
+                        self.error = Some("track name must not be empty".into());
+                    } else {
+                        self.enqueue(Request::Edit(edit.target.rename(text)));
+                    }
+                }
             }
         }
         cx.notify();
@@ -514,12 +609,14 @@ impl EditorView {
             || !self.state.as_ref().is_some_and(|state| {
                 state.revision == edit.revision && edit.matches(&state.project)
             })
-            || if edit.tags.is_some() {
-                parse_tags(name).is_err()
-            } else {
-                name.trim().is_empty()
-                    || name.len() > hex_project::MAX_NAME_BYTES
-                    || name.chars().any(char::is_control)
+            || match &edit.kind {
+                HeaderEditKind::Tags(_) => parse_tags(name).is_err(),
+                HeaderEditKind::GroupTrackLimit(_) => parse_group_track_limit(name).is_err(),
+                HeaderEditKind::Name => {
+                    name.trim().is_empty()
+                        || name.len() > hex_project::MAX_NAME_BYTES
+                        || name.chars().any(char::is_control)
+                }
             }
         {
             self.error =
@@ -557,7 +654,20 @@ impl EditorView {
             .name
             .edit
             .as_ref()
-            .filter(|edit| edit.target == Target::Track(track) && edit.tags.is_some())
+            .filter(|edit| {
+                edit.target == Target::Track(track) && matches!(edit.kind, HeaderEditKind::Tags(_))
+            })
+            .map(|edit| edit.input.clone())
+    }
+    pub(super) fn group_track_limit_input(&self, track: TrackId) -> Option<Entity<TextInput>> {
+        self.tracks
+            .name
+            .edit
+            .as_ref()
+            .filter(|edit| {
+                edit.target == Target::Track(track)
+                    && matches!(edit.kind, HeaderEditKind::GroupTrackLimit(_))
+            })
             .map(|edit| edit.input.clone())
     }
     /// Existing header geometry and tooltip remain owned by tracks.rs.
@@ -602,7 +712,7 @@ impl EditorView {
         };
         let content = if let Some(edit) = &self.tracks.name.edit
             && edit.target == target
-            && edit.tags.is_none()
+            && matches!(edit.kind, HeaderEditKind::Name)
         {
             div()
                 .debug_selector(move || input_selector.into())
@@ -848,6 +958,23 @@ mod tests {
             assert!(view.interaction.clip_name_edit.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
+    }
+
+    #[test]
+    fn parse_group_track_limit_handles_clear_bounds_and_invalid_inputs() {
+        assert_eq!(parse_group_track_limit(""), Ok(None));
+        assert_eq!(parse_group_track_limit("   "), Ok(None));
+        assert_eq!(parse_group_track_limit("0"), Ok(None));
+        assert_eq!(parse_group_track_limit("000"), Ok(None));
+        assert_eq!(parse_group_track_limit("1"), Ok(Some(1)));
+        assert_eq!(parse_group_track_limit(" 42 "), Ok(Some(42)));
+        assert_eq!(
+            parse_group_track_limit("999"),
+            Ok(Some(hex_project::MAX_GROUP_TRACK_LIMIT))
+        );
+        assert!(parse_group_track_limit("1000").is_err());
+        assert!(parse_group_track_limit("-5").is_err());
+        assert!(parse_group_track_limit("abc").is_err());
     }
 }
 

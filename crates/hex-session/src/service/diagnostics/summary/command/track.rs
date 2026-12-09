@@ -160,6 +160,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::SetTrackTags { track, tags } => {
             describe!("set_track_tags"; ["track" => track.value(), "tags_count" => tags.len()]; omitted="tag_text")
         }
+        TrackCommand::SetGroupTrackLimit { track, limit } => {
+            describe!("set_group_track_limit"; ["track" => track.value(), "limit" => limit]; omitted="")
+        }
         TrackCommand::RenameTrack { track, name } => {
             describe!("rename_track"; ["track" => track.value(), "name_redacted_bytes" => name.len()]; omitted="")
         }

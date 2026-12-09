@@ -87,6 +87,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) group_track_limits: Vec<GroupTrackLimitDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
@@ -149,6 +151,38 @@ where
         deserializer,
         hex_project::MAX_TRACKS + hex_project::MAX_RETURN_TRACKS + 1,
     )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GroupTrackLimitDto {
+    pub(super) track: u64,
+    pub(super) limit: u16,
+}
+
+impl From<hex_project::GroupTrackLimitSnapshot> for GroupTrackLimitDto {
+    fn from(entry: hex_project::GroupTrackLimitSnapshot) -> Self {
+        Self {
+            track: entry.track,
+            limit: entry.limit,
+        }
+    }
+}
+
+impl From<GroupTrackLimitDto> for hex_project::GroupTrackLimitSnapshot {
+    fn from(entry: GroupTrackLimitDto) -> Self {
+        Self {
+            track: entry.track,
+            limit: entry.limit,
+        }
+    }
+}
+
+fn read_group_track_limits<'de, D>(deserializer: D) -> Result<Vec<GroupTrackLimitDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, MAX_TRACKS)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -322,6 +356,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
     #[serde(default, deserialize_with = "read_device_chain_out_sections")]
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
+    #[serde(default, deserialize_with = "read_group_track_limits")]
+    pub(super) group_track_limits: Vec<GroupTrackLimitDto>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]

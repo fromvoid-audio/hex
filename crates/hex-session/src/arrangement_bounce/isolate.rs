@@ -591,6 +591,7 @@ pub(crate) fn isolated(
         .retain(|entry| kept.contains(&entry.track));
     snapshot.mark_types.clear();
     snapshot.track_focal_ranges.clear();
+    snapshot.group_track_limits.clear();
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
     if key_only.is_empty() {

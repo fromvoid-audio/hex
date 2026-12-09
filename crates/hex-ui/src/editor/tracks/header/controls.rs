@@ -152,12 +152,37 @@ impl EditorView {
             ))
             .children(self.track_tags_header(track, cx))
             .children(self.group_track_counts(track).map(|(visible, total)| {
-                crate::editor::track_header::group_track_count_badge(
-                    active_theme,
-                    track_id,
-                    visible,
-                    total,
-                )
+                if let Some(input) = self.group_track_limit_input(track_id) {
+                    div()
+                        .id(("group-track-limit-editor", track_id.value()))
+                        .debug_selector(move || {
+                            format!("group-track-limit-input-{}", track_id.value())
+                        })
+                        .w(px(38.0))
+                        .ml(px(3.0))
+                        .flex_shrink_0()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(input)
+                } else {
+                    crate::editor::track_header::group_track_count_badge(
+                        active_theme,
+                        track_id,
+                        visible,
+                        total,
+                        track.group_track_limit(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            if event.click_count >= 2 {
+                                view.begin_group_track_limit(track_id, window, cx);
+                            }
+                        }),
+                    )
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                }
             }))
             .tooltip(move |_, cx| {
                 cx.new(|_| ClipTooltip {

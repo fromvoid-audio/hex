@@ -369,6 +369,7 @@ impl Command {
                 | TrackCommand::RemoveTrack(..)
                 | TrackCommand::RemoveTracks(..)
                 | TrackCommand::SetTrackTags { .. }
+                | TrackCommand::SetGroupTrackLimit { .. }
                 | TrackCommand::RenameTrack { .. }
                 | TrackCommand::Gain { .. }
                 | TrackCommand::SetTrackGains { .. }

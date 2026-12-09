@@ -39,7 +39,7 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = GROUP_TRACK_LIMIT_SCHEMA_VERSION;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
@@ -50,6 +50,12 @@ pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION;
 pub const fn is_capability_manifest_schema(version: u32) -> bool {
     version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
 }
+/// Schema143 persists optional visual-only group track-count warning limits
+/// (`1..=999`, `group_track_limit` capability) on top of the unified capability
+/// manifest layout. Older schema142 readers refuse schema143 cleanly;
+/// historical schemas `<= 142` migrate with no group track limits (`None`),
+/// and projects without group track limits keep their oldest compatible schema.
+pub const GROUP_TRACK_LIMIT_SCHEMA_VERSION: u32 = 143;
 /// Schema142 persists far-right `out` section device counts on tracks, return
 /// tracks, and Main (`device_chain_out_section` capability) on top of the
 /// unified capability manifest layout. Older schema141 readers refuse schema142

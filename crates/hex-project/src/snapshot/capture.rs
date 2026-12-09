@@ -285,6 +285,21 @@ impl Project {
                 entries.sort_by_key(|entry| entry.owner);
                 entries
             },
+            group_track_limits: {
+                let mut entries: Vec<_> = tracks
+                    .iter()
+                    .filter_map(|track| {
+                        track
+                            .group_track_limit()
+                            .map(|limit| crate::GroupTrackLimitSnapshot {
+                                track: track.id.value(),
+                                limit,
+                            })
+                    })
+                    .collect();
+                entries.sort_by_key(|entry| entry.track);
+                entries
+            },
             mark_types: self
                 .mark_types()
                 .iter()

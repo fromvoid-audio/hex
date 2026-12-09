@@ -9,7 +9,8 @@ use super::devices::{
 };
 use super::dto::{
     AutoFirstSectionDto, DeviceChainOutSectionDto, DocumentDe, DocumentSer, FocalRangeDto,
-    MarkTypeDto, ProjectSer, SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
+    GroupTrackLimitDto, MarkTypeDto, ProjectSer, SceneFollowActionDto, TrackFocalRangesDto,
+    TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -168,6 +169,20 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
                 .into_iter()
                 .map(DeviceChainOutSectionDto::from)
                 .collect()
+        },
+        group_track_limits: {
+            let mut entries: Vec<_> = project
+                .tracks()
+                .iter()
+                .filter_map(|track| {
+                    track.group_track_limit().map(|limit| GroupTrackLimitDto {
+                        track: track.id().value(),
+                        limit,
+                    })
+                })
+                .collect();
+            entries.sort_by_key(|entry| entry.track);
+            entries
         },
         device_output_routes: project
             .device_output_routes()
@@ -397,6 +412,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .collect::<Result<Vec<_>, _>>()?,
         device_chain_out_sections: body
             .device_chain_out_sections
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        group_track_limits: body
+            .group_track_limits
             .into_iter()
             .map(Into::into)
             .collect(),

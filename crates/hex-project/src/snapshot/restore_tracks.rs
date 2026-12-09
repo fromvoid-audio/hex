@@ -380,6 +380,7 @@ pub(super) fn restore_tracks(
             tags: crate::track_tags::snapshot_list(track.tags)?,
             kind: track.kind,
             parent_group: track.parent_group.map(TrackId),
+            group_track_limit: None,
             color: track.color,
             gain_lane: crate::GainLane::new(
                 track.gain_envelope,

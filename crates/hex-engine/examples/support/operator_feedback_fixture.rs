@@ -124,6 +124,7 @@ pub fn project(
         scene_follow_actions: Vec::new(),
         track_midi_processors: Vec::new(),
         device_chain_out_sections: Vec::new(),
+        group_track_limits: Vec::new(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
