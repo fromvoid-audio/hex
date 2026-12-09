@@ -99,11 +99,8 @@ fn colored_name_column_fills_compact_and_expanded_headers(cx: &mut TestAppContex
             let controls = bounds(&mut visual, "track-controls", id.value());
             assert_color(&mut visual, &editor, id);
             assert_eq!(header.size.height, px(height));
-            assert_eq!(plate.top(), header.top());
-            assert_eq!(
-                plate.bottom(),
-                header.bottom() - px(if group { 0.0 } else { 1.0 })
-            );
+            assert_eq!(plate.top(), header.top() + px(1.0));
+            assert_eq!(plate.bottom(), header.bottom() - px(1.0));
             assert!(plate.right() <= controls.left());
             assert_eq!(
                 *plate_width.get_or_insert(plate.size.width),
@@ -459,4 +456,100 @@ fn group_head_chamfers_lower_right_and_children_continue_background_gray_stripe(
     assert_eq!(grandchild_stripe.right(), outer_plate_scaled.right());
     assert_eq!(grandchild_stripe.right(), grandchild_plate.right());
     assert!(grandchild_name.right() <= grandchild_stripe.left());
+}
+
+#[gpui::test]
+fn track_headers_omit_lighter_left_strip_and_paint_single_pixel_dark_border(
+    cx: &mut TestAppContext,
+) {
+    let (_environment, mut visual, editor, tracks) = setup(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[tracks[0]]).unwrap(),
+                name: "bus".into(),
+            })
+        )));
+    });
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    let group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .unwrap()
+            .id()
+    });
+    let child = tracks[0];
+    let ungrouped = tracks[1];
+    visual.run_until_parked();
+
+    let scale = visual.update(|window, _| window.scale_factor());
+    let expected_border_color: gpui::Hsla =
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Border)).into();
+    let expected_border_width = px(1.0).scale(scale);
+
+    // Every track header (group head, grouped child, and ungrouped track) renders a
+    // single-pixel darker border around all four sides.
+    for id in [group, child, ungrouped] {
+        let (color, widths, _) = visual
+            .rendered_border(selector("arrangement-track-header", id.value()))
+            .expect("arrangement track header renders a border");
+        assert_eq!(color, expected_border_color);
+        assert_eq!(widths.top, expected_border_width);
+        assert_eq!(widths.right, expected_border_width);
+        assert_eq!(widths.bottom, expected_border_width);
+        assert_eq!(widths.left, expected_border_width);
+    }
+
+    // Non-group tracks (both ungrouped and grouped children) have no lighter left strip:
+    // the colored name plate starts flush inside the 1px border (or flush against the
+    // parent group rail).
+    assert!(
+        visual
+            .debug_bounds(selector("track-color-strip", ungrouped.value()))
+            .is_none()
+    );
+    let ungrouped_header = bounds(&mut visual, "arrangement-track-header", ungrouped.value());
+    let ungrouped_plate = bounds(&mut visual, "track-name-plate", ungrouped.value());
+    assert_eq!(ungrouped_plate.left(), ungrouped_header.left() + px(1.0));
+    assert_eq!(ungrouped_plate.top(), ungrouped_header.top() + px(1.0));
+    assert_eq!(
+        ungrouped_plate.bottom(),
+        ungrouped_header.bottom() - px(1.0)
+    );
+    assert_color(&mut visual, &editor, ungrouped);
+
+    assert!(
+        visual
+            .debug_bounds(selector("track-color-strip", child.value()))
+            .is_none()
+    );
+    let child_header = bounds(&mut visual, "arrangement-track-header", child.value());
+    let child_rail = visual
+        .debug_bounds(Box::leak(
+            format!("track-group-rail-{}-{}", child.value(), group.value()).into_boxed_str(),
+        ))
+        .expect("grouped child retains ancestor rail");
+    let child_plate = bounds(&mut visual, "track-name-plate", child.value());
+    assert_eq!(child_rail.left(), child_header.left() + px(1.0));
+    assert_eq!(child_plate.left(), child_rail.right());
+    assert_eq!(child_plate.top(), child_header.top() + px(1.0));
+    assert_eq!(child_plate.bottom(), child_header.bottom() - px(1.0));
+
+    // Group head retains its matching-color rail cap (not a lighter accent strip) joined
+    // seamlessly to its name plate.
+    let group_header = bounds(&mut visual, "arrangement-track-header", group.value());
+    let group_cap = bounds(&mut visual, "track-color-strip", group.value());
+    let group_plate = bounds(&mut visual, "track-name-plate", group.value());
+    assert_eq!(group_cap.left(), group_header.left() + px(1.0));
+    assert_eq!(group_cap.top(), group_header.top() + px(1.0));
+    assert_eq!(group_plate.left(), group_cap.right());
+    assert_eq!(
+        visual.rendered_background(selector("track-color-strip", group.value())),
+        visual.rendered_background(selector("track-name-plate", group.value()))
+    );
 }

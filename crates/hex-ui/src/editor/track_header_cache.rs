@@ -370,7 +370,7 @@ impl EditorView {
             .h(px(header_height))
             .flex_shrink_0();
         let focal_overlay = self.focal_header_slot_or_inline(track_id, &*cx);
-        let meter_overlay = div().absolute().top_0().right(px(4.0)).children([self
+        let meter_overlay = div().absolute().top(px(1.0)).right(px(4.0)).children([self
             .meter_slot_or_inline(
                 super::playback_subviews::MeterTarget::ArrangementTrack {
                     id: track_id,

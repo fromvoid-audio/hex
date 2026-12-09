@@ -126,9 +126,11 @@ pub(super) fn surface(
         .relative()
         .pb(px(3.0))
         .justify_center()
-        .px_1()
-        .border_l_2()
-        .border_b_1()
+        // 1px right border + 3px right padding keeps the meter column aligned
+        // with main-track-header and the cached meter overlay (4px from right).
+        .pl_1()
+        .pr(px(3.0))
+        .border_1()
         .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Border)))
         .bg(rgb(background))
         .hover(move |style| style.bg(rgb(hover)))
@@ -225,11 +227,8 @@ pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
 pub(super) fn selection_outline(theme: impl theme::ThemeSource, selector: String) -> Div {
     div()
         .absolute()
-        // Account for the surface's existing left/bottom layout borders.
-        .left(px(-1.0))
-        .right(px(1.0))
-        .top(px(1.0))
-        .bottom_0()
+        // Sit inside the surface's 1px border on all four edges.
+        .inset_0()
         .border_1()
         .debug_selector(move || selector.clone())
         .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))

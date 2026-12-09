@@ -170,7 +170,7 @@ fn option_wheel_main_and_overview_share_existing_heights_and_held_resize_exclude
             .height,
         px(66.)
     );
-    let name = bounds(&mut visual, "track-name-area", tracks[0]);
+    let name = bounds(&mut visual, "track-name", tracks[0]);
     visual.simulate_click(name.center(), Modifiers::default());
     visual.simulate_keystrokes("cmd-h");
     visual.run_until_parked();
