@@ -99,8 +99,22 @@ impl RendererRuntime {
                                 },
                                 &mut None,
                             )?;
-                            let mixed = compensation.fader(track, index, None, processed)?;
-                            let routed = compensation.route_track_output(index, mixed)?;
+                            let (audible, key) =
+                                compensation.fader_split(track, index, None, processed)?;
+                            let target_preserves_key = match compensation.graph.tracks[index].output
+                            {
+                                TrackOutput::Group { target, .. }
+                                | TrackOutput::Track { target, .. } => {
+                                    project.tracks[target].solo_muted_key_source()
+                                }
+                                _ => false,
+                            };
+                            let routed = compensation.route_track_output_split(
+                                index,
+                                audible,
+                                key,
+                                target_preserves_key,
+                            )?;
                             if let TrackOutput::Return { target, .. } =
                                 compensation.graph.tracks[index].output
                             {
@@ -112,16 +126,21 @@ impl RendererRuntime {
                                 let feed =
                                     &compensation.graph.tracks[index].audio_feeds[feed_index];
                                 let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
-                                let sent =
-                                    compensation.edge(edge, [mixed[0] * gain, mixed[1] * gain])?;
+                                let source = if project.tracks[target].solo_muted_key_source() {
+                                    key
+                                } else {
+                                    audible
+                                };
+                                let sent = compensation
+                                    .edge(edge, [source[0] * gain, source[1] * gain])?;
                                 compensation.inputs[target][0] += sent[0];
                                 compensation.inputs[target][1] += sent[1];
                             }
                             for send_index in 0..compensation.graph.tracks[index].sends.len() {
                                 let send = &compensation.graph.tracks[index].sends[send_index];
                                 let (target, gain, edge) = (send.target, send.gain, send.edge);
-                                let sent =
-                                    compensation.edge(edge, [mixed[0] * gain, mixed[1] * gain])?;
+                                let sent = compensation
+                                    .edge(edge, [audible[0] * gain, audible[1] * gain])?;
                                 self.return_scratch[target][0][0] += sent[0];
                                 self.return_scratch[target][0][1] += sent[1];
                             }

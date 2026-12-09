@@ -378,6 +378,7 @@ impl SessionPlayback {
                         && left.mix == right.mix
                         && left.source_input_enabled() == right.source_input_enabled()
                         && left.audio_content_enabled() == right.audio_content_enabled()
+                        && left.solo_muted_key_source() == right.solo_muted_key_source()
                         && left.sends().len() == right.sends().len()
                         && left.sends().iter().zip(right.sends()).all(|(a, b)| {
                             a.return_index == b.return_index && a.gain.to_bits() == b.gain.to_bits()

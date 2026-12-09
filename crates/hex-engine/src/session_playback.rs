@@ -417,11 +417,40 @@ pub(super) struct PendingSharedLive {
     frame: u64,
 }
 
+/// How a track's audible output relates to its key signal stored in
+/// `self.scratch.resident_sources[index]` during one compensated block render.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::session_playback) enum TrackAudibleMode {
+    /// `resident_sources[index]` is both the key signal and the audible output.
+    SameAsKey,
+    /// `resident_sources[index]` holds the un-solo-muted sidechain key signal;
+    /// audible outputs are silent (`[0.0; 2]`).
+    Silent,
+    /// `resident_sources[index]` holds the un-faded sidechain key signal;
+    /// audible outputs are scaled by `ramp` starting at `offset`.
+    Fade {
+        offset: usize,
+        ramp: track_fader::MuteScaleRamp,
+    },
+}
+
+impl TrackAudibleMode {
+    #[inline]
+    pub(in crate::session_playback) fn write_audible(self, key: &[Frame], dst: &mut [Frame]) {
+        match self {
+            Self::SameAsKey => dst.copy_from_slice(key),
+            Self::Silent => dst.fill([0.0; 2]),
+            Self::Fade { offset, ramp } => ramp.apply_block(key, dst, offset),
+        }
+    }
+}
+
 pub(in crate::session_playback) struct RouteBlockScratch {
     pub(in crate::session_playback) audio: [Frame; 256],
     pub(in crate::session_playback) generator: [Frame; 256],
     pub(in crate::session_playback) key: [Frame; 256],
     pub(in crate::session_playback) send: [Frame; 256],
+    pub(in crate::session_playback) track_audible_mode: [TrackAudibleMode; MAX_TRACKS],
 }
 
 impl RouteBlockScratch {
@@ -432,6 +461,7 @@ impl RouteBlockScratch {
             generator: [[0.0; 2]; 256],
             key: [[0.0; 2]; 256],
             send: [[0.0; 2]; 256],
+            track_audible_mode: [TrackAudibleMode::SameAsKey; MAX_TRACKS],
         }
     }
 }

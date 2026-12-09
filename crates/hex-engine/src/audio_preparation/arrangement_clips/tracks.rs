@@ -77,6 +77,7 @@ struct Row {
     source_audio_receiver: bool,
     source_input_enabled: bool,
     audio_content_enabled: bool,
+    solo_muted_key_source: bool,
     mix: Option<PreparedTrackMix>,
     source_mix: Option<PreparedTrackMix>,
     clips: Vec<Clip>,
@@ -413,8 +414,11 @@ impl TrackAssembly {
                 .and_then(|source| source.receiver())
                 .and_then(|id| project.tracks().iter().position(|track| track.id() == id));
             r.source_audio_receiver = t.receives_source_audio();
-            r.source_input_enabled =
-                !t.muted() && (!solo.any || solo.selected(ordinal).map_err(invalid)?);
+            r.solo_muted_key_source = solo.sidechain_key_only(ordinal).map_err(invalid)?;
+            r.source_input_enabled = !t.muted()
+                && (!solo.any
+                    || solo.selected(ordinal).map_err(invalid)?
+                    || r.solo_muted_key_source);
             r.audio_content_enabled = r.source_input_enabled;
             r.meter_disposal = Disposal::Unstarted;
             r.chain_disposal = Disposal::Unstarted;
@@ -464,7 +468,11 @@ impl TrackAssembly {
                 });
             }
             r.handles = [handle()?, handle()?];
-            if !t.devices().is_empty() || !t.sends().is_empty() || !t.gain_envelope().is_empty() {
+            if !t.devices().is_empty()
+                || !t.sends().is_empty()
+                || !t.gain_envelope().is_empty()
+                || !project.sidechains().is_empty()
+            {
                 r.source_mix = Some(PreparedTrackMix::identity());
             }
         }
@@ -638,6 +646,7 @@ impl TrackAssembly {
                     source_audio_receiver: r.source_audio_receiver,
                     source_input_enabled: r.source_input_enabled,
                     audio_content_enabled: r.audio_content_enabled,
+                    solo_muted_key_source: r.solo_muted_key_source,
                     input_monitoring: hex_project::InputMonitoring::Auto,
                     clips: mem::take(&mut r.clips),
                     clip_index: mem::take(&mut r.clip_index),

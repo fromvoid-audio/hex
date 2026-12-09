@@ -2,6 +2,36 @@
 use crate::Frame;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MuteScaleRamp {
+    current: f32,
+    target: f32,
+    remaining: u32,
+}
+
+impl MuteScaleRamp {
+    #[inline]
+    pub(super) fn next(&mut self) -> f32 {
+        if self.remaining != 0 {
+            self.current += (self.target - self.current) / self.remaining as f32;
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.current = self.target;
+            }
+        }
+        self.current
+    }
+
+    #[inline]
+    pub(super) fn apply_block(mut self, src: &[Frame], dst: &mut [Frame], offset: usize) {
+        dst[..offset].fill([0.0; 2]);
+        for (out, &inp) in dst[offset..].iter_mut().zip(&src[offset..]) {
+            let scale = self.next();
+            *out = [inp[0] * scale, inp[1] * scale];
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TrackFader {
     current: Frame,
     target: Frame,
@@ -15,6 +45,7 @@ pub(super) struct TrackFader {
     mute_remaining: u32,
     muting: bool,
     mute_touched: bool,
+    mute_audible_only: bool,
 }
 
 impl TrackFader {
@@ -32,6 +63,7 @@ impl TrackFader {
             mute_remaining: 0,
             muting: false,
             mute_touched: false,
+            mute_audible_only: false,
         }
     }
 
@@ -76,6 +108,20 @@ impl TrackFader {
         self.muting || self.mute_remaining != 0
     }
 
+    /// True while a mute or unmute fade applies only to audible outputs while
+    /// keeping the track's sidechain key tap un-faded.
+    pub(super) fn mute_audible_only(self) -> bool {
+        self.mute_audible_only && self.mute_active()
+    }
+
+    pub(super) fn mute_scale_ramp(self) -> MuteScaleRamp {
+        MuteScaleRamp {
+            current: self.mute_current,
+            target: self.mute_target,
+            remaining: self.mute_remaining,
+        }
+    }
+
     pub(super) fn reset_mute_touched(&mut self) {
         self.mute_touched = false;
     }
@@ -87,11 +133,19 @@ impl TrackFader {
     /// Ramp this track's mute multiplier smoothly to zero while the old graph
     /// retains exact source, effect, and stream-page ownership (#7600/#7601/#7602).
     pub(super) fn begin_mute(&mut self, sample_rate: u32) {
+        self.mute_audible_only = false;
         self.muting = true;
         if self.mute_target != 0.0 {
             self.mute_target = 0.0;
             self.mute_remaining = Self::fade_frames(sample_rate);
         }
+    }
+
+    /// Ramp only audible outputs to zero while preserving the post-fader
+    /// sidechain key tap at unity across a live solo transition.
+    pub(super) fn begin_mute_audible_only(&mut self, sample_rate: u32) {
+        self.begin_mute(sample_rate);
+        self.mute_audible_only = true;
     }
 
     pub(super) fn mute_ready(self) -> bool {
@@ -109,10 +163,18 @@ impl TrackFader {
 
     /// Ramp a newly unmuted track smoothly from silence to unity.
     pub(super) fn begin_unmute(&mut self, sample_rate: u32) {
+        self.mute_audible_only = false;
         self.muting = false;
         self.mute_current = 0.0;
         self.mute_target = 1.0;
         self.mute_remaining = Self::fade_frames(sample_rate);
+    }
+
+    /// Ramp only audible outputs from silence to unity while preserving an
+    /// already-active sidechain key tap across a live un-solo transition.
+    pub(super) fn begin_unmute_audible_only(&mut self, sample_rate: u32) {
+        self.begin_unmute(sample_rate);
+        self.mute_audible_only = true;
     }
 
     /// Reset mute transition state once a muted successor is installed.
@@ -122,6 +184,7 @@ impl TrackFader {
         self.mute_target = 1.0;
         self.mute_remaining = 0;
         self.mute_touched = false;
+        self.mute_audible_only = false;
     }
 
     /// Advance a mute ramp on a silent/skipped track so pre-commit mute fades
@@ -134,6 +197,9 @@ impl TrackFader {
         if steps >= self.mute_remaining {
             self.mute_current = self.mute_target;
             self.mute_remaining = 0;
+            if !self.muting {
+                self.mute_audible_only = false;
+            }
         } else {
             let fraction = steps as f32 / self.mute_remaining as f32;
             self.mute_current += (self.mute_target - self.mute_current) * fraction;
@@ -213,6 +279,18 @@ impl TrackFader {
         }
     }
 
+    /// Like `next_automated`, returning `(audible_gain, key_gain)` so an
+    /// audible-only solo/un-solo fade leaves the sidechain key gain un-faded.
+    pub(super) fn next_automated_split(&mut self, curve_gain: Frame) -> (Frame, Frame) {
+        let audible_only = self.mute_audible_only();
+        let scaled = self.next_automated(curve_gain);
+        if audible_only {
+            (scaled, self.current)
+        } else {
+            (scaled, scaled)
+        }
+    }
+
     pub(super) fn next_mute_scale(&mut self) -> f32 {
         self.mute_touched = true;
         if self.mute_remaining != 0 {
@@ -221,6 +299,9 @@ impl TrackFader {
             self.mute_remaining -= 1;
             if self.mute_remaining == 0 {
                 self.mute_current = self.mute_target;
+                if !self.muting {
+                    self.mute_audible_only = false;
+                }
             }
         }
         self.mute_current
@@ -239,6 +320,18 @@ impl TrackFader {
         }
         let scale = self.next_mute_scale();
         [self.current[0] * scale, self.current[1] * scale]
+    }
+
+    /// Like `next`, returning `(audible_gain, key_gain)` so an audible-only
+    /// solo/un-solo fade leaves the sidechain key gain un-faded.
+    pub(super) fn next_split(&mut self) -> (Frame, Frame) {
+        let audible_only = self.mute_audible_only();
+        let scaled = self.next();
+        if audible_only {
+            (scaled, self.current)
+        } else {
+            (scaled, scaled)
+        }
     }
 }
 

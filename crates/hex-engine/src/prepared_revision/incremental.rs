@@ -349,8 +349,10 @@ fn prepare_mixer_only(
         } else {
             input_muted
         };
+        let solo_muted_key_source = muted && solo.sidechain_key_only(track_index)?;
         let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
-        let local_content_enabled = (shared_source.is_none() || !input_muted) && plays_clips;
+        let local_content_enabled =
+            (shared_source.is_none() || !input_muted || solo_muted_key_source) && plays_clips;
 
         let mix_effects = compiled.mix.effects;
         let mix =
@@ -363,6 +365,7 @@ fn prepare_mixer_only(
         compiled.static_balance = track.balance();
         compiled.source_input_enabled = local_content_enabled && !track.retained_source_path();
         compiled.audio_content_enabled = local_content_enabled;
+        compiled.solo_muted_key_source = solo_muted_key_source;
 
         let gain_lane_changed = track.gain_lane() != old_track.gain_lane();
         if gain_lane_changed

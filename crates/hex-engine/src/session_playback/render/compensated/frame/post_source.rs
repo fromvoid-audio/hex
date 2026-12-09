@@ -24,6 +24,7 @@ pub(super) struct TrackOutputRouting<'a, 'cap> {
     pub(super) index: usize,
     pub(super) route: TrackRoute,
     pub(super) mixed: Frame,
+    pub(super) key: Frame,
     pub(super) detached: Option<&'a [Frame; MAX_TRACKS]>,
     pub(super) detached_sends: Option<&'a [Frame; MAX_TRACKS]>,
     pub(super) batched_sends: bool,
@@ -38,7 +39,7 @@ impl SessionPlayback {
         mut audio: [Frame; 1],
         mut generator: [Frame; 1],
         ctx: TrackPostSourceContext<'_, '_, '_>,
-    ) -> Result<Frame, SessionPlaybackError> {
+    ) -> Result<(Frame, Frame), SessionPlaybackError> {
         let TrackPostSourceContext {
             index,
             route,
@@ -267,24 +268,51 @@ impl SessionPlayback {
         } else {
             Default::default()
         };
-        let mix = if live_mixer.has_mix_override() {
-            compensation.fader_mix_override(track, index, live_mixer.gain, live_mixer.balance)
+        let mix_pair = if live_mixer.has_mix_override() {
+            compensation.fader_mix_override_split(track, index, live_mixer.gain, live_mixer.balance)
         } else {
-            compensation.fader_mix(track, index, live_gain)
+            compensation.fader_mix_split(track, index, live_gain)
         };
-        let result = if let Some(mix) = mix {
+        let result = if let Some((audible_mix, key_mix)) = mix_pair {
             let fader = &mut self.scratch.track_faders[index];
-            let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
-                fader.follow(mix.channel_gain());
-                mix
+            let (audible_mix, key_mix) = if live_gain.is_some() || live_mixer.has_mix_override() {
+                fader.follow(audible_mix.channel_gain());
+                if fader.mute_active() {
+                    let audible_only = fader.mute_audible_only();
+                    let scale = fader.next_mute_scale();
+                    let gain = audible_mix.channel_gain();
+                    let scaled = [gain[0] * scale, gain[1] * scale];
+                    (
+                        audible_mix.with_channel_gain(scaled),
+                        if audible_only {
+                            key_mix
+                        } else {
+                            key_mix.with_channel_gain(scaled)
+                        },
+                    )
+                } else {
+                    (audible_mix, key_mix)
+                }
             } else if track.has_gain_automation() || override_gain.is_some() {
-                mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
+                let (audible_gain, key_gain) =
+                    fader.next_automated_split(audible_mix.channel_gain());
+                (
+                    audible_mix.with_channel_gain(audible_gain),
+                    key_mix.with_channel_gain(key_gain),
+                )
             } else {
-                mix.with_channel_gain(fader.next())
+                let (audible_gain, key_gain) = fader.next_split();
+                (
+                    audible_mix.with_channel_gain(audible_gain),
+                    key_mix.with_channel_gain(key_gain),
+                )
             };
-            mix.apply_frame(processed)
+            (
+                audible_mix.apply_frame(processed),
+                key_mix.apply_frame(processed),
+            )
         } else {
-            [0.0; 2]
+            ([0.0; 2], [0.0; 2])
         };
         Ok(result)
     }
@@ -298,6 +326,7 @@ impl SessionPlayback {
             index,
             route,
             mixed,
+            key,
             detached,
             detached_sends,
             batched_sends,
@@ -305,18 +334,25 @@ impl SessionPlayback {
             frame_offset,
             capture,
         } = routing;
+        let tracks = self.revision.arrangement().tracks();
+        let track_is_solo_key_only = tracks[index].solo_muted_key_source();
         let compensation = self
             .compensation
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         // Only tails with an identical-graph handoff proof may
         // re-enter current authored sends and feeds.
-        let routed = if let Some(detached) = detached.as_ref() {
+        let routed_audible = if let Some(detached) = detached.as_ref() {
             [mixed[0] + detached[index][0], mixed[1] + detached[index][1]]
         } else {
             mixed
         };
-        let send_mixed = if let Some(detached_sends) = detached_sends.as_ref() {
+        let routed_key = if let Some(detached) = detached.as_ref() {
+            [key[0] + detached[index][0], key[1] + detached[index][1]]
+        } else {
+            key
+        };
+        let send_audible = if let Some(detached_sends) = detached_sends.as_ref() {
             [
                 mixed[0] + detached_sends[index][0],
                 mixed[1] + detached_sends[index][1],
@@ -324,8 +360,24 @@ impl SessionPlayback {
         } else {
             mixed
         };
+        let send_key = if let Some(detached_sends) = detached_sends.as_ref() {
+            [
+                key[0] + detached_sends[index][0],
+                key[1] + detached_sends[index][1],
+            ]
+        } else {
+            key
+        };
+        let target_preserves_key = match compensation.graph.tracks[index].output {
+            crate::signal_graph::TrackOutput::Group { target, .. }
+            | crate::signal_graph::TrackOutput::Track { target, .. } => {
+                tracks[target].solo_muted_key_source()
+                    || self.scratch.track_faders[target].mute_audible_only()
+            }
+            _ => false,
+        };
         let main = compensation
-            .route_track_output(index, routed)
+            .route_track_output_split(index, routed_audible, routed_key, target_preserves_key)
             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
         if let crate::signal_graph::TrackOutput::Return { target, .. } =
             compensation.graph.tracks[index].output
@@ -334,25 +386,37 @@ impl SessionPlayback {
             self.scratch.returns[target][return_offset][1] += main[1];
         }
         if let Some(capture) = capture.as_mut() {
+            let captured = if track_is_solo_key_only && target_preserves_key {
+                [0.0; 2]
+            } else {
+                main
+            };
             capture.add_prepared_frame(
                 owner,
                 OutputCaptureId::Track(route.id),
                 frame_offset,
-                main,
+                captured,
             )?;
         }
         for feed_index in 0..compensation.graph.tracks[index].audio_feeds.len() {
             let feed = &compensation.graph.tracks[index].audio_feeds[feed_index];
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
+            let feed_signal = if tracks[target].solo_muted_key_source()
+                || self.scratch.track_faders[target].mute_audible_only()
+            {
+                send_key
+            } else {
+                send_audible
+            };
             let sent = compensation
-                .edge(edge, [send_mixed[0] * gain, send_mixed[1] * gain])
+                .edge(edge, [feed_signal[0] * gain, feed_signal[1] * gain])
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             compensation.inputs[target][0] += sent[0];
             compensation.inputs[target][1] += sent[1];
         }
         if !batched_sends {
             let send_frame = compensation.fader_content_frame(index);
-            let compiled_track = &self.revision.arrangement().tracks()[index];
+            let compiled_track = &tracks[index];
             let return_buses = self.revision.arrangement().return_buses();
             let sample_rate = self.revision.arrangement().sample_rate();
             for send_index in 0..compensation.graph.tracks[index].sends.len() {
@@ -385,7 +449,7 @@ impl SessionPlayback {
                 };
                 let (target, edge) = (send.target, send.edge);
                 let sent = compensation
-                    .edge(edge, [send_mixed[0] * gain, send_mixed[1] * gain])
+                    .edge(edge, [send_audible[0] * gain, send_audible[1] * gain])
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 self.scratch.returns[target][return_offset][0] += sent[0];
                 self.scratch.returns[target][return_offset][1] += sent[1];
@@ -396,8 +460,8 @@ impl SessionPlayback {
                 compiled_track,
             ) {
                 let gain = self.scratch.mixer_recording.next_extra_send(sample_rate);
-                self.scratch.returns[target][return_offset][0] += send_mixed[0] * gain;
-                self.scratch.returns[target][return_offset][1] += send_mixed[1] * gain;
+                self.scratch.returns[target][return_offset][0] += send_audible[0] * gain;
+                self.scratch.returns[target][return_offset][1] += send_audible[1] * gain;
             }
         }
         Ok(())

@@ -3391,3 +3391,532 @@ fn frozen_track_retains_dormant_sidechain_until_unfrozen() {
         "unfreezing must restore the active sidechain key stage"
     );
 }
+
+#[test]
+fn soloing_sidechained_track_keeps_compressor_triggered_without_leaking_source_audio() {
+    const FRAMES: usize = 1_024;
+    const DELAY: usize = 7;
+
+    let mut f = fixture(&[&[], &[DELAY as u32]], FRAMES);
+    let dest = f.tracks[0];
+    let key = f.tracks[1];
+    for (track, samples) in [
+        (dest, vec![[0.2, -0.1]; FRAMES]),
+        (key, vec![[0.85, 0.85]; FRAMES]),
+    ] {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media.insert(asset, Audio::new(48_000, samples).unwrap());
+    }
+    let comp = insert_test_compressor(&mut f, CompressorDestination::Track);
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: comp,
+            source: Some(key),
+        }))
+        .unwrap();
+
+    // Add a Return bus fed by `key` so we also verify soloing `dest` silences
+    // `key`'s sends to Returns while keeping `key`'s sidechain detector active.
+    let Created::ReturnTrack(ret) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: key,
+            return_track: ret,
+            gain: 0.5,
+        }))
+        .unwrap();
+
+    let base_project = f.editor.project().clone();
+    let base_revision = prepare_with_compressor(&f);
+
+    // Exact oracle: `key` routed to `SendsOnly` with 0 send gain and no solo ->
+    // `dest` receives full post-fader sidechain key from `key`, while `key`
+    // contributes zero audible PCM to Main or Returns.
+    let mut oracle_editor = Editor::new(base_project.clone(), 16).unwrap();
+    oracle_editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: key,
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    oracle_editor
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: key,
+            return_track: ret,
+            gain: 0.0,
+        }))
+        .unwrap();
+    let oracle_f = Fixture {
+        editor: oracle_editor,
+        media: f.media.clone(),
+        tracks: f.tracks.clone(),
+        samples: f.samples.clone(),
+    };
+    let oracle_revision = prepare_with_compressor(&oracle_f);
+    let oracle = session(Arc::clone(&oracle_revision), FRAMES + DELAY, 64);
+
+    // Unkeyed oracle: `dest` soloed with `key` explicitly muted -> no ducking.
+    let mut muted_editor = Editor::new(base_project.clone(), 16).unwrap();
+    muted_editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: dest,
+            exclusive: false,
+        }))
+        .unwrap();
+    muted_editor
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track: key,
+            muted: true,
+        }))
+        .unwrap();
+    let muted_f = Fixture {
+        editor: muted_editor,
+        media: f.media.clone(),
+        tracks: f.tracks.clone(),
+        samples: f.samples.clone(),
+    };
+    let muted_revision = prepare_with_compressor(&muted_f);
+    let muted_solo = session(Arc::clone(&muted_revision), FRAMES + DELAY, 64);
+    assert!(
+        oracle[900][0].abs() < muted_solo[900][0].abs() * 0.5,
+        "sidechain key must meaningfully duck dest: oracle={:?} unkeyed={:?}",
+        oracle[900],
+        muted_solo[900]
+    );
+
+    // Now solo `dest` in the real project (leaving `key` un-soloed and unmuted).
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: dest,
+            exclusive: false,
+        }))
+        .unwrap();
+    let solo_revision = prepare_with_compressor(&f);
+    let incremental_revision = Arc::new(
+        PreparedRevision::try_prepare_incremental(
+            &base_project,
+            f.editor.project(),
+            &base_revision,
+        )
+        .unwrap()
+        .expect("solo toggle must stay on incremental mixer-only fast path"),
+    );
+
+    for (label, rev) in [
+        ("full", Arc::clone(&solo_revision)),
+        ("incremental", Arc::clone(&incremental_revision)),
+    ] {
+        // Scalar (block=1), block (block=256), and offline Renderer must all match
+        // the exact SendsOnly oracle bit-for-bit.
+        let scalar = session(Arc::clone(&rev), FRAMES + DELAY, 1);
+        let batched = session(Arc::clone(&rev), FRAMES + DELAY, 256);
+        let mut legacy = vec![[0.0; 2]; FRAMES + DELAY];
+        let mut renderer = Renderer::new(rev.arrangement());
+        renderer.play();
+        renderer.render(&mut legacy).unwrap();
+        assert_eq!(scalar, oracle, "{label}: scalar solo must match oracle");
+        assert_eq!(batched, oracle, "{label}: block solo must match oracle");
+        assert_eq!(legacy, oracle, "{label}: offline solo must match oracle");
+    }
+
+    // Verify track and return captures for `key` and `ret` stay silent while `dest` ducks.
+    for block in [1usize, 64] {
+        let mut playback = SessionPlayback::new(Arc::clone(&solo_revision)).unwrap();
+        let ids = [
+            crate::OutputCaptureId::Track(dest),
+            crate::OutputCaptureId::Track(key),
+            crate::OutputCaptureId::Return(ret),
+        ];
+        let plan = playback.output_capture_plan(&ids, block).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut main_out = vec![[0.0; 2]; FRAMES + DELAY];
+        let mut key_cap = vec![[0.0; 2]; FRAMES + DELAY];
+        let mut ret_cap = vec![[0.0; 2]; FRAMES + DELAY];
+        let mut dest_cap = vec![[0.0; 2]; FRAMES + DELAY];
+        for start in (0..FRAMES + DELAY).step_by(block) {
+            let end = (start + block).min(FRAMES + DELAY);
+            let mut buffers: [&mut [Frame]; 3] = [
+                &mut dest_cap[start..end],
+                &mut key_cap[start..end],
+                &mut ret_cap[start..end],
+            ];
+            playback
+                .render_with_capture(
+                    &mut main_out[start..end],
+                    &mut crate::OutputCapture::new(&plan, &mut buffers),
+                )
+                .unwrap();
+        }
+        assert_eq!(main_out, oracle, "block={block}: main must match oracle");
+        assert_eq!(dest_cap, oracle, "block={block}: dest capture must match");
+        assert!(
+            key_cap.iter().all(|&s| s == [0.0; 2]),
+            "block={block}: solo-muted sidechain source capture must stay silent"
+        );
+        assert!(
+            ret_cap.iter().all(|&s| s == [0.0; 2]),
+            "block={block}: solo-muted sidechain source sends must stay silent"
+        );
+    }
+
+    // Explicitly muting `key` while `dest` is soloed must stop triggering the sidechain
+    // across scalar, block, and offline renderers.
+    let muted_scalar = session(Arc::clone(&muted_revision), FRAMES + DELAY, 1);
+    let muted_block = session(Arc::clone(&muted_revision), FRAMES + DELAY, 256);
+    let mut muted_legacy = vec![[0.0; 2]; FRAMES + DELAY];
+    let mut renderer = Renderer::new(muted_revision.arrangement());
+    renderer.play();
+    renderer.render(&mut muted_legacy).unwrap();
+    assert_eq!(muted_scalar, muted_solo);
+    assert_eq!(muted_block, muted_solo);
+    assert_eq!(muted_legacy, muted_solo);
+}
+
+#[test]
+fn soloing_track_sidechained_to_group_bus_keeps_group_trigger_without_leaking_children() {
+    const FRAMES: usize = 768;
+
+    let mut f = fixture(&[&[], &[], &[]], FRAMES);
+    let bass = f.tracks[0];
+    let kick = f.tracks[1];
+    let snare = f.tracks[2];
+    for (track, samples) in [
+        (bass, vec![[0.25, -0.25]; FRAMES]),
+        (kick, vec![[0.6, 0.6]; FRAMES]),
+        (snare, vec![[0.35, -0.35]; FRAMES]),
+    ] {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media.insert(asset, Audio::new(48_000, samples).unwrap());
+    }
+    let Created::Track(drums) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[kick, snare]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let comp = insert_test_compressor(&mut f, CompressorDestination::Track);
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: comp,
+            source: Some(drums),
+        }))
+        .unwrap();
+
+    // Oracle: `drums` routed to `SendsOnly` with nothing soloed.
+    let mut oracle_editor = Editor::new(f.editor.project().clone(), 16).unwrap();
+    oracle_editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: drums,
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    let oracle_f = Fixture {
+        editor: oracle_editor,
+        media: f.media.clone(),
+        tracks: f.tracks.clone(),
+        samples: f.samples.clone(),
+    };
+    let oracle = session(prepare_with_compressor(&oracle_f), FRAMES, 64);
+
+    // Solo `bass`: both `kick` and `snare` feed `drums` to trigger `bass`'s
+    // compressor, while `drums` stays silent on Main.
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: bass,
+            exclusive: false,
+        }))
+        .unwrap();
+    let solo_rev = prepare_with_compressor(&f);
+    let scalar = session(Arc::clone(&solo_rev), FRAMES, 1);
+    let batched = session(Arc::clone(&solo_rev), FRAMES, 128);
+    let mut legacy = vec![[0.0; 2]; FRAMES];
+    let mut renderer = Renderer::new(solo_rev.arrangement());
+    renderer.play();
+    renderer.render(&mut legacy).unwrap();
+    assert_eq!(scalar, oracle);
+    assert_eq!(batched, oracle);
+    assert_eq!(legacy, oracle);
+
+    // Now retarget `bass`'s sidechain directly to `kick` and solo BOTH `bass`
+    // and `snare` (leaving `kick` un-soloed inside the now-audible `drums` group):
+    // `kick` must trigger `bass`'s compressor WITHOUT leaking into `drums` or Main!
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: comp,
+            source: Some(kick),
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: snare,
+            exclusive: false,
+        }))
+        .unwrap();
+    let mut direct_oracle_editor = Editor::new(f.editor.project().clone(), 16).unwrap();
+    direct_oracle_editor
+        .execute(Command::from(hex_project::TrackCommand::ClearAllSolos))
+        .unwrap();
+    direct_oracle_editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: kick,
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    let direct_oracle_f = Fixture {
+        editor: direct_oracle_editor,
+        media: f.media.clone(),
+        tracks: f.tracks.clone(),
+        samples: f.samples.clone(),
+    };
+    let direct_oracle = session(prepare_with_compressor(&direct_oracle_f), FRAMES, 64);
+    let direct_rev = prepare_with_compressor(&f);
+    assert_eq!(session(Arc::clone(&direct_rev), FRAMES, 1), direct_oracle);
+    assert_eq!(session(Arc::clone(&direct_rev), FRAMES, 128), direct_oracle);
+}
+
+#[test]
+fn soloing_track_preserves_main_and_return_sidechain_keys_without_source_leak() {
+    const FRAMES: usize = 768;
+
+    for destination in [CompressorDestination::Return, CompressorDestination::Main] {
+        let mut f = fixture(&[&[], &[]], FRAMES);
+        let dest = f.tracks[0];
+        let key = f.tracks[1];
+        for (track, samples) in [
+            (dest, vec![[0.2, -0.15]; FRAMES]),
+            (key, vec![[0.8, 0.8]; FRAMES]),
+        ] {
+            let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+            f.media.insert(asset, Audio::new(48_000, samples).unwrap());
+        }
+        let comp = insert_test_compressor(&mut f, destination);
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+                device: comp,
+                source: Some(key),
+            }))
+            .unwrap();
+
+        let mut oracle_editor = Editor::new(f.editor.project().clone(), 16).unwrap();
+        oracle_editor
+            .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+                track: key,
+                destination: hex_project::TrackOutputDestination::SendsOnly,
+            }))
+            .unwrap();
+        let oracle_f = Fixture {
+            editor: oracle_editor,
+            media: f.media.clone(),
+            tracks: f.tracks.clone(),
+            samples: f.samples.clone(),
+        };
+        let oracle = session(prepare_with_compressor(&oracle_f), FRAMES, 64);
+
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                track: dest,
+                exclusive: false,
+            }))
+            .unwrap();
+        let solo_rev = prepare_with_compressor(&f);
+        assert_eq!(
+            session(Arc::clone(&solo_rev), FRAMES, 1),
+            oracle,
+            "{destination:?}: scalar solo must match oracle"
+        );
+        assert_eq!(
+            session(Arc::clone(&solo_rev), FRAMES, 128),
+            oracle,
+            "{destination:?}: block solo must match oracle"
+        );
+    }
+}
+
+#[test]
+fn live_solo_and_unsolo_fade_source_smoothly_without_interrupting_sidechain_ducking() {
+    const FRAMES: usize = 4_096;
+    const BLOCK: usize = 64;
+    const SIG_DEST: Frame = [0.25, -0.25];
+    const SIG_KEY: Frame = [0.8, 0.8];
+
+    let mut f = fixture(&[&[], &[]], FRAMES);
+    let dest = f.tracks[0];
+    let key = f.tracks[1];
+    for (track, sample) in [(dest, SIG_DEST), (key, SIG_KEY)] {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media
+            .insert(asset, Audio::new(48_000, vec![sample; FRAMES]).unwrap());
+    }
+    let comp = insert_test_compressor(&mut f, CompressorDestination::Track);
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: comp,
+            source: Some(key),
+        }))
+        .unwrap();
+
+    let base_rev = prepare_with_compressor(&f);
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: dest,
+            exclusive: false,
+        }))
+        .unwrap();
+    let solo_rev = prepare_with_compressor(&f);
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: dest,
+            exclusive: false,
+        }))
+        .unwrap();
+    let unsolo_rev = prepare_with_compressor(&f);
+
+    // Exact uninterrupted ducked reference curve of `dest` alone across the
+    // entire timeline so we can verify bit-exact envelope continuity through
+    // both live solo and live un-solo transitions.
+    let ref_dest = session(Arc::clone(&solo_rev), FRAMES, BLOCK);
+    assert!(
+        ref_dest[1_023][0].abs() < SIG_DEST[0].abs() * 0.5,
+        "dest must be strongly ducked: ref_dest={:?}",
+        ref_dest[1_023]
+    );
+
+    // 1. Play un-soloed for 1024 frames.
+    let mut active = SessionPlayback::new(Arc::clone(&base_rev)).unwrap();
+    active.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut warmup = vec![[0.0; 2]; 1_024];
+    for chunk in warmup.chunks_mut(BLOCK) {
+        active.render(chunk).unwrap();
+    }
+    let expected_pre_solo = [
+        ref_dest[1_023][0] + SIG_KEY[0],
+        ref_dest[1_023][1] + SIG_KEY[1],
+    ];
+    assert!(
+        (warmup[1_023][0] - expected_pre_solo[0]).abs() < 1e-6,
+        "pre-solo sum mismatch: actual={:?} expected={:?}",
+        warmup[1_023],
+        expected_pre_solo
+    );
+
+    // 2. Live-solo `dest` with smooth pre-commit mute fade on `key`.
+    let mut solo_cand = SessionPlayback::new(Arc::clone(&solo_rev)).unwrap();
+    let mut fade_out_pcm = Vec::new();
+    let mut dest_fade_cap = Vec::new();
+    let dest_ids = [crate::OutputCaptureId::Track(dest)];
+    let old_plan = active.output_capture_plan(&dest_ids, BLOCK).unwrap();
+    loop {
+        match solo_cand.advance_mute_fade_from(&mut active).unwrap() {
+            crate::session_playback::NativeRemovalProgress::Ready => break,
+            crate::session_playback::NativeRemovalProgress::Fading => {
+                let mut main_block = [[0.0; 2]; BLOCK];
+                let mut dest_block = [[0.0; 2]; BLOCK];
+                let mut views: [&mut [Frame]; 1] = [&mut dest_block];
+                active
+                    .render_with_capture(
+                        &mut main_block,
+                        &mut crate::OutputCapture::new(&old_plan, &mut views),
+                    )
+                    .unwrap();
+                fade_out_pcm.extend_from_slice(&main_block);
+                dest_fade_cap.extend_from_slice(&dest_block);
+                assert!(fade_out_pcm.len() <= 1_024, "solo fade did not finish");
+            }
+            crate::session_playback::NativeRemovalProgress::NotApplicable => {
+                panic!("live solo must use smooth mute fade on un-soloed sidechain source");
+            }
+        }
+    }
+    solo_cand.try_inherit_state_from(&mut active).unwrap();
+
+    // Render post-commit soloed audio and capture `dest`.
+    let new_plan = solo_cand.output_capture_plan(&dest_ids, BLOCK).unwrap();
+    let mut post_solo = vec![[0.0; 2]; 512];
+    let mut post_dest = vec![[0.0; 2]; 512];
+    for start in (0..512).step_by(BLOCK) {
+        let mut views: [&mut [Frame]; 1] = [&mut post_dest[start..start + BLOCK]];
+        solo_cand
+            .render_with_capture(
+                &mut post_solo[start..start + BLOCK],
+                &mut crate::OutputCapture::new(&new_plan, &mut views),
+            )
+            .unwrap();
+    }
+
+    // Verify `dest` matched the uninterrupted ducked reference curve across
+    // the entire fade-out AND commit cut with zero dip or jump!
+    let solo_start = 1_024usize;
+    for (i, &sample) in dest_fade_cap.iter().chain(&post_dest).enumerate() {
+        let expected = ref_dest[solo_start + i];
+        assert!(
+            (sample[0] - expected[0]).abs() < 1e-6 && (sample[1] - expected[1]).abs() < 1e-6,
+            "sidechain ducking glitched during live solo at frame {i}: actual={sample:?} expected={expected:?}"
+        );
+    }
+    // Verify Main faded smoothly from `dest + key` to `dest` without clicks.
+    let max_step = SIG_KEY[0] / 240.0 + 1e-3;
+    let mut prev = warmup[1_023];
+    for (i, &sample) in fade_out_pcm.iter().chain(&post_solo[..BLOCK]).enumerate() {
+        assert!(
+            (sample[0] - prev[0]).abs() <= max_step && (sample[1] - prev[1]).abs() <= max_step,
+            "click during live solo fade at frame {i}: prev={prev:?} cur={sample:?}"
+        );
+        prev = sample;
+    }
+    let post_solo_end_frame = solo_start + fade_out_pcm.len() + 511;
+    assert!(
+        (post_solo[511][0] - ref_dest[post_solo_end_frame][0]).abs() < 1e-6,
+        "post-solo must match ducked dest alone"
+    );
+
+    // 3. Live un-solo `dest`: `key` fades back in smoothly on Main while `dest`
+    // continues matching the uninterrupted ducked reference curve with zero dip!
+    let mut unsolo_cand = SessionPlayback::new(Arc::clone(&unsolo_rev)).unwrap();
+    unsolo_cand.try_inherit_state_from(&mut solo_cand).unwrap();
+    let unsolo_plan = unsolo_cand.output_capture_plan(&dest_ids, BLOCK).unwrap();
+    let mut fade_in_pcm = vec![[0.0; 2]; 512];
+    let mut unsolo_dest = vec![[0.0; 2]; 512];
+    for start in (0..512).step_by(BLOCK) {
+        let mut views: [&mut [Frame]; 1] = [&mut unsolo_dest[start..start + BLOCK]];
+        unsolo_cand
+            .render_with_capture(
+                &mut fade_in_pcm[start..start + BLOCK],
+                &mut crate::OutputCapture::new(&unsolo_plan, &mut views),
+            )
+            .unwrap();
+    }
+    let unsolo_start = post_solo_end_frame + 1;
+    for (i, &sample) in unsolo_dest.iter().enumerate() {
+        let expected = ref_dest[unsolo_start + i];
+        assert!(
+            (sample[0] - expected[0]).abs() < 1e-6 && (sample[1] - expected[1]).abs() < 1e-6,
+            "sidechain ducking glitched during live un-solo at frame {i}: actual={sample:?} expected={expected:?}"
+        );
+    }
+    let mut prev = post_solo[511];
+    for (i, &sample) in fade_in_pcm.iter().enumerate() {
+        assert!(
+            (sample[0] - prev[0]).abs() <= max_step && (sample[1] - prev[1]).abs() <= max_step,
+            "click during live un-solo fade at frame {i}: prev={prev:?} cur={sample:?}"
+        );
+        prev = sample;
+    }
+    let final_frame = unsolo_start + 511;
+    let expected_unsolo_sum = [
+        ref_dest[final_frame][0] + SIG_KEY[0],
+        ref_dest[final_frame][1] + SIG_KEY[1],
+    ];
+    assert!((fade_in_pcm[511][0] - expected_unsolo_sum[0]).abs() < 1e-6);
+}
