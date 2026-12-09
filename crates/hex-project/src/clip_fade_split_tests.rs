@@ -258,3 +258,296 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
         (0, 80, 0, 0, 0, 30)
     );
 }
+
+#[test]
+fn delete_time_range_on_outer_fade_clips_anchors_surviving_fades_to_corners() {
+    for mode in ["plain", "pitched", "warped"] {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Imported { track, clip, .. } = editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: "clip".into(),
+                path: "clip.wav".into(),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        match mode {
+            "plain" => {}
+            "pitched" => {
+                editor
+                    .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                        clip,
+                        cents: 120,
+                    }))
+                    .unwrap();
+            }
+            "warped" => {
+                let settings = crate::default_audio_warp(
+                    editor.project().clip(clip).unwrap(),
+                    editor.project().tempo_map(),
+                    crate::WarpMode::Beats {
+                        preserve: crate::BeatsPreserve::Transients,
+                        tail: crate::BeatsTail::Forward,
+                        decay: 100,
+                    },
+                )
+                .unwrap();
+                editor
+                    .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings),
+                    }))
+                    .unwrap();
+                editor
+                    .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: true,
+                    }))
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let fade = ClipFade::new(96_000, 0, 12_000, 14_000)
+            .unwrap()
+            .with_shape(0, 0, -250, 300)
+            .unwrap()
+            .with_curve_positions(400, 650)
+            .unwrap()
+            .with_curve_laws([ClipFade::DEFAULT_S_CURVE, ClipFade::DEFAULT_S_CURVE]);
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade,
+            }))
+            .unwrap();
+        let before = editor.project().clip(clip).unwrap().clone();
+
+        // 1. Delete the right end (covering the entire fade-out).
+        editor
+            .execute(Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: crate::TimeRange::new(vec![track], 72_000, 120_000).unwrap(),
+            }))
+            .unwrap();
+        let left = editor.project().clip(clip).unwrap();
+        let left_fade = left.retained_fade();
+        assert_eq!(
+            (
+                left.duration(),
+                left_fade.offset(),
+                left_fade.span(),
+                left_fade.in_start(),
+                left_fade.out_end_offset(),
+                left_fade.fade_in(),
+                left_fade.fade_out(),
+                left_fade.in_curve(),
+                left_fade.in_position(),
+                left_fade.curve_laws(),
+            ),
+            (
+                72_000,
+                0,
+                72_000,
+                0,
+                0,
+                12_000,
+                0,
+                -250,
+                400,
+                [ClipFade::DEFAULT_S_CURVE, crate::FadeCurveLaw::Linear],
+            ),
+            "right-end delete ({mode})"
+        );
+        if let Some(outer) = left
+            .projected_outer_fade(editor.project().tempo_map())
+            .unwrap()
+        {
+            for frame in [0, 6_000, 11_999, 60_000, 71_999] {
+                assert_eq!(
+                    outer.gain_at(frame).unwrap(),
+                    left_fade.gain_at(frame),
+                    "right-end delete ({mode}) frame {frame}"
+                );
+            }
+        }
+        assert!(editor.undo());
+        assert_eq!(editor.project().clip(clip).unwrap(), &before);
+
+        // 2. Delete the left end (covering the entire fade-in).
+        editor
+            .execute(Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: crate::TimeRange::new(vec![track], 0, 24_000).unwrap(),
+            }))
+            .unwrap();
+        let right = editor.project().clip(clip).unwrap();
+        let right_fade = right.retained_fade();
+        assert_eq!(
+            (
+                right.start(),
+                right.duration(),
+                right_fade.offset(),
+                right_fade.span(),
+                right_fade.in_start(),
+                right_fade.out_end_offset(),
+                right_fade.fade_in(),
+                right_fade.fade_out(),
+                right_fade.out_curve(),
+                right_fade.out_position(),
+                right_fade.curve_laws(),
+            ),
+            (
+                24_000,
+                72_000,
+                0,
+                72_000,
+                0,
+                0,
+                0,
+                14_000,
+                300,
+                650,
+                [crate::FadeCurveLaw::Linear, ClipFade::DEFAULT_S_CURVE],
+            ),
+            "left-end delete ({mode})"
+        );
+        if let Some(outer) = right
+            .projected_outer_fade(editor.project().tempo_map())
+            .unwrap()
+        {
+            for local in [0, 12_000, 58_000, 65_000, 71_999] {
+                assert_eq!(
+                    outer.gain_at(right.start() + local).unwrap(),
+                    right_fade.gain_at(local),
+                    "left-end delete ({mode}) local {local}"
+                );
+            }
+        }
+        assert!(editor.undo());
+
+        // 3. Delete the middle (producing two corner-anchored halves).
+        editor
+            .execute(Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: crate::TimeRange::new(vec![track], 36_000, 60_000).unwrap(),
+            }))
+            .unwrap();
+        let clips = editor.project().track(track).unwrap().clips();
+        assert_eq!(clips.len(), 2, "middle delete ({mode})");
+        assert_eq!(
+            (
+                clips[0].retained_fade().offset(),
+                clips[0].retained_fade().span(),
+                clips[0].retained_fade().fade_in(),
+                clips[0].retained_fade().fade_out(),
+            ),
+            (0, 36_000, 12_000, 0),
+            "middle delete left ({mode})"
+        );
+        assert_eq!(
+            (
+                clips[1].retained_fade().offset(),
+                clips[1].retained_fade().span(),
+                clips[1].retained_fade().fade_in(),
+                clips[1].retained_fade().fade_out(),
+            ),
+            (0, 36_000, 0, 14_000),
+            "middle delete right ({mode})"
+        );
+    }
+}
+
+#[test]
+fn visible_corner_fade_omits_hidden_ramps_on_retained_section_fragments() {
+    for musical in [false, true] {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: "clip".into(),
+                path: "clip.wav".into(),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        editor
+            .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 100,
+            }))
+            .unwrap();
+        if musical {
+            editor
+                .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                }))
+                .unwrap();
+        }
+        let fade = ClipFade::new(96_000, 0, 10_000, 12_000)
+            .unwrap()
+            .with_curve_laws([ClipFade::DEFAULT_S_CURVE, ClipFade::DEFAULT_S_CURVE]);
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade,
+            }))
+            .unwrap();
+        let tempo = editor.project().tempo_map();
+        let original = editor.project().clip(clip).unwrap();
+
+        // Retained left fragment [0, 72_000) excludes the fade-out [84_000, 96_000).
+        let left =
+            crate::edit::retained_audio_fragment(original, 0, 72_000, crate::ClipId(100), tempo)
+                .unwrap();
+        let left_visible = left.visible_corner_fade(tempo).unwrap();
+        assert_eq!(
+            (
+                left_visible.offset(),
+                left_visible.span(),
+                left_visible.fade_in(),
+                left_visible.fade_out(),
+            ),
+            (0, 72_000, 10_000, 0),
+            "section left fragment (musical={musical})"
+        );
+
+        // Retained right fragment [24_000, 96_000) excludes the fade-in [0, 10_000).
+        let right = crate::edit::retained_audio_fragment(
+            original,
+            24_000,
+            96_000,
+            crate::ClipId(101),
+            tempo,
+        )
+        .unwrap();
+        let right_visible = right.visible_corner_fade(tempo).unwrap();
+        assert_eq!(
+            (
+                right_visible.offset(),
+                right_visible.span(),
+                right_visible.fade_in(),
+                right_visible.fade_out(),
+            ),
+            (0, 72_000, 0, 12_000),
+            "section right fragment (musical={musical})"
+        );
+
+        // Retained middle fragment [24_000, 72_000) excludes both ramps.
+        let middle = crate::edit::retained_audio_fragment(
+            original,
+            24_000,
+            72_000,
+            crate::ClipId(102),
+            tempo,
+        )
+        .unwrap();
+        let middle_visible = middle.visible_corner_fade(tempo).unwrap();
+        assert!(
+            middle_visible.is_neutral(),
+            "section middle fragment must be neutral (musical={musical})"
+        );
+    }
+}

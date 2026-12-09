@@ -376,32 +376,49 @@ impl ClipFade {
     /// outside that visible segment.
     pub(crate) fn fit_segment_to_corners(self, duration: u64) -> Result<Self, Invalid> {
         self.validate_segment(duration)?;
+        let vis_start = self.offset;
+        let vis_end = self.offset.saturating_add(duration).min(self.span);
+        self.fit_visible_domain_to_corners(duration, vis_start, vis_end)
+    }
+    /// Fit the visible authored-domain interval `[vis_start, vis_end)` of this
+    /// fade strictly to local corners (`offset == 0`, `span == duration`,
+    /// `in_start == 0`, `out_end_offset == 0`), discarding ramps and floors
+    /// that lie entirely outside `[vis_start, vis_end)`.
+    pub(crate) fn fit_visible_domain_to_corners(
+        self,
+        duration: u64,
+        vis_start: u64,
+        vis_end: u64,
+    ) -> Result<Self, Invalid> {
+        if vis_start >= vis_end {
+            return Self::neutral(duration);
+        }
         let [in_law, out_law] = self.laws;
-        let fade_in = if self.offset == 0 {
+        let in_end = self.in_start.saturating_add(self.fade_in);
+        let fade_in = if self.fade_in == 0 || vis_end <= self.in_start || vis_start >= in_end {
+            0
+        } else if vis_start <= self.in_start && vis_end >= in_end {
             self.fade_in
         } else {
-            self.in_start
-                .saturating_add(self.fade_in)
-                .saturating_sub(self.offset)
+            in_end.min(vis_end) - self.in_start.max(vis_start)
         }
         .min(duration);
-        let vis_end = self.offset.saturating_add(duration).min(self.span);
         let out_end = self.span.saturating_sub(self.out_end_offset);
         let out_start = out_end.saturating_sub(self.fade_out);
-        let fade_out = if self.offset == 0 && self.span == duration && self.out_end_offset == 0 {
+        let fade_out = if self.fade_out == 0 || vis_end <= out_start || vis_start >= out_end {
+            0
+        } else if vis_start <= out_start && vis_end >= out_end {
             self.fade_out
-        } else if vis_end <= out_end {
-            vis_end.saturating_sub(out_start)
         } else {
-            self.fade_out
+            out_end.min(vis_end) - out_start.max(vis_start)
         }
         .min(duration);
-        let in_floor = if fade_in > 0 || self.offset <= self.in_start {
+        let in_floor = if fade_in > 0 || (vis_start <= self.in_start && vis_end > self.in_start) {
             self.in_floor
         } else {
             0
         };
-        let out_floor = if fade_out > 0 || vis_end >= out_end {
+        let out_floor = if fade_out > 0 || (vis_start < out_end && vis_end >= out_end) {
             self.out_floor
         } else {
             0

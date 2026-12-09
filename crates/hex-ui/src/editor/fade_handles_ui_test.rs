@@ -2593,3 +2593,155 @@ fn muted_clip_hides_fade_handles_and_refuses_fade_controls(cx: &mut TestAppConte
         "unmuted clip should expose fade handles again"
     );
 }
+
+#[gpui::test]
+fn deleting_end_of_faded_edited_clip_clears_ghost_handles_and_preserves_surviving_fade_shade(
+    cx: &mut TestAppContext,
+) {
+    // 1. DeleteTimeRange on a pitched/outer-fade clip with fade-out only removes
+    //    the cut-edge fade and leaves no ghost fade-out diamond or inset handle.
+    let (project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let mut model = hex_project::Editor::new(project, 16).unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 120,
+        }))
+        .unwrap();
+    let duration = model.project().clip(clip).unwrap().duration();
+    let fade_out_only = ClipFade::new(duration, 0, 0, 16_000)
+        .unwrap()
+        .with_curve_laws([hex_project::FadeCurveLaw::Linear, ClipFade::DEFAULT_S_CURVE]);
+    model
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: fade_out_only,
+            },
+        ))
+        .unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
+            range: hex_project::TimeRange::new(vec![track], duration - 24_000, duration + 24_000)
+                .unwrap(),
+        }))
+        .unwrap();
+    let (handle, _) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    key(&mut visual, true, "f");
+    let shade_sel: &'static str =
+        Box::leak(format!("clip-fade-shade-{}", clip.value()).into_boxed_str());
+    let out_curve_sel: &'static str =
+        Box::leak(format!("fade-out-curve-{}", clip.value()).into_boxed_str());
+    let out_top_sel: &'static str =
+        Box::leak(format!("fade-out-top-{}", clip.value()).into_boxed_str());
+    let out_bottom_sel: &'static str =
+        Box::leak(format!("fade-out-bottom-{}", clip.value()).into_boxed_str());
+    assert!(
+        visual.debug_bounds(shade_sel).is_none(),
+        "cut-off fade-out must not paint a fade shade"
+    );
+    assert!(
+        visual.debug_bounds(out_curve_sel).is_none(),
+        "cut-off fade-out must not paint a ghost fade-out curve handle"
+    );
+    let out_top = visual.debug_bounds(out_top_sel).expect("out-top handle");
+    let out_bottom = visual
+        .debug_bounds(out_bottom_sel)
+        .expect("out-bottom handle");
+    assert!(
+        (f32::from(out_top.center().x) - f32::from(out_bottom.center().x)).abs() <= 1.0,
+        "neutral cut right edge must keep fade-out-top aligned with fade-out-bottom"
+    );
+
+    // 2. DeleteTimeRange on a clip with both fade-in and fade-out keeps the
+    //    surviving fade-in shade and curve handle while clearing fade-out.
+    assert!(model.undo());
+    let both = ClipFade::new(duration, 0, 16_000, 16_000)
+        .unwrap()
+        .with_curve_laws([ClipFade::DEFAULT_S_CURVE, ClipFade::DEFAULT_S_CURVE]);
+    model
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade: both },
+        ))
+        .unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
+            range: hex_project::TimeRange::new(vec![track], duration - 24_000, duration + 24_000)
+                .unwrap(),
+        }))
+        .unwrap();
+    let (handle2, _) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual2 = VisualTestContext::from_window(handle2, cx);
+    visual2.run_until_parked();
+    key(&mut visual2, true, "f");
+    let in_curve_sel: &'static str =
+        Box::leak(format!("fade-in-curve-{}", clip.value()).into_boxed_str());
+    assert!(
+        visual2.debug_bounds(shade_sel).is_some(),
+        "surviving fade-in must keep rendering fade shading"
+    );
+    assert!(
+        visual2.debug_bounds(in_curve_sel).is_some(),
+        "surviving fade-in must keep its curve handle"
+    );
+    assert!(
+        visual2.debug_bounds(out_curve_sel).is_none(),
+        "deleted fade-out must not paint a ghost curve handle"
+    );
+
+    // 3. Even when an arrangement section delete preserves a retained outer
+    //    domain whose fade-out lies outside the surviving clip, handles must
+    //    match the visible (neutral) envelope rather than showing ghost handles.
+    assert!(model.undo());
+    model
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: fade_out_only,
+            },
+        ))
+        .unwrap();
+    let hex_project::Created::ArrangementSection(section) = model
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "tail".into(),
+                color: hex_project::ElementColor::default(),
+                start: hex_project::BeatTime::from_quarters(3).unwrap(),
+                end: hex_project::BeatTime::from_quarters(5).unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    model
+        .execute(Command::from(
+            hex_project::SectionCommand::DeleteArrangementSection(section),
+        ))
+        .unwrap();
+    let (handle3, _) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual3 = VisualTestContext::from_window(handle3, cx);
+    visual3.run_until_parked();
+    key(&mut visual3, true, "f");
+    assert!(
+        visual3.debug_bounds(shade_sel).is_none(),
+        "section-trimmed outer clip with hidden fade-out has no visible shade"
+    );
+    assert!(
+        visual3.debug_bounds(out_curve_sel).is_none(),
+        "section-trimmed outer clip with hidden fade-out must not paint ghost fade-out curve handle"
+    );
+    let out_top3 = visual3.debug_bounds(out_top_sel).expect("out-top handle");
+    let out_bottom3 = visual3
+        .debug_bounds(out_bottom_sel)
+        .expect("out-bottom handle");
+    assert!(
+        (f32::from(out_top3.center().x) - f32::from(out_bottom3.center().x)).abs() <= 1.0,
+        "section-trimmed clip with hidden fade-out must keep fade-out-top at the corner"
+    );
+}

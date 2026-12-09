@@ -85,15 +85,19 @@ impl EditorView {
             return None;
         }
         // Hover and held `f` share these local controls, so the hovered clip
-        // shows exactly the corner-anchored handle set that `f` shows.
-        let controls = fade.reanchor_to_corners(clip.duration()).ok()?;
+        // shows only the corner-anchored ramps actually visible on this clip.
+        let project = &self.state.as_ref()?.project;
+        let tempo = project.tempo_map();
+        let controls = if let Some(preview_fade) = preview {
+            preview_fade.reanchor_to_corners(clip.duration()).ok()?
+        } else {
+            clip.visible_corner_fade(tempo).ok()?
+        };
         let reanchors = clip.audio_edit().is_some()
             || fade.offset() != 0
             || fade.span() != clip.duration()
             || fade.in_start() != 0
             || fade.out_end_offset() != 0;
-        let project = &self.state.as_ref()?.project;
-        let tempo = project.tempo_map();
         let outer = if let Some(fade) =
             preview.filter(|_| project.arrangement_fade_edit_uses_outer(clip))
         {

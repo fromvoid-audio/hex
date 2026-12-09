@@ -50,6 +50,44 @@ impl Clip {
         self.with_authored_outer_fade(tempo, fade)
     }
 
+    /// Corner-anchored local fade reflecting only the ramps visible inside this
+    /// clip's `[start, start + duration)` window. Hidden ramps from retained
+    /// section or split domains are omitted rather than re-materialized at corners.
+    pub fn visible_corner_fade(&self, tempo: &TempoMap) -> Result<ClipFade, Invalid> {
+        let fade = self.retained_fade();
+        if fade.is_neutral() {
+            return ClipFade::neutral(self.duration);
+        }
+        if let Some(outer) = self.projected_outer_fade(tempo)? {
+            let end = self
+                .start
+                .checked_add(self.duration)
+                .ok_or(Invalid("timeline end overflow"))?;
+            let Some(vis_end) = outer.domain_position_at_frame(end)? else {
+                return ClipFade::neutral(self.duration);
+            };
+            let vis_start = outer
+                .domain_position_at_frame(self.start)?
+                .unwrap_or(fade.offset());
+            return fade.fit_visible_domain_to_corners(self.duration, vis_start, vis_end);
+        }
+        if let Some(edit) = self.audio_edit() {
+            if edit.placement.is_none() && edit.content_view.is_none() {
+                let (_, _, view_start, view_end) = edit.projected_domain(tempo)?;
+                let projected = edit.projected_fade(tempo)?;
+                let Some(vis_end) = projected.domain_position_at_frame(view_end)? else {
+                    return ClipFade::neutral(self.duration);
+                };
+                let vis_start = projected
+                    .domain_position_at_frame(view_start)?
+                    .unwrap_or(fade.offset());
+                return fade.fit_visible_domain_to_corners(self.duration, vis_start, vis_end);
+            }
+            return fade.reanchor_to_corners(self.duration);
+        }
+        fade.fit_segment_to_corners(self.duration)
+    }
+
     /// Project an explicitly Outer instance fade.
     /// Legacy roots and ordinary clips return None; their existing fade paths
     /// remain unchanged. Callers must separately admit/prepare supported state.

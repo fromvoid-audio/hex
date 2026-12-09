@@ -5,7 +5,8 @@ mod device;
 mod track;
 
 pub(crate) use clip::{
-    interval_valid, preview_edge_trim, retained_audio_fragment, split_clip_at, split_clip_at_tempo,
+    interval_valid, preview_edge_trim, retained_audio_fragment, split_audio_fragment,
+    split_clip_at, split_clip_at_tempo,
 };
 pub use command::{
     AutomationCommand, CapturedNoteBatch, ClipCommand, Command, Created, DeviceCommand,
