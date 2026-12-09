@@ -57,5 +57,7 @@ pub(super) fn preview(
         play_start_position: Some(position),
         content_override: Some(content),
         outer_start: None,
+        loop_range: clip.audio_edit().and_then(|edit| edit.loop_range),
+        repeat_lead_in: None,
     })
 }

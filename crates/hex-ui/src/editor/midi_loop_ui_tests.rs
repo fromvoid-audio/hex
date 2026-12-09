@@ -205,12 +205,12 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
     }
 }
 #[gpui::test]
-fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edits(
+fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independent(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
-    // Reproduce an unlooped Arrangement clip trimmed longer than its source/loop markers:
-    // arr = 4b, src = 1.25b, loop_end = 0.5b, loop = off.
+    // Unlooped Arrangement clip with a shorter retained loop brace:
+    // arr = 4b, src = 1.25b, loop = 0..0.5b, loop = off.
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
             hex_project::MidiCommand::SetMidiClipSource {
@@ -226,23 +226,51 @@ fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edi
     });
     pump(&editor, &mut visual);
     visual.run_until_parked();
-    // Scope bar aligns with the actual 4b Arrangement clip length (0..4b), not 0..0.5b.
-    assert_scope(&mut visual, 0.0, 1.0, false);
+    // Dimmed scope bar stays at the retained 0..0.5b loop brace, independent of clip length (4b).
+    assert_scope(&mut visual, 0.0, 0.125, false);
 
-    // Dragging the right scope edge shrinks the Arrangement clip with live preview and zero
-    // release flicker across delayed-ACK repaints.
-    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    let down = at(&mut visual, 1.0);
+    // Dragging the dimmed scope bar right edge edits only the retained loop brace;
+    // Arrangement length, play_start, and clip grid stay fixed.
+    let down = at(&mut visual, 0.125);
     let up = at(&mut visual, 0.5);
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     assert_scope(&mut visual, 0.0, 0.5, false);
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.midi_clip(clip).unwrap();
+        assert!(!c.looping());
+        assert_eq!(c.start(), beat(0));
+        assert_eq!(c.length(), beat(4));
+        assert_eq!(c.source_start(), beat(0));
+        assert_eq!(c.scope_range(), Some((beat(0), beat(2))));
+        assert_eq!(c.clip_end(), Some(beat(4)));
+    });
+
+    // Dragging the Clip End marker on midi-source-ruler shrinks the Arrangement clip
+    // with live preview and zero release flicker across delayed-ACK repaints,
+    // without touching play_start or the dimmed loop brace.
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let ruler_bounds = content_bounds(&mut visual, "midi-source-ruler");
+    let ruler_point = |fraction: f32| {
+        point(
+            (ruler_bounds.origin.x + ruler_bounds.size.width * fraction)
+                .min(ruler_bounds.bottom_right().x - px(1.0)),
+            ruler_bounds.origin.y + px(13.0),
+        )
+    };
+    let end_down = ruler_point(1.0);
+    let end_up = ruler_point(0.75);
+    visual.simulate_mouse_down(end_down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end_up, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
     let visual_selector = Box::leak(format!("midi-clip-visual-{}", clip.value()).into_boxed_str());
     let held_clip_bounds = visual
         .debug_bounds(visual_selector)
-        .expect("live arranger MIDI scope preview overlay");
-    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        .expect("live arranger MIDI clip-end preview overlay");
+    visual.simulate_mouse_up(end_up, MouseButton::Left, Modifiers::default());
     let terminal = crate::editor::clip_editor_loop_ui_tests::hold(&editor, &mut visual);
     assert!(
         terminal.request_complete && terminal.error.is_none(),
@@ -252,11 +280,10 @@ fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edi
     for _ in 0..3 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
-        assert_scope(&mut visual, 0.0, 0.5, false);
         assert_eq!(
             visual.debug_bounds(visual_selector),
             Some(held_clip_bounds),
-            "released arranger MIDI scope preview stays stable until exact ACK"
+            "released arranger MIDI clip-end preview stays stable until exact ACK"
         );
     }
     editor.update(&mut visual, |v, cx| {
@@ -267,18 +294,21 @@ fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edi
     editor.read_with(&visual, |v, _| {
         let c = v.state.as_ref().unwrap().project.midi_clip(clip).unwrap();
         assert!(!c.looping());
-        assert_eq!(c.length(), beat(2));
+        assert_eq!(c.start(), beat(0));
+        assert_eq!(c.source_start(), beat(0));
+        assert_eq!(c.length(), beat(3));
+        assert_eq!(c.clip_end(), Some(beat(3)));
         assert_eq!(c.scope_range(), Some((beat(0), beat(2))));
     });
     assert_scope(&mut visual, 0.0, 0.5, false);
 
-    // Undo restores the 4b Arrangement clip and 0..4b scope bar.
+    // Undo restores the 4b Arrangement clip while keeping the dimmed 0..2b scope bar.
     visual.simulate_keystrokes("cmd-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
-    assert_scope(&mut visual, 0.0, 1.0, false);
+    assert_scope(&mut visual, 0.0, 0.5, false);
 }
 
 #[gpui::test]

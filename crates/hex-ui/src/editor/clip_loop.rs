@@ -138,9 +138,13 @@ impl EditorView {
         self.audio_detail.clip_loop.audio_gesture.is_some()
     }
 
-    /// Keep the Arrangement overlay eligible through the exact edit receipt.
+    /// Keep the Arrangement overlay eligible through held scope/start/end drags
+    /// and the exact edit receipt.
     pub(super) fn shows_audio_clip_loop_preview(&self) -> bool {
-        self.clip_loop_held() || self.pending_audio_clip_loop().is_some()
+        self.clip_loop_held()
+            || self.pending_audio_clip_loop().is_some()
+            || self.held_audio_play_start_position().is_some()
+            || self.held_audio_clip_end_position().is_some()
     }
 
     /// Keep the Arrangement overlay eligible during held and released MIDI
@@ -276,8 +280,8 @@ impl EditorView {
                 .map(|(a, b)| (a.min(b), a.max(b)));
             let edit = match selected {
                 Some((start, end))
-                    if root.placement.is_some()
-                        && (start, end) == (root.view_start, root.view_end) =>
+                    if (root.placement.is_some() || root.loop_range.is_some())
+                        && (start, end) == root.loop_bounds() =>
                 {
                     AudioEdit::Toggle(!active)
                 }
@@ -391,6 +395,10 @@ impl EditorView {
                                 hex_project::MidiViewResizeOperation::PlayStart { source_start },
                             ..
                         }) => arrangement.with_play_start(*source_start).ok(),
+                        Some(MidiCommand::ResizeMidiClipView {
+                            operation: hex_project::MidiViewResizeOperation::ClipEnd { end },
+                            ..
+                        }) => arrangement.with_clip_end(*end).ok(),
                         Some(MidiCommand::ResizeMidiClipView {
                             operation:
                                 hex_project::MidiViewResizeOperation::ScopeRange {

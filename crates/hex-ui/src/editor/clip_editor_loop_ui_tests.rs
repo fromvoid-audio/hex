@@ -103,15 +103,19 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
                     (BeatTime::ZERO, BeatTime::from_quarters(4).unwrap()),
                     "enabling or toggling clip loop keeps arranger clip position and length"
                 );
-                let expected_scope = if enabled {
-                    (
+                assert_eq!(
+                    arrangement.scope_range(),
+                    Some((
                         BeatTime::from_raw(selection.0),
                         BeatTime::from_raw(selection.1),
-                    )
-                } else {
-                    (BeatTime::ZERO, BeatTime::from_quarters(4).unwrap())
-                };
-                assert_eq!(arrangement.scope_range(), Some(expected_scope));
+                    ))
+                );
+                if !enabled {
+                    assert_eq!(
+                        arrangement.one_shot_range(),
+                        Some((BeatTime::ZERO, BeatTime::from_quarters(4).unwrap()))
+                    );
+                }
             }
         });
     }

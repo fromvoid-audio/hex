@@ -21,6 +21,13 @@ impl AudioViewProjection<'_> {
             return Ok(None);
         }
         let Some((window, _, _)) = self.content else {
+            if self.lead_in > 0 {
+                return self
+                    .view_start
+                    .checked_sub(self.lead_in)
+                    .map(Some)
+                    .ok_or(Invalid("audio play start lead-in precedes root"));
+            }
             return self
                 .view_start
                 .checked_add(if self.has_subframe_intro() {
@@ -61,6 +68,24 @@ impl AudioViewProjection<'_> {
             .and_then(|v| v.base_placement)
             .filter(|p| p.mode == AudioViewMode::Repeat)
             .map(|_| (self.view_start, end));
+        if self.lead_in > 0 {
+            let play_start = self
+                .view_start
+                .checked_sub(self.lead_in)
+                .ok_or(Invalid("audio playback lead-in precedes root"))?;
+            let at = u128::from(read);
+            return Ok(crate::source_ranges::source_ranges(
+                at,
+                at + 1,
+                play_start,
+                end,
+                Some((self.view_start, end)),
+            )?
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|range| range.start));
+        }
         let at = u128::from(self.phase) + u128::from(read);
         Ok(
             crate::source_ranges::source_ranges(at, at + 1, self.view_start, end, looping)?
@@ -160,6 +185,24 @@ impl AudioViewProjection<'_> {
         let looping = placement
             .filter(|p| p.mode == AudioViewMode::Repeat)
             .map(|_| (self.view_start, end));
+        if self.lead_in > 0 {
+            let play_start = self
+                .view_start
+                .checked_sub(self.lead_in)
+                .ok_or(Invalid("audio playback lead-in precedes root"))?;
+            let at = u128::from(read);
+            return Ok(crate::source_ranges::source_ranges(
+                at,
+                at + 1,
+                play_start,
+                end,
+                Some((self.view_start, end)),
+            )?
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|range| range.start));
+        }
         let at = u128::from(self.phase) + u128::from(read);
         Ok(
             crate::source_ranges::source_ranges(at, at + 1, self.view_start, end, looping)?
@@ -298,12 +341,27 @@ impl AudioViewProjection<'_> {
             u128::try_from(position(frame)? - self.first_read)
                 .map_err(|_| Invalid("audio selection clock overflow"))
         };
-        let start = u128::from(self.phase) + elapsed(first)?.max(u128::from(audible_start));
-        let end = u128::from(self.phase) + elapsed(last)?;
         let source_end = self
             .view_start
             .checked_add(self.cycle)
             .ok_or(Invalid("audio selection root end overflow"))?;
+        if self.lead_in > 0 {
+            let play_start = self
+                .view_start
+                .checked_sub(self.lead_in)
+                .ok_or(Invalid("audio selection lead-in precedes root"))?;
+            let start = elapsed(first)?.max(u128::from(audible_start));
+            let end = elapsed(last)?;
+            return crate::source_ranges::source_ranges(
+                start,
+                end,
+                play_start,
+                source_end,
+                Some((self.view_start, source_end)),
+            );
+        }
+        let start = u128::from(self.phase) + elapsed(first)?.max(u128::from(audible_start));
+        let end = u128::from(self.phase) + elapsed(last)?;
         let looping = self
             .clip
             .audio_edit()

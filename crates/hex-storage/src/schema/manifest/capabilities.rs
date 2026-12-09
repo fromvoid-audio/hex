@@ -158,6 +158,27 @@ pub(crate) fn contains_group_track_limit(project: &Project) -> bool {
     project.has_group_track_limits()
 }
 
+fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
+    clip.audio_edit()
+        .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())
+}
+
+/// True when any clip or retained audio root in `project` carries a retained
+/// unlooped `loop_range` or a looped `repeat_lead_in`, requiring schema 144
+/// (`audio_clip_loop_lead_in`).
+pub(crate) fn contains_audio_clip_loop_lead_in(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .any(|clip| {
+            clip_has_audio_clip_loop_lead_in(clip)
+                || clip
+                    .retained_audio_roots()
+                    .any(|root| clip_has_audio_clip_loop_lead_in(&root.clip))
+        })
+}
+
 /// Deterministic, strictly sorted capability manifest for `project`.
 pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
     SCHEMA_FEATURES

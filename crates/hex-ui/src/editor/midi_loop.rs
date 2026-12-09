@@ -96,7 +96,7 @@ impl EditorView {
             .midi_editor
             .ruler
             .gesture
-            .filter(|gesture| gesture.handle != Handle::Start);
+            .filter(|gesture| !matches!(gesture.handle, Handle::Start | Handle::ClipEnd));
         let label = format!(
             "{}–{}b · {}b",
             beat_text(values.loop_start),

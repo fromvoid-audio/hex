@@ -120,7 +120,7 @@ impl EditorView {
                         let changed = view.audio_loop_update(f32::from(position.x), platform);
                         if released.is_some()
                             && let Some(g) = view.audio_detail.clip_loop.audio_gesture.take()
-                            && g.preview != (g.root.view_start, g.root.view_end)
+                            && g.preview != g.root.loop_bounds()
                         {
                             view.commit_audio_clip_loop(
                                 g.clip,
@@ -179,13 +179,21 @@ impl EditorView {
             return true;
         }
         let previous = g.preview;
+        let (loop_start, loop_end) = g.root.loop_bounds();
         if (x - g.down_x).abs() >= 3.0 {
             let tempo = state.project.tempo_map();
-            let first = state.project.clip(g.clip).and_then(|clip| {
+            let clip = state.project.clip(g.clip);
+            let first = clip.and_then(|clip| {
                 g.root
                     .root_frame_at(event_grid_origin(clip, &g.root, tempo), tempo)
                     .ok()
             });
+            let play_start = if g.looping {
+                clip.and_then(|clip| hex_project::AudioViewProjection::new(clip, tempo).ok())
+                    .and_then(|projection| projection.play_start_position().ok().flatten())
+            } else {
+                None
+            };
             let horizon = g
                 .root
                 .root_frame_at(g.root.domain.clock.length(), tempo)
@@ -196,8 +204,8 @@ impl EditorView {
                     (f64::from(x - g.down_x) / f64::from(width) * g.viewport.length as f64).round();
                 let Ok(edge) = g.root.root_frame_at(
                     match g.handle {
-                        Handle::Start | Handle::Body => g.root.view_start,
-                        Handle::End => g.root.view_end,
+                        Handle::Start | Handle::Body => loop_start,
+                        Handle::End => loop_end,
                     },
                     tempo,
                 ) else {
@@ -224,25 +232,52 @@ impl EditorView {
                     });
                 if let Ok(position) = g.root.root_position_at(snapped, tempo) {
                     match g.handle {
-                        Handle::Start => g.preview.0 = position.min(g.root.view_end - 1),
+                        Handle::Start => g.preview.0 = position.min(loop_end - 1),
                         Handle::End => {
-                            g.preview.1 =
-                                position.clamp(g.root.view_start + 1, g.root.domain.clock.length());
+                            let min_end = if g.looping {
+                                loop_start.max(play_start.unwrap_or(0)) + 1
+                            } else {
+                                loop_start + 1
+                            };
+                            g.preview.1 = position.clamp(
+                                min_end.min(g.root.domain.clock.length()),
+                                g.root.domain.clock.length(),
+                            );
                         }
                         Handle::Body => {
-                            let length = g.root.view_end - g.root.view_start;
-                            let start = position.min(g.root.domain.clock.length() - length);
+                            let length = loop_end - loop_start;
+                            let min_start = if g.looping {
+                                play_start.map_or(0, |pos| pos.saturating_sub(length - 1))
+                            } else {
+                                0
+                            };
+                            let max_start = g.root.domain.clock.length().saturating_sub(length);
+                            let start = position.clamp(min_start.min(max_start), max_start);
                             g.preview = (start, start + length);
                         }
                     }
                 }
             }
         } else {
-            g.preview = (g.root.view_start, g.root.view_end);
+            g.preview = (loop_start, loop_end);
         }
         let changed = g.preview != previous;
         self.audio_detail.clip_loop.audio_gesture = Some(g);
         changed
+    }
+    pub(in crate::editor) fn held_audio_looping_scope_end(&self, clip: ClipId) -> Option<u64> {
+        let state = self.state.as_ref()?;
+        self.audio_detail
+            .clip_loop
+            .audio_gesture
+            .as_ref()
+            .filter(|g| {
+                g.clip == clip
+                    && g.generation == self.project_generation
+                    && g.revision == state.revision
+                    && g.looping
+            })
+            .map(|g| g.preview.1)
     }
     pub(in crate::editor) fn audio_scope_preview_active(
         &self,
@@ -259,10 +294,11 @@ impl EditorView {
                     g.clip == clip
                         && g.generation == self.project_generation
                         && g.revision == state.revision
-                        && g.preview != (g.root.view_start, g.root.view_end)
+                        && g.preview != g.root.loop_bounds()
                 })
             || (self.detail_clip_id() == Some(clip)
-                && self.held_audio_play_start_position().is_some())
+                && (self.held_audio_play_start_position().is_some()
+                    || self.held_audio_clip_end_position().is_some()))
             || self
                 .audio_detail
                 .clip_controls
@@ -270,7 +306,7 @@ impl EditorView {
                 .is_some()
     }
     /// Arrangement geometry and peaks share the detail editor's held and
-    /// released scope/start edit through its ordinary receipt.
+    /// released scope/start/end edit through its ordinary receipt.
     pub(in crate::editor) fn audio_scope_display_clip<'a>(
         &'a self,
         clip: &'a Clip,
@@ -285,7 +321,7 @@ impl EditorView {
                 g.clip == clip.id()
                     && g.generation == self.project_generation
                     && g.revision == state.revision
-                    && g.preview != (g.root.view_start, g.root.view_end)
+                    && g.preview != g.root.loop_bounds()
             })
             && let Some(asset) = state.project.asset(clip.asset())
             && let Ok(preview) = hex_project::preview_audio_view_resize(
@@ -309,6 +345,18 @@ impl EditorView {
                 state.project.tempo_map(),
                 asset.playback_frames(),
                 AudioViewResizeOperation::PlayStart { position },
+            )
+        {
+            return std::borrow::Cow::Owned(preview);
+        }
+        if self.detail_clip_id() == Some(clip.id())
+            && let Some(position) = self.held_audio_clip_end_position()
+            && let Some(asset) = state.project.asset(clip.asset())
+            && let Ok(preview) = hex_project::preview_audio_view_resize(
+                clip,
+                state.project.tempo_map(),
+                asset.playback_frames(),
+                AudioViewResizeOperation::ClipEnd { position },
             )
         {
             return std::borrow::Cow::Owned(preview);
@@ -349,14 +397,15 @@ impl EditorView {
             self.audio_detail.clip_loop.audio_gesture = None;
         }
         let pending = self.pending_clip_loop_audio(id).map(Clip::audio_event_root);
+        let root_loop = root.loop_bounds();
         let (start, end) = self
             .audio_detail
             .clip_loop
             .audio_gesture
             .as_ref()
             .map(|g| g.preview)
-            .or_else(|| pending.as_ref().map(|r| (r.view_start, r.view_end)))
-            .unwrap_or((root.view_start, root.view_end));
+            .or_else(|| pending.as_ref().map(AudioClipEdit::loop_bounds))
+            .unwrap_or(root_loop);
         let display = pending.as_ref().unwrap_or(&root);
         let looping = display.placement.map_or(display.domain.looping, |p| {
             p.mode == hex_project::AudioViewMode::Repeat
@@ -365,8 +414,8 @@ impl EditorView {
             clip,
             state.project.tempo_map(),
             AudioViewResizeOperation::ScopeRange {
-                start: root.view_start,
-                end: root.view_end,
+                start: root_loop.0,
+                end: root_loop.1,
                 looping,
             },
         )
@@ -504,7 +553,7 @@ impl EditorView {
                                     generation: view.project_generation,
                                     revision: state.revision,
                                     clip: id,
-                                    preview: (root.view_start, root.view_end),
+                                    preview: root.loop_bounds(),
                                     viewport: view.event_frame_window(&root),
                                     root,
                                     clip_start: clip.start(),

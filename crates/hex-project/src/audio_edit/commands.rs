@@ -733,18 +733,46 @@ fn preview_source_policy(
     let edit = Arc::make_mut(&mut owned_edit);
     if let (Some(placement), Some(looping)) = (&mut edit.placement, looping) {
         if looping {
-            placement.cycle_phase %= edit
-                .repeat_period
-                .unwrap_or(edit.view_end - edit.view_start);
-        }
-        placement.mode = if looping {
-            AudioViewMode::Repeat
+            if let Some((ls, le)) = edit.loop_range.take() {
+                let old_play_start = edit
+                    .view_start
+                    .checked_add(placement.cycle_phase)
+                    .ok_or(Invalid("audio play start overflow"))?;
+                edit.view_start = ls;
+                edit.view_end = le;
+                if old_play_start < ls {
+                    edit.repeat_lead_in = Some(ls - old_play_start);
+                    placement.cycle_phase = 0;
+                } else if old_play_start < le {
+                    edit.repeat_lead_in = None;
+                    placement.cycle_phase = old_play_start - ls;
+                } else {
+                    edit.repeat_lead_in = None;
+                    placement.cycle_phase = 0;
+                }
+            } else if edit.repeat_lead_in.is_none() {
+                placement.cycle_phase %= edit
+                    .repeat_period
+                    .unwrap_or(edit.view_end - edit.view_start);
+            }
+            placement.mode = AudioViewMode::Repeat;
         } else {
-            AudioViewMode::Once
-        };
+            if let Some(lead) = edit.repeat_lead_in.take() {
+                let old_loop = (edit.view_start, edit.view_end);
+                let play_start = edit
+                    .view_start
+                    .checked_sub(lead)
+                    .ok_or(Invalid("audio repeat lead-in precedes root"))?;
+                edit.view_start = play_start;
+                edit.loop_range = Some(old_loop);
+                placement.cycle_phase = 0;
+            }
+            placement.mode = AudioViewMode::Once;
+        }
         // The retained processing root keeps its own source loop and phase.
         // Turning the view off must not reveal another portion of that root.
         clip.edit = Some(owned_edit);
+        project_clip(&mut clip, project.tempo_map())?;
         validate_clip(project, &clip)?;
         return Ok(clip);
     }

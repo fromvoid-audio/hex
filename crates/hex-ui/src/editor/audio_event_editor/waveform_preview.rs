@@ -311,7 +311,7 @@ fn musical_clipboard_capture_uses_unshifted_preview_root_after_play_start() {
         unsaved: false,
         document_path: None,
     };
-    let captured = Source::capture(clip, &root, &state, root.view_start, half)
+    let captured = Source::capture(clip, &root, &state, 0, half)
         .expect("clipboard captures forward preview root for musical clip");
     assert!(
         (captured.waveform.peaks_for_frames(0, 16).unwrap()[0].max - 0.75).abs() < 1e-6,

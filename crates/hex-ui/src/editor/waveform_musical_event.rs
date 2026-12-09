@@ -153,11 +153,20 @@ impl Projection {
             Clock::Arrangement => self.canonical_arrangement,
             Clock::Event(event) => {
                 self.canonical_event_root
-                    && self
-                        .events
-                        .events
-                        .iter()
-                        .any(|canonical| canonical == event)
+                    && self.events.events.iter().any(|canonical| {
+                        canonical == event
+                            || (canonical.fade.is_none()
+                                && event.fade.is_none()
+                                && canonical.active == event.active
+                                && canonical.gain == event.gain
+                                && canonical.source == event.source
+                                && canonical.start <= event.start
+                                && event.end <= canonical.end
+                                && event.source_start
+                                    == canonical
+                                        .source_start
+                                        .saturating_add(event.start - canonical.start))
+                    })
             }
         }
     }

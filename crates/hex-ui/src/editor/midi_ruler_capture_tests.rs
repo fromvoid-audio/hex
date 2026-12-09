@@ -68,7 +68,7 @@ fn open(cx: &mut TestAppContext, handle: Handle) -> Fixture {
     });
     visual.run_until_parked();
     let b = visual
-        .debug_bounds(if handle == Handle::Start {
+        .debug_bounds(if matches!(handle, Handle::Start | Handle::ClipEnd) {
             "midi-source-ruler"
         } else {
             "midi-loop-ruler"
@@ -76,6 +76,7 @@ fn open(cx: &mut TestAppContext, handle: Handle) -> Fixture {
         .unwrap();
     let fraction = match handle {
         Handle::Start => 0.,
+        Handle::ClipEnd => 1.,
         Handle::LoopStart => 0.25,
         Handle::LoopEnd => 0.75,
         Handle::LoopBody => 0.5,
@@ -94,7 +95,7 @@ fn open(cx: &mut TestAppContext, handle: Handle) -> Fixture {
 }
 fn cursor(handle: Handle) -> CursorStyle {
     match handle {
-        Handle::Start => CursorStyle::ResizeLeftRight,
+        Handle::Start | Handle::ClipEnd => CursorStyle::ResizeLeftRight,
         Handle::LoopStart => CursorStyle::ResizeLeft,
         Handle::LoopEnd => CursorStyle::ResizeRight,
         Handle::LoopBody => CursorStyle::ClosedHand,

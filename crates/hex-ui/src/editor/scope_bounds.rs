@@ -324,14 +324,7 @@ impl EditorView {
             None => self.midi_editor.marker.unwrap_or(values.source_start),
         };
 
-        let (min_pos, max_pos) = if arrangement.is_some() && !values.looping {
-            (
-                values.loop_start.saturating_sub(values.arrangement_start),
-                values
-                    .loop_start
-                    .saturating_add(u64::MAX - values.arrangement_start),
-            )
-        } else if arrangement.is_some() {
+        let (min_pos, max_pos) = if arrangement.is_some() {
             (
                 0,
                 super::midi_scene::zoom_limit(values.source_length).max(values.loop_end),
@@ -459,16 +452,13 @@ impl EditorView {
         let Ok(target) = root.root_position_at(snapped_frame, tempo) else {
             return;
         };
-        let Some((new_start, new_end)) = adjust_scope_range(
-            (root.view_start, root.view_end),
-            edge,
-            target,
-            0,
-            clock_length,
-        ) else {
+        let current_loop = root.loop_bounds();
+        let Some((new_start, new_end)) =
+            adjust_scope_range(current_loop, edge, target, 0, clock_length)
+        else {
             return;
         };
-        if (new_start, new_end) == (root.view_start, root.view_end) {
+        if (new_start, new_end) == current_loop {
             return;
         }
         let looping = source

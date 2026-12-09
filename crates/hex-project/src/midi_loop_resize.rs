@@ -15,16 +15,24 @@ pub enum MidiViewResizeOperation {
     /// boundary, then reapplies direction; it is not an inverse reflected-seam
     /// gesture. Notes/hidden source content are never rewritten.
     CycleEnd { beat: BeatTime },
-    /// Move a forward one-shot's source start marker. For an unlooped
-    /// region, the Arrangement clip begins at the marker: its start moves by
-    /// the same beats while its end and every note keep their song beat.
-    /// Looped and directed clips keep their source controls instead.
+    /// Move a forward clip's playback start marker without moving the clip on
+    /// the Arrangement timeline.
+    /// - When unlooped: keeps Arrangement `start`, `clip_end`, and retained
+    ///   loop markers fixed, slipping playback start inside `[0, clip_end)` and
+    ///   updating Arrangement `length` to `clip_end - source_start`.
+    /// - When looped: keeps Arrangement `start`, `length`, and loop markers
+    ///   fixed, allowing `source_start` anywhere in `[0, loop_end)` (including
+    ///   a lead-in before `loop_start`).
     PlayStart { source_start: BeatTime },
-    /// Set the clip editor's scope bounds. With looping off, Arrangement
-    /// bounds follow the scope while preserving each authored note's song
-    /// beat. With looping on (whether enabling looping or editing an existing
-    /// loop) or when toggling looping without changing the scope, Arrangement
-    /// bounds stay fixed.
+    /// Move an unlooped forward clip's end marker without moving Arrangement
+    /// `start`, `source_start`, or retained loop markers. Updates Arrangement
+    /// `length` to `end - play_start`.
+    ClipEnd { end: BeatTime },
+    /// Set the clip editor's loop brace (`[loop_start, loop_end)`) and looping
+    /// flag. Arrangement `start` and `length` always stay fixed, and
+    /// `source_start` is never moved by loop-start edits (supporting lead-in
+    /// before `loop_start`; only clamped if enabling looping with
+    /// `source_start >= end`).
     ScopeRange {
         start: BeatTime,
         end: BeatTime,
@@ -113,13 +121,16 @@ impl MidiSourcePlayback {
 }
 
 impl MidiClip {
-    /// Clip-local scope bounds in source beats. A looping clip's scope is its
-    /// repeating cycle; an unlooped clip's scope aligns with its visible
-    /// Arrangement window (`length` beats starting at its first read position).
+    /// Clip-local loop brace bounds `[loop_start, loop_end)` in source beats,
+    /// retained even while looping is off.
     pub fn scope_range(&self) -> Option<(BeatTime, BeatTime)> {
-        if self.looping() {
-            return Some((self.loop_start(), self.loop_end()));
-        }
+        Some((self.loop_start(), self.loop_end()))
+    }
+
+    /// Playable one-shot `[play_start, clip_end)` span in source beats for an
+    /// unlooped clip, anchored at its first read position and Arrangement
+    /// length.
+    pub fn one_shot_range(&self) -> Option<(BeatTime, BeatTime)> {
         let offset = self
             .content_view
             .map_or(self.playback_offset().raw(), |view| view.start);
@@ -128,12 +139,22 @@ impl MidiClip {
         Some((BeatTime::from_raw(start), BeatTime::from_raw(end)))
     }
 
-    /// Preview or materialize a clip-local scope edit without cloning note data
-    /// unless `source_length` must grow. With `looping` off on a changed
-    /// interval, Arrangement bounds follow the scope and authored notes retain
-    /// their song beats. With `looping` on (whether enabling looping or editing
-    /// an existing loop) or when toggling looping without changing the scope,
-    /// Arrangement bounds remain fixed.
+    /// Clip-editor end marker in source beats. Unlooped clips end at
+    /// `play_start + length`; looped clips display a single cycle aligned with
+    /// `loop_end`.
+    pub fn clip_end(&self) -> Option<BeatTime> {
+        if self.looping() {
+            Some(self.loop_end())
+        } else {
+            self.one_shot_range().map(|(_, end)| end)
+        }
+    }
+
+    /// Preview or materialize a loop-brace edit without cloning note data
+    /// unless `source_length` must grow. Arrangement `start` and `length` stay
+    /// fixed, and `source_start` stays fixed (including lead-ins before
+    /// `loop_start`, clamped only if `looping` is enabled with
+    /// `source_start >= end`).
     pub fn with_scope_range(
         &self,
         start: BeatTime,
@@ -143,59 +164,69 @@ impl MidiClip {
         if start >= end {
             return Err(Invalid("midi scope must be a positive interval"));
         }
-        let (old_start, old_end) = self
-            .scope_range()
-            .ok_or(Invalid("midi scope exceeds beat range"))?;
-        let unchanged_range = (start, end) == (old_start, old_end);
-        let moves_gate = !unchanged_range && !looping;
         let mut next = self.clone();
-        if moves_gate {
-            let shift = i128::from(start.raw()) - i128::from(old_start.raw());
-            let clip_start = u64::try_from(i128::from(self.start().raw()) + shift)
-                .map_err(|_| Invalid("midi scope would move the clip before song start"))?;
-            let length = end.raw() - start.raw();
-            next.start = BeatTime::from_raw(clip_start);
-            next.length = BeatTime::from_raw(length);
-            let reset_origin = self.looping() || start != old_start || self.source_start() >= end;
-            if let Some(view) = self.content_view {
-                let window_start = if reset_origin { 0 } else { view.start };
-                let window_end = window_start
-                    .checked_add(length)
-                    .ok_or(Invalid("midi scope content window overflow"))?;
-                next.content_view = Some(crate::ContentWindow::new(
-                    window_start,
-                    window_end,
-                    view.reversed,
-                )?);
-                next.playback_offset = BeatTime::from_raw(window_start);
-            } else if reset_origin {
-                next.playback_offset = BeatTime::ZERO;
+        let source = std::sync::Arc::make_mut(&mut next.source);
+        if source.source_length < end {
+            source.source_length = end;
+        }
+        if looping && source.source_start >= end {
+            source.source_start = start;
+        }
+        source.loop_start = start;
+        source.loop_end = end;
+        source.looping = looping;
+        crate::midi::validate_clip(next.start, next.length)?;
+        next.volume.validate_source_length(next.source_length())?;
+        crate::midi::validate_source_boundary(
+            next.source_length(),
+            next.source_start(),
+            next.loop_start(),
+            next.loop_end(),
+            next.looping(),
+            next.one_shot_boundary(),
+        )?;
+        next.source_playback()?;
+        Ok(next)
+    }
+
+    /// Slip playback start without moving the clip on the Arrangement timeline
+    /// or altering retained loop markers.
+    /// - Unlooped: keeps `start` and `clip_end` fixed and updates `length` to
+    ///   `clip_end - source_start`.
+    /// - Looped: keeps `start` and `length` fixed, allowing lead-in before
+    ///   `loop_start` as long as `source_start < loop_end`.
+    pub fn with_play_start(&self, source_start: BeatTime) -> Result<MidiClip, Invalid> {
+        if self.content_view.is_some() {
+            return Err(Invalid(
+                "reversed midi clips keep their start in the source controls",
+            ));
+        }
+        let mut next = self.clone();
+        if self.looping() {
+            if source_start >= self.loop_end() {
+                return Err(Invalid("midi play start must precede its loop end"));
             }
-            let source = std::sync::Arc::make_mut(&mut next.source);
-            if source.source_length < end {
-                source.source_length = end;
-            }
-            if reset_origin {
-                source.source_start = start;
-            }
-            source.loop_start = start;
-            source.loop_end = end;
-            source.looping = looping;
-        } else if !looping {
-            if next.looping() {
-                std::sync::Arc::make_mut(&mut next.source).looping = false;
+            next.playback_offset = BeatTime::ZERO;
+            if next.source_start() != source_start {
+                std::sync::Arc::make_mut(&mut next.source).source_start = source_start;
             }
         } else {
+            let (_, clip_end) = self
+                .one_shot_range()
+                .ok_or(Invalid("midi clip end exceeds beat range"))?;
+            let length = clip_end
+                .raw()
+                .checked_sub(source_start.raw())
+                .filter(|length| *length > 0)
+                .ok_or(Invalid("midi play start must precede the clip end"))?;
+            next.length = BeatTime::from_raw(length);
+            next.playback_offset = BeatTime::ZERO;
             let source = std::sync::Arc::make_mut(&mut next.source);
-            if source.source_length < end {
-                source.source_length = end;
+            if source.source_length < clip_end {
+                source.source_length = clip_end;
             }
-            if source.source_start >= end {
-                source.source_start = start;
-            }
-            source.loop_start = start;
-            source.loop_end = end;
-            source.looping = true;
+            source.source_start = source_start;
+            source.one_shot_boundary = MidiOneShotBoundary::SourceEnd;
         }
         crate::midi::validate_clip(next.start, next.length)?;
         next.volume.validate_source_length(next.source_length())?;
@@ -211,37 +242,39 @@ impl MidiClip {
         Ok(next)
     }
 
-    /// Moved one-shot region for a new source start marker, without copying
-    /// notes. A note at source beat n keeps its song beat
-    /// `start + n - source_start - playback_offset`.
-    pub fn with_play_start(&self, source_start: BeatTime) -> Result<MidiClip, Invalid> {
+    /// Move an unlooped forward clip's end marker without moving Arrangement
+    /// `start`, `source_start`, or retained loop markers.
+    pub fn with_clip_end(&self, end: BeatTime) -> Result<MidiClip, Invalid> {
         if self.looping() || self.content_view.is_some() {
             return Err(Invalid(
-                "looped and reversed midi clips keep their start in the source controls",
+                "clip end is only editable on forward unlooped midi clips",
             ));
         }
-        let moved = i128::from(source_start.raw()) - i128::from(self.source_start().raw());
-        let start = u64::try_from(i128::from(self.start().raw()) + moved)
-            .map_err(|_| Invalid("midi play start would move the clip before song start"))?;
-        let length = u64::try_from(i128::from(self.length().raw()) - moved)
-            .ok()
+        let (play_start, _) = self
+            .one_shot_range()
+            .ok_or(Invalid("midi play start exceeds beat range"))?;
+        let length = end
+            .raw()
+            .checked_sub(play_start.raw())
             .filter(|length| *length > 0)
-            .ok_or(Invalid("midi play start must precede the clip end"))?;
-        crate::midi::validate_source_boundary(
-            self.source_length(),
-            source_start,
-            self.loop_start(),
-            self.loop_end(),
-            false,
-            self.one_shot_boundary(),
-        )?;
+            .ok_or(Invalid("midi clip end must follow play start"))?;
         let mut next = self.clone();
-        next.start = BeatTime::from_raw(start);
         next.length = BeatTime::from_raw(length);
-        crate::midi::validate_clip(next.start, next.length)?;
-        if next.source_start() != source_start {
-            std::sync::Arc::make_mut(&mut next.source).source_start = source_start;
+        let source = std::sync::Arc::make_mut(&mut next.source);
+        if source.source_length < end {
+            source.source_length = end;
         }
+        source.one_shot_boundary = MidiOneShotBoundary::SourceEnd;
+        crate::midi::validate_clip(next.start, next.length)?;
+        next.volume.validate_source_length(next.source_length())?;
+        crate::midi::validate_source_boundary(
+            next.source_length(),
+            next.source_start(),
+            next.loop_start(),
+            next.loop_end(),
+            false,
+            next.one_shot_boundary(),
+        )?;
         next.source_playback()?;
         Ok(next)
     }
@@ -270,8 +303,11 @@ impl MidiClip {
             MidiViewResizeOperation::RepeatOuterEnd { beat }
             | MidiViewResizeOperation::CycleEnd { beat } => beat,
             MidiViewResizeOperation::PlayStart { .. }
+            | MidiViewResizeOperation::ClipEnd { .. }
             | MidiViewResizeOperation::ScopeRange { .. } => {
-                return Err(Invalid("midi play start or scope is not a loop resize"));
+                return Err(Invalid(
+                    "midi play start, clip end, or scope is not a loop resize",
+                ));
             }
         };
         let delta = beat
@@ -307,8 +343,11 @@ impl MidiClip {
                 next.length = BeatTime::from_raw(delta);
             }
             MidiViewResizeOperation::PlayStart { .. }
+            | MidiViewResizeOperation::ClipEnd { .. }
             | MidiViewResizeOperation::ScopeRange { .. } => {
-                return Err(Invalid("midi play start or scope is not a loop resize"));
+                return Err(Invalid(
+                    "midi play start, clip end, or scope is not a loop resize",
+                ));
             }
             MidiViewResizeOperation::CycleEnd { .. } => {
                 if !self.looping() {
@@ -402,10 +441,17 @@ pub(crate) fn apply(
         .midi_clip(clip)
         .ok_or(Invalid("midi clip no longer exists"))?;
     if let MidiViewResizeOperation::PlayStart { source_start } = operation {
-        if source_start == original.source_start() {
+        let candidate = original.with_play_start(source_start)?;
+        if candidate == *original {
             return Ok(Created::None);
         }
-        let candidate = original.with_play_start(source_start)?;
+        return crate::clip_group::replace_midi(project, candidate);
+    }
+    if let MidiViewResizeOperation::ClipEnd { end } = operation {
+        let candidate = original.with_clip_end(end)?;
+        if candidate == *original {
+            return Ok(Created::None);
+        }
         return crate::clip_group::replace_midi(project, candidate);
     }
     if let MidiViewResizeOperation::ScopeRange {
@@ -483,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn scope_range_aligns_unlooped_arrangement_window_and_tracks_scope_edits() {
+    fn scope_range_is_independent_loop_brace_and_play_start_and_clip_end_slip_cleanly() {
         let b = |quarters: u64| BeatTime::from_quarters(quarters).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
@@ -498,7 +544,7 @@ mod tests {
             .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: b(4),
-                length: b(1),
+                length: b(4),
             }))
             .unwrap()
         else {
@@ -514,107 +560,96 @@ mod tests {
                 velocity: 100,
             }))
             .unwrap();
-        // Extending an unlooped clip in Arrangement past its source aligns scope_range.
-        editor
-            .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
-                clip: clip_id,
-                edge: crate::TrimEdge::Right,
-                beat: b(8),
-            }))
-            .unwrap();
-        let clip = editor.project().midi_clip(clip_id).unwrap();
-        assert_eq!(clip.length(), b(4));
-        assert_eq!(clip.source_length(), b(1));
-        assert_eq!(clip.loop_end(), b(1));
-        assert_eq!(clip.scope_range(), Some((b(0), b(4))));
 
-        // Left-trimming inward advances playback_offset and shifts the unlooped scope window.
-        editor
-            .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
-                clip: clip_id,
-                edge: crate::TrimEdge::Left,
-                beat: b(5),
-            }))
-            .unwrap();
-        let clip = editor.project().midi_clip(clip_id).unwrap();
-        assert_eq!(clip.scope_range(), Some((b(1), b(4))));
-
-        // Scope edit with looping off moves Arrangement bounds and keeps authored note song beats.
+        // Editing the unlooped loop brace updates only loop_start/loop_end, never
+        // moving Arrangement bounds or play_start.
         let before_scope = editor.project().snapshot();
         editor
             .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
-                    start: b(0),
-                    end: b(6),
+                    start: b(1),
+                    end: b(3),
                     looping: false,
                 },
             }))
             .unwrap();
-        let widened = editor.project().midi_clip(clip_id).unwrap();
-        assert_eq!((widened.start(), widened.length()), (b(4), b(6)));
-        assert_eq!(widened.source_start(), b(0));
-        assert_eq!(widened.playback_offset(), b(0));
-        assert_eq!(widened.source_length(), b(6));
-        assert_eq!(widened.scope_range(), Some((b(0), b(6))));
-        assert_eq!(widened.notes().len(), 1);
+        let scoped = editor.project().midi_clip(clip_id).unwrap();
+        assert!(!scoped.looping());
+        assert_eq!((scoped.start(), scoped.length()), (b(4), b(4)));
+        assert_eq!(scoped.source_start(), b(0));
+        assert_eq!(scoped.scope_range(), Some((b(1), b(3))));
+        assert_eq!(scoped.clip_end(), Some(b(4)));
         assert!(editor.undo());
         assert_eq!(editor.project().snapshot(), before_scope);
         assert!(editor.redo());
 
-        // Toggling looping on without changing scope keeps Arrangement bounds and loops 0..6b.
+        // Moving PlayStart on an unlooped clip slips without moving Arrangement start,
+        // keeps clip_end and loop_range fixed, and sets length = clip_end - source_start.
+        editor
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
+                clip: clip_id,
+                operation: MidiViewResizeOperation::PlayStart { source_start: b(1) },
+            }))
+            .unwrap();
+        let slipped = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!((slipped.start(), slipped.length()), (b(4), b(3)));
+        assert_eq!(slipped.source_start(), b(1));
+        assert_eq!(slipped.clip_end(), Some(b(4)));
+        assert_eq!(slipped.scope_range(), Some((b(1), b(3))));
+
+        // Moving ClipEnd on an unlooped clip updates Arrangement length only, leaving
+        // start, source_start, and retained loop markers untouched.
+        editor
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
+                clip: clip_id,
+                operation: MidiViewResizeOperation::ClipEnd { end: b(6) },
+            }))
+            .unwrap();
+        let extended = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!((extended.start(), extended.length()), (b(4), b(5)));
+        assert_eq!(extended.source_start(), b(1));
+        assert_eq!(extended.clip_end(), Some(b(6)));
+        assert_eq!(extended.source_length(), b(6));
+        assert_eq!(extended.scope_range(), Some((b(1), b(3))));
+
+        // Enabling looping keeps Arrangement bounds and play_start fixed; clip_end
+        // displays the single cycle aligned with loop_end.
         editor
             .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
-                    start: b(0),
-                    end: b(6),
+                    start: b(2),
+                    end: b(4),
                     looping: true,
                 },
             }))
             .unwrap();
         let looped = editor.project().midi_clip(clip_id).unwrap();
         assert!(looped.looping());
-        assert_eq!((looped.start(), looped.length()), (b(4), b(6)));
-        assert_eq!(looped.scope_range(), Some((b(0), b(6))));
+        assert_eq!((looped.start(), looped.length()), (b(4), b(5)));
+        assert_eq!(looped.source_start(), b(1));
+        assert_eq!(looped.scope_range(), Some((b(2), b(4))));
+        assert_eq!(looped.clip_end(), Some(b(4)));
 
-        // Editing scope while already looping keeps Arrangement bounds fixed.
+        // Looped PlayStart can move before loop_start (lead-in) or inside loop without
+        // moving Arrangement start or length.
         editor
             .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
-                operation: MidiViewResizeOperation::ScopeRange {
-                    start: b(1),
-                    end: b(3),
-                    looping: true,
-                },
+                operation: MidiViewResizeOperation::PlayStart { source_start: b(0) },
             }))
             .unwrap();
-        let narrowed = editor.project().midi_clip(clip_id).unwrap();
-        assert_eq!((narrowed.start(), narrowed.length()), (b(4), b(6)));
-        assert_eq!(narrowed.scope_range(), Some((b(1), b(3))));
+        let lead_in = editor.project().midi_clip(clip_id).unwrap();
+        assert_eq!((lead_in.start(), lead_in.length()), (b(4), b(5)));
+        assert_eq!(lead_in.source_start(), b(0));
+        assert_eq!(lead_in.scope_range(), Some((b(2), b(4))));
+        assert!(lead_in.with_clip_end(b(5)).is_err());
+        assert!(lead_in.with_play_start(b(4)).is_err());
+        assert!(lead_in.with_scope_range(b(2), b(2), true).is_err());
         assert_eq!(
             Project::from_snapshot(editor.project().snapshot()).unwrap(),
             *editor.project()
-        );
-
-        // Moving an unlooped scope before song start is refused cleanly.
-        editor
-            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
-                clip: clip_id,
-                operation: MidiViewResizeOperation::ScopeRange {
-                    start: b(1),
-                    end: b(3),
-                    looping: false,
-                },
-            }))
-            .unwrap();
-        assert!(
-            editor
-                .project()
-                .midi_clip(clip_id)
-                .unwrap()
-                .with_scope_range(b(2), b(2), false)
-                .is_err()
         );
     }
 

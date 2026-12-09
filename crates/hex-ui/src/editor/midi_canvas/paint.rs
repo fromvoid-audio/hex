@@ -111,8 +111,11 @@ impl EditorView {
             let initial_end = state
                 .project
                 .midi_clip(clip_id)
-                .and_then(hex_project::MidiClip::scope_range)
-                .map_or(clip_len.raw(), |(_, end)| end.raw().max(clip_len.raw()));
+                .map_or(clip_len.raw(), |clip| {
+                    let loop_end = clip.scope_range().map_or(0, |(_, end)| end.raw());
+                    let clip_end = clip.clip_end().map_or(0, BeatTime::raw);
+                    clip_len.raw().max(loop_end).max(clip_end)
+                });
             self.midi_editor.piano_zoom_wheel_accum = 0.0;
             self.midi_editor.piano_beat_start = 0;
             self.midi_editor.piano_beat_span = BeatTime::from_raw(

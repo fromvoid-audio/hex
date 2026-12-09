@@ -45,6 +45,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
                 placement: Some(placement),
                 displacement: 0,
                 repeat_period: Some(10),
+                lead_in: 0,
             },
         )
         .unwrap();
@@ -124,6 +125,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
             }),
             displacement: 0,
             repeat_period: Some(10),
+            lead_in: 0,
         },
     )
     .unwrap();
@@ -143,6 +145,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
             }),
             displacement: 0,
             repeat_period: Some(10),
+            lead_in: 0,
         },
     )
     .unwrap();
@@ -161,6 +164,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
             }),
             displacement: 0,
             repeat_period: Some(10),
+            lead_in: 0,
         },
     )
     .unwrap();
@@ -197,6 +201,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
             }),
             displacement: 0,
             repeat_period: Some(10),
+            lead_in: 0,
         },
     )
     .unwrap();
@@ -225,6 +230,7 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
                     }),
                     displacement: 0,
                     repeat_period: Some(period),
+                    lead_in: 0,
                 },
             )
             .is_err()

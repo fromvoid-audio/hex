@@ -307,7 +307,7 @@ fn marker_drag_at_nonzero_arrangement_placement_acks_once_and_preserves_other_st
     );
 }
 #[gpui::test]
-fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_song_beats(
+fn one_shot_marker_drag_slips_playback_start_and_keeps_arrangement_start_fixed(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
@@ -344,10 +344,11 @@ fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_so
             .find(|event| event.pitch == pitch)
             .map(|event| event.frame)
     };
-    let (before, note) = editor.read_with(&visual, |v, _| {
+    let (before, clip_start_frame) = editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
         (
-            v.state.as_ref().unwrap().project.snapshot(),
-            song_frame(v, 64),
+            project.snapshot(),
+            Some(project.tempo_map().beat_to_frame(beat(8)).unwrap()),
         )
     });
     drag(&mut visual, 0.0, 0.5);
@@ -358,10 +359,15 @@ fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_so
         assert_eq!(arrangement.source_start(), beat(2));
         assert_eq!(
             (arrangement.start(), arrangement.arrangement_length()),
-            (beat(10), beat(2)),
-            "the region starts at the marker and keeps its end"
+            (beat(8), beat(2)),
+            "slip keeps Arrangement clip start fixed and plays play_start..clip_end"
         );
-        assert_eq!(song_frame(v, 64), note, "the note keeps its song time");
+        assert_eq!(arrangement.clip_end(), Some(beat(4)));
+        assert_eq!(
+            song_frame(v, 64),
+            clip_start_frame,
+            "the note at play_start now lands on Arrangement clip.start"
+        );
         assert_eq!(
             song_frame(v, 60),
             None,

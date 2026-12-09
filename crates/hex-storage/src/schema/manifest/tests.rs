@@ -79,7 +79,7 @@ fn build_rich_multi_feature_project() -> Project {
         }),
         Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip: c_scoped,
-            operation: AudioViewResizeOperation::ScopeRange {
+            operation: AudioViewResizeOperation::CycleRange {
                 start: beat,
                 end: 3 * beat,
                 looping: true,
@@ -2470,6 +2470,146 @@ fn schema143_group_track_limit_round_trips_and_refuses_downgrade_or_invalid_entr
         ))
         .unwrap();
     assert!(crate::schema_version_for(editor.project()) < crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION);
+}
+
+#[test]
+fn schema_144_round_trips_audio_clip_loop_range_and_repeat_lead_in_and_migrates_older_projects() {
+    let historical_bytes =
+        include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let migrated = crate::decode(historical_bytes).unwrap();
+    assert!(crate::schema_version_for(&migrated) < crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(migrated, 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "drum".into(),
+            path: "drum.wav".into(),
+            sample_rate: 48_000,
+            frames: 8_000,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported audio clip");
+    };
+    assert!(
+        crate::schema_version_for(editor.project()) < crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION
+    );
+
+    // 1. Unlooped clip with retained loop_range requires schema 144.
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                    start: 2_000,
+                    end: 6_000,
+                    looping: false,
+                },
+            },
+        ))
+        .unwrap();
+    let unlooped = editor.project().clone();
+    assert_eq!(
+        unlooped
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .loop_range,
+        Some((2_000, 6_000))
+    );
+    assert_eq!(
+        crate::schema_version_for(&unlooped),
+        crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION
+    );
+    let encoded_unlooped = crate::encode(&unlooped).unwrap();
+    let json_unlooped: Value = serde_json::from_slice(&encoded_unlooped).unwrap();
+    assert_eq!(
+        json_unlooped["version"],
+        serde_json::json!(crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION)
+    );
+    assert!(
+        json_unlooped["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "audio_clip_loop_lead_in")
+    );
+    assert_eq!(crate::decode(&encoded_unlooped).unwrap(), unlooped);
+
+    // Schema 143 must refuse retained loop_range cleanly.
+    let mut downgraded = json_unlooped.clone();
+    downgraded["version"] = serde_json::json!(crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Newer than NEWEST_SCHEMA_VERSION is refused.
+    let mut future = json_unlooped.clone();
+    future["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&future).unwrap()).is_err());
+
+    // Legacy encoders refuse projects carrying loop_range.
+    assert!(crate::encode_schema22(&unlooped).is_err());
+    assert!(crate::encode_schema20(&unlooped).is_err());
+
+    // 2. Looped clip with repeat_lead_in (play_start < loop_start) requires schema 144.
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping: true,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position: 500 },
+            },
+        ))
+        .unwrap();
+    let lead_in = editor.project().clone();
+    let lead_edit = lead_in.clip(clip).unwrap().audio_edit().unwrap();
+    assert_eq!(lead_edit.loop_range, None);
+    assert_eq!(lead_edit.repeat_lead_in, Some(1_500));
+    assert_eq!(
+        crate::schema_version_for(&lead_in),
+        crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION
+    );
+    let encoded_lead = crate::encode(&lead_in).unwrap();
+    let json_lead: Value = serde_json::from_slice(&encoded_lead).unwrap();
+    assert_eq!(
+        json_lead["version"],
+        serde_json::json!(crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION)
+    );
+    assert_eq!(crate::decode(&encoded_lead).unwrap(), lead_in);
+
+    // Schema 143 must refuse repeat_lead_in cleanly even if capability header is stripped.
+    let mut downgraded_lead = json_lead.clone();
+    downgraded_lead["version"] = serde_json::json!(crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION);
+    downgraded_lead["capabilities"] = serde_json::json!([]);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded_lead).unwrap()).is_err());
+
+    // Moving play_start inside the loop clears repeat_lead_in and drops back below schema 144.
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position: 2_000 },
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .repeat_lead_in,
+        None
+    );
+    assert!(
+        crate::schema_version_for(editor.project()) < crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION
+    );
 }
 
 #[test]

@@ -49,6 +49,15 @@ impl EditorView {
                 } else {
                     self.sync_held_play_start_audition();
                 }
+            } else if let Kind::ClipEnd { position } = gesture.kind {
+                if position != gesture.anchor
+                    && let Some((clip, _, _)) = self.event_context()
+                {
+                    self.commit_audio_clip_loop(
+                        clip,
+                        hex_project::AudioViewResizeOperation::ClipEnd { position },
+                    );
+                }
             } else if let Kind::WarpMarker {
                 source_frame,
                 beat,
@@ -286,6 +295,13 @@ impl EditorView {
                     position,
                     recovery_attempted,
                 };
+            }
+            Kind::ClipEnd { .. } => {
+                let Some(position) = self.audio_clip_end_at_pointer(&root, &gesture, x, platform)
+                else {
+                    return;
+                };
+                gesture.kind = Kind::ClipEnd { position };
             }
             Kind::WarpMarker {
                 source_frame,

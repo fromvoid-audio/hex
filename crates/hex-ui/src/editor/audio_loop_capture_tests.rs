@@ -197,7 +197,7 @@ fn narrow_audio_scope_prioritizes_body_at_center_and_keeps_distinguishable_edges
                 .clip(clip)
                 .unwrap()
                 .audio_event_root();
-            (root.view_start, root.view_end)
+            root.loop_bounds()
         });
         assert!(
             moved.0 > start_frame,
@@ -405,10 +405,14 @@ fn returning_audio_scope_edge_inside_tolerance_restores_preview_and_skips_commit
                 let state = v.state.as_ref().unwrap();
                 assert_eq!(state.revision, before_revision + 1);
                 let root = state.project.clip(clip).unwrap().audio_event_root();
+                let (loop_start, loop_end) = root.loop_bounds();
+                if !looping {
+                    assert_eq!((root.view_start, root.view_end), (0, 96_000));
+                }
                 if start_edge {
-                    assert!(root.view_start > 0 && root.view_end == 96_000);
+                    assert!(loop_start > 0 && loop_end == 96_000);
                 } else {
-                    assert!(root.view_start == 0 && root.view_end < 96_000);
+                    assert!(loop_start == 0 && loop_end < 96_000);
                 }
             });
         }
@@ -447,14 +451,10 @@ fn assert_scope_body(cx: &mut TestAppContext, looping: bool) {
         visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         let held = visual.debug_bounds(selector).unwrap();
-        if looping {
-            assert_eq!(held, original);
-        } else {
-            assert!(held.left() > original.left());
-            assert!(held.right() > original.right());
-            // The painted edges can round to different half-pixel positions.
-            assert!(f32::from(held.size.width - original.size.width).abs() <= 1.0);
-        }
+        assert_eq!(
+            held, original,
+            "scope body drag keeps Arrangement clip bounds fixed whether looping or unlooped"
+        );
         editor.read_with(&visual, |v, _| {
             let g = v.audio_detail.clip_loop.audio_gesture.as_ref().unwrap();
             assert_eq!(g.preview, (48_000, 96_000));
@@ -491,14 +491,9 @@ fn assert_scope_body(cx: &mut TestAppContext, looping: bool) {
     let after = editor.read_with(&visual, |v, _| {
         let project = &v.state.as_ref().unwrap().project;
         let clip = project.clip(clip).unwrap();
-        let expected = if looping {
-            (0, 96_000)
-        } else {
-            (48_000, 48_000)
-        };
-        assert_eq!((clip.start(), clip.duration()), expected);
+        assert_eq!((clip.start(), clip.duration()), (0, 96_000));
         let scope = clip.audio_event_root();
-        assert_eq!((scope.view_start, scope.view_end), (48_000, 96_000));
+        assert_eq!(scope.loop_bounds(), (48_000, 96_000));
         project.snapshot()
     });
     assert_ne!(after, before);
@@ -567,26 +562,14 @@ fn assert_audio_loop_receipt(cx: &mut TestAppContext, start_edge: bool) {
     let preview = editor.read_with(&visual, |v, _| {
         assert!(v.audio_loop_grid().is_off());
         let gesture = v.audio_detail.clip_loop.audio_gesture.as_ref().unwrap();
-        assert_ne!(
-            gesture.preview,
-            (gesture.root.view_start, gesture.root.view_end)
-        );
+        assert_ne!(gesture.preview, gesture.root.loop_bounds());
         gesture.preview
     });
     let held_bounds = visual.debug_bounds(selector).unwrap();
-    if start_edge {
-        assert!(
-            held_bounds.left() > original_bounds.left(),
-            "scope {preview:?}: {original_bounds:?} -> {held_bounds:?}"
-        );
-        assert_eq!(held_bounds.right(), original_bounds.right());
-    } else {
-        assert_eq!(held_bounds.left(), original_bounds.left());
-        assert!(
-            held_bounds.right() < original_bounds.right(),
-            "scope {preview:?}: {original_bounds:?} -> {held_bounds:?}"
-        );
-    }
+    assert_eq!(
+        held_bounds, original_bounds,
+        "scope edge drag keeps Arrangement clip bounds fixed: {preview:?}"
+    );
     let redraws = Rc::new(Cell::new(0));
     let _observe = visual.update(|_, app| {
         let redraws = Rc::clone(&redraws);
@@ -619,7 +602,7 @@ fn assert_audio_loop_receipt(cx: &mut TestAppContext, start_edge: bool) {
         editor.read_with(&visual, |v, _| {
             assert!(!v.clip_loop_held());
             let root = v.pending_clip_loop_audio(clip).unwrap().audio_event_root();
-            assert_eq!((root.view_start, root.view_end), preview);
+            assert_eq!(root.loop_bounds(), preview);
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         });
     }

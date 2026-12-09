@@ -269,6 +269,8 @@ fn promote_direct_frame_root(
         base_edit.placement = None;
         base_edit.content_view = None;
         base_edit.repeat_period = None;
+        base_edit.loop_range = None;
+        base_edit.repeat_lead_in = None;
         base_edit.processing_projection = None;
         base_edit.placement_start_offset = 0;
         base_edit.placement_end_offset = 0;

@@ -150,6 +150,10 @@ pub(crate) fn prepare(
         }
         edit.view_start += lead;
         edit.view_end += lead;
+        if let Some((ls, le)) = edit.loop_range.as_mut() {
+            *ls += lead;
+            *le += lead;
+        }
         if let Some(content) = edit.content_view.as_mut() {
             content.base_view_start += lead;
             content.base_view_end += lead;

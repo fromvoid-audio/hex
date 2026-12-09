@@ -1,7 +1,8 @@
 //! Capability feature registry, schema version selection, legacy refusal checks,
 //! and unified capability-manifest version gates.
 use super::capabilities::{
-    contains_auto_first_section, contains_automation_curves_and_freeze, contains_clap_device_state,
+    contains_audio_clip_loop_lead_in, contains_auto_first_section,
+    contains_automation_curves_and_freeze, contains_clap_device_state,
     contains_device_bypass_automation, contains_device_chain_out_section,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
     contains_linked_scene_placements, contains_midi_expression, contains_midi_processor,
@@ -137,7 +138,7 @@ fn has_sidechains(project: &Project) -> bool {
 }
 
 /// Strictly sorted unified feature table covering all post-schema-63 capabilities
-/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`, currently `64..=141`).
+/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`, currently `64..=144`).
 pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
     SchemaFeature::legacy(
         "adsr_modulator",
@@ -162,6 +163,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::ARRANGEMENT_STEPS_SCHEMA_VERSION,
         "older schema cannot save arrangement steps modulation",
         crate::schema::device_modulation::contains_arrangement_steps,
+    ),
+    SchemaFeature::manifest(
+        "audio_clip_loop_lead_in",
+        crate::AUDIO_CLIP_LOOP_LEAD_IN_SCHEMA_VERSION,
+        "older schema cannot save audio clip loop ranges or repeat lead-in",
+        contains_audio_clip_loop_lead_in,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 144 cannot carry audio_clip_loop_lead_in",
+        },
     ),
     SchemaFeature::legacy(
         "audio_rate_modulator",

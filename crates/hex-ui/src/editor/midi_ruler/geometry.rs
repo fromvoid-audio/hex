@@ -27,20 +27,22 @@ impl Context {
     pub(super) fn exclusive_end(self) -> u64 {
         if self.values.looping {
             self.values.loop_end
+        } else if self.play_start_region {
+            self.values.clip_end
         } else {
             self.values.source_length
         }
     }
     pub(super) fn valid(self) -> bool {
-        let scope_fits = (self.arrangement_scope && !self.values.looping)
-            || self.values.loop_end <= self.values.source_length;
-        let arrangement_fits = !self.arrangement_scope
-            || self.values.looping
-            || self
-                .values
-                .arrangement_start
-                .checked_add(self.values.loop_end.saturating_sub(self.values.loop_start))
-                .is_some();
+        let scope_fits =
+            self.arrangement_scope || self.values.loop_end <= self.values.source_length;
+        let clip_end_fits = !self.play_start_region
+            || (self.values.clip_end > self.values.source_start
+                && self
+                    .values
+                    .arrangement_start
+                    .checked_add(self.values.clip_end - self.values.source_start)
+                    .is_some());
         self.bounds.is_valid()
             && self.span > 0
             && self.start == super::super::midi_scene::clamp_start(self.start, self.span)
@@ -48,7 +50,7 @@ impl Context {
             && self.values.source_length > 0
             && self.values.loop_start < self.values.loop_end
             && scope_fits
-            && arrangement_fits
+            && clip_end_fits
             && self.values.source_start < self.exclusive_end()
     }
     pub(super) fn x(self, beat: u64) -> Option<f32> {
@@ -60,6 +62,7 @@ impl Context {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Handle {
     Start,
+    ClipEnd,
     LoopStart,
     LoopEnd,
     LoopBody,
@@ -67,7 +70,7 @@ pub(super) enum Handle {
 impl Handle {
     pub(super) fn held_cursor(self) -> gpui::CursorStyle {
         match self {
-            Self::Start => gpui::CursorStyle::ResizeLeftRight,
+            Self::Start | Self::ClipEnd => gpui::CursorStyle::ResizeLeftRight,
             Self::LoopStart => gpui::CursorStyle::ResizeLeft,
             Self::LoopEnd => gpui::CursorStyle::ResizeRight,
             Self::LoopBody => gpui::CursorStyle::ClosedHand,
@@ -123,19 +126,8 @@ impl Gesture {
             };
             match self.handle {
                 Handle::Start => {
-                    let mut first = 0;
-                    let mut last = self.context.exclusive_end() - 1;
-                    if self.context.play_start_region {
-                        first = original
-                            .source_start
-                            .saturating_sub(original.arrangement_start);
-                        last = last.min(
-                            original
-                                .source_start
-                                .saturating_add(original.arrangement_length)
-                                .saturating_sub(1),
-                        );
-                    }
+                    let first = 0;
+                    let last = self.context.exclusive_end() - 1;
                     let last = grid
                         .step_raw()
                         .and_then(|step| midi_drag::last_grid_at_or_before(last, step, origin))
@@ -144,33 +136,28 @@ impl Gesture {
                     next.source_start = moved(original.source_start)
                         .clamp(i128::from(first), i128::from(last))
                         as u64;
+                    if self.context.play_start_region {
+                        next.arrangement_length = original.clip_end - next.source_start;
+                    }
+                }
+                Handle::ClipEnd => {
+                    let first = original.source_start + 1;
+                    let last = original
+                        .source_start
+                        .saturating_add(u64::MAX - original.arrangement_start);
+                    next.clip_end =
+                        clamp_loop_grid(moved(original.clip_end), first, last, grid, origin);
+                    next.arrangement_length = next.clip_end - original.source_start;
+                    next.source_length = original.source_length.max(next.clip_end);
                 }
                 Handle::LoopStart => {
-                    let first = if self.context.arrangement_scope && !original.looping {
-                        original
-                            .loop_start
-                            .saturating_sub(original.arrangement_start)
-                    } else {
-                        0
-                    };
                     next.loop_start = clamp_loop_grid(
                         moved(original.loop_start),
-                        first,
+                        0,
                         original.loop_end - 1,
                         grid,
                         origin,
                     );
-                    if self.context.arrangement_scope
-                        && !original.looping
-                        && next.loop_start != original.loop_start
-                    {
-                        let shift = i128::from(next.loop_start) - i128::from(original.loop_start);
-                        next.arrangement_start =
-                            (i128::from(original.arrangement_start) + shift) as u64;
-                        next.arrangement_length = next.loop_end - next.loop_start;
-                        next.source_length = original.source_length.max(next.loop_end);
-                        next.source_start = next.loop_start;
-                    }
                 }
                 Handle::LoopEnd => {
                     let first = if original.looping {
@@ -178,57 +165,40 @@ impl Gesture {
                     } else {
                         original.loop_start + 1
                     };
-                    let last = if self.context.arrangement_scope && !original.looping {
-                        original
-                            .loop_start
-                            .saturating_add(u64::MAX - original.arrangement_start)
+                    let last = if self.context.arrangement_scope {
+                        u64::MAX
                     } else {
                         original.source_length
                     };
                     next.loop_end =
                         clamp_loop_grid(moved(original.loop_end), first, last, grid, origin);
-                    if self.context.arrangement_scope
-                        && !original.looping
-                        && next.loop_end != original.loop_end
-                    {
-                        next.arrangement_length = next.loop_end - next.loop_start;
+                    if self.context.arrangement_scope {
                         next.source_length = original.source_length.max(next.loop_end);
+                    }
+                    if original.looping {
+                        next.clip_end = next.loop_end;
                     }
                 }
                 Handle::LoopBody => {
                     let length = original.loop_end - original.loop_start;
-                    let (first, last) = if self.context.arrangement_scope && !original.looping {
-                        let first = original
-                            .loop_start
-                            .saturating_sub(original.arrangement_start);
-                        let max_shift =
-                            (u64::MAX - length).saturating_sub(original.arrangement_start);
-                        let last = original
-                            .loop_start
-                            .saturating_add(max_shift)
-                            .min(u64::MAX - length);
-                        (first, last)
+                    let first = if original.looping {
+                        original.source_start.saturating_sub(length - 1)
                     } else {
-                        let first = if original.looping {
-                            original.source_start.saturating_sub(length - 1)
-                        } else {
-                            0
-                        };
-                        (first, original.source_length - length)
+                        0
+                    };
+                    let last = if self.context.arrangement_scope {
+                        u64::MAX - length
+                    } else {
+                        original.source_length - length
                     };
                     next.loop_start =
                         clamp_loop_grid(moved(original.loop_start), first, last, grid, origin);
                     next.loop_end = next.loop_start + length;
-                    if self.context.arrangement_scope
-                        && !original.looping
-                        && next.loop_start != original.loop_start
-                    {
-                        let shift = i128::from(next.loop_start) - i128::from(original.loop_start);
-                        next.arrangement_start =
-                            (i128::from(original.arrangement_start) + shift) as u64;
-                        next.arrangement_length = length;
+                    if self.context.arrangement_scope {
                         next.source_length = original.source_length.max(next.loop_end);
-                        next.source_start = next.loop_start;
+                    }
+                    if original.looping {
+                        next.clip_end = next.loop_end;
                     }
                 }
             }
@@ -239,7 +209,7 @@ impl Gesture {
     }
 }
 
-#[cfg(all(test, not(feature = "ui-test-support")))]
+#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]
 pub(super) fn test_context() -> Context {
     use hex_project::{BeatTime, Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
@@ -572,16 +542,18 @@ mod geometry_tests {
     }
 
     #[test]
-    fn unlooped_arrangement_scope_drag_updates_arrangement_bounds_past_source_length() {
+    fn unlooped_arrangement_scope_and_clip_end_drags_stay_independent() {
         let beat = hex_project::BeatTime::ONE.raw();
         let base = context();
         let c = Context {
+            play_start_region: true,
             arrangement_scope: true,
             values: SourceValues {
                 arrangement_start: 4 * beat,
                 arrangement_length: 4 * beat,
-                source_length: beat,
+                source_length: 4 * beat,
                 source_start: 0,
+                clip_end: 4 * beat,
                 loop_start: 0,
                 loop_end: 4 * beat,
                 looping: false,
@@ -590,28 +562,29 @@ mod geometry_tests {
             ..base
         };
         assert!(c.valid());
-        let mut end = Gesture {
+        let mut loop_end = Gesture {
             context: c,
             down_x: 300.0,
             handle: Handle::LoopEnd,
             preview: c.values,
         };
-        assert!(end.update(400.0, false));
-        assert_eq!(end.preview.loop_end, 6 * beat);
-        assert_eq!(end.preview.arrangement_length, 6 * beat);
-        assert_eq!(end.preview.source_length, 6 * beat);
+        assert!(loop_end.update(400.0, false));
+        assert_eq!(loop_end.preview.loop_end, 6 * beat);
+        assert_eq!(loop_end.preview.arrangement_length, 4 * beat);
+        assert_eq!(loop_end.preview.clip_end, 4 * beat);
+        assert_eq!(loop_end.preview.source_start, 0);
 
-        let mut start = Gesture {
+        let mut loop_start = Gesture {
             context: c,
             down_x: 100.0,
             handle: Handle::LoopStart,
             preview: c.values,
         };
-        assert!(start.update(150.0, false));
-        assert_eq!(start.preview.loop_start, beat);
-        assert_eq!(start.preview.arrangement_start, 5 * beat);
-        assert_eq!(start.preview.arrangement_length, 3 * beat);
-        assert_eq!(start.preview.source_start, beat);
+        assert!(loop_start.update(150.0, false));
+        assert_eq!(loop_start.preview.loop_start, beat);
+        assert_eq!(loop_start.preview.arrangement_start, 4 * beat);
+        assert_eq!(loop_start.preview.arrangement_length, 4 * beat);
+        assert_eq!(loop_start.preview.source_start, 0);
 
         let mut body = Gesture {
             context: c,
@@ -624,7 +597,36 @@ mod geometry_tests {
             (body.preview.loop_start, body.preview.loop_end),
             (beat, 5 * beat)
         );
-        assert_eq!(body.preview.arrangement_start, 5 * beat);
+        assert_eq!(body.preview.arrangement_start, 4 * beat);
         assert_eq!(body.preview.arrangement_length, 4 * beat);
+        assert_eq!(body.preview.source_start, 0);
+
+        let mut clip_end = Gesture {
+            context: c,
+            down_x: 300.0,
+            handle: Handle::ClipEnd,
+            preview: c.values,
+        };
+        assert!(clip_end.update(400.0, false));
+        assert_eq!(clip_end.preview.clip_end, 6 * beat);
+        assert_eq!(clip_end.preview.arrangement_start, 4 * beat);
+        assert_eq!(clip_end.preview.arrangement_length, 6 * beat);
+        assert_eq!(clip_end.preview.source_start, 0);
+        assert_eq!(
+            (clip_end.preview.loop_start, clip_end.preview.loop_end),
+            (0, 4 * beat)
+        );
+
+        let mut play_start = Gesture {
+            context: c,
+            down_x: 100.0,
+            handle: Handle::Start,
+            preview: c.values,
+        };
+        assert!(play_start.update(150.0, false));
+        assert_eq!(play_start.preview.source_start, beat);
+        assert_eq!(play_start.preview.arrangement_start, 4 * beat);
+        assert_eq!(play_start.preview.arrangement_length, 3 * beat);
+        assert_eq!(play_start.preview.clip_end, 4 * beat);
     }
 }

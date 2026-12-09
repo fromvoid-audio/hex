@@ -62,6 +62,8 @@ pub(in super::super) fn bind_occurrence_clock(
     root.view_start = 0;
     root.view_end = root.domain.clock.length();
     root.placement = None;
+    root.loop_range = None;
+    root.repeat_lead_in = None;
     if let AudioDomainClock::Beats(_) = edit.domain.clock {
         match &mut root.timing {
             AudioClipTiming::Musical(_) => {
@@ -157,6 +159,7 @@ pub(in super::super) fn root_loop(
 ) -> Result<Option<RootLoop>, Invalid> {
     if !matches!(edit.domain.clock, AudioDomainClock::Frames(_))
         || edit.content_view.is_some()
+        || edit.repeat_lead_in.is_some()
         || projection.has_silent_repeat_gap()
         || projection.occurrence_count() == 0
     {
@@ -246,6 +249,7 @@ pub(in super::super) fn constant_tempo_musical_repeat(
     };
     if !matches!(edit.domain.clock, AudioDomainClock::Beats(_))
         || edit.content_view.is_some()
+        || edit.repeat_lead_in.is_some()
         || placement.mode != hex_project::AudioViewMode::Repeat
         || projection.has_silent_repeat_gap()
         || projection.has_subframe_intro()

@@ -41,6 +41,7 @@ pub(super) struct SourceValues {
     pub(super) arrangement_length: u64,
     pub(super) source_length: u64,
     pub(super) source_start: u64,
+    pub(super) clip_end: u64,
     pub(super) loop_start: u64,
     pub(super) loop_end: u64,
     pub(super) looping: bool,
@@ -52,28 +53,37 @@ impl SourceValues {
         arrangement_start: u64,
         arrangement_length: u64,
     ) -> Self {
+        let clip_end = if source.looping() {
+            source.loop_end().raw()
+        } else {
+            source.source_length().raw()
+        };
         Self {
             arrangement_start,
             arrangement_length,
             source_length: source.source_length().raw(),
             source_start: source.source_start().raw(),
+            clip_end,
             loop_start: source.loop_start().raw(),
             loop_end: source.loop_end().raw(),
             looping: source.looping(),
         }
     }
 
-    /// Arrangement MIDI clips align their unlooped scope with their visible
-    /// Arrangement window so the clip editor's scope bar matches clip length.
+    /// Arrangement MIDI clips separate their loop brace `[loop_start, loop_end)`
+    /// from their active clip end (`play_start + length` when unlooped, single
+    /// cycle `loop_end` when looping).
     pub(super) fn from_clip(clip: &hex_project::MidiClip) -> Self {
         let (loop_start, loop_end) = clip
             .scope_range()
             .unwrap_or((clip.loop_start(), clip.loop_end()));
+        let clip_end = clip.clip_end().unwrap_or(loop_end);
         Self {
             arrangement_start: clip.start().raw(),
             arrangement_length: clip.arrangement_length().raw(),
             source_length: clip.source_length().raw(),
             source_start: clip.source_start().raw(),
+            clip_end: clip_end.raw(),
             loop_start: loop_start.raw(),
             loop_end: loop_end.raw(),
             looping: clip.looping(),
@@ -97,16 +107,30 @@ pub(super) fn edit_command(
 ) -> Option<hex_project::Command> {
     if let Some(arrangement) = project.midi_clip(clip) {
         let current = SourceValues::from_clip(arrangement);
-        // A forward one-shot's start marker moves its region, keeping notes at
-        // their song beats.
-        if !arrangement.looping()
-            && arrangement.content_view().is_none()
+        // Forward Arrangement play-start edits slip playback start inside the
+        // source without moving Arrangement clip.start (unlooped keeps clip_end
+        // fixed; looped allows lead-in before loop_start and keeps length fixed).
+        if arrangement.content_view().is_none()
             && values.source_start != current.source_start
-            && values
-                == (SourceValues {
-                    source_start: values.source_start,
-                    ..current
-                })
+            && (
+                values.arrangement_start,
+                values.source_length,
+                values.clip_end,
+                values.loop_start,
+                values.loop_end,
+                values.looping,
+            ) == (
+                current.arrangement_start,
+                current.source_length,
+                current.clip_end,
+                current.loop_start,
+                current.loop_end,
+                current.looping,
+            )
+            && (arrangement.looping()
+                || values.arrangement_length
+                    == current.clip_end.saturating_sub(values.source_start)
+                || values.arrangement_length == current.arrangement_length)
         {
             return Some(hex_project::Command::from(
                 hex_project::MidiCommand::ResizeMidiClipView {
@@ -117,8 +141,36 @@ pub(super) fn edit_command(
                 },
             ));
         }
-        // Scope edits route through ScopeRange so unlooped Arrangement bounds
-        // stay aligned with the clip editor scope bar.
+        // Unlooped forward ClipEnd edits adjust clip length from play_start to
+        // clip_end without moving Arrangement clip.start, play_start, or loop markers.
+        if !arrangement.looping()
+            && arrangement.content_view().is_none()
+            && values.clip_end != current.clip_end
+            && (
+                values.arrangement_start,
+                values.source_start,
+                values.loop_start,
+                values.loop_end,
+                values.looping,
+            ) == (
+                current.arrangement_start,
+                current.source_start,
+                current.loop_start,
+                current.loop_end,
+                current.looping,
+            )
+        {
+            return Some(hex_project::Command::from(
+                hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: hex_project::MidiViewResizeOperation::ClipEnd {
+                        end: hex_project::BeatTime::from_raw(values.clip_end),
+                    },
+                },
+            ));
+        }
+        // Scope edits route through ScopeRange so loop markers edit independently
+        // of play_start, clip_end, Arrangement clip.start, and the clip grid.
         if (values.loop_start, values.loop_end, values.looping)
             != (current.loop_start, current.loop_end, current.looping)
         {
@@ -196,6 +248,9 @@ pub(super) fn adjust_clip(
                 .checked_add(length)
                 .ok_or("arrangement clip end exceeds the beat range")?;
             values.arrangement_length = length;
+            if !values.looping {
+                values.clip_end = values.source_start.saturating_add(length);
+            }
         }
         SourceField::SourceLength => {
             let length = update(values.source_length, direction)
@@ -215,12 +270,17 @@ pub(super) fn adjust_clip(
                 return Err("source length cannot exclude retained scope markers");
             }
             values.source_length = length;
+            if !arrangement_scope && !values.looping {
+                values.clip_end = length;
+            }
         }
         SourceField::SourceStart => {
             let start = update(values.source_start, direction)
                 .ok_or("source start exceeds the beat range")?;
             let exclusive_end = if values.looping {
                 values.loop_end
+            } else if arrangement_scope {
+                values.clip_end
             } else {
                 values.source_length
             };
@@ -228,25 +288,15 @@ pub(super) fn adjust_clip(
                 return Err("source start must precede its playback end");
             }
             values.source_start = start;
+            if arrangement_scope && !values.looping {
+                values.arrangement_length = values.clip_end - start;
+            }
         }
         SourceField::LoopStart => {
             let start =
                 update(values.loop_start, direction).ok_or("scope start exceeds the beat range")?;
             if start >= values.loop_end {
                 return Err("scope start must precede scope end");
-            }
-            if arrangement_scope && !values.looping {
-                let shift = i128::from(start) - i128::from(values.loop_start);
-                let arrangement_start = u64::try_from(i128::from(values.arrangement_start) + shift)
-                    .map_err(|_| "midi scope would move the clip before song start")?;
-                let arrangement_length = values.loop_end - start;
-                arrangement_start
-                    .checked_add(arrangement_length)
-                    .ok_or("arrangement clip end exceeds the beat range")?;
-                values.arrangement_start = arrangement_start;
-                values.arrangement_length = arrangement_length;
-                values.source_start = start;
-                values.source_length = values.source_length.max(values.loop_end);
             }
             values.loop_start = start;
         }
@@ -256,43 +306,48 @@ pub(super) fn adjust_clip(
             if end <= values.loop_start {
                 return Err("scope end must stay inside the source after scope start");
             }
-            if arrangement_scope && !values.looping {
-                let arrangement_length = end - values.loop_start;
-                values
-                    .arrangement_start
-                    .checked_add(arrangement_length)
-                    .ok_or("arrangement clip end exceeds the beat range")?;
-                values.arrangement_length = arrangement_length;
+            if !arrangement_scope && end > values.source_length {
+                return Err("scope end must stay inside the source after scope start");
+            }
+            if values.looping && values.source_start >= end {
+                return Err("scope end must stay after source start while looping");
+            }
+            if arrangement_scope {
                 values.source_length = values.source_length.max(end);
-            } else {
-                if end > values.source_length {
-                    return Err("scope end must stay inside the source after scope start");
-                }
-                if values.looping && values.source_start >= end {
-                    return Err("scope end must stay after source start while looping");
-                }
             }
             values.loop_end = end;
+            if values.looping {
+                values.clip_end = end;
+            }
         }
         SourceField::Looping => {
             values.looping = !values.looping;
-            if arrangement_scope && values.looping {
-                values.source_length = values.source_length.max(values.loop_end);
-                if values.source_start >= values.loop_end {
-                    values.source_start = values.loop_start;
+            if values.looping {
+                if arrangement_scope {
+                    values.source_length = values.source_length.max(values.loop_end);
+                    if values.source_start >= values.loop_end {
+                        values.source_start = values.loop_start;
+                    }
                 }
+                values.clip_end = values.loop_end;
+            } else if arrangement_scope {
+                values.clip_end = values
+                    .source_start
+                    .saturating_add(values.arrangement_length);
+            } else {
+                values.clip_end = values.source_length;
             }
         }
     }
 
-    let scope_exceeds_source =
-        (values.looping || !arrangement_scope) && values.loop_end > values.source_length;
+    let scope_exceeds_source = !arrangement_scope && values.loop_end > values.source_length;
     if values.arrangement_length == 0
         || values.source_length == 0
         || values.loop_start >= values.loop_end
         || scope_exceeds_source
         || (values.looping && values.source_start >= values.loop_end)
-        || (!values.looping && values.source_start >= values.source_length)
+        || (!values.looping && !arrangement_scope && values.source_start >= values.source_length)
+        || (!values.looping && arrangement_scope && values.source_start >= values.clip_end)
     {
         return Err("midi source settings would be invalid");
     }
@@ -329,6 +384,7 @@ mod tests {
             arrangement_length: 8,
             source_length: 12,
             source_start: 2,
+            clip_end: 12,
             loop_start: 4,
             loop_end: 8,
             looping: false,
@@ -409,12 +465,13 @@ mod tests {
     }
 
     #[test]
-    fn arrangement_unlooped_scope_adjusts_arrangement_bounds_and_grows_source() {
+    fn arrangement_unlooped_scope_adjusts_loop_markers_independently_of_arrangement_bounds() {
         let unlooped = SourceValues {
             arrangement_start: 4,
             arrangement_length: 8,
             source_length: 4,
             source_start: 0,
+            clip_end: 8,
             loop_start: 0,
             loop_end: 8,
             looping: false,
@@ -423,22 +480,26 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(extended.loop_end, 10);
-        assert_eq!(extended.arrangement_length, 10);
+        assert_eq!(extended.arrangement_start, 4);
+        assert_eq!(extended.arrangement_length, 8);
+        assert_eq!(extended.clip_end, 8);
         assert_eq!(extended.source_length, 10);
 
         let trimmed = adjust_clip(unlooped, true, 2, SourceField::LoopStart, 1, 2, 0)
             .unwrap()
             .unwrap();
         assert_eq!(trimmed.loop_start, 2);
-        assert_eq!(trimmed.arrangement_start, 6);
-        assert_eq!(trimmed.arrangement_length, 6);
-        assert_eq!(trimmed.source_start, 2);
+        assert_eq!(trimmed.arrangement_start, 4);
+        assert_eq!(trimmed.arrangement_length, 8);
+        assert_eq!(trimmed.source_start, 0);
+        assert_eq!(trimmed.clip_end, 8);
 
         let enabled = adjust_clip(unlooped, true, 2, SourceField::Looping, 1, 2, 0)
             .unwrap()
             .unwrap();
         assert!(enabled.looping);
         assert_eq!(enabled.loop_end, 8);
+        assert_eq!(enabled.clip_end, 8);
         assert_eq!(enabled.source_length, 8);
     }
 
@@ -522,6 +583,7 @@ mod tests {
             arrangement_length: 4 * BeatTime::ONE.raw(),
             source_length: 6 * BeatTime::ONE.raw(),
             source_start: BeatTime::ONE.raw(),
+            clip_end: 6 * BeatTime::ONE.raw(),
             loop_start: 0,
             loop_end: 6 * BeatTime::ONE.raw(),
             looping: false,
