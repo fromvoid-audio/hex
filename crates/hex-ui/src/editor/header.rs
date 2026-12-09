@@ -12,9 +12,9 @@ pub(super) const WINDOW_CONTROL_HEIGHT: f32 = TOOLBAR_HEIGHT;
 // minimum window width. Reserve the wide single-row bar for the three-zone
 // layout with the longest input policy, position readout and status indicators.
 pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = if cfg!(target_os = "windows") {
-    1_306.0
+    1_420.0
 } else {
-    1_288.0
+    1_340.0
 };
 pub(super) fn toolbar_height(width: f32) -> f32 {
     if width < WIDE_TOOLBAR_MIN_WIDTH {

@@ -17,6 +17,11 @@ fn transport_vectors_decode_and_render_at_one_and_two_times() {
         "add-track",
         "add-midi-clip",
         "remove-track",
+        "record-midi",
+        "record-automation",
+        "midi-overdub",
+        "capture-midi",
+        "capture-automation",
     ] {
         let path = format!("icons/transport/{id}.svg");
         let bytes = assets.load(&path).unwrap().expect("known transport icon");
@@ -34,5 +39,5 @@ fn transport_vectors_decode_and_render_at_one_and_two_times() {
             assert!(pixmap.data().chunks_exact(4).any(|pixel| pixel[3] == 0));
         }
     }
-    assert_eq!(assets.list("icons/transport/").unwrap().len(), 9);
+    assert_eq!(assets.list("icons/transport/").unwrap().len(), 14);
 }

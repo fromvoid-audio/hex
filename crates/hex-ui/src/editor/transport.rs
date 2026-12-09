@@ -4,10 +4,15 @@ use crate::theme;
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
 #[derive(Clone, Copy)]
-enum TransportIcon {
+pub(super) enum TransportIcon {
     Play,
     Pause,
     Stop,
+    RecordMidi,
+    RecordAutomation,
+    MidiOverdub,
+    CaptureMidi,
+    CaptureAutomation,
 }
 
 impl TransportIcon {
@@ -16,6 +21,26 @@ impl TransportIcon {
             Self::Play => ("icons/transport/play.svg", "transport-play-icon"),
             Self::Pause => ("icons/transport/pause.svg", "transport-pause-icon"),
             Self::Stop => ("icons/transport/stop.svg", "transport-stop-icon"),
+            Self::RecordMidi => (
+                "icons/transport/record-midi.svg",
+                "transport-record-midi-icon",
+            ),
+            Self::RecordAutomation => (
+                "icons/transport/record-automation.svg",
+                "transport-record-automation-icon",
+            ),
+            Self::MidiOverdub => (
+                "icons/transport/midi-overdub.svg",
+                "transport-midi-overdub-icon",
+            ),
+            Self::CaptureMidi => (
+                "icons/transport/capture-midi.svg",
+                "transport-capture-midi-icon",
+            ),
+            Self::CaptureAutomation => (
+                "icons/transport/capture-automation.svg",
+                "transport-capture-automation-icon",
+            ),
         }
     }
 }
@@ -126,12 +151,34 @@ impl EditorView {
             )
             .child(super::gain_recording::retained_controls(self, cx));
 
-        // Center zone: play/pause, stop, record, position readout, loop toggle, section autoplay.
-        let center_zone = div()
-            .id("transport-center-zone")
-            .debug_selector(|| "transport-center-zone".into())
-            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
-            .on_click(|_, _, cx| cx.stop_propagation())
+        // Center zone: grouped playback transport, record/capture flags, and position/loop controls.
+        let control_palette = theme::control_style(active_theme);
+        let recording_bg = active_theme.color(theme::PaletteRole::Recording);
+        let recording_fg = active_theme.color(theme::PaletteRole::Background);
+        let flag_border = control_palette.border;
+        let flag_style = |active: bool, active_bg: u32, active_fg: u32| {
+            let mut style = theme::action_style(active_theme);
+            if active {
+                style.with_state_colors(active_bg, active_fg)
+            } else {
+                style.text = active_theme.color(theme::PaletteRole::Muted);
+                style
+            }
+        };
+        let capture_style = |available: bool| {
+            let mut style = theme::action_style(active_theme);
+            style.text = active_theme.color(if available {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Muted
+            });
+            style.hover_text = Some(style.text);
+            style
+        };
+
+        let playback_group = div()
+            .id("transport-playback-group")
+            .debug_selector(|| "transport-playback-group".into())
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -187,91 +234,84 @@ impl EditorView {
                         theme::PaletteRole::Muted
                     },
                 ))),
+            );
+
+        let flag_button = |icon: TransportIcon,
+                           selector: &'static str,
+                           tooltip: &'static str,
+                           active: bool,
+                           active_bg: u32,
+                           active_fg: u32,
+                           handler: fn(&mut EditorView),
+                           cx: &mut Context<Self>| {
+            self.vector_control(
+                icon,
+                selector,
+                tooltip.into(),
+                flag_style(active, active_bg, active_fg),
+                move |view, _, _| handler(view),
+                cx,
             )
+            .border_1()
+            .border_color(rgb(if active { active_bg } else { flag_border }))
+        };
+
+        let record_flags_group = div()
+            .id("transport-record-flags-group")
+            .debug_selector(|| "transport-record-flags-group".into())
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .flex_shrink_0()
+            .child(flag_button(
+                TransportIcon::RecordMidi,
+                "midi-record-toggle",
+                self.midi_record_label(),
+                self.midi_record_enabled(),
+                recording_bg,
+                recording_fg,
+                Self::toggle_midi_record,
+                cx,
+            ))
+            .child(flag_button(
+                TransportIcon::RecordAutomation,
+                "automation-record-toggle",
+                self.automation_record_label(),
+                self.automation_record_enabled(),
+                recording_bg,
+                recording_fg,
+                Self::toggle_automation_record,
+                cx,
+            ))
+            .child(flag_button(
+                TransportIcon::MidiOverdub,
+                "midi-overdub-toggle",
+                self.midi_overdub_label(),
+                self.midi_overdub_enabled(),
+                control_palette.accent,
+                control_palette.accent_text,
+                Self::toggle_midi_overdub,
+                cx,
+            ))
             .child(
-                self.control_icon_description(
-                    "●a",
-                    "automation-record-toggle",
-                    self.automation_record_label().into(),
-                    theme::action_style(active_theme),
-                    |view, _, cx| {
-                        view.toggle_automation_record();
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(active_theme.color(
-                    if self.automation_record_enabled() {
-                        theme::PaletteRole::Recording
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            )
-            .child(
-                self.control_icon_description(
-                    "+",
-                    "midi-overdub-toggle",
-                    self.midi_overdub_label().into(),
-                    theme::action_style(active_theme),
-                    |view, _, cx| {
-                        view.toggle_midi_overdub();
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(active_theme.color(
-                    if self.midi_overdub_enabled() {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            )
-            .child(
-                self.control_icon_description(
-                    "[]",
+                self.vector_control(
+                    TransportIcon::CaptureMidi,
                     "capture-midi-toggle",
                     self.capture_midi_label().into(),
-                    theme::action_style(active_theme),
-                    |view, _, cx| {
-                        view.capture_midi(cx);
-                        cx.notify();
-                    },
+                    capture_style(self.has_capturable_midi()),
+                    |view, _, cx| view.capture_midi(cx),
                     cx,
                 )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(active_theme.color(
-                    if self.has_capturable_midi() {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
+                .ml(px(2.0)),
             )
-            .child(
-                self.control_icon_description(
-                    "[a]",
-                    "capture-automation-toggle",
-                    self.capture_automation_label().into(),
-                    theme::action_style(active_theme),
-                    |view, _, cx| {
-                        view.capture_automation(cx);
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(active_theme.color(
-                    if self.has_capturable_automation() {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            )
+            .child(self.vector_control(
+                TransportIcon::CaptureAutomation,
+                "capture-automation-toggle",
+                self.capture_automation_label().into(),
+                capture_style(self.has_capturable_automation()),
+                |view, _, cx| view.capture_automation(cx),
+                cx,
+            ))
             .children(self.midi_editor.recorder.blocks_edits().then(|| {
                 self.control_icon(
                     "×",
@@ -282,7 +322,15 @@ impl EditorView {
                     },
                     cx,
                 )
-            }))
+            }));
+
+        let position_group = div()
+            .id("transport-position-group")
+            .debug_selector(|| "transport-position-group".into())
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .flex_shrink_0()
             .children([self.transport_position_element(cx)])
             .child(
                 self.control_icon_description(
@@ -313,6 +361,17 @@ impl EditorView {
                     },
                 ))),
             );
+
+        let center_zone = div()
+            .id("transport-center-zone")
+            .debug_selector(|| "transport-center-zone".into())
+            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .flex_shrink_0()
+            .children([playback_group, record_flags_group, position_group]);
 
         // Right zone: keyboard, automation, snap/filter, audio status/diagnostics, view toggle.
         let right_tools = div()

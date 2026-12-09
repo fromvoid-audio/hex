@@ -1039,7 +1039,7 @@ fn offline_toggle_records_play_from_diagnostic_only_when_settings_are_ready(
 }
 
 #[gpui::test]
-fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut TestAppContext) {
+fn start_playback_on_record_settings_toggle_persists_and_reloads(cx: &mut TestAppContext) {
     cx.update(super::super::bind_editor_keys);
     let dir = crate::test_temp::TestTempDir::new("hex-ui-auto-rec-pref");
     let prefs_path = hex_preferences::playback_preferences_path(dir.path());
@@ -1054,7 +1054,6 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
     visual.run_until_parked();
 
     editor.update(&mut visual, |view, cx| {
-        assert!(view.automation_record_with_record_enabled());
         assert!(view.start_playback_on_record_enabled());
         view.settings.playback.path = Some(prefs_path.clone());
         view.settings.playback.loading = false;
@@ -1073,17 +1072,13 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
 
     visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
-    let toggle_bounds = visual
-        .debug_bounds("automation record with record settings")
-        .expect("automation record with record toggle must render in settings");
-    visual.simulate_click(toggle_bounds.center(), gpui::Modifiers::default());
+    assert!(
+        visual
+            .debug_bounds("automation record with record settings")
+            .is_none(),
+        "retired automation_record_with_record setting must not render in settings"
+    );
     let deadline = crate::test_wait::hang_deadline();
-    while editor.read_with(&visual, |view, _| view.settings.playback.saving) {
-        assert!(std::time::Instant::now() < deadline);
-        visual.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    visual.run_until_parked();
 
     let play_on_record_bounds = visual
         .debug_bounds("start playback on record settings")
@@ -1097,12 +1092,11 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
     visual.run_until_parked();
 
     let saved = hex_preferences::load_playback_preferences(&prefs_path).unwrap();
-    assert!(!saved.automation_record_with_record);
     assert!(!saved.start_playback_on_record);
     assert!(!saved.note_chase);
     assert!(!saved.live_mode);
     assert!(editor.read_with(&visual, |view, _| {
-        !view.automation_record_with_record_enabled() && !view.start_playback_on_record_enabled()
+        !view.start_playback_on_record_enabled()
     }));
 
     // Reload from disk and verify persisted false survives.
@@ -1117,7 +1111,7 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(editor.read_with(&visual, |view, _| {
-        !view.automation_record_with_record_enabled() && !view.start_playback_on_record_enabled()
+        !view.start_playback_on_record_enabled()
     }));
 }
 
