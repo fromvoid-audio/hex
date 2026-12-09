@@ -21,14 +21,18 @@ pub struct CompressorRuntime {
     pub(super) auto_release_alpha: f64,
     pub(super) sidechain_gain_linear: f64,
     pub(super) lookahead_frames: u32,
+    pub(super) ballistics_coeffs: BallisticsCoeffs,
     pub(super) energy: [f64; 2],
     pub(super) detector_ramp: hex_dsp::LinearRamp,
     pub(super) envelope: f64,
     pub(super) log_envelope_db: f64,
     pub(super) auto_release_env_db: f64,
     pub(super) gain_db: f64,
+    /// Smoothed makeup + auto-makeup gain in dB used when custom ballistics curves are active.
+    pub(super) makeup_db_smoothed: f64,
     /// Smoothed attenuation of the wet path, excluding automated makeup gain.
     pub(super) reduction_db: f64,
+    pub(super) ballistics: GainBallistics,
     pub(super) meter: DynamicsMeter,
     pub(super) mix_ramp: hex_dsp::LinearRamp,
     pub(super) sidechain_eq: SidechainEq,
@@ -85,13 +89,16 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
             auto_release_alpha,
             sidechain_gain_linear,
             lookahead_frames,
+            ballistics_coeffs,
             energy,
             detector_ramp,
             envelope,
             log_envelope_db,
             auto_release_env_db,
             gain_db,
+            makeup_db_smoothed,
             reduction_db,
+            ballistics,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -110,13 +117,16 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
         self.auto_release_alpha = *auto_release_alpha;
         self.sidechain_gain_linear = *sidechain_gain_linear;
         self.lookahead_frames = *lookahead_frames;
+        self.ballistics_coeffs = *ballistics_coeffs;
         self.energy = *energy;
         self.detector_ramp = *detector_ramp;
         self.envelope = *envelope;
         self.log_envelope_db = *log_envelope_db;
         self.auto_release_env_db = *auto_release_env_db;
         self.gain_db = *gain_db;
+        self.makeup_db_smoothed = *makeup_db_smoothed;
         self.reduction_db = *reduction_db;
+        self.ballistics = *ballistics;
         self.meter = *meter;
         self.mix_ramp = *mix_ramp;
         self.sidechain_eq = *sidechain_eq;
@@ -140,13 +150,16 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
             auto_release_alpha: _,
             sidechain_gain_linear: _,
             lookahead_frames: _,
+            ballistics_coeffs: _,
             energy,
             detector_ramp,
             envelope,
             log_envelope_db,
             auto_release_env_db,
             gain_db,
+            makeup_db_smoothed,
             reduction_db,
+            ballistics,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -161,7 +174,9 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
         self.log_envelope_db = *log_envelope_db;
         self.auto_release_env_db = *auto_release_env_db;
         self.gain_db = *gain_db;
+        self.makeup_db_smoothed = *makeup_db_smoothed;
         self.reduction_db = *reduction_db;
+        self.ballistics = *ballistics;
         self.meter = *meter;
         if !self.mix_ramp.is_settled() || !mix_ramp.is_settled() {
             self.mix_ramp = *mix_ramp;
@@ -215,15 +230,24 @@ impl CompressorBlockMeter {
 }
 
 impl CompressorRuntime {
+    #[inline]
+    pub(super) fn uses_custom_ballistics(&self) -> bool {
+        self.settings.attack_curve != BallisticsCurve::Exponential
+            || self.settings.release_curve != BallisticsCurve::Exponential
+    }
+
     pub(super) fn reset_history(&mut self) {
+        let initial_makeup = f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
         self.energy = [0.0; 2];
         self.detector_ramp
             .reset(f64::from(self.settings.detector == Detector::Rms));
         self.envelope = 0.0;
         self.log_envelope_db = SILENCE_FLOOR_DB;
         self.auto_release_env_db = 0.0;
-        self.gain_db = f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
+        self.gain_db = initial_makeup;
+        self.makeup_db_smoothed = initial_makeup;
         self.reduction_db = 0.0;
+        self.ballistics.reset();
         self.meter = DynamicsMeter::default();
         self.mix_ramp.reset(f64::from(self.settings.dry_wet));
         self.sidechain_eq.reset();
@@ -296,70 +320,114 @@ impl CompressorRuntime {
                 (1.0 - detector_mix) * peak + detector_mix * rms
             }
         };
-        let effective_release = if self.settings.auto_release {
-            let sustained = (self.auto_release_env_db / 12.0).clamp(0.0, 1.0);
-            let fast_ms = f64::from(self.settings.release_ms).min(50.0);
-            let slow_ms = f64::from(self.settings.release_ms).max(250.0);
-            let eff_ms = (fast_ms + (slow_ms - fast_ms) * sustained).clamp(5.0, 1_000.0);
-            hex_dsp::one_pole_pole(self.sample_rate, eff_ms * 0.001).unwrap_or(self.release_alpha)
-        } else {
-            self.release_alpha
-        };
-        let coefficient = if detector > self.envelope {
-            self.attack_alpha
-        } else {
-            effective_release
-        };
-        self.envelope =
-            hex_dsp::flush_quiet(coefficient * self.envelope + (1.0 - coefficient) * detector);
-        if self.settings.envelope == EnvelopeMode::Logarithmic {
+        if self.uses_custom_ballistics() {
+            // Separated dB-domain ballistics stage:
+            // Detector -> Threshold/Ratio/Knee -> Target GR (dB) -> GainBallistics -> Applied Gain.
             let detector_db = if detector == 0.0 {
                 SILENCE_FLOOR_DB
             } else {
                 fast_db_from_linear(detector).max(SILENCE_FLOOR_DB)
             };
-            let log_coeff = if detector_db > self.log_envelope_db {
+            self.envelope = hex_dsp::flush_quiet(detector);
+            self.log_envelope_db = detector_db.clamp(SILENCE_FLOOR_DB, 60.0);
+            let raw_reduction_db =
+                if self.settings.mode == CompressorMode::Compress && detector < 1.0e-4 {
+                    0.0
+                } else {
+                    gain_reduction_db_for_mode(
+                        detector_db,
+                        f64::from(self.settings.threshold_db),
+                        f64::from(self.settings.ratio),
+                        f64::from(self.settings.knee_db),
+                        self.settings.mode,
+                    )
+                };
+            let target_gr_db = (-raw_reduction_db).max(0.0);
+            let applied_gr_db = self.ballistics.process_sample(
+                target_gr_db,
+                self.settings.attack_curve,
+                self.settings.release_curve,
+                &self.ballistics_coeffs,
+            );
+            self.auto_release_env_db = hex_dsp::flush_quiet(
+                self.auto_release_alpha * self.auto_release_env_db
+                    + (1.0 - self.auto_release_alpha) * applied_gr_db,
+            );
+            self.reduction_db = -applied_gr_db;
+            let target_makeup_db =
+                f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
+            self.makeup_db_smoothed = hex_dsp::flush_subnormal(
+                self.gain_alpha * self.makeup_db_smoothed
+                    + (1.0 - self.gain_alpha) * target_makeup_db,
+            );
+            self.gain_db = hex_dsp::flush_subnormal(self.reduction_db + self.makeup_db_smoothed);
+        } else {
+            let effective_release = if self.settings.auto_release {
+                let sustained = (self.auto_release_env_db / 12.0).clamp(0.0, 1.0);
+                let fast_ms = f64::from(self.settings.release_ms).min(50.0);
+                let slow_ms = f64::from(self.settings.release_ms).max(250.0);
+                let eff_ms = (fast_ms + (slow_ms - fast_ms) * sustained).clamp(5.0, 1_000.0);
+                hex_dsp::one_pole_pole(self.sample_rate, eff_ms * 0.001)
+                    .unwrap_or(self.release_alpha)
+            } else {
+                self.release_alpha
+            };
+            let coefficient = if detector > self.envelope {
                 self.attack_alpha
             } else {
                 effective_release
             };
-            self.log_envelope_db = (log_coeff * self.log_envelope_db
-                + (1.0 - log_coeff) * detector_db)
-                .clamp(SILENCE_FLOOR_DB, 60.0);
-        }
-        // Any linear envelope below 1e-4 (-80 dB) sits strictly below the lowest
-        // possible Compress knee start (-60 - 24/2 = -72 dB), guaranteeing 0 dB
-        // reduction without calling `log10` on quiet release tails.
-        let reduction_db = if self.settings.envelope == EnvelopeMode::Linear
-            && self.settings.mode == CompressorMode::Compress
-            && self.envelope < 1.0e-4
-        {
-            0.0
-        } else {
-            let level_db = match self.settings.envelope {
-                EnvelopeMode::Linear => fast_db_from_linear(self.envelope),
-                EnvelopeMode::Logarithmic => self.log_envelope_db,
+            self.envelope =
+                hex_dsp::flush_quiet(coefficient * self.envelope + (1.0 - coefficient) * detector);
+            if self.settings.envelope == EnvelopeMode::Logarithmic {
+                let detector_db = if detector == 0.0 {
+                    SILENCE_FLOOR_DB
+                } else {
+                    fast_db_from_linear(detector).max(SILENCE_FLOOR_DB)
+                };
+                let log_coeff = if detector_db > self.log_envelope_db {
+                    self.attack_alpha
+                } else {
+                    effective_release
+                };
+                self.log_envelope_db = (log_coeff * self.log_envelope_db
+                    + (1.0 - log_coeff) * detector_db)
+                    .clamp(SILENCE_FLOOR_DB, 60.0);
+            }
+            // Any linear envelope below 1e-4 (-80 dB) sits strictly below the lowest
+            // possible Compress knee start (-60 - 24/2 = -72 dB), guaranteeing 0 dB
+            // reduction without calling `log10` on quiet release tails.
+            let reduction_db = if self.settings.envelope == EnvelopeMode::Linear
+                && self.settings.mode == CompressorMode::Compress
+                && self.envelope < 1.0e-4
+            {
+                0.0
+            } else {
+                let level_db = match self.settings.envelope {
+                    EnvelopeMode::Linear => fast_db_from_linear(self.envelope),
+                    EnvelopeMode::Logarithmic => self.log_envelope_db,
+                };
+                gain_reduction_db_for_mode(
+                    level_db,
+                    f64::from(self.settings.threshold_db),
+                    f64::from(self.settings.ratio),
+                    f64::from(self.settings.knee_db),
+                    self.settings.mode,
+                )
             };
-            gain_reduction_db_for_mode(
-                level_db,
-                f64::from(self.settings.threshold_db),
-                f64::from(self.settings.ratio),
-                f64::from(self.settings.knee_db),
-                self.settings.mode,
-            )
-        };
-        self.auto_release_env_db = hex_dsp::flush_quiet(
-            self.auto_release_alpha * self.auto_release_env_db
-                + (1.0 - self.auto_release_alpha) * reduction_db.abs(),
-        );
-        let target_gain_db =
-            reduction_db + f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
-        self.gain_db = hex_dsp::flush_subnormal(
-            self.gain_alpha * self.gain_db + (1.0 - self.gain_alpha) * target_gain_db,
-        );
-        self.reduction_db = hex_dsp::flush_quiet(
-            self.gain_alpha * self.reduction_db + (1.0 - self.gain_alpha) * reduction_db,
-        );
+            self.auto_release_env_db = hex_dsp::flush_quiet(
+                self.auto_release_alpha * self.auto_release_env_db
+                    + (1.0 - self.auto_release_alpha) * reduction_db.abs(),
+            );
+            let target_gain_db =
+                reduction_db + f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
+            self.gain_db = hex_dsp::flush_subnormal(
+                self.gain_alpha * self.gain_db + (1.0 - self.gain_alpha) * target_gain_db,
+            );
+            self.reduction_db = hex_dsp::flush_quiet(
+                self.gain_alpha * self.reduction_db + (1.0 - self.gain_alpha) * reduction_db,
+            );
+        }
         if !bypassed {
             meter.has_frames = true;
             meter.peak_reduction_db = meter.peak_reduction_db.max(-self.reduction_db as f32);
@@ -432,10 +500,20 @@ impl CompressorRuntime {
             || self.envelope != 0.0
             || self.auto_release_env_db != 0.0
             || self.reduction_db != 0.0
+            || !self.ballistics.is_quiescent()
             || !self.detector_ramp.is_settled()
             || !self.mix_ramp.is_settled()
         {
             return false;
+        }
+        if self.uses_custom_ballistics() {
+            let target_makeup = f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
+            let next_makeup = hex_dsp::flush_subnormal(
+                self.gain_alpha * self.makeup_db_smoothed + (1.0 - self.gain_alpha) * target_makeup,
+            );
+            if next_makeup != self.makeup_db_smoothed || self.log_envelope_db != SILENCE_FLOOR_DB {
+                return false;
+            }
         }
         if self.settings.envelope == EnvelopeMode::Logarithmic {
             let log_coeff = if SILENCE_FLOOR_DB > self.log_envelope_db {
