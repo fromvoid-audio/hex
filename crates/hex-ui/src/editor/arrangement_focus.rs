@@ -136,6 +136,15 @@ impl EditorView {
             .projection
             .sweepable_count()
     }
+    pub(super) fn group_track_counts(&self, track: &hex_project::Track) -> Option<(usize, usize)> {
+        track.is_group().then(|| {
+            self.timeline_nav
+                .arrangement_focus
+                .projection
+                .group_track_counts(track.id())
+                .unwrap_or((0, 0))
+        })
+    }
     /// Tracks visible in the focused Arrangement beyond clip-section intersection
     /// (sticky retained tracks plus record-armed tracks), in canonical sorted order.
     pub(super) fn arrangement_extra_visible_tracks(&self) -> Vec<TrackId> {

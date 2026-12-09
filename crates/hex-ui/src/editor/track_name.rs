@@ -602,7 +602,7 @@ impl EditorView {
                 .debug_selector(move || input_selector.into())
                 .child(edit.input.clone())
         } else {
-            div().child(theme::text(name))
+            div().truncate().child(theme::text(name))
         };
         div()
             .id(element_id)

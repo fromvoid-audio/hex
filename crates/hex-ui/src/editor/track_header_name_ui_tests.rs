@@ -553,3 +553,264 @@ fn track_headers_omit_lighter_left_strip_and_paint_single_pixel_dark_border(
         visual.rendered_background(selector("track-name-plate", group.value()))
     );
 }
+
+#[gpui::test]
+fn group_head_counter_badge_renders_circle_on_right_and_respects_section_focus(
+    cx: &mut TestAppContext,
+) {
+    let (_environment, mut visual, editor, tracks) = setup(cx);
+    // Add a third track so we have three ordinary tracks across nested groups.
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::AddTrack {
+            name: "third".into(),
+        }),
+    );
+    let third = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .last()
+            .unwrap()
+            .id()
+    });
+    // Place clips so section 0 (beats 0..4) covers only tracks[0], while tracks[1]
+    // and third sit later in the arrangement (beats 8..12).
+    // Clear any fixture clips on tracks[1] first by removing all its clips if present.
+    let existing_t1_clips: Vec<_> = editor.read_with(&visual, |view, _| {
+        let track = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(tracks[1])
+            .unwrap();
+        track
+            .clips()
+            .iter()
+            .map(|c| c.id())
+            .chain(track.midi_clips().iter().map(|c| c.id()))
+            .collect()
+    });
+    for clip in existing_t1_clips {
+        edit(
+            &editor,
+            &mut visual,
+            Command::from(hex_project::ClipCommand::RemoveClip(clip)),
+        );
+    }
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: tracks[0],
+            start: hex_project::BeatTime::from_quarters(0).unwrap(),
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }),
+    );
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: tracks[1],
+            start: hex_project::BeatTime::from_quarters(8).unwrap(),
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }),
+    );
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: third,
+            start: hex_project::BeatTime::from_quarters(8).unwrap(),
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }),
+    );
+
+    // Group tracks[0] and tracks[1] in `inner`, then group `[inner, third]` in `outer`.
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[tracks[0], tracks[1]]).unwrap(),
+            name: "inner".into(),
+        }),
+    );
+    let inner = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .unwrap()
+            .id()
+    });
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[inner, third]).unwrap(),
+            name: "very long outer drum bus group name".into(),
+        }),
+    );
+    let outer = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.id() != inner)
+            .unwrap()
+            .id()
+    });
+    let existing_sections: Vec<_> = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .arrangement_sections()
+            .iter()
+            .map(|section| section.id())
+            .collect()
+    });
+    for id in existing_sections {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::EditArrangementSection {
+                project_generation: view.project_generation,
+                revision: view.state.as_ref().unwrap().revision,
+                command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(id)),
+            }));
+        });
+        clip_drag_ui_test::pump_move(&editor, &mut visual);
+    }
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::EditArrangementSection {
+            project_generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
+                name: "intro".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: hex_project::BeatTime::from_quarters(0).unwrap(),
+                end: hex_project::BeatTime::from_quarters(4).unwrap(),
+            }),
+        }));
+    });
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav.section_autoplay = false;
+        view.tracks
+            .scroll
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let count_value_sel = |id: TrackId, count: usize| -> &'static str {
+        Box::leak(format!("group-track-count-value-{}-{count}", id.value()).into_boxed_str())
+    };
+    let expected_badge_bg: gpui::Background =
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Background)).into();
+
+    // Non-group tracks never render a group track-count badge.
+    for leaf in [tracks[0], tracks[1], third] {
+        assert!(
+            visual
+                .debug_bounds(selector("group-track-count", leaf.value()))
+                .is_none()
+        );
+    }
+
+    // Both group heads render circular 14x14 badges aligned to the right of their
+    // name rows with accurate unfiltered counts: outer = 3, inner = 2.
+    for (group, expected_count) in [(outer, 3usize), (inner, 2usize)] {
+        let badge = bounds(&mut visual, "group-track-count", group.value());
+        let name = bounds(&mut visual, "track-name", group.value());
+        assert_eq!(
+            badge.size.width,
+            px(crate::editor::track_header::GROUP_COUNT_BADGE_DIAMETER)
+        );
+        assert_eq!(
+            badge.size.height,
+            px(crate::editor::track_header::GROUP_COUNT_BADGE_DIAMETER)
+        );
+        assert_eq!(badge.right(), name.right());
+        assert!(badge.top() >= name.top() && badge.bottom() <= name.bottom());
+        assert_eq!(
+            visual.rendered_background(selector("group-track-count", group.value())),
+            Some(expected_badge_bg)
+        );
+        assert!(
+            visual
+                .debug_bounds(count_value_sel(group, expected_count))
+                .is_some(),
+            "group {group:?} should display {expected_count}"
+        );
+    }
+
+    // Enabling section focus on `intro` hides tracks[1] and third, invalidating
+    // TrackHeaderCache and updating both outer and inner badges to 1.
+    let outer_epoch_before =
+        editor.read_with(&visual, |view, cx| view.track_header_epoch(outer, cx));
+    let section_header = bounds(&mut visual, "arrangement-section-header", 0);
+    let section_click = point(
+        section_header.left() + section_header.size.width * 0.75,
+        section_header.center().y,
+    );
+    visual.simulate_mouse_down(section_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(section_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav.arrangement_focus.projection.enabled = true;
+        view.reconcile_arrangement_focus();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let outer_epoch_after =
+        editor.read_with(&visual, |view, cx| view.track_header_epoch(outer, cx));
+    assert_ne!(
+        outer_epoch_before, outer_epoch_after,
+        "section focus count change must invalidate cached group header"
+    );
+    assert!(visual.debug_bounds(count_value_sel(outer, 1)).is_some());
+    assert!(visual.debug_bounds(count_value_sel(inner, 1)).is_some());
+    assert!(visual.debug_bounds(count_value_sel(outer, 3)).is_none());
+    assert!(visual.debug_bounds(count_value_sel(inner, 2)).is_none());
+
+    // Folding outer under section focus preserves the section-focused count (1).
+    let fold = bounds(&mut visual, "group-fold", outer.value()).center();
+    visual.simulate_click(fold, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(count_value_sel(outer, 1)).is_some());
+
+    // Disabling section focus while still folded restores the full count (3).
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav.arrangement_focus.projection.enabled = false;
+        view.reconcile_arrangement_focus();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(count_value_sel(outer, 3)).is_some());
+
+    // Compact 22px row height keeps the badge cleanly bounded inside the name row.
+    let header = bounds(&mut visual, "arrangement-track-header", outer.value());
+    let start = bounds(&mut visual, "track-height-resize", outer.value()).center();
+    let end = start + point(px(0.0), px(22.0 - f32::from(header.size.height)));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let compact_header = bounds(&mut visual, "arrangement-track-header", outer.value());
+    let compact_name = bounds(&mut visual, "track-name", outer.value());
+    let compact_badge = bounds(&mut visual, "group-track-count", outer.value());
+    assert_eq!(compact_header.size.height, px(22.0));
+    assert_eq!(compact_badge.right(), compact_name.right());
+    assert!(compact_badge.top() >= compact_name.top());
+    assert!(compact_badge.bottom() <= compact_name.bottom());
+}

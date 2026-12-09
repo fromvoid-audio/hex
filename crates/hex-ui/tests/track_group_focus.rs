@@ -1230,3 +1230,177 @@ mod source_hierarchy_indent_tests {
         );
     }
 }
+
+#[test]
+fn group_track_counts_follow_nesting_section_focus_folding_retention_arming_and_tags() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let add = |editor: &mut Editor, name: &str| {
+        let Created::Track(id) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        id
+    };
+    let place_midi = |editor: &mut Editor, track: TrackId, start: u64, length: u64| {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(start).unwrap(),
+                length: BeatTime::from_quarters(length).unwrap(),
+            }))
+            .unwrap();
+    };
+    let group = |editor: &mut Editor, tracks: &[TrackId], name: &str| {
+        let Created::Track(id) = editor
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(tracks).unwrap(),
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+        id
+    };
+
+    let kick = add(&mut editor, "kick");
+    let snare = add(&mut editor, "snare");
+    let bass = add(&mut editor, "bass");
+    let doomed = add(&mut editor, "doomed");
+
+    // Section A: beats 0..2 (only kick matches).
+    // Section B: beats 4..6 (snare and bass match).
+    place_midi(&mut editor, kick, 0, 2);
+    place_midi(&mut editor, snare, 4, 2);
+    place_midi(&mut editor, bass, 4, 2);
+
+    let inner = group(&mut editor, &[kick, snare], "inner");
+    let outer = group(&mut editor, &[inner, bass], "outer");
+    let empty_group = group(&mut editor, &[doomed], "empty");
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            doomed,
+        )))
+        .unwrap();
+
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
+            track: snare,
+            tags: vec![hex_project::TrackTag::new("perc").unwrap()],
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
+            track: bass,
+            tags: vec![hex_project::TrackTag::new("perc").unwrap()],
+        }))
+        .unwrap();
+
+    let Created::ArrangementSection(sec_a) = editor
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "a".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::from_quarters(0).unwrap(),
+                end: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section a")
+    };
+    let Created::ArrangementSection(sec_b) = editor
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "b".into(),
+                color: hex_project::ElementColor::Amber,
+                start: BeatTime::from_quarters(4).unwrap(),
+                end: BeatTime::from_quarters(6).unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section b")
+    };
+
+    let mut projection = visibility::Projection::default();
+    let project = editor.project();
+
+    // Unfiltered: non-group tracks are counted recursively; empty group is (0, 0);
+    // non-group tracks have no group count entry.
+    assert!(projection.rebuild(1, 1, project, &[], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((2, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((3, 3)));
+    assert_eq!(projection.group_track_counts(empty_group), Some((0, 0)));
+    assert_eq!(projection.group_track_counts(kick), None);
+
+    // Folding a group preserves its track count.
+    projection.toggle_fold(outer);
+    assert!(projection.rebuild(1, 1, project, &[], &[]));
+    assert_eq!(projection.group_track_counts(outer), Some((3, 3)));
+    assert_eq!(projection.group_track_counts(inner), Some((2, 2)));
+    projection.toggle_fold(outer);
+
+    // Section focus enabled with no section selected remains unfiltered.
+    projection.enabled = true;
+    assert!(projection.rebuild(1, 1, project, &[], &[]));
+    assert_eq!(projection.group_track_counts(outer), Some((3, 3)));
+    assert_eq!(projection.group_track_counts(inner), Some((2, 2)));
+
+    // Focusing section A: only kick matches -> both inner and outer show 1 visible track.
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((1, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((1, 3)));
+    assert_eq!(projection.group_track_counts(empty_group), Some((0, 0)));
+
+    // Folding under section focus retains the section-focused count.
+    projection.toggle_fold(inner);
+    projection.toggle_fold(outer);
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((1, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((1, 3)));
+    projection.toggle_fold(inner);
+    projection.toggle_fold(outer);
+
+    // Arming bass while focused on section A reveals bass -> outer increases to 2, inner stays 1.
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[bass]));
+    assert_eq!(projection.group_track_counts(inner), Some((1, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((2, 3)));
+
+    // Disarming bass keeps it sticky-retained until swept -> count stays 2, then sweep drops to 1.
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(outer), Some((2, 3)));
+    assert_eq!(projection.sweep(), 1);
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(outer), Some((1, 3)));
+
+    // Focusing section B: snare + bass match -> inner = 1, outer = 2.
+    assert!(projection.rebuild(1, 1, project, &[sec_b], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((1, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((2, 3)));
+
+    // Focusing both sections A and B: all 3 tracks match.
+    assert!(projection.rebuild(1, 1, project, &[sec_a, sec_b], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((2, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((3, 3)));
+
+    // Tag filter ("perc" on snare + bass) combines cleanly with section focus.
+    projection.set_tag_filter(Some(hex_project::TrackTag::new("perc").unwrap()));
+    assert!(projection.rebuild(1, 1, project, &[sec_a, sec_b], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((1, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((2, 3)));
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((0, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((0, 3)));
+
+    // Disabling section focus and clearing tags restores full counts.
+    projection.set_tag_filter(None);
+    projection.enabled = false;
+    assert!(projection.rebuild(1, 1, project, &[sec_a], &[]));
+    assert_eq!(projection.group_track_counts(inner), Some((2, 2)));
+    assert_eq!(projection.group_track_counts(outer), Some((3, 3)));
+}

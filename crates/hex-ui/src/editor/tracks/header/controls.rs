@@ -151,6 +151,14 @@ impl EditorView {
                 cx,
             ))
             .children(self.track_tags_header(track, cx))
+            .children(self.group_track_counts(track).map(|(visible, total)| {
+                crate::editor::track_header::group_track_count_badge(
+                    active_theme,
+                    track_id,
+                    visible,
+                    total,
+                )
+            }))
             .tooltip(move |_, cx| {
                 cx.new(|_| ClipTooltip {
                     kind: crate::tooltips::Kind::Identification,

@@ -9,6 +9,9 @@ use hex_project::TrackId;
 
 pub(super) const NAME_HEIGHT: f32 = 18.0;
 
+/// Diameter of the circular track-count badge shown on the right of group heads.
+pub(super) const GROUP_COUNT_BADGE_DIAMETER: f32 = 14.0;
+
 /// Lower-right chamfer size for group head name plates and per-depth right-edge
 /// inset on grouped children. Matches `section_surface::CHAMFER`.
 pub(super) const GROUP_CHAMFER: f32 = crate::section_surface::CHAMFER;
@@ -224,6 +227,63 @@ pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
         }))
 }
 
+pub(super) fn group_track_count_tooltip(visible: usize, total: usize) -> String {
+    if visible < total {
+        format!("{visible} of {total} tracks visible in group")
+    } else if total == 1 {
+        "1 track in group".to_owned()
+    } else {
+        format!("{total} tracks in group")
+    }
+}
+
+/// Circular track-count badge aligned to the right edge of a group head's name
+/// row. Expands horizontally into a pill for multi-digit counts while keeping a
+/// crisp 14x14 circle for single digits.
+pub(super) fn group_track_count_badge(
+    theme: impl theme::ThemeSource,
+    track_id: TrackId,
+    visible: usize,
+    total: usize,
+) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
+    let background = theme::color_in(active_theme, theme::PaletteRole::Background);
+    let text = theme::color_in(active_theme, theme::PaletteRole::Text);
+    let tooltip = group_track_count_tooltip(visible, total);
+    div()
+        .id(("group-track-count", track_id.value()))
+        .debug_selector(move || format!("group-track-count-{}", track_id.value()))
+        .h(px(GROUP_COUNT_BADGE_DIAMETER))
+        .min_w(px(GROUP_COUNT_BADGE_DIAMETER))
+        .px(px(3.0))
+        .ml(px(3.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(background))
+        .text_color(rgb(text))
+        .text_size(px(9.0))
+        .line_height(px(10.0))
+        .whitespace_nowrap()
+        .tooltip(move |_, cx| {
+            let description = tooltip.clone();
+            cx.new(|_| crate::editor::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: description.into(),
+            })
+            .into()
+        })
+        .child(
+            div()
+                .debug_selector(move || {
+                    format!("group-track-count-value-{}-{visible}", track_id.value())
+                })
+                .child(theme::text(visible.to_string())),
+        )
+}
+
 pub(super) fn selection_outline(theme: impl theme::ThemeSource, selector: String) -> Div {
     div()
         .absolute()
@@ -294,5 +354,20 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn group_track_count_tooltip_handles_singular_plural_empty_and_filtered() {
+        assert_eq!(group_track_count_tooltip(0, 0), "0 tracks in group");
+        assert_eq!(group_track_count_tooltip(1, 1), "1 track in group");
+        assert_eq!(group_track_count_tooltip(4, 4), "4 tracks in group");
+        assert_eq!(
+            group_track_count_tooltip(1, 3),
+            "1 of 3 tracks visible in group"
+        );
+        assert_eq!(
+            group_track_count_tooltip(0, 2),
+            "0 of 2 tracks visible in group"
+        );
     }
 }

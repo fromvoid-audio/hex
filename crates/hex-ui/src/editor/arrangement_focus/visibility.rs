@@ -1,6 +1,9 @@
 //! Cached section/tag visibility, sticky edit retention, and ancestor closure; never audio state.
 use hex_project::{ClipId, Project, SectionId, Track, TrackId, TrackTag};
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use super::interval::track_intersects_sections;
 
@@ -97,6 +100,10 @@ pub(crate) struct Projection {
     pub(crate) tracks: BTreeSet<TrackId>,
     /// Tracks passing section/tag filters before group folding hides descendants.
     unfolded_tracks: BTreeSet<TrackId>,
+    /// Per-group `(visible, total)` counts of non-group descendant tracks.
+    /// `visible` respects active section focus and tag filtering independently
+    /// of group folding so collapsed groups retain their visible member count.
+    group_track_counts: BTreeMap<TrackId, (usize, usize)>,
     pub(crate) clips: BTreeSet<ClipId>,
 }
 fn section_tints(project: &Project, selected: &[SectionId]) -> Rc<[FocusedSectionTint]> {
@@ -190,6 +197,10 @@ impl Projection {
     }
     pub(crate) fn passes_content_filter(&self, id: TrackId) -> bool {
         (self.tag.is_none() && self.ranges.is_empty()) || self.unfolded_tracks.contains(&id)
+    }
+    /// Returns `(visible, total)` non-group descendant track counts for a group.
+    pub(crate) fn group_track_counts(&self, id: TrackId) -> Option<(usize, usize)> {
+        self.group_track_counts.get(&id).copied()
     }
     /// Project an Arrangement time-selection range onto the currently visible
     /// tracks for range or merged-range bounce. When a section/tag filter or
@@ -394,6 +405,7 @@ impl Projection {
         self.console_indices.clear();
         self.tracks.clear();
         self.unfolded_tracks.clear();
+        self.group_track_counts.clear();
         self.clips.clear();
         self.sweepable_count = 0;
 
@@ -462,8 +474,11 @@ impl Projection {
                 ancestors.pop();
             }
             let hidden = ancestors.last().is_some_and(|(_, hidden)| *hidden);
-            if track.is_group() && ancestors.len() < hex_project::MAX_GROUP_DEPTH {
-                ancestors.push((track.id(), hidden || self.folded.contains(&track.id())));
+            if track.is_group() {
+                self.group_track_counts.entry(track.id()).or_insert((0, 0));
+                if ancestors.len() < hex_project::MAX_GROUP_DEPTH {
+                    ancestors.push((track.id(), hidden || self.folded.contains(&track.id())));
+                }
             }
             let passes_tag = tagged
                 .as_ref()
@@ -471,6 +486,16 @@ impl Projection {
             let passes_section = self.ranges.is_empty() || visible.contains(&track.id());
             if (!self.ranges.is_empty() || self.tag.is_some()) && passes_tag && passes_section {
                 self.unfolded_tracks.insert(track.id());
+            }
+            if !track.is_group() && !ancestors.is_empty() {
+                let visible_member = passes_tag && passes_section;
+                for &(ancestor, _) in &ancestors {
+                    let counts = self.group_track_counts.entry(ancestor).or_insert((0, 0));
+                    counts.1 += 1;
+                    if visible_member {
+                        counts.0 += 1;
+                    }
+                }
             }
             if hidden {
                 continue;
