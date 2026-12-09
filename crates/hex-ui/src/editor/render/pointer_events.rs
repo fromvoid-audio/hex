@@ -332,6 +332,8 @@ impl EditorView {
                             .event
                             .bounds
                             .is_some_and(|bounds| bounds.contains(&pos));
+                    let plugin_browser_open = view.browser.open
+                        && view.browser.section == super::super::browser::BrowserSection::Plugins;
                     let option_affects_view = view.interaction.hovered_arrangement_clip.is_some()
                         || view.interaction.hovered_fade_clip.is_some()
                         || view.interaction.hovered_fade_handle.is_some()
@@ -343,7 +345,8 @@ impl EditorView {
                         || view.midi_editor.active_trim_drag.is_some()
                         || view.device_panel.active_native_drag.is_some()
                         || over_audio_event_editor
-                        || over_track_lane;
+                        || over_track_lane
+                        || plugin_browser_open;
                     if option_affects_view {
                         cx.notify();
                     }

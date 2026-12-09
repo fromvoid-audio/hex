@@ -29,6 +29,18 @@ enum PluginScan {
     TestFolders(Vec<PathBuf>, ScanMode),
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl PluginScan {
+    fn is_full(&self) -> bool {
+        match self {
+            Self::Configured(_, ScanMode::Full) => true,
+            #[cfg(all(test, feature = "ui-test-support"))]
+            Self::TestFolders(_, ScanMode::Full) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Plugins {
     catalog: Catalog,
@@ -220,6 +232,16 @@ impl Plugins {
             || Arc::new(Vec::new()),
             |projection| Arc::clone(&projection.rows),
         )
+    }
+}
+
+fn scan_button_label(busy: bool, can_scan: bool, option_held: bool) -> &'static str {
+    if busy {
+        "cancel scan"
+    } else if can_scan && option_held {
+        "rescan all vst3"
+    } else {
+        "scan vst3"
     }
 }
 
@@ -444,6 +466,7 @@ impl EditorView {
             && !self.browser.preferences_loading
             && self.browser.preferences_writable
             && has_source;
+        let scan_label = scan_button_label(state.busy, can_scan, self.interaction.option_held);
         let scan_button = div()
             .id("scan-vst3")
             .debug_selector(|| "browser-vst3-scan".into())
@@ -451,7 +474,7 @@ impl EditorView {
             .cursor_pointer()
             .tooltip(|_, cx| {
                 layout::browser_label_tooltip(
-                    "scan for changes · option-click to scan all · executes trusted plugin code",
+                    "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code",
                     cx,
                 )
             })
@@ -478,11 +501,7 @@ impl EditorView {
                     }
                 }),
             )
-            .child(theme::text(if state.busy {
-                "cancel scan"
-            } else {
-                "scan vst3"
-            }));
+            .child(theme::text(scan_label));
         div()
             .flex_shrink_0()
             .flex()
@@ -530,6 +549,15 @@ impl EditorView {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn scan_button_label_reflects_option_modifier_and_busy_state() {
+        assert_eq!(scan_button_label(false, true, false), "scan vst3");
+        assert_eq!(scan_button_label(false, true, true), "rescan all vst3");
+        assert_eq!(scan_button_label(false, false, true), "scan vst3");
+        assert_eq!(scan_button_label(true, true, true), "cancel scan");
+        assert_eq!(scan_button_label(true, false, false), "cancel scan");
+    }
 
     #[test]
     fn scan_progress_preserves_native_module_names_at_final_display() {

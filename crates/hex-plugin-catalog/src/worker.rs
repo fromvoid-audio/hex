@@ -34,9 +34,8 @@ pub use cancellation::{Cancellation, ScanDeadline, ScanDiagnostics, ScanMode, To
 pub use clap_worker::{scan_clap_folders, scan_clap_standard};
 #[cfg(test)]
 use vst3_worker::{
-    CachedResult, DiscoveryOutcome, ScanTools, ScannerChildPipes, cached_result, discover,
-    discovery_app_path, drain, poll_and_drain, scan_batch, scanner_command, wait_for_scanner_io,
-    wait_scanner_child,
+    CachedResult, DiscoveryOutcome, ScannerChildPipes, cached_result, discover, discovery_app_path,
+    drain, poll_and_drain, scan_batch, scanner_command, wait_for_scanner_io, wait_scanner_child,
 };
 pub use vst3_worker::{
     available_app, scan, scan_folders, scan_folders_with_deadline, scan_folders_with_mode,
@@ -372,14 +371,9 @@ mod tests {
         }
     }
 
-    fn remembered_failure(
-        catalog: &Catalog,
-        path: &Path,
-        info: char,
-        tools: &str,
-    ) -> Option<CachedResult> {
+    fn remembered_failure(catalog: &Catalog, path: &Path, info: char) -> Option<CachedResult> {
         catalog
-            .failed_unchanged(path, &identity(path, info), tools)
+            .failed_unchanged(path, &identity(path, info))
             .then_some(CachedResult::Failure)
     }
 
@@ -419,20 +413,33 @@ mod tests {
     }
 
     #[test]
-    fn folder_scan_reuses_exact_sources_and_full_scan_retries_failures() {
+    fn folder_scan_reuses_exact_sources_across_tool_builds_and_full_scan_retries_all() {
         use std::fs;
 
         let fixture = crate::tests::Fixture::new();
-        let [unchanged, changed, new, failed, dynamic] =
-            ["Unchanged", "Changed", "New", "Hanging", "Dynamic"]
-                .map(|name| fixture.0.join(format!("{name}.vst3")));
+        let [unchanged, changed, new, failed, failed_changed, dynamic] = [
+            "Unchanged",
+            "Changed",
+            "New",
+            "Hanging",
+            "FailedChanged",
+            "Dynamic",
+        ]
+        .map(|name| fixture.0.join(format!("{name}.vst3")));
         let mut binary: Vec<_> = [0xfeed_facf_u32, 0x0100_000c, 0, 8, 1, 8, 0, 0, 0, 8]
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect();
         binary.push(0);
         let executable = "Contents/MacOS/Original";
-        for bundle in [&unchanged, &changed, &new, &failed, &dynamic] {
+        for bundle in [
+            &unchanged,
+            &changed,
+            &new,
+            &failed,
+            &failed_changed,
+            &dynamic,
+        ] {
             fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
             fs::write(bundle.join("Contents/Info.plist"), b"original metadata").unwrap();
             fs::write(bundle.join(executable), &binary).unwrap();
@@ -440,6 +447,9 @@ mod tests {
         let mut catalog = Catalog::default();
         for path in [&unchanged, &changed, &dynamic] {
             let mut report = crate::tests::report(path.clone());
+            // Use distinct prior build digests to confirm incremental reuse survives Hex rebuilds.
+            report.receipt_sha256 = "1".repeat(64);
+            report.helper_sha256 = "2".repeat(64);
             report.bundle = Bundle::inspect(path).unwrap();
             report.executable = Some(report.bundle.admit(executable).unwrap());
             if path == &dynamic {
@@ -449,33 +459,34 @@ mod tests {
                 .record(path.clone(), Ok((report, "e".repeat(40))))
                 .unwrap();
         }
-        catalog
-            .record_failure(
-                failed.clone(),
-                "prior failure".into(),
-                Some(FailedScan {
-                    bundle: Bundle::inspect(&failed).unwrap(),
-                    tools_sha256: TOOLS.into(),
-                }),
-            )
-            .unwrap();
+        for path in [&failed, &failed_changed] {
+            catalog
+                .record_failure(
+                    path.clone(),
+                    "prior failure".into(),
+                    Some(FailedScan {
+                        bundle: Bundle::inspect(path).unwrap(),
+                        tools_sha256: "3".repeat(64),
+                    }),
+                )
+                .unwrap();
+        }
         *binary.last_mut().unwrap() = 1;
         fs::write(changed.join(executable), &binary).unwrap();
+        fs::write(
+            failed_changed.join("Contents/Info.plist"),
+            b"updated metadata",
+        )
+        .unwrap();
 
         let all = [
             unchanged.clone(),
             changed.clone(),
             new.clone(),
             failed.clone(),
+            failed_changed.clone(),
             dynamic.clone(),
         ];
-        let receipt = "a".repeat(64);
-        let helper = "b".repeat(64);
-        let tools = ScanTools {
-            scan: TOOLS,
-            receipt: &receipt,
-            helper: &helper,
-        };
         let owner = Cancellation::default();
         let mut launches = Vec::new();
         let fast = scan_batch(
@@ -483,11 +494,11 @@ mod tests {
             all.to_vec(),
             &owner.token(),
             &mut None,
-            |catalog, path| cached_result(ScanMode::Incremental, catalog, path, tools),
+            |catalog, path| cached_result(ScanMode::Incremental, catalog, path),
             |path| fake_discovery(path, &mut launches),
         )
         .unwrap();
-        assert_eq!(launches, [changed, new, dynamic]);
+        assert_eq!(launches, [changed, new, failed_changed, dynamic]);
         assert_eq!((fast.reused, fast.skipped), (1, 1));
 
         launches.clear();
@@ -496,7 +507,7 @@ mod tests {
             all.to_vec(),
             &owner.token(),
             &mut None,
-            |catalog, path| cached_result(ScanMode::Full, catalog, path, tools),
+            |catalog, path| cached_result(ScanMode::Full, catalog, path),
             |path| fake_discovery(path, &mut launches),
         )
         .unwrap();
@@ -525,7 +536,7 @@ mod tests {
             all.clone(),
             &token,
             &mut diagnostics,
-            |catalog, path| remembered_failure(catalog, path, 'c', TOOLS),
+            |catalog, path| remembered_failure(catalog, path, 'c'),
             |path| fake_discovery(path, &mut launches),
         )
         .expect("batch publishes despite an unretired chain");
@@ -556,8 +567,8 @@ mod tests {
             .map(|e| &e.path)
             .collect();
         assert_eq!(good_rows, [&good], "the good bundle is published");
-        assert!(published.failed_unchanged(&hanging, &identity(&hanging, 'c'), TOOLS));
-        assert!(published.failed_unchanged(&licensing, &identity(&licensing, 'c'), TOOLS));
+        assert!(published.failed_unchanged(&hanging, &identity(&hanging, 'c')));
+        assert!(published.failed_unchanged(&licensing, &identity(&licensing, 'c')));
 
         // The next scan skips both unchanged failures and reaches the rest.
         launches.clear();
@@ -566,7 +577,7 @@ mod tests {
             all.clone(),
             &token,
             &mut diagnostics,
-            |catalog, path| remembered_failure(catalog, path, 'c', TOOLS),
+            |catalog, path| remembered_failure(catalog, path, 'c'),
             |path| fake_discovery(path, &mut launches),
         )
         .unwrap();
@@ -577,26 +588,6 @@ mod tests {
         );
         assert!(second.stopped.is_none());
 
-        // A scanner upgrade retries an unchanged bundle.
-        launches.clear();
-        let new_tools = "b".repeat(64);
-        let retried = scan_batch(
-            &mut published,
-            vec![hanging.clone()],
-            &token,
-            &mut diagnostics,
-            |catalog, path| remembered_failure(catalog, path, 'c', &new_tools),
-            |path| {
-                let mut result = fake_discovery(path, &mut launches);
-                result.failed_scan.as_mut().unwrap().tools_sha256 = new_tools.clone();
-                result
-            },
-        )
-        .unwrap();
-        assert_eq!(retried.skipped, 0);
-        assert_eq!(launches.as_slice(), std::slice::from_ref(&hanging));
-        assert!(published.failed_unchanged(&hanging, &identity(&hanging, 'c'), &new_tools));
-
         // A changed bundle identity is scanned again.
         launches.clear();
         scan_batch(
@@ -604,7 +595,7 @@ mod tests {
             vec![hanging.clone()],
             &token,
             &mut diagnostics,
-            |catalog, path| remembered_failure(catalog, path, 'f', &new_tools),
+            |catalog, path| remembered_failure(catalog, path, 'f'),
             |path| fake_discovery(path, &mut launches),
         )
         .unwrap();
@@ -624,7 +615,7 @@ mod tests {
                 vec![setup.clone()],
                 &token,
                 &mut None,
-                |catalog, path| remembered_failure(catalog, path, 'c', TOOLS),
+                |catalog, path| remembered_failure(catalog, path, 'c'),
                 |path| fake_discovery(path, &mut launches),
             )
             .unwrap();
@@ -732,15 +723,8 @@ mod tests {
         // Second refresh and incremental cached_result must both hit the stat fast path.
         catalog.refresh_sources().unwrap();
         assert!(catalog.source_errors.is_empty());
-        let receipt = "a".repeat(64);
-        let helper = "b".repeat(64);
-        let tools = ScanTools {
-            scan: TOOLS,
-            receipt: &receipt,
-            helper: &helper,
-        };
         assert_eq!(
-            cached_result(ScanMode::Incremental, &catalog, &bundle_path, tools),
+            cached_result(ScanMode::Incremental, &catalog, &bundle_path),
             Some(CachedResult::Success)
         );
         let after_cached = crate::fingerprint::vst3_full_hash_count();
@@ -758,7 +742,7 @@ mod tests {
             "modified executable must be detected"
         );
         assert_eq!(
-            cached_result(ScanMode::Incremental, &catalog, &bundle_path, tools),
+            cached_result(ScanMode::Incremental, &catalog, &bundle_path),
             None
         );
     }

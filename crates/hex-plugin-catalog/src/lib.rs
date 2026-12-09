@@ -41,9 +41,11 @@
 //! folder recursion and512 bundles, with4096-byte/64-component paths. Class/JSON/output limits remain fixed. Enumeration alone does not load vendor
 //! code or establish compatibility.
 //!
-//! Default folder scans reuse successful cacheable inventories when the native
-//! tools, bundle metadata and executable still match. Full scans run discovery
-//! for all eligible bundles. Neither mode changes the admission checks for use.
+//! Default incremental folder scans reuse validated, cacheable inventories
+//! whose bundle metadata and executable still match on disk, and skip
+//! remembered failures whose bundle identity is unchanged, even across Hex
+//! builds. Full scans run discovery for all eligible bundles, including
+//! remembered failures. Neither mode changes the admission checks for use.
 //!
 //! A batch retains at most one owned outer scanner/native helper chain at a time.
 //! Normal per-module failures are recorded alongside successful modules; missing or
@@ -76,14 +78,15 @@
 //!
 //! Catalog version 5 adds bounded CLAP bundle entries (`clap_entries`) alongside
 //! VST3 entries. Catalog version 4 recorded the verified discovery tools
-//! alongside the bundle identity for a failed scan. An incremental folder scan
-//! skips a failure only when both identities match. A full folder or
-//! single-bundle scan always retries. Versions 2, 3, and 4 migrate in memory to
-//! version 5 and retain last-good reports and failure diagnostics (rejecting
-//! `clap_entries` on versions 2, 3, and 4); versions 2 and 3 failures lack tool
-//! provenance and are eligible for retry. Only a catalog update publishes
-//! version 5. Version 1 and newer unsupported files (version 6+) remain intact. A binary change with an unchanged Info.plist still requires
-//! an explicit retry while the discovery tools remain identical.
+//! alongside the bundle identity for a failed scan for provenance. An
+//! incremental folder scan skips a failure whenever its bundle identity is
+//! unchanged on disk; a full folder or single-bundle scan always retries.
+//! Versions 2, 3, and 4 migrate in memory to version 5 and retain last-good
+//! reports and failure diagnostics (rejecting `clap_entries` on versions 2, 3,
+//! and 4); version 2 failures lack bundle identity and are retried once. Only a
+//! catalog update publishes version 5. Version 1 and newer unsupported files
+//! (version 6+) remain intact. A binary change with an unchanged Info.plist
+//! still requires a full or explicit retry for a remembered failure.
 //! The native integration tests require an explicit signed original package through
 //! `HEX_VST3_CATALOG_TEST_APP` and original fixture directory through
 //! `HEX_VST3_CATALOG_FIXTURES`; ordinary runs keep these tests ignored. They do not
@@ -933,24 +936,28 @@ mod tests {
         .unwrap();
         let saved = Catalog::load(&fixture.catalog()).unwrap();
         assert_eq!(saved.entries[0].failed_bundle.as_ref(), Some(&identity));
-        assert!(saved.failed_unchanged(&path, &identity, &tools));
+        assert_eq!(
+            saved.entries[0].failed_tools_sha256.as_deref(),
+            Some(tools.as_str())
+        );
+        assert!(saved.failed_unchanged(&path, &identity));
         assert!(
-            !saved.failed_unchanged(&path, &failed_identity(&path, 'f'), &tools),
+            !saved.failed_unchanged(&path, &failed_identity(&path, 'f')),
             "changed plist"
         );
         let other = fixture.0.join("Other.vst3");
-        assert!(!saved.failed_unchanged(&other, &failed_identity(&other, 'c'), &tools));
+        assert!(!saved.failed_unchanged(&other, &failed_identity(&other, 'c')));
 
         // A failure without identity, or a later success, is not remembered.
         let mut catalog = saved.clone();
         catalog.record(path.clone(), Err("again".into())).unwrap();
-        assert!(!catalog.failed_unchanged(&path, &identity, &tools));
+        assert!(!catalog.failed_unchanged(&path, &identity));
         let mut catalog = saved;
         catalog
             .record(path.clone(), Ok((report(path.clone()), "e".repeat(40))))
             .unwrap();
         assert!(catalog.entries[0].failed_bundle.is_none());
-        assert!(!catalog.failed_unchanged(&path, &identity, &tools));
+        assert!(!catalog.failed_unchanged(&path, &identity));
 
         // The identity must belong to a recorded failure for this exact path.
         let mut invalid = Catalog::default();
