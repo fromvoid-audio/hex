@@ -491,7 +491,7 @@ impl EditorView {
             }));
             let solo = toggle_button_with_style(
                 "s",
-                "solo track · s · cmd+click additive",
+                "solo track · s isolate · shift+s toggle · alt+s clear · cmd+click additive",
                 ("console-track-solo", id.value()),
                 theme::action_style(active_theme).with_state_colors(solo_bg, solo_fg),
             )

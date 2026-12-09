@@ -68,8 +68,8 @@ pub(in crate::editor) fn classify_solo_keystroke(
         return None;
     }
     match (modifiers.shift, modifiers.alt) {
-        (false, false) => Some(SoloShortcut::Toggle),
-        (true, false) => Some(SoloShortcut::Isolate),
+        (false, false) => Some(SoloShortcut::Isolate),
+        (true, false) => Some(SoloShortcut::Toggle),
         (false, true) => Some(SoloShortcut::ClearAll),
         (true, true) => None,
     }
@@ -154,13 +154,14 @@ impl EditorView {
         false
     }
 
-    /// Handle `s` (toggle solo for selected track(s)), `shift-s` (toggle
-    /// isolated solo for selected track(s)), and `alt-s` (clear all solos) in
-    /// capture phase from anywhere in `EditorView` or a sibling device overlay
-    /// (including while adjusting device parameters) without altering keyboard
-    /// focus or interrupting an active parameter gesture. Yields to active
-    /// automation snapping, computer MIDI keyboard / tuning audition, active
-    /// text editing (including numeric text entry), and blocking modals.
+    /// Handle `s` (toggle isolated solo for selected track(s)), `shift-s`
+    /// (additively toggle solo for selected track(s)), and `alt-s` (clear all
+    /// solos) in capture phase from anywhere in `EditorView` or a sibling
+    /// device overlay (including while adjusting device parameters) without
+    /// altering keyboard focus or interrupting an active parameter gesture.
+    /// Yields to active automation snapping, computer MIDI keyboard / tuning
+    /// audition, active text editing (including numeric text entry), and
+    /// blocking modals.
     pub(in crate::editor) fn handle_solo_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -583,6 +584,34 @@ impl EditorView {
                 cx.notify();
             }
         }))
+    }
+}
+
+#[cfg(test)]
+mod solo_keystroke_tests {
+    use super::{SoloShortcut, classify_solo_keystroke};
+
+    #[test]
+    fn s_isolates_shift_s_toggles_additively_and_alt_s_clears_all() {
+        assert_eq!(
+            classify_solo_keystroke(&gpui::Keystroke::parse("s").unwrap()),
+            Some(SoloShortcut::Isolate)
+        );
+        assert_eq!(
+            classify_solo_keystroke(&gpui::Keystroke::parse("shift-s").unwrap()),
+            Some(SoloShortcut::Toggle)
+        );
+        assert_eq!(
+            classify_solo_keystroke(&gpui::Keystroke::parse("alt-s").unwrap()),
+            Some(SoloShortcut::ClearAll)
+        );
+        for ignored in ["cmd-s", "cmd-shift-s", "ctrl-s", "shift-alt-s", "a"] {
+            assert_eq!(
+                classify_solo_keystroke(&gpui::Keystroke::parse(ignored).unwrap()),
+                None,
+                "unexpected solo classification for `{ignored}`"
+            );
+        }
     }
 }
 
