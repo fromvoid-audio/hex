@@ -663,3 +663,57 @@ fn long_repitch_edit_survives_history_and_reopen_without_resident_pcm() {
     assert_eq!(reopened.state.project.snapshot(), expected);
     assert_eq!(streamed_frames(&reopened), 20_000_000);
 }
+
+#[test]
+fn resident_document_reopens_streamed_source_with_overlapping_split_reversed_clips() {
+    let files = Files::new();
+    // 8.4M frames exceeds IMPORT_FRAME_LIMIT (8M) so reopen must keep it streamed,
+    // while two split reversed clips have summed domain lengths of 16.8M
+    // (> MAX_AUDIO_DOMAIN_FRAMES = 16_777_216) and a deduplicated union of 8.4M.
+    let frames = 8_400_000_u32;
+    let wav_path = files.long_wav("long-reversed-split.wav", frames);
+    let project_path = files.0.join("long-reversed-split.hex");
+
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+    let hex_project::Created::Imported { clip, .. } = editor
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                name: "track 1".into(),
+                path: wav_path,
+                sample_rate: 48_000,
+                frames: u64::from(frames),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected imported clip");
+    };
+    editor
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ReverseClips(vec![clip]),
+        ))
+        .unwrap();
+    editor
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 48_000,
+            },
+        ))
+        .unwrap();
+    assert_eq!(editor.project().tracks()[0].clips().len(), 2);
+    let expected = editor.project().snapshot();
+    fs::write(
+        &project_path,
+        hex_storage::encode(editor.project()).unwrap(),
+    )
+    .unwrap();
+
+    let service = service_in(DocumentAudioMode::Resident);
+    service.submit(Request::Open(project_path)).unwrap();
+    let reopened = next(&service);
+    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert_eq!(reopened.state.project.snapshot(), expected);
+    assert_eq!(streamed_frames(&reopened), u64::from(frames));
+}
