@@ -8,6 +8,11 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, relative, rgb,
 };
 
+pub(in crate::editor) const ARRANGEMENT_RULER_HEIGHT: f32 = 19.0;
+pub(in crate::editor) const ARRANGEMENT_RULER_CONTROL_HEIGHT: f32 = 16.0;
+pub(in crate::editor) const ELAPSED_ROW_HEIGHT: f32 = 7.0;
+const ELAPSED_FONT_SIZE: f32 = 6.0;
+
 impl EditorView {
     pub(super) fn ruler(
         &self,
@@ -22,7 +27,7 @@ impl EditorView {
         let elapsed = div()
             .debug_selector(|| "arrangement-elapsed-row".into())
             .relative()
-            .h(relative(0.5))
+            .h(px(ELAPSED_ROW_HEIGHT))
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(theme::color_in(
@@ -49,7 +54,8 @@ impl EditorView {
                     .map(|tick_view| {
                         tick_view
                             .pb_0()
-                            .line_height(px(10.0))
+                            .text_size(px(ELAPSED_FONT_SIZE))
+                            .line_height(px(ELAPSED_FONT_SIZE))
                             .debug_selector(move || format!("elapsed-ruler-tick-{}", tick.frame))
                     })
                 }),
@@ -57,8 +63,8 @@ impl EditorView {
         let beats = div()
             .debug_selector(|| "arrangement-beat-row".into())
             .relative()
-            .h(relative(0.5))
-            .flex_shrink_0()
+            .flex_1()
+            .min_h_0()
             .children(
                 crate::editor::musical_time::ruler_ticks(&state.project, viewport, ruler_width)
                     .into_iter()
@@ -288,6 +294,7 @@ impl EditorView {
                 cx,
             ));
         crate::editor::timeline_strip::ruler_surface(active_theme)
+            .h(px(ARRANGEMENT_RULER_HEIGHT))
             .debug_selector(|| "arrangement-time-ruler".into())
             .flex()
             .items_center()
