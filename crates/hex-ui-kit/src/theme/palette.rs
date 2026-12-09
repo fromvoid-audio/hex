@@ -3,7 +3,7 @@
 use super::elements::{
     ClipWaveformInks, ElementColors, arrangement_clip_activity_body_fill, element_hue,
     muted_clip_fill, resolve_element_colors, resolve_inactive_surface_tokens,
-    waveform_ink_for_background,
+    resolve_section_focus_borders, waveform_ink_for_background,
 };
 
 /// Editable palette roles used throughout the native UI.
@@ -47,6 +47,7 @@ pub(super) struct ThemeTokens {
     pub(super) clip_waveform_inks: [ClipWaveformInks; 10],
     pub(super) inactive_waveform_inks: [u32; 2],
     pub(super) locked_marker_colors: [u32; 2],
+    pub(super) section_focus_borders: [u32; 3],
     pub(super) clip: u32,
     pub(super) clip_fill: u32,
     pub(super) clip_text: u32,
@@ -104,6 +105,7 @@ impl ThemeTokens {
                 surface,
                 readable_text(surface, 0xffffff),
             ),
+            section_focus_borders: resolve_section_focus_borders(surface, primary),
             elements,
             clip: mix(background, text, 0.15),
             clip_fill: mix(primary, text, 0.15),

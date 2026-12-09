@@ -472,6 +472,11 @@ impl Render for RectangleDemo {
                     continue;
                 };
                 let identity = section.color();
+                let focus_border = if self.section_focus && selected {
+                    theme::SectionFocusBorder::FilteredClean
+                } else {
+                    theme::SectionFocusBorder::Default
+                };
                 section_surface::surface(
                     active_theme,
                     section_surface::SectionSurfaceSpec {
@@ -481,16 +486,21 @@ impl Render for RectangleDemo {
                         color: identity,
                         selected,
                         hovered: false,
+                        focus_border,
                         coverage: None,
                     },
                 )
                 .cursor(RectanglePart::Body.cursor())
                 .children((self.section_focus && selected).then(|| {
-                    section_surface::focus::overlay(identity, section_surface::CHAMFER)
-                        .debug_selector({
-                            let id = self.id.clone();
-                            move || format!("{id}-section-focus-{index}")
-                        })
+                    section_surface::focus::overlay(
+                        identity,
+                        section_surface::CHAMFER,
+                        focus_border,
+                    )
+                    .debug_selector({
+                        let id = self.id.clone();
+                        move || format!("{id}-section-focus-{index}")
+                    })
                 }))
                 .child(
                     section_surface::header(active_theme, identity, selected, false, 14.0)

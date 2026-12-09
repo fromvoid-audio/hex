@@ -1914,3 +1914,122 @@ fn cursor_section_preparation_respects_manual_override_multi_select_and_locked_c
         assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
     });
 }
+
+#[gpui::test]
+fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+    let painted_color = |visual: &mut VisualTestContext, selector: &'static str| {
+        visual
+            .rendered_filled_quads(selector)
+            .into_iter()
+            .last()
+            .map(|(_, color)| color)
+    };
+    let expected =
+        |visual: &VisualTestContext, state: theme::SectionFocusBorder| -> gpui::Background {
+            gpui::rgb(
+                theme::section_focus_border_color(visual, state)
+                    .expect("focus border state has a resolved color"),
+            )
+            .into()
+        };
+
+    let clean_color = expected(&visual, theme::SectionFocusBorder::FilteredClean);
+    let dirty_color = expected(&visual, theme::SectionFocusBorder::FilteredDirty);
+    let ready_color = expected(&visual, theme::SectionFocusBorder::ReadyToFilter);
+    assert_ne!(clean_color, dirty_color);
+    assert_ne!(clean_color, ready_color);
+    assert_ne!(dirty_color, ready_color);
+
+    // 1. Focus OFF, cursor inside section 2 -> ready-to-filter border color.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-2"),
+        Some(ready_color)
+    );
+
+    // 2. Press Q -> section 2 is cleanly filtered (pressing Q again will disable).
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-2"),
+        Some(clean_color)
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 3. Move cursor to section 0 while Q mode is ON -> section 0 and dirty dot show ready-to-filter.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(50_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
+        Some(ready_color)
+    );
+    assert_eq!(
+        painted_color(&mut visual, "section-focus-dirty-dot"),
+        Some(ready_color)
+    );
+
+    // 4. Press Q -> section 0 is cleanly filtered (Q disables).
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
+        Some(clean_color)
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 5. Create a new empty track while focused on section 0 -> section 0 becomes dirty
+    //    (pressing Q will sweep/filter out the unmatched track instead of disabling).
+    let added = f
+        .model
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "unmatched".into(),
+        }))
+        .unwrap();
+    let hex_project::Created::Track(new_track) = added else {
+        panic!("expected added track");
+    };
+    editor.update(&mut visual, |v, _| {
+        v.timeline_nav
+            .arrangement_focus
+            .reveal_created_track(new_track);
+    });
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
+        Some(dirty_color)
+    );
+    assert_eq!(
+        painted_color(&mut visual, "section-focus-dirty-dot"),
+        Some(dirty_color)
+    );
+
+    // 6. Press Q -> sweeps the unmatched track; section 0 flips back to clean (Q disables).
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.arrangement_focus_sweepable_count(), 0);
+    });
+    assert_eq!(
+        painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
+        Some(clean_color)
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 7. Press Q again -> disables section focus cleanly.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
+    });
+}

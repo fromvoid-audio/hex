@@ -31,6 +31,64 @@ fn sections_share_clip_selection_lift_outline_and_legible_labels() {
 }
 
 #[test]
+fn section_focus_border_colors_are_distinct_and_legible_across_themes() {
+    let defaults = hex_preferences::ThemePreferences::default();
+    let backgrounds = [0x1b1b1b, 0x182029, 0x808080, 0xf5f0e6, 0xffffff];
+    let primaries = [
+        0x3b95df, // default blue
+        0xff5555, // red
+        0xff7455, // coral red
+        0xc33737, // deep red
+        0x38c172, // green
+        0xf5dc48, // yellow/gold
+    ];
+    for background in backgrounds {
+        let is_mid = background == 0x808080;
+        for primary in primaries {
+            let prefs = hex_preferences::ThemePreferences {
+                background: hex_preferences::RgbColor::new(
+                    (background >> 16) as u8,
+                    (background >> 8) as u8,
+                    background as u8,
+                ),
+                primary: hex_preferences::RgbColor::new(
+                    (primary >> 16) as u8,
+                    (primary >> 8) as u8,
+                    primary as u8,
+                ),
+                ..defaults
+            };
+            let theme = ActiveTheme::from_preferences(prefs);
+            assert_eq!(
+                section_focus_border_color(theme, SectionFocusBorder::Default),
+                None
+            );
+            let clean =
+                section_focus_border_color(theme, SectionFocusBorder::FilteredClean).unwrap();
+            let dirty =
+                section_focus_border_color(theme, SectionFocusBorder::FilteredDirty).unwrap();
+            let ready =
+                section_focus_border_color(theme, SectionFocusBorder::ReadyToFilter).unwrap();
+            assert_eq!(clean, theme.color(PaletteRole::Primary));
+            assert_ne!(clean, dirty, "bg={background:06x} primary={primary:06x}");
+            assert_ne!(clean, ready, "bg={background:06x} primary={primary:06x}");
+            assert_ne!(dirty, ready, "bg={background:06x} primary={primary:06x}");
+            if !is_mid {
+                let surface = theme.color(PaletteRole::Surface);
+                assert!(
+                    contrast_ratio(dirty, surface) >= 3.0,
+                    "dirty={dirty:06x} surface={surface:06x} bg={background:06x}"
+                );
+                assert!(
+                    contrast_ratio(ready, surface) >= 3.0,
+                    "ready={ready:06x} surface={surface:06x} bg={background:06x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn fade_handle_feedback_stays_distinct_when_highlights_match() {
     let defaults = hex_preferences::ThemePreferences::default();
     let theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {

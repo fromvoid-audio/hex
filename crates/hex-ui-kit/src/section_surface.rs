@@ -33,6 +33,7 @@ pub struct SectionSurfaceSpec {
     pub color: ElementColor,
     pub selected: bool,
     pub hovered: bool,
+    pub focus_border: theme::SectionFocusBorder,
     pub coverage: Option<SectionCoverage>,
 }
 
@@ -45,11 +46,14 @@ pub fn surface(theme: impl theme::ThemeSource, spec: SectionSurfaceSpec) -> Div 
         color,
         selected,
         hovered,
+        focus_border,
         coverage,
     } = spec;
     let active_theme = theme.active_theme();
     let colors = theme::section_colors(active_theme, color, selected, hovered);
     let hover = theme::section_colors(active_theme, color, selected, true);
+    let focus_outline = theme::section_focus_border_color(active_theme, focus_border)
+        .map(|border| (border, theme::SECTION_FOCUS_HATCH.outline_device_px));
     hex_widgets::rectangle_surface(left, width, pixel_width)
         .border_0()
         .cursor(gpui::CursorStyle::Arrow)
@@ -71,14 +75,9 @@ pub fn surface(theme: impl theme::ThemeSource, spec: SectionSurfaceSpec) -> Div 
                     };
                     let over = hovered || bounds.contains(&window.mouse_position());
                     let colors = theme::section_colors(active_theme, color, selected, over);
-                    paint_fills(
-                        bounds,
-                        chamfer,
-                        colors.0,
-                        (selected || over).then_some(colors.2),
-                        rects,
-                        window,
-                    );
+                    let outline =
+                        focus_outline.or_else(|| (selected || over).then_some((colors.2, 1.0)));
+                    paint_fills(bounds, chamfer, colors.0, outline, rects, window);
                 },
             )
             .absolute()
@@ -201,7 +200,14 @@ pub fn paint(
     window: &mut Window,
 ) {
     if let Some(rects) = fill_rects(bounds, requested) {
-        paint_fills(bounds, requested, color, outline, rects, window);
+        paint_fills(
+            bounds,
+            requested,
+            color,
+            outline.map(|color| (color, 1.0)),
+            rects,
+            window,
+        );
     }
 }
 
@@ -209,7 +215,7 @@ fn paint_fills(
     bounds: Bounds<Pixels>,
     requested: f32,
     color: u32,
-    outline: Option<u32>,
+    outline: Option<(u32, f32)>,
     rects: SectionFillRects,
     window: &mut Window,
 ) {
@@ -245,8 +251,8 @@ fn paint_fills(
             window.paint_path(path, rgb(color));
         }
     }
-    if let Some(color) = outline {
-        paint_outline(bounds, requested, color, 1.0, window);
+    if let Some((color, device_px)) = outline {
+        paint_outline(bounds, requested, color, device_px, window);
     }
 }
 
