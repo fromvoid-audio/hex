@@ -412,7 +412,10 @@ fn clip_timeline_hit_bounds_clips_vertical_overflow_and_keeps_leading_buffer() {
     assert!(
         crate::editor::arrangement::bounds_or_leading_buffer_contains(
             clipped,
-            point(px(94.0), px(200.0)),
+            point(
+                px(100.0 - crate::editor::arrangement::LEADING_BUFFER_WIDTH * 0.5),
+                px(200.0),
+            ),
         )
     );
     // Anything clipped below the viewport mask (e.g. over `#device-panel`) is rejected.
