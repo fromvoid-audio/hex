@@ -237,6 +237,13 @@ pub enum TrackCommand {
         tracks: crate::TrackSelectionIds,
         exclusive: bool,
     },
+    /// Enable solo for one frozen selection and disable solo for every other
+    /// track atomically. Stale membership refuses before mutation.
+    IsolateSoloTracks {
+        tracks: crate::TrackSelectionIds,
+    },
+    /// Disable solo on every soloed track atomically.
+    ClearAllSolos,
     SetLoopRegion {
         start: u64,
         end: u64,

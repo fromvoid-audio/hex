@@ -352,13 +352,24 @@ impl EditorView {
         self.enqueue(Request::Edit(command));
     }
 
-    pub(super) fn toggle_selected_tracks_solo(&mut self, exclusive: bool) {
-        if self.persistence.opening_project
+    fn solo_shortcut_blocked_by_dialog(&self) -> bool {
+        self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
             || self.device_panel.preset_dialog_open
-        {
+    }
+
+    pub(super) fn apply_solo_shortcut(&mut self, shortcut: super::render::SoloShortcut) {
+        match shortcut {
+            super::render::SoloShortcut::Toggle => self.toggle_selected_tracks_solo(false),
+            super::render::SoloShortcut::Isolate => self.isolate_selected_tracks_solo(),
+            super::render::SoloShortcut::ClearAll => self.clear_all_solos(),
+        }
+    }
+
+    pub(super) fn toggle_selected_tracks_solo(&mut self, exclusive: bool) {
+        if self.solo_shortcut_blocked_by_dialog() {
             return;
         }
         let selected = self.selected_track_ids();
@@ -376,6 +387,58 @@ impl EditorView {
         } else if let Some(track) = selected.first().copied().or(self.selected_track) {
             self.toggle_solo(track, exclusive);
         }
+    }
+
+    pub(super) fn isolate_selected_tracks_solo(&mut self) {
+        if self.solo_shortcut_blocked_by_dialog() {
+            return;
+        }
+        let selected = self.selected_track_ids();
+        let ids: Vec<TrackId> = if !selected.is_empty() {
+            selected
+        } else if let Some(track) = self.selected_track {
+            vec![track]
+        } else {
+            return;
+        };
+        if !self.edit_pending()
+            && self.state.as_ref().is_some_and(|state| {
+                state
+                    .project
+                    .tracks()
+                    .iter()
+                    .all(|track| track.soloed() == ids.contains(&track.id()))
+            })
+        {
+            return;
+        }
+        match hex_project::TrackSelectionIds::new(&ids) {
+            Ok(tracks) => {
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::IsolateSoloTracks { tracks },
+                )));
+            }
+            Err(error) => {
+                self.error = Some(error.to_string().into());
+            }
+        }
+    }
+
+    pub(super) fn clear_all_solos(&mut self) {
+        if self.solo_shortcut_blocked_by_dialog() {
+            return;
+        }
+        if !self.edit_pending()
+            && self
+                .state
+                .as_ref()
+                .is_none_or(|state| !state.project.tracks().iter().any(|track| track.soloed()))
+        {
+            return;
+        }
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ClearAllSolos,
+        )));
     }
 
     pub(super) fn select_neighbor_track(

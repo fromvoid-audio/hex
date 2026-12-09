@@ -34,15 +34,16 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
-        // `s` / `shift-s` (exclusive / additive solo) and `\` (mute/unmute
+        // `s` (toggle selected track(s) solo), `shift-s` (isolate solo for
+        // selected track(s)), `alt-s` (clear all solos), and `\` (mute/unmute
         // selected track(s) or focused Return) are primary capture-phase
         // hotkeys handled in `EditorView::handle_solo_key_down`,
         // `EditorView::handle_mute_key_down`, `DeviceOverlaysView`, and
         // `intercept_keystrokes` so they work from anywhere (including device
-        // parameter adjustments). `s`/`shift-s` yields to automation snapping,
-        // computer MIDI keyboard / tuning audition, active text editing
-        // (including numeric text entry), and blocking modals; `\` yields only
-        // to free-text inputs and blocking modals.
+        // parameter adjustments). `s`/`shift-s`/`alt-s` yield to automation
+        // snapping (`s`/`shift-s`), computer MIDI keyboard / tuning audition,
+        // active text editing (including numeric text entry), and blocking
+        // modals; `\` yields only to free-text inputs and blocking modals.
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new(

@@ -117,7 +117,8 @@ fn numeric_text_owns_uppercase_space_and_direct_solo_actions(cx: &mut TestAppCon
     visual.simulate_keystrokes("shift-s");
     visual.update(|window, cx| {
         window.dispatch_action(Box::new(crate::editor::ToggleSolo), cx);
-        window.dispatch_action(Box::new(crate::editor::AdditiveSolo), cx);
+        window.dispatch_action(Box::new(crate::editor::IsolateSolo), cx);
+        window.dispatch_action(Box::new(crate::editor::ClearSolo), cx);
     });
     visual.run_until_parked();
     bend_control(&editor, cx, device)
@@ -276,9 +277,40 @@ fn plain_and_shift_s_still_solo_outside_numeric_text_edit(cx: &mut TestAppContex
                 .soloed()
         )
     });
-    visual.simulate_keystrokes("shift-s");
+    visual.simulate_keystrokes("s");
     pump_until(&editor, cx, |view| {
         view.state.as_ref().unwrap().revision == revision + 2
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .soloed()
+        )
+    });
+    visual.simulate_keystrokes("shift-s");
+    pump_until(&editor, cx, |view| {
+        view.state.as_ref().unwrap().revision == revision + 3
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .soloed()
+        )
+    });
+    visual.simulate_keystrokes("alt-s");
+    pump_until(&editor, cx, |view| {
+        view.state.as_ref().unwrap().revision == revision + 4
     });
     editor.read_with(cx, |view, _| {
         assert!(

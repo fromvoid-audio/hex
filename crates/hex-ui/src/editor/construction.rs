@@ -464,17 +464,14 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
-            // Same unmounted-focus recovery for the primary `s` / `shift-s`
-            // track-solo hotkeys so soloing the selected track(s) always works
-            // even after a drag or transient popup leaves no mounted editor
-            // surface focused, while still yielding to automation snapping,
-            // keyboard audition, active text editing, and blocking modals.
+            // Same unmounted-focus recovery for the primary `s` / `shift-s` /
+            // `alt-s` track-solo hotkeys so soloing or clearing solo always
+            // works even after a drag or transient popup leaves no mounted
+            // editor surface focused, while still yielding to automation
+            // snapping, keyboard audition, active text editing, and blocking
+            // modals.
             let solo_modifiers = event.keystroke.modifiers;
-            if event.keystroke.key.eq_ignore_ascii_case("s")
-                && !solo_modifiers.platform
-                && !solo_modifiers.control
-                && !solo_modifiers.alt
-                && !solo_modifiers.function
+            if let Some(shortcut) = super::render::classify_solo_keystroke(&event.keystroke)
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
                 && !entity.read(cx).has_blocking_overlay()
@@ -493,20 +490,16 @@ impl EditorView {
                 )
                 && !super::render::solo_key_blocked_by_context(&event.context_stack)
             {
-                let exclusive = !solo_modifiers.shift;
-                let action = if exclusive {
-                    "hex_editor::ToggleSolo"
-                } else {
-                    "hex_editor::AdditiveSolo"
-                };
                 entity.update(cx, |view, cx| {
-                    if view.enter_automation_snap_from_window(window) {
+                    if shortcut != super::render::SoloShortcut::ClearAll
+                        && view.enter_automation_snap_from_window(window)
+                    {
                         cx.notify();
                         return;
                     }
                     view.focus.focus(window);
-                    let _scope = crate::diagnostics::action_scope(cx, action);
-                    view.toggle_selected_tracks_solo(exclusive);
+                    let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
+                    view.apply_solo_shortcut(shortcut);
                     cx.notify();
                 });
                 cx.stop_propagation();

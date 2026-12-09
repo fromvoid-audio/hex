@@ -193,6 +193,10 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::ToggleSoloTracks { tracks, exclusive } => {
             describe!("toggle_solo_tracks"; ["tracks_count" => tracks.ids().len(), "tracks_first_ids" => FirstIds(tracks.ids()), "exclusive" => exclusive]; omitted="")
         }
+        TrackCommand::IsolateSoloTracks { tracks } => {
+            describe!("isolate_solo_tracks"; ["tracks_count" => tracks.ids().len(), "tracks_first_ids" => FirstIds(tracks.ids())]; omitted="")
+        }
+        TrackCommand::ClearAllSolos => describe!("clear_all_solos"; []; omitted=""),
         TrackCommand::ToggleSolo { track, exclusive } => {
             describe!("toggle_solo"; ["track" => track.value(), "exclusive" => exclusive]; omitted="")
         }

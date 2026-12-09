@@ -20,6 +20,8 @@ pub(super) fn is_track_switch(command: &Command) -> bool {
                 | TrackCommand::ToggleTracksMute(_)
                 | TrackCommand::ToggleSolo { .. }
                 | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ClearAllSolos
         )
     )
 }

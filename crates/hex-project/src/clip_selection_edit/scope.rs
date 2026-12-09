@@ -379,6 +379,8 @@ impl Command {
                 | TrackCommand::Mute { .. }
                 | TrackCommand::ToggleSolo { .. }
                 | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ClearAllSolos
                 | TrackCommand::SetLoopRegion { .. }
                 | TrackCommand::ToggleLoopRegion
                 | TrackCommand::ClearLoopRegion

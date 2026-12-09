@@ -30,13 +30,49 @@ pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyC
     primary_track_hotkey_blocked_by_context(context_stack, true)
 }
 
-/// True when a focused context stack owns `s` / `shift-s` (any active text
-/// editing — including inline numeric text entry where `s`/`ms`/`st` is typed —
-/// or a blocking modal) and must not toggle track solo. Focused non-editing
-/// controls (knobs, sliders, EQ graphs, browser results, piano roll) do not
-/// block track solo.
+/// True when a focused context stack owns `s` / `shift-s` / `alt-s` (any active
+/// text editing — including inline numeric text entry where `s`/`ms`/`st` is
+/// typed — or a blocking modal) and must not change track solo. Focused
+/// non-editing controls (knobs, sliders, EQ graphs, browser results, piano
+/// roll) do not block track solo.
 pub(in crate::editor) fn solo_key_blocked_by_context(context_stack: &[gpui::KeyContext]) -> bool {
     primary_track_hotkey_blocked_by_context(context_stack, false)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor) enum SoloShortcut {
+    Toggle,
+    Isolate,
+    ClearAll,
+}
+
+impl SoloShortcut {
+    pub(in crate::editor) fn action_name(self) -> &'static str {
+        match self {
+            Self::Toggle => "hex_editor::ToggleSolo",
+            Self::Isolate => "hex_editor::IsolateSolo",
+            Self::ClearAll => "hex_editor::ClearSolo",
+        }
+    }
+}
+
+pub(in crate::editor) fn classify_solo_keystroke(
+    keystroke: &gpui::Keystroke,
+) -> Option<SoloShortcut> {
+    let modifiers = keystroke.modifiers;
+    if !keystroke.key.eq_ignore_ascii_case("s")
+        || modifiers.platform
+        || modifiers.control
+        || modifiers.function
+    {
+        return None;
+    }
+    match (modifiers.shift, modifiers.alt) {
+        (false, false) => Some(SoloShortcut::Toggle),
+        (true, false) => Some(SoloShortcut::Isolate),
+        (false, true) => Some(SoloShortcut::ClearAll),
+        (true, true) => None,
+    }
 }
 
 impl EditorView {
@@ -118,8 +154,9 @@ impl EditorView {
         false
     }
 
-    /// Handle `s` (exclusive solo) and `shift-s` (additive solo) in capture
-    /// phase from anywhere in `EditorView` or a sibling device overlay
+    /// Handle `s` (toggle solo for selected track(s)), `shift-s` (enable and
+    /// isolate solo for selected track(s)), and `alt-s` (clear all solos) in
+    /// capture phase from anywhere in `EditorView` or a sibling device overlay
     /// (including while adjusting device parameters) without altering keyboard
     /// focus or interrupting an active parameter gesture. Yields to active
     /// automation snapping, computer MIDI keyboard / tuning audition, active
@@ -130,15 +167,10 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let modifiers = event.keystroke.modifiers;
-        if !event.keystroke.key.eq_ignore_ascii_case("s")
-            || modifiers.platform
-            || modifiers.control
-            || modifiers.alt
-            || modifiers.function
-        {
+        let Some(shortcut) = classify_solo_keystroke(&event.keystroke) else {
             return false;
-        }
+        };
+        let modifiers = event.keystroke.modifiers;
         if super::super::device_panel::picker_is_open(self)
             || self.has_strict_blocking_modal()
             || self.settings.issue_report.is_open()
@@ -149,19 +181,13 @@ impl EditorView {
         {
             return false;
         }
-        if self.automation_snap_key_down(event, window) {
+        if shortcut != SoloShortcut::ClearAll && self.automation_snap_key_down(event, window) {
             cx.notify();
             return true;
         }
         if !event.is_held {
-            let exclusive = !modifiers.shift;
-            let action = if exclusive {
-                "hex_editor::ToggleSolo"
-            } else {
-                "hex_editor::AdditiveSolo"
-            };
-            let _scope = crate::diagnostics::action_scope(cx, action);
-            self.toggle_selected_tracks_solo(exclusive);
+            let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
+            self.apply_solo_shortcut(shortcut);
             cx.notify();
         }
         true
