@@ -37,6 +37,7 @@ fn ruler_respects_workspace_frame_and_only_the_bottom_map_remains(cx: &mut TestA
         let original = model.project().snapshot();
         let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
         let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, _| window.activate_window());
         for dimensions in [(880.0, 540.0), (1440.0, 800.0)] {
             visual.simulate_resize(size(px(dimensions.0), px(dimensions.1)));
             visual.run_until_parked();
@@ -62,21 +63,61 @@ fn ruler_respects_workspace_frame_and_only_the_bottom_map_remains(cx: &mut TestA
                 crate::theme::PaletteRole::Text,
             ))
             .into();
-            let lines: Vec<_> = visual
-                .rendered_filled_quads("arrangement-playback-layer")
-                .into_iter()
-                .filter(|(bounds, fill)| {
-                    fill == &color
-                        && (bounds.size.width / scale - 1.0).abs() < 0.05
-                        && (bounds.top() / scale - f32::from(body.top())).abs() < 0.05
-                        && (bounds.bottom() / scale - f32::from(main.top())).abs() < 0.05
-                })
-                .collect();
+            let playhead_lines = |visual: &mut VisualTestContext| -> Vec<_> {
+                visual
+                    .rendered_filled_quads("arrangement-playback-layer")
+                    .into_iter()
+                    .filter(|(bounds, fill)| {
+                        fill == &color
+                            && (bounds.size.width / scale - 1.0).abs() < 0.05
+                            && (bounds.top() / scale - f32::from(body.top())).abs() < 0.05
+                            && (bounds.bottom() / scale - f32::from(main.top())).abs() < 0.05
+                    })
+                    .collect()
+            };
+            assert!(
+                playhead_lines(&mut visual).is_empty(),
+                "stopped playhead at frame 0 must stay hidden at {dimensions:?}"
+            );
+            // Moving the cursor off frame 0 reveals the playhead line across Return rows.
+            editor.update(&mut visual, |view, cx| {
+                view.audio_pub.offline_cursor = 48_000;
+                cx.notify();
+            });
+            visual.run_until_parked();
             assert_eq!(
-                lines.len(),
+                playhead_lines(&mut visual).len(),
                 1,
                 "playback line reaches Main across Return rows at {dimensions:?}"
             );
+            editor.update(&mut visual, |view, cx| {
+                view.audio_pub.offline_cursor = 0;
+                cx.notify();
+            });
+            visual.run_until_parked();
+            assert!(
+                playhead_lines(&mut visual).is_empty(),
+                "returning to stopped frame 0 hides the playhead line again at {dimensions:?}"
+            );
+            // Placing an explicit edit cursor at frame 0 remains visible even while stopped.
+            visual.simulate_click(
+                gpui::point(body.left() + px(1.0), body.top() + px(16.0)),
+                gpui::Modifiers::default(),
+            );
+            visual.run_until_parked();
+            assert!(
+                visual.debug_bounds("edit-cursor-layer").is_some(),
+                "explicit edit cursor at frame 0 must remain visible when stopped playhead is hidden"
+            );
+            assert!(
+                playhead_lines(&mut visual).is_empty(),
+                "stopped playhead at frame 0 stays hidden when edit cursor is placed"
+            );
+            editor.update(&mut visual, |view, cx| {
+                view.interaction.edit_cursor = None;
+                cx.notify();
+            });
+            visual.run_until_parked();
             editor.read_with(&visual, |view, _| {
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original);
             });
