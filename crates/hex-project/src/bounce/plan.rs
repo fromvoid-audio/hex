@@ -502,6 +502,12 @@ impl Project {
                 range.as_ref(),
             )?]);
         }
+        if let BounceTarget::Consolidate { clips, range } = target {
+            if !in_place {
+                return Err(Invalid("consolidate replaces its selected clips in place"));
+            }
+            return crate::clip_consolidate::render::plan_consolidate(self, clips, range.as_ref());
+        }
         if in_place && !target.is_whole_track() {
             return Err(Invalid(
                 "bounce in place requires a complete track · use grouping for clips or time selections",
@@ -546,6 +552,7 @@ impl Project {
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
+            | BounceTarget::Consolidate { .. }
             | BounceTarget::MergedRange { .. } => {
                 return Err(Invalid("special bounce plan was not resolved"));
             }

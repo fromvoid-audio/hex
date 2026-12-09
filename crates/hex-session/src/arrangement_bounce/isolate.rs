@@ -135,7 +135,7 @@ pub(crate) fn isolated(
     };
     let group_bus = group_members.is_some();
     let key_only = if project.sidechains().is_empty()
-        || target.is_audio_group()
+        || target.is_clip_render()
         || matches!(target, BounceTarget::MergedRange { .. })
     {
         std::collections::BTreeMap::new()
@@ -153,7 +153,9 @@ pub(crate) fn isolated(
         && match target {
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
-            BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange { .. } => false,
+            BounceTarget::AudioGroup { .. }
+            | BounceTarget::Consolidate { .. }
+            | BounceTarget::MergedRange { .. } => false,
         };
     let mut snapshot = if single_track {
         project
@@ -221,12 +223,12 @@ pub(crate) fn isolated(
                 track.gain_touch_spans.clear();
             }
         }
-    } else if target.is_audio_group() {
+    } else if target.is_clip_render() {
         let selected: std::collections::BTreeSet<_> =
             item.clips.iter().map(|id| id.value()).collect();
         // Keep the group hierarchy valid, but remove every non-source signal.
-        // Grouping bakes clip processing only; track/source devices, mixer
-        // automation, sends, routing and activation remain live on adoption.
+        // Grouping/consolidation bakes clip processing only; track/source devices,
+        // mixer automation, sends, routing and activation remain live on adoption.
         snapshot.device_output_routes.clear();
         snapshot.sidechains.clear();
         snapshot.track_midi_processors.clear();
@@ -234,10 +236,13 @@ pub(crate) fn isolated(
         for track in &mut snapshot.tracks {
             let audio = if track.id == item.track.value() {
                 let mut clips = std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
-                clips.retain_mut(|clip| {
-                    clip.active = true;
-                    selected.contains(&clip.id)
-                });
+                clips.retain(|clip| selected.contains(&clip.id));
+                let activate_all = target.is_audio_group() || clips.iter().all(|clip| !clip.active);
+                if activate_all {
+                    for clip in &mut clips {
+                        clip.active = true;
+                    }
+                }
                 clips
             } else {
                 Vec::new()

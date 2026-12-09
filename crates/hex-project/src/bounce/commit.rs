@@ -15,6 +15,17 @@ pub(crate) fn commit(
         }
         return crate::clip_consolidate::render::commit(project, clips, range.as_ref(), files);
     }
+    if let BounceTarget::Consolidate { clips, range } = &target {
+        if !in_place {
+            return Err(Invalid("consolidate replaces its selected clips in place"));
+        }
+        return crate::clip_consolidate::render::commit_consolidate(
+            project,
+            clips,
+            range.as_ref(),
+            files,
+        );
+    }
     let plan = project.plan_arrangement_bounce(&target, in_place)?;
     commit_planned(project, target, in_place, adoption, files, plan)
 }
@@ -70,7 +81,7 @@ pub(super) fn commit_planned(
                 BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
                     file.frames < item.end - item.start
                 }
-                BounceTarget::AudioGroup { .. } => true,
+                BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
             }
         {
             return Err(Invalid("bounce output differs from captured interval"));
@@ -150,7 +161,9 @@ pub(super) fn commit_planned(
                         ))),
                     ))?;
                 }
-                BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange { .. } => {
+                BounceTarget::AudioGroup { .. }
+                | BounceTarget::Consolidate { .. }
+                | BounceTarget::MergedRange { .. } => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
             }
@@ -307,7 +320,10 @@ pub(super) fn commit_planned(
                     }))?
                 }
             }
-            BounceTarget::Track(_) | BounceTarget::Tracks(_) | BounceTarget::AudioGroup { .. } => {
+            BounceTarget::Track(_)
+            | BounceTarget::Tracks(_)
+            | BounceTarget::AudioGroup { .. }
+            | BounceTarget::Consolidate { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
         };

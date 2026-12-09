@@ -234,6 +234,13 @@ impl EditorView {
             .filter_bounce_time_range(&state.project, range, merged)
     }
 
+    pub(super) fn start_consolidate_bounce(&mut self, target: BounceTarget) -> bool {
+        matches!(
+            self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks),
+            BounceStart::Started(_)
+        )
+    }
+
     pub(super) fn bounce_tracks_in_place(
         &mut self,
         tracks: &[hex_project::TrackId],

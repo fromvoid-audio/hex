@@ -8,6 +8,8 @@ const TOGGLE_LOOP_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
 const METRONOME_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
 const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
+const ARRANGEMENT_GROUP_KEY_CONTEXT: &str =
+    "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_device_selection";
 
 pub(super) fn bind_editor_keys(cx: &mut App) {
     crate::tooltips::bind_keys(cx);
@@ -111,10 +113,16 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("alt-cmd-backspace", DeleteSectionMarker, Some("hex_editor")),
         KeyBinding::new("alt-cmd-delete", DeleteSectionMarker, Some("hex_editor")),
+        KeyBinding::new("g", GroupSelection, Some(ARRANGEMENT_GROUP_KEY_CONTEXT)),
         KeyBinding::new(
-            "g",
-            GroupSelection,
-            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_device_selection"),
+            "secondary-g",
+            ConsolidateSelection,
+            Some(ARRANGEMENT_GROUP_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            "alt-g",
+            ConsolidateSelection,
+            Some(ARRANGEMENT_GROUP_KEY_CONTEXT),
         ),
         KeyBinding::new("cmd-c", CopyTimeSelection, Some("hex_editor")),
         KeyBinding::new("cmd-shift-c", CopyArrangementTime, Some("hex_editor")),
@@ -256,6 +264,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "cmd-b",
             "r",
             "g",
+            "secondary-g",
+            "alt-g",
             "v",
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_arrangement_automation"))),
@@ -271,6 +281,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "cmd-shift-m",
             "b",
             "cmd-b",
+            "secondary-g",
+            "alt-g",
             "i",
             "v",
         ]
