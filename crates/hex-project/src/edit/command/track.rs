@@ -183,6 +183,12 @@ pub enum TrackCommand {
         track: TrackId,
         tags: Vec<crate::TrackTag>,
     },
+    /// Set or clear a visual-only track-count warning limit (`1..=999`) on a
+    /// group track. Has no effect on audio or on adding/moving tracks.
+    SetGroupTrackLimit {
+        track: TrackId,
+        limit: Option<u16>,
+    },
     RenameTrack {
         track: TrackId,
         name: String,

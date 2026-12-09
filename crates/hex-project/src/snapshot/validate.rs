@@ -234,6 +234,14 @@ impl Project {
             if track.out_device_count > track.devices.len() {
                 return Err(Invalid("track out section count exceeds device count"));
             }
+            if let Some(limit) = track.group_track_limit {
+                if !track.is_group() {
+                    return Err(Invalid("group track limit requires a group track"));
+                }
+                if !(1..=crate::MAX_GROUP_TRACK_LIMIT).contains(&limit) {
+                    return Err(Invalid("group track limit must be between 1 and 999"));
+                }
+            }
             match (track.instrument(), track.instrument_position) {
                 (Some(_), Some(position)) if position <= track.devices.len() => {}
                 (None, None) => {}

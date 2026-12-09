@@ -136,6 +136,7 @@ impl Project {
                 tags,
                 kind,
                 parent_group,
+                group_track_limit,
                 color,
                 gain_lane,
                 balance_lane,
@@ -167,6 +168,7 @@ impl Project {
             } = gain_lane;
             if kind != &next.kind
                 || parent_group != &next.parent_group
+                || group_track_limit != &next.group_track_limit
                 || output_destination != &next.output_destination
                 || input_monitoring != &next.input_monitoring
                 || color != &next.color

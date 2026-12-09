@@ -286,9 +286,10 @@ pub use midi_playback::{
 pub use returns::{MAX_RETURN_SENDS_PER_TRACK, MAX_RETURN_TRACKS, ReturnTrack, SendLevel};
 pub use snapshot::{
     AssetSnapshot, ClipSnapshot, DeviceChainOutSectionSnapshot, DeviceChainOwnerSnapshot,
-    DeviceSnapshot, MidiClipSnapshot, MidiNoteSnapshot, MidiSourceSnapshot, ReturnTrackSnapshot,
-    SceneSnapshot, SendLevelSnapshot, SessionAudioClipSnapshot, SessionCellContentSnapshot,
-    SessionCellSnapshot, SessionMidiClipSnapshot, SessionSnapshot, Snapshot, TrackContentSnapshot,
+    DeviceSnapshot, GroupTrackLimitSnapshot, MidiClipSnapshot, MidiNoteSnapshot,
+    MidiSourceSnapshot, ReturnTrackSnapshot, SceneSnapshot, SendLevelSnapshot,
+    SessionAudioClipSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
+    SessionMidiClipSnapshot, SessionSnapshot, Snapshot, TrackContentSnapshot,
     TrackMidiProcessorSnapshot, TrackSnapshot,
 };
 use std::{fmt, path::PathBuf, sync::Arc};
@@ -627,7 +628,9 @@ impl Clip {
 
 mod track_model;
 pub(crate) use track_model::CowContent;
-pub use track_model::{OrderedDeviceChain, Track, TrackData, TrackDeviceRef};
+pub use track_model::{
+    MAX_GROUP_TRACK_LIMIT, OrderedDeviceChain, Track, TrackData, TrackDeviceRef,
+};
 mod project_model;
 pub use project_model::{
     DEFAULT_TARGET_GAIN_DB, MAX_TARGET_GAIN_DB, MIN_TARGET_GAIN_DB, Project,

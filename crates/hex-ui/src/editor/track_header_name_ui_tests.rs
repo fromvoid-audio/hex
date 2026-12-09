@@ -887,3 +887,185 @@ fn group_head_counter_badge_renders_circle_on_right_and_respects_section_focus(
     assert!(compact_badge.top() >= compact_name.top());
     assert!(compact_badge.bottom() <= compact_name.bottom());
 }
+
+#[gpui::test]
+fn group_track_count_limit_edits_via_double_click_and_warns_visually_when_exceeded(
+    cx: &mut TestAppContext,
+) {
+    let (_environment, mut visual, editor, tracks) = setup(cx);
+    let double_click = |visual: &mut VisualTestContext, pos: gpui::Point<Pixels>| {
+        visual.simulate_click(pos, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_event(gpui::MouseDownEvent {
+            position: pos,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            position: pos,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        visual.run_until_parked();
+    };
+
+    // Group the two initial tracks (count = 2) and add an extra ungrouped track to move in later.
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[tracks[0], tracks[1]]).unwrap(),
+            name: "drums".into(),
+        }),
+    );
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::AddTrack {
+            name: "extra".into(),
+        }),
+    );
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let (group, extra) = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.tracks().iter().find(|t| t.is_group()).unwrap().id();
+        let extra = project
+            .tracks()
+            .iter()
+            .find(|t| t.name() == "extra")
+            .unwrap()
+            .id();
+        (group, extra)
+    });
+
+    let normal_bg: gpui::Background =
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Background)).into();
+    let error_bg: gpui::Background =
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Error)).into();
+    assert_ne!(normal_bg, error_bg);
+
+    // Initially no limit: badge has normal background.
+    assert_eq!(
+        visual.rendered_background(selector("group-track-count", group.value())),
+        Some(normal_bg)
+    );
+
+    // Double-clicking the group track count circle opens the inline limit editor.
+    let badge_center = bounds(&mut visual, "group-track-count", group.value()).center();
+    double_click(&mut visual, badge_center);
+    assert!(
+        visual
+            .debug_bounds(selector("group-track-limit-input", group.value()))
+            .is_some()
+    );
+    assert!(visual.debug_bounds("group-track-limit-input").is_some());
+
+    // Enter limit = 2 and press Enter: exact count == limit stays normal (not red).
+    visual.simulate_input("2");
+    visual.simulate_keystrokes("enter");
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    assert!(
+        visual
+            .debug_bounds(selector("group-track-limit-input", group.value()))
+            .is_none()
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(group)
+                .unwrap()
+                .group_track_limit(),
+            Some(2)
+        );
+    });
+    assert_eq!(
+        visual.rendered_background(selector("group-track-count", group.value())),
+        Some(normal_bg)
+    );
+
+    // Moving a 3rd track into the group is NOT blocked (visual-only) and turns the badge red.
+    edit(
+        &editor,
+        &mut visual,
+        Command::from(hex_project::TrackCommand::ReparentTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[extra]).unwrap(),
+            destination: hex_project::TrackDestination {
+                parent_group: Some(group),
+                before: None,
+            },
+        }),
+    );
+    assert_eq!(
+        visual.rendered_background(selector("group-track-count", group.value())),
+        Some(error_bg)
+    );
+
+    // Double-clicking the red badge and pressing Escape cancels without changing the limit.
+    let red_badge_center = bounds(&mut visual, "group-track-count", group.value()).center();
+    double_click(&mut visual, red_badge_center);
+    assert!(
+        visual
+            .debug_bounds(selector("group-track-limit-input", group.value()))
+            .is_some()
+    );
+    visual.simulate_input("999");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("group-track-limit-input", group.value()))
+            .is_none()
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(group)
+                .unwrap()
+                .group_track_limit(),
+            Some(2)
+        );
+    });
+    assert_eq!(
+        visual.rendered_background(selector("group-track-count", group.value())),
+        Some(error_bg)
+    );
+
+    // Double-clicking again and entering 0 clears the limit and restores the normal badge.
+    let red_badge_center = bounds(&mut visual, "group-track-count", group.value()).center();
+    double_click(&mut visual, red_badge_center);
+    visual.simulate_input("0");
+    visual.simulate_keystrokes("enter");
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(group)
+                .unwrap()
+                .group_track_limit(),
+            None
+        );
+    });
+    assert_eq!(
+        visual.rendered_background(selector("group-track-count", group.value())),
+        Some(normal_bg)
+    );
+}

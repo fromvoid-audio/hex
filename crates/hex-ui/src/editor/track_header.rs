@@ -227,29 +227,69 @@ pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
         }))
 }
 
-pub(super) fn group_track_count_tooltip(visible: usize, total: usize) -> String {
-    if visible < total {
-        format!("{visible} of {total} tracks visible in group")
-    } else if total == 1 {
-        "1 track in group".to_owned()
-    } else {
-        format!("{total} tracks in group")
+pub(super) fn group_track_count_tooltip(
+    visible: usize,
+    total: usize,
+    limit: Option<u16>,
+) -> String {
+    match limit {
+        None => {
+            if visible < total {
+                format!("{visible} of {total} tracks visible in group · double-click to set limit")
+            } else if total == 1 {
+                "1 track in group · double-click to set limit".to_owned()
+            } else {
+                format!("{total} tracks in group · double-click to set limit")
+            }
+        }
+        Some(limit) => {
+            let over = visible > usize::from(limit);
+            if visible < total {
+                if over {
+                    format!(
+                        "{visible} of {total} tracks visible in group (over limit {limit}) · double-click to edit limit"
+                    )
+                } else {
+                    format!(
+                        "{visible} of {total} tracks visible in group (limit {limit}) · double-click to edit limit"
+                    )
+                }
+            } else if over {
+                format!(
+                    "{total} / {limit} tracks in group (over limit) · double-click to edit limit"
+                )
+            } else {
+                format!("{total} / {limit} tracks in group · double-click to edit limit")
+            }
+        }
     }
 }
 
 /// Circular track-count badge aligned to the right edge of a group head's name
 /// row. Expands horizontally into a pill for multi-digit counts while keeping a
-/// crisp 14x14 circle for single digits.
+/// crisp 14x14 circle for single digits. Turns red when `visible` exceeds the
+/// optional visual warning `limit`.
 pub(super) fn group_track_count_badge(
     theme: impl theme::ThemeSource,
     track_id: TrackId,
     visible: usize,
     total: usize,
+    limit: Option<u16>,
 ) -> Stateful<Div> {
     let active_theme = theme.active_theme();
-    let background = theme::color_in(active_theme, theme::PaletteRole::Background);
-    let text = theme::color_in(active_theme, theme::PaletteRole::Text);
-    let tooltip = group_track_count_tooltip(visible, total);
+    let over_limit = limit.is_some_and(|max| visible > usize::from(max));
+    let (background, text) = if over_limit {
+        (
+            theme::color_in(active_theme, theme::PaletteRole::Error),
+            theme::color_in(active_theme, theme::PaletteRole::Background),
+        )
+    } else {
+        (
+            theme::color_in(active_theme, theme::PaletteRole::Background),
+            theme::color_in(active_theme, theme::PaletteRole::Text),
+        )
+    };
+    let tooltip = group_track_count_tooltip(visible, total, limit);
     div()
         .id(("group-track-count", track_id.value()))
         .debug_selector(move || format!("group-track-count-{}", track_id.value()))
@@ -267,6 +307,7 @@ pub(super) fn group_track_count_badge(
         .text_size(px(9.0))
         .line_height(px(10.0))
         .whitespace_nowrap()
+        .cursor_pointer()
         .tooltip(move |_, cx| {
             let description = tooltip.clone();
             cx.new(|_| crate::editor::transport::MiniTooltip {
@@ -357,17 +398,38 @@ mod tests {
     }
 
     #[test]
-    fn group_track_count_tooltip_handles_singular_plural_empty_and_filtered() {
-        assert_eq!(group_track_count_tooltip(0, 0), "0 tracks in group");
-        assert_eq!(group_track_count_tooltip(1, 1), "1 track in group");
-        assert_eq!(group_track_count_tooltip(4, 4), "4 tracks in group");
+    fn group_track_count_tooltip_handles_singular_plural_empty_filtered_and_limits() {
         assert_eq!(
-            group_track_count_tooltip(1, 3),
-            "1 of 3 tracks visible in group"
+            group_track_count_tooltip(0, 0, None),
+            "0 tracks in group · double-click to set limit"
         );
         assert_eq!(
-            group_track_count_tooltip(0, 2),
-            "0 of 2 tracks visible in group"
+            group_track_count_tooltip(1, 1, None),
+            "1 track in group · double-click to set limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(4, 4, None),
+            "4 tracks in group · double-click to set limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(1, 3, None),
+            "1 of 3 tracks visible in group · double-click to set limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(4, 4, Some(4)),
+            "4 / 4 tracks in group · double-click to edit limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(5, 5, Some(4)),
+            "5 / 4 tracks in group (over limit) · double-click to edit limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(2, 5, Some(4)),
+            "2 of 5 tracks visible in group (limit 4) · double-click to edit limit"
+        );
+        assert_eq!(
+            group_track_count_tooltip(5, 6, Some(4)),
+            "5 of 6 tracks visible in group (over limit 4) · double-click to edit limit"
         );
     }
 }

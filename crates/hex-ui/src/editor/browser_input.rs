@@ -103,6 +103,17 @@ pub(super) fn tags(content: String, cx: &mut Context<TextInput>) -> TextInput {
     input.select_all_text(cx);
     input
 }
+/// Compact 3-digit (`1..=999`) visual group track-count warning limit input.
+pub(super) fn group_track_limit(content: String, cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "group-track-limit-input".into();
+    settings.placeholder = theme::text("max");
+    settings.max_bytes = 3;
+    let mut input = TextInput::new(cx, settings);
+    input.set_text(&content, cx);
+    input.select_all_text(cx);
+    input
+}
 pub(super) fn restyle(input: &Entity<TextInput>, cx: &mut App) {
     let active_theme = theme::ActiveTheme::get(cx);
     input.update(cx, |input, cx| {

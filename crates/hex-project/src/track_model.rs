@@ -61,6 +61,9 @@ impl<T> FromIterator<T> for CowContent<Vec<T>> {
     }
 }
 
+/// Maximum visual track-count limit configurable on a group track (`xxx`, 3 digits).
+pub const MAX_GROUP_TRACK_LIMIT: u16 = 999;
+
 /// Internal copy-on-write payload for [`Track`]. All fields are crate-private;
 /// external callers interact solely through [`Track`] methods.
 #[doc(hidden)]
@@ -71,6 +74,9 @@ pub struct TrackData {
     pub(crate) tags: Vec<TrackTag>,
     pub(crate) kind: TrackKind,
     pub(crate) parent_group: Option<TrackId>,
+    /// Optional visual-only track-count warning limit (`1..=MAX_GROUP_TRACK_LIMIT`)
+    /// on a group track. Never enforces a hard cap on adding or moving tracks.
+    pub(crate) group_track_limit: Option<u16>,
     pub(crate) color: crate::ElementColor,
     pub(crate) gain_lane: GainLane,
     pub(crate) balance_lane: MixerAutomationLane,
@@ -146,6 +152,10 @@ impl Track {
     }
     pub fn is_group(&self) -> bool {
         self.kind == TrackKind::Group
+    }
+    /// Optional visual-only track-count warning limit on a group track (`1..=999`).
+    pub fn group_track_limit(&self) -> Option<u16> {
+        self.group_track_limit
     }
     pub fn parent_group(&self) -> Option<TrackId> {
         self.parent_group

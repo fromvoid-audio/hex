@@ -2369,6 +2369,110 @@ fn schema_142_round_trips_device_chain_out_sections_and_migrates_older_projects(
 }
 
 #[test]
+fn schema143_group_track_limit_round_trips_and_refuses_downgrade_or_invalid_entries() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(t1) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "kick".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t1");
+    };
+    let Created::Track(t2) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "snare".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t2");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[t1, t2]).unwrap(),
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+
+    // Without any group track limit, projects remain below schema 143 and migrate cleanly.
+    let without_limit = editor.project().clone();
+    assert!(crate::schema_version_for(&without_limit) < crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION);
+    let older_bytes = crate::encode(&without_limit).unwrap();
+    let migrated = crate::decode(&older_bytes).unwrap();
+    assert_eq!(migrated.track(group).unwrap().group_track_limit(), None);
+
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: Some(8),
+            },
+        ))
+        .unwrap();
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        serde_json::json!(crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION)
+    );
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "group_track_limit")
+    );
+    assert_eq!(
+        json["project"]["group_track_limits"],
+        serde_json::json!([{ "track": group.value(), "limit": 8 }])
+    );
+    assert_eq!(crate::decode(&encoded).unwrap(), project);
+
+    // Schema 142 must refuse group_track_limits cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::DEVICE_CHAIN_OUT_SECTION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Malformed limits (0, >999, non-group track, missing track) are rejected.
+    for entry in [
+        serde_json::json!({ "track": group.value(), "limit": 0 }),
+        serde_json::json!({
+            "track": group.value(),
+            "limit": hex_project::MAX_GROUP_TRACK_LIMIT + 1
+        }),
+        serde_json::json!({ "track": t1.value(), "limit": 4 }),
+        serde_json::json!({ "track": 999, "limit": 4 }),
+    ] {
+        let mut malformed = json.clone();
+        malformed["project"]["group_track_limits"] = Value::Array(vec![entry]);
+        assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    }
+
+    // Legacy encoders refuse projects carrying group track limits.
+    assert!(crate::encode_schema22(&project).is_err());
+    assert!(crate::encode_schema20(&project).is_err());
+
+    // Clearing the limit drops back below schema 143.
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: None,
+            },
+        ))
+        .unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION);
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1
@@ -2418,6 +2522,11 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
     check_bounded(
         "track_focal_ranges",
         serde_json::json!({ "track": 1, "ranges": [] }),
+        hex_project::MAX_TRACKS,
+    );
+    check_bounded(
+        "group_track_limits",
+        serde_json::json!({ "track": 1, "limit": 8 }),
         hex_project::MAX_TRACKS,
     );
     check_bounded(

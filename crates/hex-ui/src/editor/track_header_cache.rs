@@ -29,6 +29,7 @@ struct HeaderKey {
     track_selected: bool,
     folded: bool,
     group_track_count: Option<(usize, usize)>,
+    group_track_limit: Option<u16>,
     hierarchy_indent: u32,
     ancestors_selected_mask: u64,
     branch_ends_mask: u64,
@@ -295,6 +296,7 @@ impl EditorView {
                 .projection
                 .folded(track_id),
             group_track_count: self.group_track_counts(track),
+            group_track_limit: track.group_track_limit(),
             hierarchy_indent: self
                 .timeline_nav
                 .track_hierarchy_indent

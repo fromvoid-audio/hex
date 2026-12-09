@@ -3,10 +3,10 @@
 use super::capabilities::{
     contains_auto_first_section, contains_automation_curves_and_freeze, contains_clap_device_state,
     contains_device_bypass_automation, contains_device_chain_out_section,
-    contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
-    contains_midi_expression, contains_midi_processor, contains_project_target_gain,
-    contains_session_follow_action, contains_track_focal_ranges, contains_track_io_routing,
-    contains_track_mark_types,
+    contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
+    contains_linked_scene_placements, contains_midi_expression, contains_midi_processor,
+    contains_project_target_gain, contains_session_follow_action, contains_track_focal_ranges,
+    contains_track_io_routing, contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -312,6 +312,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::GROUP_OUTPUT_MUTE_SCHEMA_VERSION,
         "older schema cannot save group output mute ranges",
         crate::schema::group_output_mute::contains,
+    ),
+    SchemaFeature::manifest(
+        "group_track_limit",
+        crate::GROUP_TRACK_LIMIT_SCHEMA_VERSION,
+        "older schema cannot save group track limits",
+        contains_group_track_limit,
+        ManifestGate::Dto {
+            refusal: "schemas before 143 cannot carry group_track_limits",
+            present: |project| !project.group_track_limits.is_empty(),
+        },
     ),
     SchemaFeature::legacy(
         "instrument_modulation",

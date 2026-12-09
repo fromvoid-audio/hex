@@ -461,6 +461,7 @@ fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<Trac
     owner.devices.clear();
     owner.out_device_count = 0;
     owner.group_output_mutes = Default::default();
+    owner.group_track_limit = None;
     Ok(group)
 }
 

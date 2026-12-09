@@ -76,6 +76,7 @@ pub(crate) fn new_track(
         tags: Vec::new(),
         kind,
         parent_group,
+        group_track_limit: None,
         color,
         gain_lane: crate::GainLane::default(),
         balance_lane: crate::MixerAutomationLane::default(),
@@ -329,6 +330,19 @@ impl Project {
             TrackCommand::SetTrackTags { track, tags } => {
                 let tags = crate::track_tags::canonical_list(tags)?;
                 self.track_mut(track)?.tags = tags;
+                Ok(Created::None)
+            }
+            TrackCommand::SetGroupTrackLimit { track, limit } => {
+                if let Some(limit) = limit
+                    && !(1..=crate::MAX_GROUP_TRACK_LIMIT).contains(&limit)
+                {
+                    return Err(Invalid("group track limit must be between 1 and 999"));
+                }
+                let target = self.track_mut(track)?;
+                if !target.is_group() {
+                    return Err(Invalid("group track limit requires a group track"));
+                }
+                target.group_track_limit = limit;
                 Ok(Created::None)
             }
             TrackCommand::RenameTrack { track, name } => {
@@ -681,6 +695,202 @@ mod tests {
         assert_eq!(
             editor.project().track(t2).unwrap().color(),
             ElementColor::Violet
+        );
+    }
+
+    #[test]
+    fn group_track_limit_validates_bounds_undoes_and_does_not_block_adding_tracks() {
+        use crate::{
+            Editor, GroupTrackLimitSnapshot, MAX_GROUP_TRACK_LIMIT, TrackDestination,
+            TrackSelectionIds,
+        };
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(t1) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t1".into() }))
+            .unwrap()
+        else {
+            panic!("t1");
+        };
+        let Created::Track(t2) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t2".into() }))
+            .unwrap()
+        else {
+            panic!("t2");
+        };
+        let Created::Track(t3) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "t3".into() }))
+            .unwrap()
+        else {
+            panic!("t3");
+        };
+        let Created::Track(group) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[t1, t2]).unwrap(),
+                name: "drums".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group");
+        };
+
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            None
+        );
+        assert!(!editor.project().has_group_track_limits());
+
+        // Reject invalid bounds, non-group tracks, and missing tracks without mutating state.
+        let before = editor.project().clone();
+        for invalid in [
+            TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: Some(0),
+            },
+            TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: Some(MAX_GROUP_TRACK_LIMIT + 1),
+            },
+            TrackCommand::SetGroupTrackLimit {
+                track: t1,
+                limit: Some(2),
+            },
+            TrackCommand::SetGroupTrackLimit {
+                track: TrackId(999),
+                limit: Some(2),
+            },
+        ] {
+            assert!(editor.execute(Command::from(invalid)).is_err());
+        }
+        assert_eq!(editor.project(), &before);
+
+        // Set limit to 2, then update to MAX_GROUP_TRACK_LIMIT, then clear.
+        editor
+            .execute(Command::from(TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: Some(2),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(2)
+        );
+        assert!(editor.project().has_group_track_limits());
+
+        // Visual-only contract: reparenting a 3rd track into the group still succeeds.
+        editor
+            .execute(Command::from(TrackCommand::ReparentTracks {
+                tracks: TrackSelectionIds::new(&[t3]).unwrap(),
+                destination: TrackDestination {
+                    parent_group: Some(group),
+                    before: None,
+                },
+            }))
+            .unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .tracks()
+                .iter()
+                .filter(|t| t.parent_group() == Some(group))
+                .count(),
+            3
+        );
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(2)
+        );
+
+        // Snapshot round-trip and malformed snapshot rejection.
+        let snapshot = editor.project().snapshot();
+        assert_eq!(
+            snapshot.group_track_limits,
+            vec![GroupTrackLimitSnapshot {
+                track: group.value(),
+                limit: 2,
+            }]
+        );
+        assert_eq!(
+            &Project::from_snapshot(snapshot.clone()).unwrap(),
+            editor.project()
+        );
+        let mut zero_limit = snapshot.clone();
+        zero_limit.group_track_limits[0].limit = 0;
+        assert!(Project::from_snapshot(zero_limit).is_err());
+        let mut over_max = snapshot.clone();
+        over_max.group_track_limits[0].limit = MAX_GROUP_TRACK_LIMIT + 1;
+        assert!(Project::from_snapshot(over_max).is_err());
+        let mut non_group = snapshot.clone();
+        non_group.group_track_limits[0].track = t1.value();
+        assert!(Project::from_snapshot(non_group).is_err());
+        let mut duplicate = snapshot.clone();
+        duplicate.group_track_limits.push(GroupTrackLimitSnapshot {
+            track: group.value(),
+            limit: 4,
+        });
+        assert!(Project::from_snapshot(duplicate).is_err());
+
+        // Duplicating a group preserves its configured track limit.
+        let Created::Tracks {
+            first: dup_group, ..
+        } = editor
+            .execute(Command::from(TrackCommand::DuplicateTracks {
+                tracks: TrackSelectionIds::new(&[group]).unwrap(),
+                without_clips: false,
+            }))
+            .unwrap()
+        else {
+            panic!("duplicated");
+        };
+        assert_eq!(
+            editor
+                .project()
+                .track(dup_group)
+                .unwrap()
+                .group_track_limit(),
+            Some(2)
+        );
+
+        // Setting max bound and clearing round-trip through Undo/Redo cleanly.
+        editor
+            .execute(Command::from(TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: Some(MAX_GROUP_TRACK_LIMIT),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(MAX_GROUP_TRACK_LIMIT)
+        );
+        editor
+            .execute(Command::from(TrackCommand::SetGroupTrackLimit {
+                track: group,
+                limit: None,
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            None
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(MAX_GROUP_TRACK_LIMIT)
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(2)
+        );
+        assert!(editor.redo());
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            Some(MAX_GROUP_TRACK_LIMIT)
+        );
+        assert!(editor.redo());
+        assert_eq!(
+            editor.project().track(group).unwrap().group_track_limit(),
+            None
         );
     }
 }

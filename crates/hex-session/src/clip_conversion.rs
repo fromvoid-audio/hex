@@ -276,6 +276,7 @@ fn isolated_source(
     snapshot.retain_clip_aliases_after_projection();
     snapshot.mark_types.clear();
     snapshot.track_focal_ranges.clear();
+    snapshot.group_track_limits.clear();
     snapshot.retained_source_paths.clear();
     snapshot.frozen_tracks.clear();
     snapshot.mixer_automation.clear();

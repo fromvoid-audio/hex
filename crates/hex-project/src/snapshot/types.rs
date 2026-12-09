@@ -31,6 +31,8 @@ pub struct Snapshot {
     pub track_midi_processors: Vec<TrackMidiProcessorSnapshot>,
     /// Strictly ascending device chain owners carrying a nonzero far-right `out` section count.
     pub device_chain_out_sections: Vec<DeviceChainOutSectionSnapshot>,
+    /// Strictly ascending group track IDs carrying a visual track-count warning limit (`1..=999`).
+    pub group_track_limits: Vec<GroupTrackLimitSnapshot>,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.
@@ -140,6 +142,12 @@ pub enum DeviceChainOwnerSnapshot {
 pub struct DeviceChainOutSectionSnapshot {
     pub owner: DeviceChainOwnerSnapshot,
     pub count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupTrackLimitSnapshot {
+    pub track: u64,
+    pub limit: u16,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -152,6 +152,12 @@ pub(crate) fn contains_device_chain_out_section(project: &Project) -> bool {
     project.has_out_section_devices()
 }
 
+/// True when any group track carries a visual track-count warning limit,
+/// requiring schema 143 (`group_track_limit`).
+pub(crate) fn contains_group_track_limit(project: &Project) -> bool {
+    project.has_group_track_limits()
+}
+
 /// Deterministic, strictly sorted capability manifest for `project`.
 pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
     SCHEMA_FEATURES
