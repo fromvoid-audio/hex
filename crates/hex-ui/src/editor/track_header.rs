@@ -1,9 +1,100 @@
 //! Shared Arrangement header presentation. Track and Return owners retain input,
 //! resize, mixer and device behavior; this module owns only common visual geometry.
 use crate::theme;
-use gpui::{Div, ElementId, PathBuilder, Stateful, canvas, div, point, prelude::*, px, rgb};
+use gpui::{
+    Bounds, Div, ElementId, PathBuilder, Pixels, Stateful, Window, canvas, div, fill, point,
+    prelude::*, px, rgb, size,
+};
+use hex_project::TrackId;
 
 pub(super) const NAME_HEIGHT: f32 = 18.0;
+
+/// Lower-right chamfer size for group head name plates and per-depth right-edge
+/// inset on grouped children. Matches `section_surface::CHAMFER`.
+pub(super) const GROUP_CHAMFER: f32 = crate::section_surface::CHAMFER;
+
+/// Minimum horizontal width preserved for the colored name plate before deep
+/// nesting clamps additional right-edge background stripes.
+const MIN_COLORED_NAME_PLATE_WIDTH: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NamePlateGroupCut {
+    pub(super) right_inset: f32,
+    pub(super) chamfer: f32,
+}
+
+/// Compute the right-edge straight cutout (`right_inset`) for grouped children
+/// and lower-right diagonal chamfer (`chamfer`) for group heads so each group
+/// head's chamfer joins flush with its children's vertical background stripe.
+pub(super) fn name_plate_group_cut(
+    width: f32,
+    height: f32,
+    group_depth: usize,
+    is_group: bool,
+) -> NamePlateGroupCut {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return NamePlateGroupCut {
+            right_inset: 0.0,
+            chamfer: 0.0,
+        };
+    }
+    let max_inset = (width - MIN_COLORED_NAME_PLATE_WIDTH).max(0.0);
+    let right_inset = (group_depth as f32 * GROUP_CHAMFER).min(max_inset);
+    let remaining = (width - right_inset).max(0.0);
+    let chamfer = if is_group {
+        GROUP_CHAMFER
+            .min(remaining / 2.0)
+            .min(height / 2.0)
+            .max(0.0)
+    } else {
+        0.0
+    };
+    NamePlateGroupCut {
+        right_inset,
+        chamfer,
+    }
+}
+
+fn paint_name_plate_group_cut(
+    bounds: Bounds<Pixels>,
+    group_depth: usize,
+    is_group: bool,
+    cut_color: u32,
+    window: &mut Window,
+) {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let cut = name_plate_group_cut(width, height, group_depth, is_group);
+    if cut.right_inset > 0.0 {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.left() + px(width - cut.right_inset), bounds.top()),
+                size(px(cut.right_inset), bounds.size.height),
+            ),
+            rgb(cut_color),
+        ));
+    }
+    if cut.chamfer > 0.0 {
+        let right = width - cut.right_inset;
+        // Overlap the internal join into `right_inset` by one physical pixel so
+        // antialiasing cannot leave a hairline seam on nested group heads.
+        let overlap = if cut.right_inset > 0.0 {
+            cut.right_inset.min(1.0 / window.scale_factor().max(1.0))
+        } else {
+            0.0
+        };
+        let at = |x, y| bounds.origin + point(px(x), px(y));
+        let mut path = PathBuilder::fill();
+        path.move_to(at(right, height - cut.chamfer));
+        path.line_to(at(right + overlap, height - cut.chamfer));
+        path.line_to(at(right + overlap, height));
+        path.line_to(at(right - cut.chamfer, height));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(cut_color));
+        }
+    }
+}
 
 pub(super) fn surface(
     theme: impl theme::ThemeSource,
@@ -55,13 +146,46 @@ pub(super) fn name(theme: impl theme::ThemeSource) -> Div {
         .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Text)))
 }
 
-/// The name column fills its cell with the track color.
-pub(super) fn name_plate(selector: String, color: u32) -> Div {
-    div()
+/// The name column fills its cell with the track color. Group heads chamfer
+/// their lower-right corner in the UI background gray, and grouped children
+/// continue that cut straight down along the right edge of their colored plate.
+pub(super) fn name_plate(
+    theme: impl theme::ThemeSource,
+    track_id: TrackId,
+    color: u32,
+    group_depth: usize,
+    is_group: bool,
+) -> Div {
+    let bg_gray = theme::color_in(theme, theme::PaletteRole::Background);
+    let selector = format!("track-name-plate-{}", track_id.value());
+    let plate = div()
         .absolute()
         .inset_0()
         .debug_selector(move || selector.clone())
-        .bg(rgb(color))
+        .bg(rgb(color));
+    if !is_group && group_depth == 0 {
+        return plate;
+    }
+    let cut_selector = if is_group {
+        format!("track-group-chamfer-{}", track_id.value())
+    } else {
+        format!("track-group-cut-stripe-{}", track_id.value())
+    };
+    plate.child(
+        div()
+            .absolute()
+            .inset_0()
+            .debug_selector(move || cut_selector.clone())
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        paint_name_plate_group_cut(bounds, group_depth, is_group, bg_gray, window);
+                    },
+                )
+                .size_full(),
+            ),
+    )
 }
 
 /// Compact selection inset: its left edge is taller than its right edge.
@@ -109,4 +233,67 @@ pub(super) fn selection_outline(theme: impl theme::ThemeSource, selector: String
         .border_1()
         .debug_selector(move || selector.clone())
         .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_plate_group_cut_aligns_group_chamfers_and_child_stripes() {
+        // Regular top-level track: no chamfer and no right-edge cutout.
+        assert_eq!(
+            name_plate_group_cut(120.0, 44.0, 0, false),
+            NamePlateGroupCut {
+                right_inset: 0.0,
+                chamfer: 0.0,
+            }
+        );
+
+        // Top-level group head: lower-right chamfer matches child's depth-1 stripe.
+        let group_head = name_plate_group_cut(120.0, 44.0, 0, true);
+        let child = name_plate_group_cut(120.0, 44.0, 1, false);
+        assert_eq!(group_head.right_inset, 0.0);
+        assert_eq!(group_head.chamfer, GROUP_CHAMFER);
+        assert_eq!(child.right_inset, group_head.chamfer);
+        assert_eq!(child.chamfer, 0.0);
+
+        // Nested group head continues outer stripe and adds its own chamfer for depth-2 children.
+        let nested_group = name_plate_group_cut(120.0, 44.0, 1, true);
+        let grandchild = name_plate_group_cut(120.0, 44.0, 2, false);
+        assert_eq!(nested_group.right_inset, GROUP_CHAMFER);
+        assert_eq!(nested_group.chamfer, GROUP_CHAMFER);
+        assert_eq!(
+            grandchild.right_inset,
+            nested_group.right_inset + nested_group.chamfer
+        );
+        assert_eq!(grandchild.chamfer, 0.0);
+
+        // Compact header height (22 px) retains full chamfer.
+        assert_eq!(
+            name_plate_group_cut(100.0, 22.0, 0, true).chamfer,
+            GROUP_CHAMFER
+        );
+
+        // Narrow plates preserve minimum colored width and clamp non-finite/degenerate inputs.
+        let cramped = name_plate_group_cut(30.0, 10.0, 8, true);
+        assert_eq!(cramped.right_inset, 6.0);
+        assert_eq!(cramped.chamfer, 5.0);
+        for bad in [0.0, -4.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                name_plate_group_cut(bad, 44.0, 2, true),
+                NamePlateGroupCut {
+                    right_inset: 0.0,
+                    chamfer: 0.0,
+                }
+            );
+            assert_eq!(
+                name_plate_group_cut(100.0, bad, 2, true),
+                NamePlateGroupCut {
+                    right_inset: 0.0,
+                    chamfer: 0.0,
+                }
+            );
+        }
+    }
 }
