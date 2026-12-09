@@ -367,6 +367,11 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         );
         assert!(
             visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none()
+        );
+        assert!(
+            visual
                 .debug_bounds("device-chain-leading-add-slide")
                 .is_none()
         );
@@ -378,13 +383,22 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             (first_card_closed.left() - (rail.left() + px(DEVICE_CHAIN_PADDING))).abs() < px(0.5)
         );
 
-        // Hovering the first device's header controls (outside the edge trigger) must not slide open.
+        // Hovering the first device's header controls (outside the edge trigger) must neither highlight nor slide open.
         visual.simulate_mouse_move(
             point(rail.left() + px(15.0), rail.center().y),
             None,
             Modifiers::default(),
         );
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none()
+        );
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-slide")
@@ -392,9 +406,101 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         );
         assert!(visual.debug_bounds("device-chain-empty-section").is_none());
 
-        // Hover the very beginning of the device panel -> slides smoothly open.
+        // Passing briefly across the leading edge lights up only the slim highlight line without opening.
         let leading_edge = point(rail.left() + px(2.0), rail.center().y);
         visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+        visual.run_until_parked();
+
+        let highlight = visual
+            .debug_bounds("device-chain-leading-add-highlight")
+            .expect("hovering the leading edge immediately lights up the highlight line");
+        assert_eq!(
+            highlight.size.width,
+            px(device_add::LEADING_ADD_HIGHLIGHT_WIDTH)
+        );
+        assert_eq!(
+            highlight.size.height,
+            px(DEVICE_FRAME_HEIGHT - device_add::LEADING_ADD_HIGHLIGHT_INSET_Y * 2.0)
+        );
+        assert!(
+            highlight.left() >= rail.left() && highlight.right() <= first_card_closed.left(),
+            "highlight line must fit cleanly inside the closed leading gutter"
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none(),
+            "leading add must not open immediately on hover"
+        );
+        let first_card_during_delay = visual
+            .debug_bounds(first_card_selector)
+            .expect("first card stays stationary during hover delay");
+        assert!((first_card_during_delay.left() - first_card_closed.left()).abs() < px(0.5));
+
+        // Halfway through the delay, still only the highlight line is visible.
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_HOVER_DELAY / 2,
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none()
+        );
+
+        // Moving away before the delay expires clears the highlight and never opens the bar.
+        visual.simulate_mouse_move(
+            point(rail.left() + px(24.0), rail.center().y),
+            None,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none(),
+            "leaving early must clear the highlight line immediately"
+        );
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none(),
+            "leaving before the hover delay must never slide the add bar open"
+        );
+        let first_card_after_pass = visual
+            .debug_bounds(first_card_selector)
+            .expect("first card stays unshifted after brief pass");
+        assert!((first_card_after_pass.left() - first_card_closed.left()).abs() < px(0.5));
+
+        // Resting on the leading edge past the hover delay wakes up via timer and slides smoothly open.
+        visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none()
+        );
+
+        // Scheduled timer wakes the device panel at LEADING_ADD_HOVER_DELAY without manual notify.
+        visual
+            .executor()
+            .advance_clock(device_add::LEADING_ADD_HOVER_DELAY);
         visual.run_until_parked();
 
         step_leading_slide(
@@ -404,7 +510,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         );
         let mid_slide = visual
             .debug_bounds("device-chain-leading-add-slide")
-            .expect("leading add slide should appear mid-animation");
+            .expect("leading add slide should appear mid-animation after hover delay");
         assert!(
             mid_slide.size.width > px(0.0)
                 && mid_slide.size.width < px(device_add::LEADING_ADD_WIDTH),
@@ -417,6 +523,12 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             .debug_bounds("device-chain-leading-add-slide")
             .expect("leading add slide should settle open");
         assert!((full_slide.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none(),
+            "highlight line fades away once the add bar is open"
+        );
         let section = visual
             .debug_bounds("device-chain-empty-section")
             .expect("leading add section must be visible once slid open");
@@ -444,7 +556,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             .expect("moving onto revealed + button keeps it open");
         assert!((kept_open.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
 
-        // Moving away onto the first device card smoothly closes it back to 0.
+        // Moving away onto the first device card smoothly closes it back to 0 without flashing the highlight.
         visual.simulate_mouse_move(
             point(first_card_open.center().x, rail.center().y),
             None,
@@ -455,6 +567,12 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             &editor,
             &mut visual,
             device_add::LEADING_ADD_SLIDE_DURATION / 2,
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none(),
+            "closing must not flash the hover highlight line"
         );
         let closing = visual
             .debug_bounds("device-chain-leading-add-slide")
@@ -467,6 +585,11 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
         assert!(
             visual
+                .debug_bounds("device-chain-leading-add-highlight")
+                .is_none()
+        );
+        assert!(
+            visual
                 .debug_bounds("device-chain-leading-add-slide")
                 .is_none()
         );
@@ -476,9 +599,13 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             .expect("first card returns after collapse");
         assert!((first_card_returned.left() - first_card_closed.left()).abs() < px(0.5));
 
-        // Re-hover the leading edge, slide open, click `+`, and insert BEFORE the first device.
+        // Re-hover the leading edge, wait out delay + slide, click `+`, and insert BEFORE the first device.
         visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+        );
         click(&mut visual, "device-chain-empty-add".into());
         editor.read_with(&visual, |view, _| {
             assert!(view.device_panel.add_menu_open);
@@ -589,12 +716,21 @@ fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
         .expect("device chain rail");
     let leading_edge = point(rail.left() + px(2.0), rail.center().y);
     visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
-    step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+    step_leading_slide(
+        &editor,
+        &mut visual,
+        device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+    );
     assert!(visual.debug_bounds("device-chain-empty-add").is_some());
 
     // Switching owner clears the hover-slide state rather than leaking it onto Main.
     visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
     focus_owner(&editor, &mut visual, DevicePanelOwner::Main);
+    assert!(
+        visual
+            .debug_bounds("device-chain-leading-add-highlight")
+            .is_none()
+    );
     assert!(
         visual
             .debug_bounds("device-chain-leading-add-slide")
@@ -604,7 +740,11 @@ fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
     // Return to the MIDI-processor-first track and insert a new effect from the leading `+`.
     focus_owner(&editor, &mut visual, DevicePanelOwner::Track(track));
     visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
-    step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+    step_leading_slide(
+        &editor,
+        &mut visual,
+        device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+    );
     click(&mut visual, "device-chain-empty-add".into());
     editor.read_with(&visual, |view, _| {
         assert_eq!(
