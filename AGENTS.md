@@ -13,6 +13,17 @@ code being changed when the adjustment is small, coherent, and preserves behavio
 and Hex's contracts. Include appropriate verification; avoid unrelated or broad
 style-only refactors. Record substantial improvements separately in Pulse.
 
+## Auto-merge rule
+
+All repository changes go through dedicated-branch pull requests; never commit
+or push implementation changes directly to `main`. Once the post-implementation
+cleanup pass is complete and the required change-based tests and checks come
+back green on the exact final candidate, automatically open the PR, merge it
+(deleting the branch), and update the local checkout without waiting for another
+approval or user prompt. Known unresolved correctness bugs must still be
+repaired even if tests are green. See `## Pull request workflow` below for full
+branch, Pulse PR, and verification rules.
+
 ## Saved-project compatibility policy
 
 Hex is active alpha software. Saved projects must remain openable through explicit,
@@ -441,11 +452,12 @@ never bypass this workflow without an explicit user instruction.
   validation and remaining limitations. Record native UI/listening acceptance
   separately from automated checks.
 - Review the final PR diff and resolve meaningful findings before merging.
-  Standing authorization applies to focused, completed PRs when the change-based
-  verification above passes on the exact final candidate. Use the current
+  Automatically merge focused, completed PRs (deleting the branch and updating
+  the local checkout) once the change-based verification above comes back green
+  on the exact final candidate; standing authorization applies. Use the current
   integration base; merge dependencies first and check affected behavior after
-  executable changes or conflict resolution. Do not wait for another approval or
-  native UI/listening tests. A stale, failed, interrupted or incomplete check set
+  executable changes or conflict resolution. Do not wait for another approval,
+  prompt, or native UI/listening tests. A stale, failed, interrupted or incomplete check set
   does not qualify. Retain unchanged-input evidence explicitly, without relabeling
   it as a fresh full run. Keep one persistent integration checkout/target per
   executor and one raw summary/log archive with immutable source references.
