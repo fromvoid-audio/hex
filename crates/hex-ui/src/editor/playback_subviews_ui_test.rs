@@ -1592,6 +1592,7 @@ fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_acr
         visual.update(|window, cx| {
             editor
                 .read(cx)
+                .audio_pub
                 .playback_subviews
                 .window_controls
                 .hit_test(window)
