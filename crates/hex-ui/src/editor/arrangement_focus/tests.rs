@@ -1601,68 +1601,316 @@ fn playback_frame(playing: bool, position: u64) -> crate::editor::refresh::Audio
 }
 
 #[gpui::test]
-fn section_focus_does_not_auto_follow_cursor_or_playhead_and_stays_manual_via_q(
-    cx: &mut TestAppContext,
-) {
+fn cursor_placement_highlights_section_without_filtering_until_smart_q(cx: &mut TestAppContext) {
     let (mut visual, editor, f) = open(cx);
     let now = std::time::Instant::now();
 
-    // 1. Placing the cursor in section 2 while focus is OFF and then pressing `q`
-    //    focuses the manually selected section 0, not the cursor's section.
-    select_section(&mut visual, 0, false);
+    // Verify half-open [start, end) section lookup boundaries and gaps.
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert_eq!(arrangement_section_at_frame(project, 47_999), None);
+        assert_eq!(
+            arrangement_section_at_frame(project, 48_000),
+            Some(f.sections[0])
+        );
+        assert_eq!(
+            arrangement_section_at_frame(project, 71_999),
+            Some(f.sections[0])
+        );
+        assert_eq!(arrangement_section_at_frame(project, 72_000), None);
+        assert_eq!(
+            arrangement_section_at_frame(project, 96_000),
+            Some(f.sections[1])
+        );
+        assert_eq!(
+            arrangement_section_at_frame(project, 144_000),
+            Some(f.sections[2])
+        );
+    });
+
+    // 1. Focus OFF: placing the cursor inside section 2 highlights section 2 without
+    //    running the track filter or disturbing track selection.
+    editor.update(&mut visual, |v, cx| {
+        v.selected_track = Some(f.tracks[1]);
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[2])
+        );
+        assert_eq!(v.timeline_nav.sections.selected, None);
+        assert_eq!(v.arrangement_track_indices(), &[0, 1, 2, 3, 4]);
+        assert!(v.arrangement_focus_tints().is_empty());
+        assert_eq!(v.selected_track, Some(f.tracks[1]));
+    });
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-selected-trailing-2")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-2")
+            .is_none()
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // Pressing Q runs the filter directly on the cursor-prepared section 2.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
+        assert_eq!(v.arrangement_track_indices(), &[1]);
+        assert_eq!(v.selected_track, Some(f.tracks[1]));
+    });
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-2")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-focus-tint", f.sections[2].value()))
+            .is_some()
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 2. Focus ON (filtering section 2): moving the cursor into section 0 highlights
+    //    section 0 as prepared WITHOUT jumping the filter; playhead moves do nothing.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(50_000);
+        v.observe_audio_frame(Some(playback_frame(true, 100_000)), false, now, cx);
+        v.observe_audio_frame(Some(playback_frame(false, 100_000)), false, now, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[0])
+        );
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
+        assert_eq!(v.arrangement_track_indices(), &[1]);
+        assert_eq!(v.selected_track, Some(f.tracks[1]));
+    });
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-selected-trailing-0")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-2")
+            .is_some(),
+        "active filtered section keeps its hatch until Smart Q applies the prepared section"
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-0")
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-focus-tint", f.sections[2].value()))
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-focus-tint", f.sections[0].value()))
+            .is_none()
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
+
+    // Pressing Smart Q applies the filter to the prepared section 0 instead of turning focus off.
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
+        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+        assert_eq!(v.selected_track, Some(f.tracks[1]));
+    });
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-0")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-section-focus-hatch-2")
+            .is_none()
+    );
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
+
+    // 3. Moving the cursor into section 2 and then into a gap clears the prepared highlight
+    //    without changing the active section 0 filter, so Q turns focus off cleanly.
     editor.update(&mut visual, |v, cx| {
         v.place_locator_play_start(150_000);
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("q");
-    visual.run_until_parked();
-    editor.read_with(&visual, |v, _| {
-        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
-        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
-        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
-    });
-
-    // 2. While section focus is ON, moving the edit cursor, locking play-start,
-    //    or advancing the playback playhead into another section keeps section 0 focused.
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_some());
     editor.update(&mut visual, |v, cx| {
-        v.place_locator_play_start(155_000);
-        cx.notify();
-    });
-    visual.run_until_parked();
-    editor.update(&mut visual, |v, cx| {
-        v.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor {
-            track: None,
-            frame: 100_000,
-            generation: v.project_generation,
-            pulse_color: 0xffffff,
-            pulse_started: std::time::Instant::now(),
-        });
-        v.observe_audio_frame(Some(playback_frame(true, 150_000)), false, now, cx);
-        v.observe_audio_frame(Some(playback_frame(false, 150_000)), false, now, cx);
+        v.place_locator_play_start(80_000);
         cx.notify();
     });
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
         assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
-        assert_eq!(v.timeline_nav.sections.selected_ids(), &[f.sections[0]]);
         assert_eq!(v.arrangement_track_indices(), &[1, 3]);
     });
-
-    // 3. Manually toggling `q` clears section focus, and selecting section 2 + `q` focuses section 2.
+    assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(v.arrangement_track_indices(), &[0, 1, 2, 3, 4]);
     });
-    select_section(&mut visual, 2, false);
+}
+
+#[gpui::test]
+fn cursor_section_preparation_respects_manual_override_multi_select_and_locked_cursor(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+
+    // 1. Placing the cursor in section 2 highlights section 2, then manually clicking section 0
+    //    overrides the earlier cursor highlight so Q focuses section 0.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[2])
+        );
+    });
+    select_section(&mut visual, 0, false);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
+    });
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(v.timeline_nav.arrangement_focus.projection.enabled);
-        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[2]));
-        assert_eq!(v.arrangement_track_indices(), &[1]);
+        assert_eq!(v.timeline_nav.sections.selected, Some(f.sections[0]));
+        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+    });
+
+    // Placing a fresh cursor at the same frame in section 2 re-engages preparation.
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[2])
+        );
+        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+    });
+
+    // 2. Multi-section selection [0, 2] stays intact when placing the cursor inside either
+    //    selected section, and prepares section 1 only when placing the cursor outside [0, 2].
+    select_section(&mut visual, 0, false);
+    select_section(&mut visual, 2, true);
+    editor.update(&mut visual, |v, cx| {
+        assert_eq!(
+            v.timeline_nav.sections.selected_ids(),
+            &[f.sections[0], f.sections[2]]
+        );
+        v.place_locator_play_start(50_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, cx| {
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        v.place_locator_play_start(150_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, cx| {
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        v.place_locator_play_start(100_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[1])
+        );
+        assert_eq!(
+            v.timeline_nav.sections.selected_ids(),
+            &[f.sections[0], f.sections[2]]
+        );
+        assert_eq!(v.arrangement_track_indices(), &[1, 3]);
+    });
+    // Clicking the toolbar Q button while a prepared section is staged applies section 1.
+    let q_center = visual
+        .debug_bounds("section-focus-control")
+        .unwrap()
+        .center();
+    visual.simulate_click(q_center, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
+        assert_eq!(v.timeline_nav.sections.selected_ids(), &[f.sections[1]]);
+        assert!(v.arrangement_track_indices().is_empty());
+    });
+
+    // 3. Locking play-start prepares its section, and a newer edit cursor supersedes it.
+    editor.update(&mut visual, |v, cx| {
+        v.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor {
+            track: None,
+            frame: 150_000,
+            generation: v.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[2])
+        );
+    });
+    editor.update(&mut visual, |v, cx| {
+        v.place_locator_play_start(50_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.cursor_section(),
+            Some(f.sections[0])
+        );
+    });
+
+    // 4. Deleting the prepared section clears cursor_section cleanly.
+    f.model
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(f.sections[0]),
+        ))
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.timeline_nav.arrangement_focus.cursor_section(), None);
     });
 }

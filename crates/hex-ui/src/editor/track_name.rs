@@ -296,6 +296,12 @@ impl EditorView {
             }
             self.tracks.name.scope = current;
         }
+        if self.mode == super::EditorMode::Arrangement
+            && let Some(Target::Track(track_id)) = self.focused_header_target(window)
+            && !self.arrangement_track_visible(track_id)
+        {
+            self.focus.focus(window);
+        }
         if let Some(edit) = &self.tracks.name.edit
             && ((edit.tags.is_none() && !edit.target.name_editing_supported(self.mode))
                 || edit.generation != self.project_generation
