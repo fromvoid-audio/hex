@@ -1884,3 +1884,63 @@ fn group_bounce_with_external_sidechain_prints_ducking_without_key_bleed() {
     );
     assert!(session.undo());
 }
+
+#[test]
+fn merged_range_of_group_children_lands_inside_group_without_double_processing_bus_gain() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 40_000).unwrap();
+    let a = audio_track(&mut session, &folder, "first", [0.2, 0.4]);
+    let b = audio_track(&mut session, &folder, "second", [0.3, -0.2]);
+    let c = audio_track(&mut session, &folder, "third", [0.1, 0.1]);
+    let bus = group(&mut session, &[a, b, c], "group");
+    let outside = audio_track(&mut session, &folder, "outside", [0.9, 0.9]);
+    for (track, gain) in [(a, 0.5), (b, 0.75), (bus, 0.5)] {
+        session
+            .command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
+    }
+    let (start, end) = (4_032, 4_160);
+    let range = TimeRange::new(vec![a, b], start, end).unwrap();
+    let before = session.project().snapshot();
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::MergedRange {
+                range: range.clone(),
+                expand_groups: true,
+            },
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let project = session.project();
+    // Resulting track lands inside `bus`, directly below `b` (last selected) and before `c`.
+    let bounce = &project.tracks()[3];
+    assert_eq!(bounce.name(), "bounce");
+    assert_eq!(bounce.parent_group(), Some(bus));
+    assert_eq!(bounce.gain(), 1.0);
+    assert_eq!(project.tracks()[4].id(), c);
+    assert_eq!(project.tracks()[5].id(), outside);
+
+    // Printed audio is pre-group (`a * 0.5 + b * 0.75`), so routing through `bus`
+    // (`0.5`) applies group bus gain exactly once without double-processing.
+    let [clip] = bounce.clips() else {
+        panic!("one bounced clip")
+    };
+    let asset = project.asset(clip.asset()).unwrap();
+    let pcm =
+        hex_media::decode_wav_file(asset.path(), hex_media::Limits::new(16_000, 1_000)).unwrap();
+    let expected = [0.2 * 0.5 + 0.3 * 0.75, 0.4 * 0.5 - 0.2 * 0.75];
+    assert_eq!(pcm.audio().frames().len(), (end - start) as usize);
+    for frame in pcm.audio().frames() {
+        assert!((frame[0] - expected[0]).abs() < 0.000_001, "{frame:?}");
+        assert!((frame[1] - expected[1]).abs() < 0.000_001, "{frame:?}");
+    }
+    assert!(session.undo());
+    assert_eq!(session.project().snapshot().tracks, before.tracks);
+}
