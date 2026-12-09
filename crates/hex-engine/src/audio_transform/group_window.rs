@@ -156,10 +156,75 @@ pub fn group_leaf_source_window(
     Ok(Some((start, end)))
 }
 
+/// True when the deduplicated union of `ranges` fits within
+/// [`hex_project::MAX_AUDIO_DOMAIN_FRAMES`], matching `hex-session`'s window
+/// coalescing budget.
+fn intervals_fit_bounded_budget(mut ranges: Vec<(u64, u64)>) -> bool {
+    if ranges.is_empty() {
+        return true;
+    }
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, previous| {
+        if next.0 <= previous.1 {
+            previous.1 = previous.1.max(next.1);
+            true
+        } else {
+            false
+        }
+    });
+    let mut total = 0u64;
+    for (start, end) in ranges {
+        let Some(len) = end.checked_sub(start) else {
+            return false;
+        };
+        let Some(next) = total
+            .checked_add(len)
+            .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+        else {
+            return false;
+        };
+        total = next;
+    }
+    true
+}
+
+/// True when `clip` streams directly without requiring a bounded resident
+/// source window (complete plain pitch, or long streamed granular / Re-Pitch),
+/// matching `hex-session`'s `prepare_group_source_windows` skip rules.
+fn clip_uses_direct_streamed_path(
+    project: &CanonicalProject,
+    clip: &hex_project::Clip,
+    media: &hex_project::Asset,
+) -> bool {
+    let Some(edit) = clip.audio_edit() else {
+        return false;
+    };
+    if edit.is_plain_pitch_source(clip) && clip.source_length() == media.playback_frames() {
+        return true;
+    }
+    if clip.duration() <= hex_project::MAX_AUDIO_DOMAIN_FRAMES
+        && media.playback_frames() <= hex_project::MAX_AUDIO_DOMAIN_FRAMES
+    {
+        return false;
+    }
+    if edit.is_streamed_granular_root() {
+        return true;
+    }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    streamed_repitch_map(edit, project.tempo_map(), media.playback_frames(), &cancel).is_ok()
+}
+
+fn grouped_clip_has_offline_asset(project: &CanonicalProject, clip: &hex_project::Clip) -> bool {
+    project.asset_offline(clip.asset())
+        || clip
+            .retained_audio_roots()
+            .any(|root| project.asset_offline(root.clip.asset()))
+}
+
 /// True when `clip` is a grouped clip whose retained audio roots referencing
 /// `asset` can all be prepared from bounded playback-rate windows (`<=
-/// MAX_AUDIO_DOMAIN_FRAMES` total), allowing `asset` to stay file-backed on
-/// recovery/open instead of decoding the entire file into resident memory.
+/// MAX_AUDIO_DOMAIN_FRAMES` merged union), allowing `asset` to stay file-backed
+/// on recovery/open instead of decoding the entire file into resident memory.
 pub fn group_clip_uses_bounded_source_windows(
     project: &CanonicalProject,
     clip: &hex_project::Clip,
@@ -168,7 +233,10 @@ pub fn group_clip_uses_bounded_source_windows(
     if !clip.has_retained_audio_roots() {
         return false;
     }
-    let mut total_frames = 0u64;
+    if grouped_clip_has_offline_asset(project, clip) {
+        return true;
+    }
+    let mut ranges = Vec::new();
     for root in clip.retained_audio_roots() {
         if root.clip.has_retained_audio_roots() || root.clip.asset() != asset {
             continue;
@@ -180,24 +248,21 @@ pub fn group_clip_uses_bounded_source_windows(
         else {
             return false;
         };
-        if let Some((start, end)) = window {
-            let len = end - start;
-            let Some(next) = total_frames
-                .checked_add(len)
-                .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
-            else {
+        if let Some(span) = window {
+            if ranges.try_reserve(1).is_err() {
                 return false;
-            };
-            total_frames = next;
+            }
+            ranges.push(span);
         }
     }
-    true
+    intervals_fit_bounded_budget(ranges)
 }
 
 /// True when every arrangement clip referencing `asset` (both grouped roots and
-/// non-grouped processed clips) fits within bounded playback-rate windows
-/// (`<= MAX_AUDIO_DOMAIN_FRAMES` total), allowing a file-backed asset to remain
-/// streamed on recovery/open instead of decoding the entire file into resident RAM.
+/// non-grouped processed clips) fits within bounded playback-rate windows (`<=
+/// MAX_AUDIO_DOMAIN_FRAMES` merged union), allowing a file-backed asset to
+/// remain streamed on recovery/open instead of decoding the entire file into
+/// resident RAM.
 pub fn asset_clips_use_bounded_source_windows(
     project: &CanonicalProject,
     asset: hex_project::AssetId,
@@ -205,22 +270,24 @@ pub fn asset_clips_use_bounded_source_windows(
     let Some(media) = project.asset(asset) else {
         return false;
     };
-    let mut total_frames = 0u64;
-    let mut charge = |window: Option<(u64, u64)>| -> bool {
-        if let Some((start, end)) = window {
-            let len = end - start;
-            let Some(next) = total_frames
-                .checked_add(len)
-                .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
-            else {
+    if project.asset_offline(asset) {
+        return true;
+    }
+    let mut ranges = Vec::new();
+    let mut record = |window: Option<(u64, u64)>| -> bool {
+        if let Some(span) = window {
+            if ranges.try_reserve(1).is_err() {
                 return false;
-            };
-            total_frames = next;
+            }
+            ranges.push(span);
         }
         true
     };
     for clip in project.tracks().iter().flat_map(|track| track.clips()) {
         if clip.has_retained_audio_roots() {
+            if grouped_clip_has_offline_asset(project, clip) {
+                continue;
+            }
             for root in clip.retained_audio_roots() {
                 if root.clip.has_retained_audio_roots() || root.clip.asset() != asset {
                     continue;
@@ -230,39 +297,40 @@ pub fn asset_clips_use_bounded_source_windows(
                 else {
                     return false;
                 };
-                if !charge(window) {
+                if !record(window) {
                     return false;
                 }
             }
         } else if clip.asset() == asset
             && AudioTransformPreparation::clip_requires_resident_source(clip)
+            && !clip_uses_direct_streamed_path(project, clip, media)
         {
             let Ok(window) =
                 group_leaf_source_window(clip, project.tempo_map(), media.playback_frames())
             else {
                 return false;
             };
-            if !charge(window) {
+            if !record(window) {
                 return false;
             }
         }
     }
-    true
+    intervals_fit_bounded_budget(ranges)
 }
 
 /// Precompute in a single `O(clips)` pass the set of assets whose arrangement
 /// clips do *not* fit within bounded playback-rate windows (`<= MAX_AUDIO_DOMAIN_FRAMES`
-/// total). For any asset present in `project.assets()`,
+/// merged union). For any asset present in `project.assets()`,
 /// `!assets_with_unbounded_source_windows(project).contains(&asset)` is equivalent
 /// to [`asset_clips_use_bounded_source_windows`].
 pub fn assets_with_unbounded_source_windows(
     project: &CanonicalProject,
 ) -> std::collections::BTreeSet<hex_project::AssetId> {
     let mut unbounded = std::collections::BTreeSet::new();
-    let mut totals: BTreeMap<hex_project::AssetId, u64> = BTreeMap::new();
-    let mut charge =
+    let mut ranges_by_asset: BTreeMap<hex_project::AssetId, Vec<(u64, u64)>> = BTreeMap::new();
+    let mut record =
         |asset: hex_project::AssetId, clip: &hex_project::Clip, tempo: &hex_project::TempoMap| {
-            if unbounded.contains(&asset) {
+            if unbounded.contains(&asset) || project.asset_offline(asset) {
                 return;
             }
             let Some(media) = project.asset(asset) else {
@@ -273,30 +341,42 @@ pub fn assets_with_unbounded_source_windows(
                 unbounded.insert(asset);
                 return;
             };
-            if let Some((start, end)) = window {
-                let len = end - start;
-                let total = totals.entry(asset).or_insert(0);
-                match total
-                    .checked_add(len)
-                    .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
-                {
-                    Some(next) => *total = next,
-                    None => {
-                        unbounded.insert(asset);
-                    }
+            if let Some(span) = window {
+                let ranges = ranges_by_asset.entry(asset).or_default();
+                if ranges.try_reserve(1).is_err() {
+                    unbounded.insert(asset);
+                    return;
                 }
+                ranges.push(span);
             }
         };
     for clip in project.tracks().iter().flat_map(|track| track.clips()) {
         if clip.has_retained_audio_roots() {
+            if grouped_clip_has_offline_asset(project, clip) {
+                continue;
+            }
             for root in clip.retained_audio_roots() {
                 if root.clip.has_retained_audio_roots() {
                     continue;
                 }
-                charge(root.clip.asset(), &root.clip, &root.tempo);
+                record(root.clip.asset(), &root.clip, &root.tempo);
             }
         } else if AudioTransformPreparation::clip_requires_resident_source(clip) {
-            charge(clip.asset(), clip, project.tempo_map());
+            let asset = clip.asset();
+            if project.asset_offline(asset) {
+                continue;
+            }
+            if let Some(media) = project.asset(asset)
+                && clip_uses_direct_streamed_path(project, clip, media)
+            {
+                continue;
+            }
+            record(asset, clip, project.tempo_map());
+        }
+    }
+    for (asset, ranges) in ranges_by_asset {
+        if !unbounded.contains(&asset) && !intervals_fit_bounded_budget(ranges) {
+            unbounded.insert(asset);
         }
     }
     unbounded

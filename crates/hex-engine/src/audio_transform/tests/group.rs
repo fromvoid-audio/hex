@@ -2057,5 +2057,196 @@ fn streamed_clip_audio_events_pitch_and_placement_compile_from_scoped_window_and
     assert_eq!(actual_preview.origin, expected_preview.origin);
 }
 
+#[test]
+fn bounded_source_window_checks_union_overlapping_clips_and_skip_direct_streamed_paths() {
+    use hex_project::{ClipCommand, Command, Created, MAX_AUDIO_DOMAIN_FRAMES};
+
+    // 1. Overlapping edited clips (like sliced/duplicated reversed clips on a >64 MiB WAV):
+    // each clip's domain window is 13_000_000 frames (sum 26_000_000 > MAX_AUDIO_DOMAIN_FRAMES),
+    // but their union is 13_000_000 <= MAX_AUDIO_DOMAIN_FRAMES.
+    let asset_frames = 13_714_359_u64;
+    let window_frames = 13_000_000_u64;
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track, clip, asset, ..
+    } = editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "track 1".into(),
+            path: "long-bounce.wav".into(),
+            sample_rate: 44_100,
+            frames: asset_frames,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported clip");
+    };
+    // Trim to 13_000_000 frames, reverse, then split into two sub-clips sharing the same
+    // reversed domain [0..13_000_000) so plain_reversed_source is None on both halves.
+    let Created::Clip(tail) = editor
+        .execute(Command::from(ClipCommand::SplitClip {
+            clip,
+            frame: window_frames,
+        }))
+        .unwrap()
+    else {
+        panic!("expected split tail");
+    };
+    editor
+        .execute(Command::from(ClipCommand::EditClips {
+            clips: vec![tail],
+            edit: hex_project::ClipEdit::Delete,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::ReverseClips(vec![clip])))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::SplitClip {
+            clip,
+            frame: 37_007,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().track(track).unwrap().clips().len(), 2);
+    assert!(
+        crate::audio_transform::asset_clips_use_bounded_source_windows(editor.project(), asset),
+        "overlapping windows whose union fits MAX_AUDIO_DOMAIN_FRAMES must remain bounded"
+    );
+    assert!(
+        !crate::audio_transform::assets_with_unbounded_source_windows(editor.project())
+            .contains(&asset),
+        "batch unbounded check must agree with single-asset check on overlapping windows"
+    );
+
+    // 2. Direct streamed clip (plain pitch > MAX_AUDIO_DOMAIN_FRAMES) alongside a short edited
+    // clip on the same asset must not poison the asset's bounded window budget.
+    let huge_frames = MAX_AUDIO_DOMAIN_FRAMES + 4_000_000;
+    let mut long_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track: long_track,
+        clip: pitched_clip,
+        asset: long_asset,
+        ..
+    } = long_editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "track 1".into(),
+            path: "very-long.wav".into(),
+            sample_rate: 48_000,
+            frames: huge_frames,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported clip");
+    };
+    long_editor
+        .execute(Command::from(ClipCommand::SetAudioClipPitch {
+            clip: pitched_clip,
+            cents: 200,
+        }))
+        .unwrap();
+    let Created::Clip(short_clip) = long_editor
+        .execute(Command::from(ClipCommand::PlaceClip {
+            track: long_track,
+            asset: long_asset,
+            start: huge_frames + 48_000,
+            duration: 32_768,
+            source_offset: 1_000,
+            source_length: 32_768,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected short clip");
+    };
+    long_editor
+        .execute(Command::from(ClipCommand::SetAudioClipPitch {
+            clip: short_clip,
+            cents: -100,
+        }))
+        .unwrap();
+    assert!(
+        crate::audio_transform::asset_clips_use_bounded_source_windows(
+            long_editor.project(),
+            long_asset,
+        ),
+        "plain-pitch direct streamed clip must not be charged against bounded windows"
+    );
+    assert!(
+        !crate::audio_transform::assets_with_unbounded_source_windows(long_editor.project())
+            .contains(&long_asset)
+    );
+
+    // 3. Disjoint edited windows whose merged union genuinely exceeds MAX_AUDIO_DOMAIN_FRAMES
+    // must still be reported as unbounded.
+    let disjoint_len = MAX_AUDIO_DOMAIN_FRAMES / 2 + 1_000;
+    let mut disjoint_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track: disjoint_track,
+        clip: left_clip,
+        asset: disjoint_asset,
+        ..
+    } = disjoint_editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "track 1".into(),
+            path: "disjoint-long.wav".into(),
+            sample_rate: 48_000,
+            frames: huge_frames,
+        }))
+        .unwrap()
+    else {
+        panic!("expected imported clip");
+    };
+    let Created::Clip(unused_tail) = disjoint_editor
+        .execute(Command::from(ClipCommand::SplitClip {
+            clip: left_clip,
+            frame: disjoint_len,
+        }))
+        .unwrap()
+    else {
+        panic!("expected tail");
+    };
+    disjoint_editor
+        .execute(Command::from(ClipCommand::EditClips {
+            clips: vec![unused_tail],
+            edit: hex_project::ClipEdit::Delete,
+        }))
+        .unwrap();
+    disjoint_editor
+        .execute(Command::from(ClipCommand::SetAudioClipPitch {
+            clip: left_clip,
+            cents: 100,
+        }))
+        .unwrap();
+    let Created::Clip(right_clip) = disjoint_editor
+        .execute(Command::from(ClipCommand::PlaceClip {
+            track: disjoint_track,
+            asset: disjoint_asset,
+            start: disjoint_len + 10_000,
+            duration: disjoint_len,
+            source_offset: disjoint_len + 10_000,
+            source_length: disjoint_len,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected right clip");
+    };
+    disjoint_editor
+        .execute(Command::from(ClipCommand::SetAudioClipPitch {
+            clip: right_clip,
+            cents: -100,
+        }))
+        .unwrap();
+    assert!(
+        !crate::audio_transform::asset_clips_use_bounded_source_windows(
+            disjoint_editor.project(),
+            disjoint_asset,
+        )
+    );
+    assert!(
+        crate::audio_transform::assets_with_unbounded_source_windows(disjoint_editor.project())
+            .contains(&disjoint_asset)
+    );
+}
+
 #[path = "group_outer_fade.rs"]
 mod outer_fade;
