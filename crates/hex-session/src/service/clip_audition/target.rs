@@ -118,6 +118,29 @@ impl Target {
                     let before_track = destination.before_track;
                     let initial_gain = Some(f32::from_bits(destination.gain_bits));
                     let clip = target.anchor;
+                    if target.clips.len() > 1 {
+                        return match target.mode {
+                            ArrangementMoveMode::AliasCopy => Command::from(
+                                hex_project::ClipCommand::DuplicateAliasClipsToNewTracks {
+                                    clips: target.clips.to_vec(),
+                                    anchor: target.anchor,
+                                    before_track,
+                                    position: target.position,
+                                    initial_gain,
+                                },
+                            ),
+                            ArrangementMoveMode::Move | ArrangementMoveMode::Copy => {
+                                Command::from(hex_project::ClipCommand::MoveClipsToNewTracks {
+                                    clips: target.clips.to_vec(),
+                                    anchor: target.anchor,
+                                    before_track,
+                                    position: target.position,
+                                    copy: target.mode == ArrangementMoveMode::Copy,
+                                    initial_gain,
+                                })
+                            }
+                        };
+                    }
                     match (target.mode, target.position) {
                         (ArrangementMoveMode::AliasCopy, position) => {
                             Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
@@ -206,6 +229,8 @@ impl Target {
                     ClipCommand::MoveClipToNewTrack { .. }
                         | ClipCommand::CopyClipToNewTrack { .. }
                         | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                        | ClipCommand::MoveClipsToNewTracks { .. }
+                        | ClipCommand::DuplicateAliasClipsToNewTracks { .. }
                 ),
                 Command::Midi(cmd) => matches!(
                     cmd.as_ref(),
@@ -221,7 +246,9 @@ impl Target {
                 && match command {
                     Command::Clip(cmd) => match cmd.as_ref() {
                         ClipCommand::MoveClipsWithOverwrite { clips, anchor, .. }
-                        | ClipCommand::DuplicateAliasClipsAt { clips, anchor, .. } => {
+                        | ClipCommand::MoveClipsToNewTracks { clips, anchor, .. }
+                        | ClipCommand::DuplicateAliasClipsAt { clips, anchor, .. }
+                        | ClipCommand::DuplicateAliasClipsToNewTracks { clips, anchor, .. } => {
                             *anchor == target.anchor && clips.as_slice() == target.clips.as_ref()
                         }
                         ClipCommand::MoveClipWithOverwrite { clip, .. }

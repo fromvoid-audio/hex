@@ -2017,3 +2017,268 @@ fn alias_drag_to_new_track_keeps_insertion_preview_and_selects_birth(cx: &mut Te
         assert!(p.tracks()[1].clips().iter().any(|c| c.id() == ids[0]));
     });
 }
+
+#[gpui::test]
+fn multi_clip_drag_to_seam_between_tracks_moves_clips_and_holds_preview_across_delayed_ack(
+    cx: &mut TestAppContext,
+) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into()
+            }
+        ))))
+    });
+    pump(&editor, &mut visual);
+    let (t0, t1) = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        (p.tracks()[0].id(), p.tracks()[1].id())
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip: clips[2],
+                track: t1,
+                start: 144_000,
+            }
+        ))))
+    });
+    pump(&editor, &mut visual);
+    let baseline_tracks = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks().to_vec()
+    });
+    // Select clips[0] (on t0) and clips[2] (on t1).
+    click(&mut visual, clips[0], false);
+    click(&mut visual, clips[2], true);
+    let surface = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", clips[0].value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let lane0 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t0.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let lane1 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t1.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let down = surface.center();
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(down.x + px(12.0), down.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    let seam = point(
+        lane0.origin.x + lane0.size.width * 0.65,
+        (lane0.origin.y + lane0.size.height + lane1.origin.y) / 2.0,
+    );
+    visual.simulate_mouse_move(seam, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("track-insert-preview").is_some(),
+        "dragging multiple selected clips onto the seam between tracks must paint track-insert-preview"
+    );
+
+    // Release and repaint while worker ACK is still delayed: preview stays held with zero flicker.
+    visual.simulate_mouse_up(seam, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        assert!(v.interaction.pending_clip_move.is_some());
+        assert!(matches!(
+            v.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::MoveClipsToNewTracks {
+                clips: moved,
+                anchor,
+                before_track: Some(before),
+                copy: false,
+                ..
+            }) if moved.len() == 2 && *anchor == clips[0] && *before == t1
+        ));
+    });
+    assert!(visual.debug_bounds("track-insert-preview").is_some());
+
+    // Worker completes: 2 new tracks inserted between t0 and t1 holding clips[0] and clips[2].
+    pump(&editor, &mut visual);
+    let moved_tracks = editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.tracks().len(), 4);
+        assert_eq!(p.tracks()[0].id(), t0);
+        assert_eq!(p.tracks()[3].id(), t1);
+        assert!(p.tracks()[1].clips().iter().any(|c| c.id() == clips[0]));
+        assert!(
+            p.tracks()[2].clips().iter().any(|c| c.id() == clips[2])
+                || p.tracks()[2]
+                    .midi_clips()
+                    .iter()
+                    .any(|c| c.id() == clips[2])
+        );
+        p.tracks().to_vec()
+    });
+    assert!(visual.debug_bounds("track-insert-preview").is_none());
+
+    // Undo and Redo round-trip cleanly.
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.state.as_ref().unwrap().project.tracks(),
+            baseline_tracks.as_slice()
+        );
+    });
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.state.as_ref().unwrap().project.tracks(),
+            moved_tracks.as_slice()
+        );
+    });
+}
+
+#[gpui::test]
+fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
+    cx: &mut TestAppContext,
+) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into()
+            }
+        ))))
+    });
+    pump(&editor, &mut visual);
+    let (t0, t1) = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        (p.tracks()[0].id(), p.tracks()[1].id())
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip: clips[2],
+                track: t1,
+                start: 144_000,
+            }
+        ))))
+    });
+    pump(&editor, &mut visual);
+
+    // Option-drag (copy) clips[0] and clips[1] (both on t0) onto seam between t0 and t1 -> 1 new track.
+    click(&mut visual, clips[0], false);
+    click(&mut visual, clips[1], true);
+    let surface = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", clips[0].value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let lane0 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t0.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let lane1 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t1.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let down = surface.center();
+    let copy_mods = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, copy_mods);
+    visual.simulate_mouse_move(
+        point(down.x + px(12.0), down.y),
+        MouseButton::Left,
+        copy_mods,
+    );
+    let seam = point(
+        lane0.origin.x + lane0.size.width * 0.65,
+        (lane0.origin.y + lane0.size.height + lane1.origin.y) / 2.0,
+    );
+    visual.simulate_mouse_move(seam, MouseButton::Left, copy_mods);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("track-insert-preview").is_some());
+    visual.simulate_mouse_up(seam, MouseButton::Left, copy_mods);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.tracks().len(), 3);
+        let selected = v.selected_clip_ids();
+        assert_eq!(selected.len(), 2);
+        assert!(!selected.contains(&clips[0]) && !selected.contains(&clips[1]));
+        assert_eq!(p.tracks()[1].clips().len(), 2);
+        assert!(
+            selected
+                .iter()
+                .all(|id| p.tracks()[1].clips().iter().any(|c| c.id() == *id))
+        );
+    });
+
+    // Cmd+Option-drag (alias copy) clips[0] and clips[2] onto seam -> 2 new tracks with aliases linked.
+    click(&mut visual, clips[0], false);
+    click(&mut visual, clips[2], true);
+    let surface = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", clips[0].value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let lane0 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t0.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let mid_id = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    let lane_mid = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", mid_id.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let down = surface.center();
+    let alias_mods = Modifiers {
+        alt: true,
+        platform: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, alias_mods);
+    visual.simulate_mouse_move(
+        point(down.x + px(12.0), down.y),
+        MouseButton::Left,
+        alias_mods,
+    );
+    let seam = point(
+        lane0.origin.x + lane0.size.width * 0.65,
+        (lane0.origin.y + lane0.size.height + lane_mid.origin.y) / 2.0,
+    );
+    visual.simulate_mouse_move(seam, MouseButton::Left, alias_mods);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("track-insert-preview").is_some());
+    assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
+    visual.simulate_mouse_up(seam, MouseButton::Left, alias_mods);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.tracks().len(), 5);
+        let selected = v.selected_clip_ids();
+        assert_eq!(selected.len(), 2);
+        assert!(p.clip_alias(clips[0]).is_some());
+        assert!(p.clip_alias(clips[2]).is_some());
+        assert!(selected.iter().all(|id| p.clip_alias(*id).is_some()));
+    });
+}

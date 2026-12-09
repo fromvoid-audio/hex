@@ -19,13 +19,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if drag.group.borrow().ids.len() > 1 {
-            self.error =
-                Some("clip group move canceled · choose existing destination tracks".into());
-            self.clear_clip_drag(drag.project_generation, drag.clip);
-            cx.notify();
-            return;
-        }
         drag.snap_modifier.set(window.modifiers().platform);
         drag.copy_modifier.set(window.modifiers().alt);
         let owns_gesture = self
@@ -91,7 +84,28 @@ impl EditorView {
                 .map_or(0, |state| state.project.tracks().len());
             (format!("track {}", count + 1), gain)
         };
-        let command = if drag.alias_copy() {
+        let is_group = drag.group.borrow().ids.len() > 1;
+        let command = if is_group {
+            let clips = drag.group.borrow().ids.clone();
+            if drag.alias_copy() {
+                Command::from(hex_project::ClipCommand::DuplicateAliasClipsToNewTracks {
+                    clips,
+                    anchor: drag.clip,
+                    before_track,
+                    position: group_position(position),
+                    initial_gain: Some(gain),
+                })
+            } else {
+                Command::from(hex_project::ClipCommand::MoveClipsToNewTracks {
+                    clips,
+                    anchor: drag.clip,
+                    before_track,
+                    position: group_position(position),
+                    copy: drag.copy_modifier.get(),
+                    initial_gain: Some(gain),
+                })
+            }
+        } else if drag.alias_copy() {
             Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
                 initial_gain: Some(gain),
                 clip: drag.clip,

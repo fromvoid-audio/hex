@@ -182,6 +182,43 @@ impl Pending {
                         initial_gain: g,
                     },
                 ) => (clip, name, before_track, position, initial_gain) == (c, n, b, p, g),
+                (
+                    ClipCommand::MoveClipsToNewTracks {
+                        clips,
+                        anchor,
+                        before_track,
+                        position,
+                        copy,
+                        initial_gain,
+                    },
+                    ClipCommand::MoveClipsToNewTracks {
+                        clips: c,
+                        anchor: a,
+                        before_track: b,
+                        position: p,
+                        copy: other_copy,
+                        initial_gain: g,
+                    },
+                ) => {
+                    (clips, anchor, before_track, position, copy, initial_gain)
+                        == (c, a, b, p, other_copy, g)
+                }
+                (
+                    ClipCommand::DuplicateAliasClipsToNewTracks {
+                        clips,
+                        anchor,
+                        before_track,
+                        position,
+                        initial_gain,
+                    },
+                    ClipCommand::DuplicateAliasClipsToNewTracks {
+                        clips: c,
+                        anchor: a,
+                        before_track: b,
+                        position: p,
+                        initial_gain: g,
+                    },
+                ) => (clips, anchor, before_track, position, initial_gain) == (c, a, b, p, g),
                 _ => false,
             },
             (Command::Midi(left), Command::Midi(right)) => match (left.as_ref(), right.as_ref()) {
@@ -474,6 +511,7 @@ impl EditorView {
                 ClipCommand::MoveClipWithOverwrite { .. }
                     | ClipCommand::MoveClipToNewTrack { .. }
                     | ClipCommand::MoveClipsWithOverwrite { copy: false, .. }
+                    | ClipCommand::MoveClipsToNewTracks { copy: false, .. }
             ),
             Command::Midi(cmd) => matches!(
                 cmd.as_ref(),
@@ -588,6 +626,16 @@ pub(super) fn committed_drop_cursor(
     let track = match (track, created) {
         (Some(track), _) => track,
         (None, Created::Track(track)) => *track,
+        (None, Created::Tracks { first, .. }) => event
+            .state
+            .project
+            .tracks()
+            .iter()
+            .find(|track| {
+                track.clips().iter().any(|item| item.id() == drag.clip)
+                    || track.midi_clips().iter().any(|item| item.id() == drag.clip)
+            })
+            .map_or(*first, |track| track.id()),
         (None, Created::Clip(clip) | Created::Clips { first: clip, .. }) => event
             .state
             .project

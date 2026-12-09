@@ -146,6 +146,103 @@ struct GroupMove {
     unchanged: bool,
 }
 
+struct NewTracksGroupPlan {
+    source_track_count: usize,
+    members: Vec<(usize, ClipGroupContent)>,
+    selected: BTreeSet<ClipId>,
+}
+
+struct GroupDelta {
+    requested_delta: i128,
+    delta: i128,
+    beat_delta: Option<i128>,
+}
+
+fn resolve_group_delta(
+    project: &Project,
+    origin: ClipGroupPosition,
+    position: ClipGroupPosition,
+    first_audio: Option<u64>,
+    first_midi: Option<BeatTime>,
+) -> Result<GroupDelta, Invalid> {
+    let (original_anchor, destination_anchor, beat_delta) = match (origin, position) {
+        (ClipGroupPosition::Audio(from), ClipGroupPosition::Audio(to)) => (from, to, None),
+        (ClipGroupPosition::Midi(from), ClipGroupPosition::Midi(to)) => {
+            let beats = first_midi
+                .filter(|_| first_audio.is_none())
+                .map(|earliest| midi_beat_delta(from, to, earliest));
+            (
+                project.tempo_map().beat_to_frame(from)?,
+                project.tempo_map().beat_to_frame(to)?,
+                beats,
+            )
+        }
+        (_, ClipGroupPosition::Audio(_)) => return Err(Invalid("audio anchor is stale")),
+        (_, ClipGroupPosition::Midi(_)) => return Err(Invalid("midi anchor is stale")),
+    };
+    // Beat-to-frame is monotonic. Only the earliest MIDI onset can limit
+    // the shared frame delta of a mixed selection.
+    let mut earliest = first_audio.unwrap_or(original_anchor);
+    if let Some(beat) = first_midi {
+        earliest = earliest.min(project.tempo_map().beat_to_frame(beat)?);
+    }
+    let requested_delta = i128::from(destination_anchor) - i128::from(original_anchor);
+    let delta = requested_delta.max(-i128::from(earliest));
+    Ok(GroupDelta {
+        requested_delta,
+        delta,
+        beat_delta,
+    })
+}
+
+fn project_audio_member(project: &Project, clip: &Clip, delta: i128) -> Result<Clip, Invalid> {
+    let start = translated(clip.start(), delta)?;
+    let projected = clip.moved_to(start, project.tempo_map())?;
+    projected
+        .start()
+        .checked_add(projected.duration())
+        .ok_or(Invalid("group audio end overflow"))?;
+    Ok(projected)
+}
+
+fn project_midi_member(
+    project: &Project,
+    clip: &MidiClip,
+    anchor: ClipId,
+    position: ClipGroupPosition,
+    deltas: &GroupDelta,
+) -> Result<MidiClip, Invalid> {
+    let start = match deltas.beat_delta {
+        Some(beat_delta) => shifted_beat(clip.start(), beat_delta)?,
+        None => midi_start(
+            project,
+            clip.start(),
+            translated(
+                project.tempo_map().beat_to_frame(clip.start())?,
+                deltas.delta,
+            )?,
+            deltas.delta,
+            deltas.requested_delta,
+            clip.id() == anchor,
+            position,
+        )?,
+    };
+    let end = BeatTime::from_raw(
+        start
+            .raw()
+            .checked_add(clip.length().raw())
+            .ok_or(Invalid("midi group end overflow"))?,
+    );
+    crate::midi::validate_clip(start, clip.length())?;
+    // A canonical positive beat extent may be smaller than one integer frame.
+    // Retain it just as single-clip movement does; projection still refuses
+    // an unrepresentable endpoint.
+    project.tempo_map().beat_to_frame(end)?;
+    let mut projected = clip.clone();
+    projected.start = start;
+    Ok(projected)
+}
+
 impl Project {
     /// Validate the complete group before returning any preview. All ordinary
     /// tracks are hybrid; vertical movement preserves their relative indices.
@@ -202,29 +299,7 @@ impl Project {
             .iter()
             .position(|t| t.id() == target)
             .ok_or(Invalid("clip group target no longer exists"))?;
-        let (original_anchor, destination_anchor, beat_delta) = match (origin, position) {
-            (ClipGroupPosition::Audio(from), ClipGroupPosition::Audio(to)) => (from, to, None),
-            (ClipGroupPosition::Midi(from), ClipGroupPosition::Midi(to)) => {
-                let beats = first_midi
-                    .filter(|_| first_audio.is_none())
-                    .map(|earliest| midi_beat_delta(from, to, earliest));
-                (
-                    self.tempo_map().beat_to_frame(from)?,
-                    self.tempo_map().beat_to_frame(to)?,
-                    beats,
-                )
-            }
-            (_, ClipGroupPosition::Audio(_)) => return Err(Invalid("audio anchor is stale")),
-            (_, ClipGroupPosition::Midi(_)) => return Err(Invalid("midi anchor is stale")),
-        };
-        // Beat-to-frame is monotonic. Only the earliest MIDI onset can limit
-        // the shared frame delta of a mixed selection.
-        let mut earliest = first_audio.unwrap_or(original_anchor);
-        if let Some(beat) = first_midi {
-            earliest = earliest.min(self.tempo_map().beat_to_frame(beat)?);
-        }
-        let requested_delta = i128::from(destination_anchor) - i128::from(original_anchor);
-        let delta = requested_delta.max(-i128::from(earliest));
+        let deltas = resolve_group_delta(self, origin, position, first_audio, first_midi)?;
         let mut unchanged = target_index == source_index;
         let mut result = Vec::new();
         result
@@ -240,12 +315,7 @@ impl Project {
                     .ok_or(Invalid("whole clip group does not fit destination tracks"))
             };
             for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
-                let start = translated(clip.start(), delta)?;
-                let projected = clip.moved_to(start, self.tempo_map())?;
-                projected
-                    .start()
-                    .checked_add(projected.duration())
-                    .ok_or(Invalid("group audio end overflow"))?;
+                let projected = project_audio_member(self, clip, deltas.delta)?;
                 unchanged = unchanged && projected == *clip;
                 result.push(ClipGroupPreview {
                     track: destination_track()?,
@@ -257,32 +327,8 @@ impl Project {
                 .iter()
                 .filter(|c| selected.contains(&c.id()))
             {
-                let start = match beat_delta {
-                    Some(beat_delta) => shifted_beat(clip.start(), beat_delta)?,
-                    None => midi_start(
-                        self,
-                        clip.start(),
-                        translated(self.tempo_map().beat_to_frame(clip.start())?, delta)?,
-                        delta,
-                        requested_delta,
-                        clip.id() == anchor,
-                        position,
-                    )?,
-                };
-                let end = BeatTime::from_raw(
-                    start
-                        .raw()
-                        .checked_add(clip.length().raw())
-                        .ok_or(Invalid("midi group end overflow"))?,
-                );
-                crate::midi::validate_clip(start, clip.length())?;
-                // A canonical positive beat extent may be smaller than one
-                // integer frame. Retain it just as single-clip movement does;
-                // projection still refuses an unrepresentable endpoint.
-                self.tempo_map().beat_to_frame(end)?;
-                let mut projected = clip.clone();
-                projected.start = start;
-                unchanged &= start == clip.start();
+                let projected = project_midi_member(self, clip, anchor, position, &deltas)?;
+                unchanged &= projected.start == clip.start();
                 result.push(ClipGroupPreview {
                     track: destination_track()?,
                     content: ClipGroupContent::Midi(projected),
@@ -296,6 +342,94 @@ impl Project {
             projected: result,
             selected,
             unchanged,
+        })
+    }
+
+    fn plan_group_move_to_new_tracks(
+        &self,
+        ids: &[ClipId],
+        anchor: ClipId,
+        before_track: Option<TrackId>,
+        position: ClipGroupPosition,
+        initial_gain: Option<f32>,
+    ) -> Result<NewTracksGroupPlan, Invalid> {
+        if ids.is_empty() || ids.len() > MAX_CLIPS {
+            return Err(Invalid("clip group exceeds project limits"));
+        }
+        let selected = ids.iter().copied().collect::<BTreeSet<_>>();
+        if selected.len() != ids.len() || !selected.contains(&anchor) {
+            return Err(Invalid("clip group contains duplicate ids or no anchor"));
+        }
+        if initial_gain.is_some_and(|value| !value.is_finite() || !(0.0..=2.0).contains(&value)) {
+            return Err(Invalid("gain must be finite and within 0..2"));
+        }
+        if before_track.is_some_and(|track| self.track(track).is_none()) {
+            return Err(Invalid("track insertion anchor no longer exists"));
+        }
+        let mut source_tracks = Vec::new();
+        let mut origin = None;
+        let mut first_audio: Option<u64> = None;
+        let mut first_midi: Option<BeatTime> = None;
+        for (index, row) in self.tracks().iter().enumerate() {
+            let mut row_has_selected = false;
+            for clip in row.clips().iter().filter(|c| selected.contains(&c.id())) {
+                row_has_selected = true;
+                first_audio = Some(first_audio.unwrap_or(clip.start()).min(clip.start()));
+                if clip.id() == anchor {
+                    origin = Some(ClipGroupPosition::Audio(clip.start()));
+                }
+            }
+            for clip in row
+                .midi_clips()
+                .iter()
+                .filter(|c| selected.contains(&c.id()))
+            {
+                row_has_selected = true;
+                first_midi = Some(first_midi.unwrap_or(clip.start()).min(clip.start()));
+                if clip.id() == anchor {
+                    origin = Some(ClipGroupPosition::Midi(clip.start()));
+                }
+            }
+            if row_has_selected {
+                source_tracks.push(index);
+            }
+        }
+        let origin = origin.ok_or(Invalid("clip group anchor no longer exists"))?;
+        let target_count = self
+            .tracks()
+            .len()
+            .checked_add(source_tracks.len())
+            .ok_or(Invalid("track limit reached"))?;
+        if target_count > crate::MAX_TRACKS {
+            return Err(Invalid("track limit reached"));
+        }
+        let deltas = resolve_group_delta(self, origin, position, first_audio, first_midi)?;
+        let mut members = Vec::new();
+        members
+            .try_reserve_exact(ids.len())
+            .map_err(|_| Invalid("could not reserve clip group preview"))?;
+        for (slot, &track_index) in source_tracks.iter().enumerate() {
+            let track = &self.tracks()[track_index];
+            for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
+                let projected = project_audio_member(self, clip, deltas.delta)?;
+                members.push((slot, ClipGroupContent::Audio(projected)));
+            }
+            for clip in track
+                .midi_clips()
+                .iter()
+                .filter(|c| selected.contains(&c.id()))
+            {
+                let projected = project_midi_member(self, clip, anchor, position, &deltas)?;
+                members.push((slot, ClipGroupContent::Midi(projected)));
+            }
+        }
+        if members.len() != ids.len() {
+            return Err(Invalid("selected arrangement clip no longer exists"));
+        }
+        Ok(NewTracksGroupPlan {
+            source_track_count: source_tracks.len(),
+            members,
+            selected,
         })
     }
 }
@@ -368,6 +502,105 @@ pub(crate) fn apply(
         project.validate_track_hierarchy()?;
     }
     Ok(placement.created)
+}
+
+pub(crate) struct InsertedGroupTracks {
+    pub(crate) tracks: Vec<TrackId>,
+    pub(crate) planned: Vec<ClipGroupPreview>,
+    pub(crate) selected: BTreeSet<ClipId>,
+}
+
+/// Insert one new hybrid track per distinct source track in `ids`, preserving
+/// canonical top-to-bottom track order, and return the resolved placements.
+pub(crate) fn insert_new_tracks_for_group(
+    project: &mut Project,
+    ids: &[ClipId],
+    anchor: ClipId,
+    before_track: Option<TrackId>,
+    position: ClipGroupPosition,
+    initial_gain: Option<f32>,
+    validate_moved_audio: bool,
+) -> Result<InsertedGroupTracks, Invalid> {
+    let NewTracksGroupPlan {
+        source_track_count,
+        members,
+        selected,
+    } = project.plan_group_move_to_new_tracks(ids, anchor, before_track, position, initial_gain)?;
+    if validate_moved_audio {
+        for (_, content) in &members {
+            if let ClipGroupContent::Audio(clip) = content {
+                crate::audio_edit::validate_clip(project, clip)?;
+            }
+        }
+    }
+    let base_count = project.tracks().len();
+    let mut tracks = Vec::new();
+    tracks
+        .try_reserve_exact(source_track_count)
+        .map_err(|_| Invalid("could not reserve destination tracks"))?;
+    for offset in 0..source_track_count {
+        let name = format!("track {}", base_count + offset + 1);
+        let id =
+            crate::edit::insert_track_before_with_gain(project, name, before_track, initial_gain)?;
+        tracks.push(id);
+    }
+    let mut planned = Vec::new();
+    planned
+        .try_reserve_exact(members.len())
+        .map_err(|_| Invalid("could not reserve clip group placements"))?;
+    for (slot, content) in members {
+        planned.push(ClipGroupPreview {
+            track: tracks[slot],
+            content,
+        });
+    }
+    Ok(InsertedGroupTracks {
+        tracks,
+        planned,
+        selected,
+    })
+}
+
+pub(crate) fn apply_to_new_tracks(
+    project: &mut Project,
+    ids: Vec<ClipId>,
+    anchor: ClipId,
+    before_track: Option<TrackId>,
+    position: ClipGroupPosition,
+    copy: bool,
+    initial_gain: Option<f32>,
+) -> Result<Created, Invalid> {
+    let InsertedGroupTracks {
+        tracks,
+        planned,
+        selected,
+    } = insert_new_tracks_for_group(
+        project,
+        &ids,
+        anchor,
+        before_track,
+        position,
+        initial_gain,
+        !copy,
+    )?;
+    let placement = batch::apply(project, planned, &selected, copy)?;
+    if copy || placement.overwrote {
+        validate_replacement(project)?;
+    } else {
+        project.validate_track_hierarchy()?;
+    }
+    if copy {
+        Ok(placement.created)
+    } else {
+        match tracks.as_slice() {
+            [only] => Ok(Created::Track(*only)),
+            [first, .., last] => Ok(Created::Tracks {
+                first: *first,
+                last: *last,
+            }),
+            [] => Err(Invalid("clip group must include at least one track")),
+        }
+    }
 }
 
 #[cfg(test)]

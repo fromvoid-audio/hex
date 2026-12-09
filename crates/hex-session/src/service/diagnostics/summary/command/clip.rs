@@ -26,6 +26,15 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("duplicate_alias_clip_to_new_track"; ["clip" => clip.value(), "name_bytes" => name.len(), "has_before_track" => before_track.is_some(), "initial_gain" => initial_gain]; omitted="position")
         }
+        ClipCommand::DuplicateAliasClipsToNewTracks {
+            clips,
+            anchor,
+            before_track,
+            initial_gain,
+            ..
+        } => {
+            describe!("duplicate_alias_clips_to_new_tracks"; ["clips_count" => clips.len(), "anchor" => anchor.value(), "before_track" => before_track.map(|id| id.value()), "initial_gain" => initial_gain]; omitted="position")
+        }
         ClipCommand::MakeClipsUnique(value0) => {
             describe!("make_clips_unique"; ["value0_count" => value0.len()]; omitted="")
         }
@@ -294,6 +303,16 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             ..
         } => {
             describe!("move_clips_with_overwrite"; ["clips_count" => clips.len(), "anchor" => anchor.value(), "track" => track.value(), "copy" => copy]; omitted="position")
+        }
+        ClipCommand::MoveClipsToNewTracks {
+            clips,
+            anchor,
+            before_track,
+            copy,
+            initial_gain,
+            ..
+        } => {
+            describe!("move_clips_to_new_tracks"; ["clips_count" => clips.len(), "anchor" => anchor.value(), "before_track" => before_track.map(|id| id.value()), "copy" => copy, "initial_gain" => initial_gain]; omitted="position")
         }
         ClipCommand::MoveClipToNewTrack {
             clip,

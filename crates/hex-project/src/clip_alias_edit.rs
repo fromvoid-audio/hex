@@ -201,6 +201,7 @@ impl Plan {
                     ClipCommand::DuplicateAliasClips(_)
                         | ClipCommand::DuplicateAliasClipsAt { .. }
                         | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                        | ClipCommand::DuplicateAliasClipsToNewTracks { .. }
                         | ClipCommand::MakeClipsUnique(_)
                         | ClipCommand::ApplyClipSettingsToAliases(_)
                         | ClipCommand::DuplicateSessionCell { alias: true, .. }

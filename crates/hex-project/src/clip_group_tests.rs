@@ -1937,3 +1937,323 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
         original.audio_edit()
     );
 }
+
+#[test]
+fn move_copy_and_alias_clips_to_new_tracks_preserve_distinct_order_offsets_and_history() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track: t0,
+        asset,
+        clip: a0,
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "t0".into(),
+            path: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::TrimClip {
+            clip: a0,
+            start: 24_000,
+            duration: 24_000,
+            source_offset: 0,
+            source_length: 24_000,
+        }))
+        .unwrap();
+    let mut tracks = vec![t0];
+    for name in ["t1", "t2"] {
+        let Created::Track(id) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        tracks.push(id);
+    }
+    let Created::Clip(a1) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: tracks[0],
+            asset,
+            start: 72_000,
+            duration: 24_000,
+            source_offset: 0,
+            source_length: 24_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("a1")
+    };
+    let Created::Clip(m2) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: tracks[2],
+            start: BeatTime::from_quarters(2).unwrap(),
+            length: BeatTime::from_quarters(2).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("m2")
+    };
+    let baseline = editor.project().clone();
+    let group_ids = vec![a0, a1, m2];
+
+    // Preview helpers: 2 distinct source tracks (t0 and t2, skipping t1) and clamping at frame 0.
+    let project_arc = std::sync::Arc::new(editor.project().clone());
+    let capture = crate::ClipGroupMovePreview::capture(&project_arc, &group_ids, a1).unwrap();
+    assert_eq!(capture.distinct_source_track_count(), 2);
+    assert_eq!(
+        capture
+            .clamp_anchor_position(&project_arc, ClipGroupPosition::Audio(10_000))
+            .unwrap(),
+        ClipGroupPosition::Audio(48_000)
+    );
+
+    // Move [a0, a1] (on t0) and [m2] (on t2) between t0 and t1: inserts 2 new tracks before t1.
+    let Created::Tracks { first, last } = editor
+        .execute(Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+            clips: group_ids.clone(),
+            anchor: a0,
+            before_track: Some(tracks[1]),
+            position: ClipGroupPosition::Audio(48_000),
+            copy: false,
+            initial_gain: Some(0.5),
+        }))
+        .unwrap()
+    else {
+        panic!("expected Created::Tracks")
+    };
+    assert_ne!(first, last);
+    let moved = editor.project();
+    assert_eq!(moved.tracks().len(), 5);
+    assert_eq!(moved.tracks()[0].id(), tracks[0]);
+    assert_eq!(moved.tracks()[1].id(), first);
+    assert_eq!(moved.tracks()[2].id(), last);
+    assert_eq!(moved.tracks()[3].id(), tracks[1]);
+    assert_eq!(moved.tracks()[4].id(), tracks[2]);
+    assert!(moved.tracks()[0].clips().is_empty());
+    assert!(moved.tracks()[4].midi_clips().is_empty());
+    assert_eq!(moved.tracks()[1].gain(), 0.5);
+    assert_eq!(moved.tracks()[2].gain(), 0.5);
+    let new_t0_clips = moved.tracks()[1].clips();
+    assert_eq!(new_t0_clips.len(), 2);
+    assert_eq!(
+        (new_t0_clips[0].id(), new_t0_clips[0].start()),
+        (a0, 48_000)
+    );
+    assert_eq!(
+        (new_t0_clips[1].id(), new_t0_clips[1].start()),
+        (a1, 96_000)
+    );
+    let new_t1_midi = moved.tracks()[2].midi_clips();
+    assert_eq!(new_t1_midi.len(), 1);
+    assert_eq!(
+        (new_t1_midi[0].id(), new_t1_midi[0].start()),
+        (m2, BeatTime::from_quarters(3).unwrap())
+    );
+    let moved_tracks = moved.tracks().to_vec();
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), baseline.tracks());
+    assert_eq!(
+        editor.project().snapshot().aliases,
+        baseline.snapshot().aliases
+    );
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks(), moved_tracks.as_slice());
+    assert!(editor.undo());
+
+    // Copy [a0, a1, m2] to tail (before_track: None): preserves originals, appends 2 new tracks.
+    let Created::Clips {
+        first: copy_first,
+        last: copy_last,
+    } = editor
+        .execute(Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+            clips: group_ids.clone(),
+            anchor: a0,
+            before_track: None,
+            position: ClipGroupPosition::Audio(0),
+            copy: true,
+            initial_gain: Some(0.75),
+        }))
+        .unwrap()
+    else {
+        panic!("expected Created::Clips for copy")
+    };
+    assert!(copy_first < copy_last);
+    let copied = editor.project();
+    assert_eq!(copied.tracks().len(), 5);
+    assert_eq!(copied.tracks()[0].clips().len(), 2);
+    assert_eq!(copied.tracks()[2].midi_clips().len(), 1);
+    assert_eq!(copied.tracks()[3].clips().len(), 2);
+    assert_eq!(copied.tracks()[3].clips()[0].start(), 0);
+    assert_eq!(copied.tracks()[3].clips()[1].start(), 48_000);
+    assert_eq!(copied.tracks()[4].midi_clips().len(), 1);
+    assert_eq!(
+        copied.tracks()[4].midi_clips()[0].start(),
+        BeatTime::from_quarters(1).unwrap()
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), baseline.tracks());
+    assert_eq!(
+        editor.project().snapshot().aliases,
+        baseline.snapshot().aliases
+    );
+
+    // Alias-copy [a0, a1, m2] before t1: links every new clip to its original.
+    let Created::Clips {
+        first: alias_first,
+        last: alias_last,
+    } = editor
+        .execute(Command::from(
+            crate::ClipCommand::DuplicateAliasClipsToNewTracks {
+                clips: group_ids,
+                anchor: a0,
+                before_track: Some(tracks[1]),
+                position: ClipGroupPosition::Audio(48_000),
+                initial_gain: Some(0.5),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected Created::Clips for alias copy")
+    };
+    assert!(alias_first < alias_last);
+    let aliased = editor.project();
+    assert_eq!(aliased.tracks().len(), 5);
+    assert_eq!(
+        aliased.clip_alias(a0),
+        aliased.clip_alias(aliased.tracks()[1].clips()[0].id())
+    );
+    assert!(aliased.clip_alias(a0).is_some());
+    assert_eq!(
+        aliased.clip_alias(a1),
+        aliased.clip_alias(aliased.tracks()[1].clips()[1].id())
+    );
+    assert_eq!(
+        aliased.clip_alias(m2),
+        aliased.clip_alias(aliased.tracks()[2].midi_clips()[0].id())
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), baseline.tracks());
+    assert_eq!(
+        editor.project().snapshot().aliases,
+        baseline.snapshot().aliases
+    );
+}
+
+#[test]
+fn clips_to_new_tracks_refuses_bad_anchor_gain_ids_and_track_limit_atomically() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(t0) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "t0".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t0")
+    };
+    let Created::Clip(m0) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: t0,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("m0")
+    };
+    let Created::Clip(m1) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: t0,
+            start: BeatTime::from_quarters(2).unwrap(),
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("m1")
+    };
+    let before = editor.project().snapshot();
+    for bad in [
+        Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+            clips: vec![m0, m1],
+            anchor: m0,
+            before_track: Some(TrackId(999)),
+            position: ClipGroupPosition::Midi(BeatTime::ZERO),
+            copy: false,
+            initial_gain: None,
+        }),
+        Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+            clips: vec![m0, m1],
+            anchor: m0,
+            before_track: None,
+            position: ClipGroupPosition::Midi(BeatTime::ZERO),
+            copy: false,
+            initial_gain: Some(f32::NAN),
+        }),
+        Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+            clips: vec![m0, m0],
+            anchor: m0,
+            before_track: None,
+            position: ClipGroupPosition::Midi(BeatTime::ZERO),
+            copy: false,
+            initial_gain: None,
+        }),
+        Command::from(crate::ClipCommand::DuplicateAliasClipsToNewTracks {
+            clips: vec![m0, ClipId(999)],
+            anchor: m0,
+            before_track: None,
+            position: ClipGroupPosition::Midi(BeatTime::ZERO),
+            initial_gain: None,
+        }),
+    ] {
+        assert!(editor.execute(bad).is_err());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+
+    // Fill to MAX_TRACKS - 1 and attempt a 2-source-track move to new tracks: must fail atomically.
+    let Created::Track(t1) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "t1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t1")
+    };
+    let Created::Clip(m2) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: t1,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("m2")
+    };
+    while editor.project().tracks().len() + 1 < crate::MAX_TRACKS {
+        editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "fill".into(),
+            }))
+            .unwrap();
+    }
+    let at_cap = editor.project().snapshot();
+    assert!(
+        editor
+            .execute(Command::from(crate::ClipCommand::MoveClipsToNewTracks {
+                clips: vec![m0, m2],
+                anchor: m0,
+                before_track: None,
+                position: ClipGroupPosition::Midi(BeatTime::ZERO),
+                copy: false,
+                initial_gain: None,
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project().snapshot(), at_cap);
+}

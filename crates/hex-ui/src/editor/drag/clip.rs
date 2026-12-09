@@ -197,13 +197,41 @@ impl EditorView {
         if let Some((before_track, timeline, line_y)) =
             self.painted_track_insertion_target(pointer_x, pointer_y)
         {
-            if drag.group.borrow().ids.len() > 1 {
-                drag.group.borrow_mut().invalidate();
-                drag.destination.set(None);
-                drag.insertion_line_y.set(None);
-                return (None, true);
-            }
-            let preview = candidate_position(&state.project, drag, None, pointer_x, timeline)
+            let position = candidate_position(&state.project, drag, None, pointer_x, timeline);
+            let position = if drag.group.borrow().ids.len() > 1 {
+                let group = drag.group.borrow();
+                position.and_then(|position| {
+                    let capture = group.capture.as_ref()?;
+                    let needed_tracks = capture.distinct_source_track_count();
+                    if needed_tracks == 0
+                        || state
+                            .project
+                            .tracks()
+                            .len()
+                            .checked_add(needed_tracks)
+                            .is_none_or(|total| total > hex_project::MAX_TRACKS)
+                    {
+                        return None;
+                    }
+                    let clamped = capture
+                        .clamp_anchor_position(&state.project, group_position(position))
+                        .ok()?;
+                    match (position, clamped) {
+                        (
+                            ClipPosition::Audio { duration, .. },
+                            hex_project::ClipGroupPosition::Audio(start),
+                        ) => Some(ClipPosition::Audio { start, duration }),
+                        (
+                            ClipPosition::Midi { length, .. },
+                            hex_project::ClipGroupPosition::Midi(start),
+                        ) => Some(ClipPosition::Midi { start, length }),
+                        _ => None,
+                    }
+                })
+            } else {
+                position
+            };
+            let preview = position
                 .and_then(|position| preview_for(&state.project, drag.source_track, position));
             let Some(preview) = preview else {
                 drag.destination.set(None);
@@ -337,7 +365,7 @@ impl EditorView {
                         ..
                     }),
                     _,
-                ) if drag.group.borrow().ids.len() == 1 => {
+                ) => {
                     if let Some(audition) = self.interaction.clip_move_audition.as_mut() {
                         if audition.new_track_defaults.is_none()
                             && let (Ok(gain), Some(state)) = (
