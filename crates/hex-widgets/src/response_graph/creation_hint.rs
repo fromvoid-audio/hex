@@ -141,8 +141,8 @@ impl ResponseGraph {
     pub(super) fn creation_hint_element(&self) -> Option<gpui::Div> {
         let hover = self.creation_hover?;
         let bounds = self.bounds?;
-        let width = 18.0;
-        let height = 14.0;
+        let width = 24.0;
+        let height = 16.0;
         if bounds.size.width < px(width) || bounds.size.height < px(height) {
             return None;
         }
@@ -161,7 +161,8 @@ impl ResponseGraph {
                 .top(top)
                 .w(px(width))
                 .h(px(height))
-                .bg(rgb(style.raised))
+                .rounded(px(2.0))
+                .bg(rgb(style.background))
                 .border_1()
                 .border_color(rgb(style.border))
                 .child(
@@ -169,26 +170,39 @@ impl ResponseGraph {
                         |_, _, _| (),
                         move |bounds, _, window, _| {
                             let points = hover.hint.points;
-                            // A contrasting ink under-stroke keeps the small accent curve
-                            // legible without product-specific color or DSP assumptions.
-                            for (stroke, color) in [(2.5, style.text), (1.25, style.accent)] {
-                                let mut path = PathBuilder::stroke(px(stroke));
-                                for (index, [x, y]) in points.iter().copied().enumerate() {
-                                    let point = point(
-                                        bounds.left() + px(2.0) + (bounds.size.width - px(4.0)) * x,
-                                        bounds.top()
-                                            + px(2.0)
-                                            + (bounds.size.height - px(4.0)) * (1.0 - y),
-                                    );
-                                    if index == 0 {
-                                        path.move_to(point);
-                                    } else {
-                                        path.line_to(point);
-                                    }
+                            let pad = px(3.0);
+                            let inner_w = bounds.size.width - pad * 2.0;
+                            let inner_h = bounds.size.height - pad * 2.0;
+                            let map = |[x, y]: [f32; 2]| {
+                                point(
+                                    bounds.left() + pad + inner_w * x,
+                                    bounds.top() + pad + inner_h * (1.0 - y),
+                                )
+                            };
+                            if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+                                let floor = bounds.bottom() - pad;
+                                let mut fill = PathBuilder::fill();
+                                fill.move_to(point(map(first).x, floor));
+                                for &pt in points {
+                                    fill.line_to(map(pt));
                                 }
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, rgb(color));
+                                fill.line_to(point(map(last).x, floor));
+                                fill.close();
+                                if let Ok(path) = fill.build() {
+                                    window.paint_path(path, gpui::rgba((style.accent << 8) | 0x33));
                                 }
+                            }
+                            let mut stroke = PathBuilder::stroke(px(1.5));
+                            for (index, &pt) in points.iter().enumerate() {
+                                let p = map(pt);
+                                if index == 0 {
+                                    stroke.move_to(p);
+                                } else {
+                                    stroke.line_to(p);
+                                }
+                            }
+                            if let Ok(path) = stroke.build() {
+                                window.paint_path(path, rgb(style.accent));
                             }
                         },
                     )
