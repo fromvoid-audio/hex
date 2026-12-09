@@ -220,10 +220,8 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(2.0))
             .px(px(4.0))
             .child(binding.entity.clone())
-            .child(div().text_xs().child(theme::text("bpm")))
     }
 }
 

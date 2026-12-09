@@ -31,11 +31,13 @@ fn project_tempo_layout_is_first_compact_and_keeps_neighbors_at_supported_widths
             visual.run_until_parked();
             let toolbar = visual.debug_bounds("editor-toolbar").unwrap();
             let tempo = visual.debug_bounds("project-tempo-field").unwrap();
+            let tempo_value = visual.debug_bounds("project-tempo-value").unwrap();
             let tuning = visual.debug_bounds("project tuning · cmd+alt+t").unwrap();
             let play = visual.debug_bounds(PLAY_BUTTON).unwrap();
             let output = visual.debug_bounds("audio output status").unwrap();
             assert!(tempo.left() >= toolbar.left() + px(crate::theme::TITLEBAR_LEADING_INSET));
-            assert!(tempo.size.width <= px(82.0));
+            assert!(tempo.size.width <= tempo_value.size.width + px(10.0));
+            assert!(tempo.size.width <= px(56.0));
             assert!(tempo.right() <= tuning.origin.x && tuning.right() < play.origin.x);
             assert!(play.right() <= toolbar.right());
             assert!(output.right() <= toolbar.right());
