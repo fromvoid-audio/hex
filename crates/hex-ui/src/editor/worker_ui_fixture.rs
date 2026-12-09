@@ -1236,18 +1236,20 @@ mod tests {
                 hex_project::TrackCommand::ToggleLoopRegion
             ))));
         });
-        loop {
+        let edited_revision = loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-            if editor.update(cx, |view, cx| {
+            let settled = editor.update(cx, |view, cx| {
                 view.tick(cx);
-                view.state.as_ref().unwrap().revision > before_revision
-                    && view.paused_republish_waiting_for_current()
-            }) {
-                break;
+                let state = view.state.as_ref().unwrap();
+                (state.revision > before_revision && view.paused_republish_waiting_for_current())
+                    .then_some(state.revision)
+            });
+            if let Some(revision) = settled {
+                break revision;
             }
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
-        }
+        };
 
         // Refuse the automatic paused republish too.
         fixture
@@ -1268,15 +1270,211 @@ mod tests {
             );
             std::thread::yield_now();
         }
-        editor.update(cx, |view, cx| {
+        editor.update(cx, |view, _| {
             // Subsequent ticks must not re-enqueue endlessly.
             assert!(!view.tick_paused_republish());
+            // Pressing Space while paused and exhausted must restore stopped
+            // playback (immediately or once transient in-flight work clears)
+            // and defer Play instead of deadlocking playback.
             view.toggle_play();
-            assert_eq!(
-                view.error.as_deref(),
-                Some("stop playback to apply edit before playing")
+            assert!(
+                view.error.is_none(),
+                "spacebar play must recover instead of refusing: {:?}",
+                view.error
             );
-            view.tick(cx);
+            assert!(
+                view.audio_pub.stopped_playback_restore.is_some()
+                    || view.paused_republish_needs_stopped_restore_for_current()
+            );
+            assert!(view.audio_pub.deferred_play.is_some());
+        });
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let playing = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                view.audio_status().unwrap().playing.load(Acquire)
+                    && view.applied_project_revision() == Some(edited_revision)
+            });
+            if playing {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "spacebar recovery after exhausted paused republish did not start playback: {:?}",
+                editor.read_with(cx, |view, _| (
+                    view.status.clone(),
+                    view.error.as_ref().map(|e| e.to_string()),
+                    view.applied_project_revision(),
+                    view.audio_pub.stopped_playback_restore,
+                    view.audio_pub.paused_republish,
+                ))
+            );
+            std::thread::yield_now();
+        }
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert!(view.audio_pub.deferred_play.is_none());
+            assert!(view.audio_pub.paused_republish.is_none());
+        });
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
+    fn paused_foreign_tail_rejection_auto_restores_and_allows_spacebar_play(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::Command;
+        use std::sync::atomic::Ordering::{Acquire, Release};
+
+        let mut fixture = open_with_section_support(
+            cx,
+            vec![Command::from(hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            })],
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        let deadline = crate::test_wait::hang_deadline();
+
+        loop {
+            let ready = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                !view.settings.playback.loading && view.applied_project_revision().is_some()
+            });
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            cx.run_until_parked();
+            std::thread::yield_now();
+        }
+        let (track_id, before_revision) = editor.update(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let track = state.project.tracks()[0].id();
+            let revision = state.revision;
+            view.toggle_play();
+            (track, revision)
+        });
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                view.audio_status().unwrap().playing.load(Acquire)
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+
+        // Refuse a live solo edit while playing, then pause via Space.
+        fixture
+            .consume_next_inherited_candidate
+            .store(true, Release);
+        editor.update(cx, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleSolo {
+                    track: track_id,
+                    exclusive: false,
+                }
+            ))));
+        });
+        let edited_revision = loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let settled = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                let state = view.state.as_ref().unwrap();
+                (state.revision > before_revision && view.paused_republish_waiting_for_current())
+                    .then_some(state.revision)
+            });
+            if let Some(revision) = settled {
+                break revision;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+
+        // Pause and simulate the callback refusing paused inheritance with
+        // ForeignTailSourcePaused (`NeedsStoppedRestore`).
+        editor.update(cx, |view, _| view.toggle_play());
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            if !editor.read_with(cx, |view, _| {
+                view.audio_status().unwrap().playing.load(Acquire)
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        editor.update(cx, |view, _| {
+            let output = view
+                .audio
+                .as_ref()
+                .unwrap()
+                .control
+                .output_identity()
+                .unwrap();
+            view.audio_pub.paused_republish = Some(
+                super::super::audio_admission::PausedRepublish::NeedsStoppedRestore {
+                    project: super::super::audio_admission::ProjectRevision {
+                        generation: view.project_generation,
+                        revision: edited_revision,
+                    },
+                    output,
+                },
+            );
+        });
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let restored = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                !view.audio_status().unwrap().playing.load(Acquire)
+                    && view.applied_project_revision() == Some(edited_revision)
+                    && view.audio_pub.stopped_playback_restore.is_none()
+                    && view.audio_pub.paused_republish.is_none()
+            });
+            if restored {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "paused ForeignTailSourcePaused recovery did not apply: {:?}",
+                editor.read_with(cx, |view, _| (
+                    view.status.clone(),
+                    view.error.as_ref().map(|e| e.to_string()),
+                    view.applied_project_revision(),
+                    view.audio_pub.stopped_playback_restore,
+                    view.audio_pub.paused_republish,
+                ))
+            );
+            std::thread::yield_now();
+        }
+
+        // Subsequent Spacebar Play must succeed cleanly on the restored soloed graph.
+        editor.update(cx, |view, _| view.toggle_play());
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let playing = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                view.audio_status().unwrap().playing.load(Acquire)
+            });
+            if playing {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "spacebar play after paused restore failed: {:?}",
+                editor.read_with(cx, |view, _| (
+                    view.status.clone(),
+                    view.error.as_ref().map(|e| e.to_string()),
+                ))
+            );
+            std::thread::yield_now();
+        }
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.applied_project_revision(), Some(edited_revision));
+            assert!(view.state.as_ref().unwrap().project.tracks()[0].soloed());
         });
         fixture.finish(cx);
     }

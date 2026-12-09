@@ -223,42 +223,52 @@ impl EditorView {
         true
     }
 
+    fn paused_republish_matches_current(
+        &self,
+        project: crate::editor::audio_admission::ProjectRevision,
+        output: u64,
+    ) -> bool {
+        project.generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == project.revision)
+            && self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.output_identity())
+                == Some(output)
+    }
+
     pub(in crate::editor) fn paused_republish_waiting_for_current(&self) -> bool {
         matches!(
             self.audio_pub.paused_republish,
             Some(crate::editor::audio_admission::PausedRepublish::WaitingForPause { project, output, .. })
-                if project.generation == self.project_generation
-                    && self
-                        .state
-                        .as_ref()
-                        .is_some_and(|state| state.revision == project.revision)
-                    && self
-                        .audio
-                        .as_ref()
-                        .and_then(|audio| audio.control.output_identity())
-                        == Some(output)
+                if self.paused_republish_matches_current(project, output)
+        )
+    }
+
+    pub(in crate::editor) fn paused_republish_needs_stopped_restore_for_current(&self) -> bool {
+        matches!(
+            self.audio_pub.paused_republish,
+            Some(crate::editor::audio_admission::PausedRepublish::NeedsStoppedRestore {
+                project,
+                output,
+            }) if self.paused_republish_matches_current(project, output)
         )
     }
 
     pub(in crate::editor) fn paused_republish_blocks_play(&self) -> bool {
-        let current = |project: crate::editor::audio_admission::ProjectRevision, output: u64| {
-            project.generation == self.project_generation
-                && self
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.revision == project.revision)
-                && self
-                    .audio
-                    .as_ref()
-                    .and_then(|audio| audio.control.output_identity())
-                    == Some(output)
-        };
         match self.audio_pub.paused_republish {
-            Some(crate::editor::audio_admission::PausedRepublish::Submitted {
-                project,
-                output,
-                ..
-            }) => current(project, output),
+            Some(
+                crate::editor::audio_admission::PausedRepublish::Submitted {
+                    project, output, ..
+                }
+                | crate::editor::audio_admission::PausedRepublish::NeedsStoppedRestore {
+                    project,
+                    output,
+                },
+            ) => self.paused_republish_matches_current(project, output),
             Some(crate::editor::audio_admission::PausedRepublish::WaitingForPause {
                 project,
                 output,
@@ -267,7 +277,7 @@ impl EditorView {
                 let actual_playing = self
                     .audio_status()
                     .is_some_and(|status| status.playing.load(Acquire));
-                current(project, output)
+                self.paused_republish_matches_current(project, output)
                     && !self.audio_pub.play_intent.desired_playing(actual_playing)
             }
             _ => false,
@@ -278,17 +288,115 @@ impl EditorView {
         matches!(
             self.audio_pub.paused_republish,
             Some(crate::editor::audio_admission::PausedRepublish::Exhausted { project, output })
-                if project.generation == self.project_generation
-                    && self
-                        .state
-                        .as_ref()
-                        .is_some_and(|state| state.revision == project.revision)
-                    && self
-                        .audio
-                        .as_ref()
-                        .and_then(|audio| audio.control.output_identity())
-                        == Some(output)
+                if self.paused_republish_matches_current(project, output)
         )
+    }
+
+    fn paused_stopped_restore_hard_blocked(&self) -> bool {
+        self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.device_panel.gesture.snapshot().is_some()
+            || self.settings.tuning.client.snapshot().is_some()
+            || self.any_recording_blocks_edits()
+            || self.recording.computer_keyboard.input.is_some()
+            || self.audio_pub.recovery.generation().is_some()
+            || self.audio_pub.stopped_playback_restore.is_some()
+            || self.section_launch_waiting()
+            || self.audio_pub.prepared_seek.is_some()
+            || self.audio_pub.latency_rebuild.is_some()
+            || self.has_output_fault_requiring_recovery()
+            || self
+                .audio_status()
+                .is_none_or(|status| status.playing.load(Acquire))
+    }
+
+    fn can_start_paused_stopped_restore(&self) -> bool {
+        !self.paused_stopped_restore_hard_blocked()
+            && !self.edit_pending()
+            && self.audio_pub.pending_audio_commands.is_empty()
+            && self.session_grid.pending_session_ticket.is_none()
+            && self.audio_pub.pending_seek_ticket.is_none()
+            && !self.update_preparing()
+            && self
+                .audio_status()
+                .is_some_and(|status| !status.publication_in_flight())
+    }
+
+    fn start_paused_stopped_restore(
+        &mut self,
+        project: crate::editor::audio_admission::ProjectRevision,
+        output: u64,
+    ) -> bool {
+        if !self.can_start_paused_stopped_restore()
+            || !self.enqueue(Request::RestoreStoppedPlayback)
+        {
+            return false;
+        }
+        self.audio_pub.stopped_playback_restore =
+            Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
+        if self.has_live_vst3_for_restore() {
+            self.audio_pub.vst3_pause_reset_attempted = true;
+        }
+        self.audio_pub.paused_republish =
+            Some(crate::editor::audio_admission::PausedRepublish::Exhausted { project, output });
+        crate::editor::device_panel::vst3_parameters::refresh(self);
+        self.status = "applying audio update at the paused cursor".into();
+        self.error = None;
+        self.wake_poll();
+        true
+    }
+
+    pub(in crate::editor) fn defer_play_with_exhausted_paused_republish_restore(
+        &mut self,
+        frame: u64,
+        note_chase: hex_engine::NoteChase,
+    ) -> bool {
+        let Some(crate::editor::audio_admission::PausedRepublish::Exhausted { project, output }) =
+            self.audio_pub.paused_republish
+        else {
+            return false;
+        };
+        if self.paused_stopped_restore_hard_blocked() {
+            return false;
+        }
+        let started_now = if self.can_start_paused_stopped_restore() {
+            if !self.enqueue(Request::RestoreStoppedPlayback) {
+                return false;
+            }
+            true
+        } else {
+            false
+        };
+        self.device_panel.sampler_edit_resume = None;
+        self.audio_pub.deferred_toggle_play = None;
+        self.audio_pub.deferred_metadata_seek = None;
+        self.cancel_section_launch_wait();
+        self.invalidate_prepared_seek();
+        if started_now {
+            self.audio_pub.stopped_playback_restore =
+                Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
+            if self.has_live_vst3_for_restore() {
+                self.audio_pub.vst3_pause_reset_attempted = true;
+            }
+            crate::editor::device_panel::vst3_parameters::refresh(self);
+        } else {
+            self.audio_pub.paused_republish = Some(
+                crate::editor::audio_admission::PausedRepublish::NeedsStoppedRestore {
+                    project,
+                    output,
+                },
+            );
+        }
+        self.audio_pub.deferred_play = Some((
+            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }),
+            None,
+            self.project_generation,
+        ));
+        self.status = "applying audio update · playback starts when ready".into();
+        self.error = None;
+        self.wake_poll();
+        true
     }
 
     pub(in crate::editor) fn tick_paused_republish(&mut self) -> bool {
@@ -366,21 +474,15 @@ impl EditorView {
             | PausedRepublish::Submitted {
                 project, output, ..
             }
+            | PausedRepublish::NeedsStoppedRestore { project, output }
             | PausedRepublish::Exhausted { project, output } => (project, output),
             PausedRepublish::Unresolved { .. } => return false,
         };
-        if self.project_generation != project.generation
-            || self
-                .state
-                .as_ref()
-                .is_none_or(|state| state.revision != project.revision)
-            || self
-                .audio
-                .as_ref()
-                .and_then(|audio| audio.control.output_identity())
-                != Some(output)
-        {
-            if matches!(republish, PausedRepublish::Submitted { .. }) {
+        if !self.paused_republish_matches_current(project, output) {
+            if matches!(
+                republish,
+                PausedRepublish::Submitted { .. } | PausedRepublish::NeedsStoppedRestore { .. }
+            ) {
                 self.audio_pub.deferred_play = None;
             }
             self.audio_pub.paused_republish = None;
@@ -392,35 +494,19 @@ impl EditorView {
         }
         match republish {
             PausedRepublish::Unresolved { .. } | PausedRepublish::Exhausted { .. } => false,
+            PausedRepublish::NeedsStoppedRestore { .. } => {
+                self.start_paused_stopped_restore(project, output)
+            }
             PausedRepublish::WaitingForPause { audio_revision, .. } => {
-                if self.edit_pending()
-                    || self.persistence.opening_project
-                    || self.persistence.close_prompt_open
-                    || self.persistence.save_dialog_open
-                    || self.device_panel.gesture.snapshot().is_some()
-                    || self.settings.tuning.client.snapshot().is_some()
-                    || self.any_recording_blocks_edits()
-                    || self.recording.computer_keyboard.input.is_some()
+                if self.has_live_vst3_for_restore() {
+                    return self.start_paused_stopped_restore(project, output);
+                }
+                if self.paused_stopped_restore_hard_blocked()
+                    || self.edit_pending()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.session_grid.pending_session_ticket.is_some()
                     || self.audio_pub.pending_seek_ticket.is_some()
-                    || self.audio_pub.recovery.generation().is_some()
-                    || self.audio_pub.stopped_playback_restore.is_some()
-                    || self.section_launch_waiting()
-                    || self.audio_pub.prepared_seek.is_some()
-                    || self.audio_pub.latency_rebuild.is_some()
                 {
-                    return false;
-                }
-                let Some(playing) = self
-                    .audio
-                    .as_ref()
-                    .and_then(|audio| audio.control.status())
-                    .map(|status| status.playing.load(Acquire))
-                else {
-                    return false;
-                };
-                if playing {
                     return false;
                 }
                 if self.enqueue(Request::RepublishPausedPlayback) {
@@ -532,8 +618,28 @@ pub(in crate::editor) fn record_paused_republish_rejection(
     {
         return false;
     }
+    let already_exhausted = matches!(
+        *paused_republish,
+        Some(PausedRepublish::Exhausted {
+            project: previous,
+            output: previous_output,
+        }) if previous == project && previous_output == output
+    );
     let mut changed = false;
-    if reason == hex_engine::PlaybackHandoffRejection::ForeignTailSourcePaused
+    if reason == hex_engine::PlaybackHandoffRejection::ForeignTailSourcePaused {
+        if already_exhausted {
+            *deferred_play = None;
+            changed |= replace_status(status, "stop playback to apply edit");
+            changed |= replace_error(error, reason.message());
+            return changed;
+        }
+        let next = Some(PausedRepublish::NeedsStoppedRestore { project, output });
+        changed |= *paused_republish != next;
+        *paused_republish = next;
+        changed |= replace_status(status, "applying audio update at the paused cursor");
+        return changed;
+    }
+    if already_exhausted
         || matches!(
             *paused_republish,
             Some(
@@ -541,7 +647,7 @@ pub(in crate::editor) fn record_paused_republish_rejection(
                     project: previous,
                     output: previous_output,
                     ..
-                } | PausedRepublish::Exhausted {
+                } | PausedRepublish::NeedsStoppedRestore {
                     project: previous,
                     output: previous_output,
                 }

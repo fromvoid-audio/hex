@@ -51,9 +51,9 @@ pub enum LatencyRebuild {
 
 /// A live canonical edit refused by a held Arrangement gate, a session runtime
 /// conflict, or a paused foreign tail can leave audio on the prior graph. Track
-/// the exact refused revision so pausing republishes it once (or marks it
-/// exhausted when already paused) instead of stranding playback on an older
-/// graph.
+/// the exact refused revision so pausing republishes it once (or restores
+/// stopped playback when paused inheritance cannot clear a foreign tail)
+/// instead of stranding playback on an older graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PausedRepublish<R> {
     Unresolved {
@@ -71,6 +71,10 @@ pub enum PausedRepublish<R> {
         project: ProjectRevision,
         output: u64,
         rejected_audio_revision: u64,
+    },
+    NeedsStoppedRestore {
+        project: ProjectRevision,
+        output: u64,
     },
     Exhausted {
         project: ProjectRevision,

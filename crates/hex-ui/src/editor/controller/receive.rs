@@ -168,6 +168,7 @@ impl EditorView {
             && event.playback.is_none()
         {
             self.audio_pub.stopped_playback_restore = None;
+            self.audio_pub.deferred_play = None;
         }
         if event.project_replaced {
             self.audio_pub.stopped_playback_restore = None;
