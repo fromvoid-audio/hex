@@ -6,12 +6,12 @@
 //! `SessionPlayback` with four named domain owners.
 
 use super::{
-    CurrentPendingCut, MidiOccurrenceSuppression, MutableInstrumentTail, MutableOnsetBuffer,
-    PausedTrackMonitor, PendingSceneFollow, PendingSharedChase, PendingSharedLive,
-    PreparedPeriodicSessionTempo, ReleaseEntry, SESSION_TAIL_GROUP_CAPACITY, SessionClockAnchor,
-    StoppedInputHistory, TrackRoute, analytic_import, browser_audition, device_removal,
-    gain_recording, handoff, meter_capture, multi_output, native_parameter_input, processor_midi,
-    render_work, route_transitions, track_fader,
+    ArrangementJumpCrossfade, CurrentPendingCut, MidiOccurrenceSuppression, MutableInstrumentTail,
+    MutableOnsetBuffer, PausedTrackMonitor, PendingSceneFollow, PendingSharedChase,
+    PendingSharedLive, PreparedPeriodicSessionTempo, ReleaseEntry, SESSION_TAIL_GROUP_CAPACITY,
+    SessionClockAnchor, StoppedInputHistory, TrackRoute, analytic_import, browser_audition,
+    device_removal, gain_recording, handoff, meter_capture, multi_output, native_parameter_input,
+    processor_midi, render_work, route_transitions, track_fader,
 };
 use crate::Frame;
 use hex_project::{BeatTime, MAX_TRACKS, TrackId};
@@ -186,6 +186,7 @@ pub(super) struct DeviceTransitionState {
     pub(super) native_removal: Option<device_removal::PendingNativeRemoval>,
     pub(super) main_pass_delay: Option<hex_lattice::MainPassDelay>,
     pub(super) return_fade: Option<device_removal::ReturnFade>,
+    pub(super) jump_crossfade: Option<ArrangementJumpCrossfade>,
 }
 
 /// Auxiliary callback routers, browser audition, and stream miss-fade state.

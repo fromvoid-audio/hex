@@ -6412,3 +6412,213 @@ fn verified_to_ordinary_handoff_callback_refusal_preserves_active_verified_graph
     drop(publication);
     finish(&mut retirement);
 }
+
+#[test]
+fn quantized_streamed_section_launch_prewarms_destination_and_crossfades_on_time() {
+    let _serial = serial();
+    let page = hex_engine::STREAM_PAGE_FRAMES;
+    let frames = (page * 3) as u64;
+    let project = super::readiness::project_with_frames(frames);
+    let asset = project.assets().next().unwrap().id();
+    // Section A (page 0) is +0.25; Section B (page 2) is -0.5 so an uncrossfaded
+    // cut produces a 0.75 single-sample step click.
+    let wav = stream_fixture::Wav::with_samples(frames.try_into().unwrap(), |index| {
+        if (index as usize) < 2 * page {
+            8192
+        } else {
+            -16_384
+        }
+    });
+    let source = wav.definition(asset, 31);
+    let store = ResidentDeviceAssets::default();
+    let (mut control, mut data, errors, mut retirement) = anchored();
+    control
+        .configure_device_resource_publication_on_control(resource_limits())
+        .unwrap();
+    control
+        .configure_ordinary_streaming_on_control(
+            crate::AudioCandidateDomainReservation {
+                max_retained_data_bytes: 8 * 1024 * 1024,
+                max_construction_peak_data_bytes: 8 * 1024 * 1024,
+            },
+            3,
+            4096,
+        )
+        .unwrap();
+    let domain = control
+        .begin_audio_candidate_domain_preparation(
+            hex_stream::StreamConfig::with_pool_pages(8),
+            vec![source.clone()],
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: 3,
+            },
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match control
+            .poll_audio_candidate_domain_preparation(domain)
+            .unwrap()
+        {
+            crate::AudioCandidateDomainPreparationProgress::Ready => break,
+            crate::AudioCandidateDomainPreparationProgress::Verifying => {}
+            other => panic!("unexpected preparation: {other:?}"),
+        }
+        assert!(std::time::Instant::now() < deadline, "catalog did not seal");
+        std::thread::yield_now();
+    }
+    data.owner_mut()
+        .unwrap()
+        .run(|callback, _| callback.begin_block());
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 9,
+        editor_revision: 1,
+    };
+    let a_revision = control
+        .publish_with_admission_and_source_on_control(
+            compile(&project, source.metadata.clone(), &store),
+            PublicationPolicy::InheritRuntime,
+            context,
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap_or_else(|_| panic!("initial streamed graph"));
+    let mut output = [[0.0; 2]; 256];
+    while control.status.applied_revision.load(Acquire) != a_revision {
+        measured_render(&mut data, &mut output);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    control.command(PlaybackCommand::Play).unwrap();
+    while control.status.position.load(Acquire) < 256 {
+        measured_render(&mut data, &mut output);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let start_pos = control.status.position.load(Acquire);
+    assert!(start_pos < 3_000, "must still be before the 1/32 boundary");
+
+    // Prepare a quantized section jump to cold page 2 (2 * STREAM_PAGE_FRAMES).
+    let destination = (2 * page) as u64;
+    let (base, resources) = compile_with_resources(&project, vec![source.metadata], &store);
+    let revision = Arc::clone(base.prepared_revision().unwrap());
+    let region = hex_project::LoopRegion::new(destination, frames, true).unwrap();
+    let candidate = Playback::from_interactive_arrangement_preroll(
+        hex_engine::SessionPlayback::prepare_section_arrangement_preroll(
+            revision,
+            Some(&resources),
+            region,
+            16_000,
+            &AtomicBool::new(false),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let fence = control.capture_fresh_runtime_fence().unwrap();
+    let b_revision = control
+        .publish_with_admission_and_source_on_control(
+            candidate,
+            PublicationPolicy::InstallQuantizedSeekWhenReady {
+                fence,
+                quantization: hex_engine::LaunchQuantization::ThirtySecond,
+            },
+            context,
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap_or_else(|_| panic!("quantized streamed section publication"));
+
+    // First block schedules the cut at 3_000 and starts prewarming cold page 2.
+    measured_render(&mut data, &mut output);
+    assert_eq!(control.status.applied_revision.load(Acquire), a_revision);
+    // Pump prewarm without advancing playback until cold page 2 is protected in
+    // the candidate role (no wall-clock sleep).
+    let prewarm_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let mut ready = false;
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.advance_ordinary_publication(Some(output.len()));
+            let (deferred, _, domain_pages, _, _, _) = callback.custody.stream_install_parts_mut();
+            if let Some(DeferredPublication::Ordinary(next)) = deferred {
+                assert_eq!(next.scheduled_cut_frame, Some(3_000));
+                ready = next
+                    .streams
+                    .as_mut()
+                    .is_some_and(|streams| streams.prepare_commit(domain_pages).is_ok());
+            }
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < prewarm_deadline,
+            "prewarm_quantized_seek did not protect cold destination page before cut"
+        );
+        std::thread::yield_now();
+    }
+    // Advance up to the block immediately before 3_000.
+    while control.status.position.load(Acquire) + 512 < 3_000 {
+        measured_render(&mut data, &mut output);
+        assert_eq!(control.status.applied_revision.load(Acquire), a_revision);
+    }
+
+    // Cross the exact 3_000-frame boundary and capture the seam PCM.
+    let mut seam = Vec::new();
+    let mut switched_at_block = None;
+    for block in 0..8 {
+        measured_render(&mut data, &mut output);
+        assert!(
+            !control.status.stream_buffering.load(Acquire),
+            "prewarmed quantized section launch must never buffer"
+        );
+        seam.extend_from_slice(&output);
+        if switched_at_block.is_none()
+            && control.status.applied_revision.load(Acquire) == b_revision
+        {
+            switched_at_block = Some(block);
+        }
+    }
+    assert!(
+        switched_at_block.is_some_and(|block| block <= 2),
+        "quantized streamed launch must land on the exact 3_000 boundary without missing the beat: {switched_at_block:?}"
+    );
+    let max_step = seam
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_step < 0.05,
+        "quantized streamed cut must crossfade smoothly (got max step {max_step})"
+    );
+    assert_eq!(
+        *seam.last().unwrap(),
+        [-0.5, -0.5],
+        "destination section must settle at full level after crossfade"
+    );
+
+    assert!(control.retire_audio_candidate_domain(domain));
+    control.request_shutdown();
+    loop {
+        measured_render(&mut data, &mut output);
+        control.reclaim();
+        if let Some(report) = control.recover_audio_candidate_domain(domain) {
+            assert!(report.worker_joined && report.accounting_complete);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "source reclamation");
+        std::thread::yield_now();
+    }
+    assert_eq!(control.unreturned_resident_graphs_on_control(), Some(0));
+    drop(data);
+    drop(errors);
+    let mut backend = Some(());
+    let mut pending = false;
+    let mut disposed = false;
+    let _ = crate::lifecycle::test_dispose_backend(
+        &mut backend,
+        &mut pending,
+        &mut disposed,
+        &mut retirement,
+        |_| Ok(()),
+    )
+    .unwrap();
+    finish(&mut retirement);
+}

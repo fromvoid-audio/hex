@@ -154,6 +154,12 @@ impl SessionPlayback {
                             ),
                         )?;
                     }
+                    quantized_jump::apply_or_record_track_source(
+                        &mut self.scratch.routes[index],
+                        self.device_transitions.jump_crossfade,
+                        ctx.performance_frame,
+                        audio,
+                    );
                 } else {
                     audio.fill([0.0; 2]);
                 }

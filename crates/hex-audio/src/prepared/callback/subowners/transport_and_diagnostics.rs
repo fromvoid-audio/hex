@@ -8,6 +8,7 @@ pub(in crate::prepared) struct TransportAndDiagnostics {
     commands: Consumer<QueuedCommand>,
     status: Arc<Status>,
     audible_clock: audible_clock::AudibleClock,
+    last_install_kept_audible_clock: bool,
     recovery_position_frozen: bool,
     recovery_seek_pending: Option<u64>,
     device_fault_stopped: bool,
@@ -32,6 +33,7 @@ impl TransportAndDiagnostics {
             commands,
             status,
             audible_clock: audible_clock::AudibleClock::new(),
+            last_install_kept_audible_clock: false,
             recovery_position_frozen: false,
             recovery_seek_pending: None,
             device_fault_stopped: false,
@@ -55,6 +57,16 @@ impl TransportAndDiagnostics {
     #[inline]
     pub fn set_host_callback_entry(&mut self, entry: Option<Instant>) {
         self.host_callback_entry = entry;
+    }
+
+    #[inline]
+    pub fn last_install_kept_audible_clock(&self) -> bool {
+        self.last_install_kept_audible_clock
+    }
+
+    #[inline]
+    pub fn set_last_install_kept_audible_clock(&mut self, kept: bool) {
+        self.last_install_kept_audible_clock = kept;
     }
 
     #[inline]

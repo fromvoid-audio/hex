@@ -83,6 +83,9 @@ impl SessionPlayback {
                     SourceStage::audio(self.aux_routers.browser_audition.voices.for_track(&route)),
                 )?;
             }
+            if let Some(&last) = audio.last() {
+                quantized_jump::record_track_source_frame(&mut self.scratch.routes[index], last);
+            }
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
                 for (i, (dst, src)) in audio
                     .iter_mut()

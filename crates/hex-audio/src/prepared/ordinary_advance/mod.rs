@@ -45,8 +45,9 @@ impl Callback {
             return;
         }
         if !self.scheduled_publication_due() {
-            if frames.is_some_and(|frames| frames != 0) {
+            if let Some(frames) = frames.filter(|&frames| frames != 0) {
                 self.prewarm_tempo_cut();
+                self.prewarm_quantized_seek(frames);
             }
             return;
         }

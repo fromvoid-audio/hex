@@ -56,6 +56,7 @@ impl SessionPlayback {
             });
         let can_parallel_tracks = ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
             && (min_tasks..=crate::wave_executor::MAX_WAVE_TASKS).contains(&range_len)
+            && !self.jump_crossfade_active(ctx.chunk_timing.performance_frame)
             && wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
         if !can_parallel_tracks {
             return Ok((false, staged_slots));
@@ -299,6 +300,9 @@ impl SessionPlayback {
                 pages.as_deref_mut(),
                 SourceStage::Audio,
             )?;
+            if let Some(&last) = render_output.last() {
+                quantized_jump::record_track_source_frame(&mut self.scratch.routes[index], last);
+            }
             track.apply_instrument_input_gain(render_output);
             if self.telemetry.device_metering {
                 track.instrument_meter.observe_input(render_output);
@@ -461,6 +465,9 @@ impl SessionPlayback {
             pages,
             SourceStage::Whole,
         )?;
+        if let Some(&last) = render_output.last() {
+            quantized_jump::record_track_source_frame(&mut self.scratch.routes[index], last);
+        }
         if metered_instrument {
             track.instrument_meter.observe_mixed(
                 render_output,
