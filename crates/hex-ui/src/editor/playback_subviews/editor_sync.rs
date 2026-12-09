@@ -91,6 +91,53 @@ impl EditorView {
         })
     }
 
+    pub(in crate::editor) fn sync_metronome_subview(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let enabled = self.metronome_enabled();
+        let pending = self.metronome_pending();
+        let playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+        let phase = self
+            .state
+            .as_ref()
+            .map_or(MetronomeBeatPhase::Left, |state| {
+                metronome_beat_phase(
+                    enabled,
+                    playing,
+                    self.audible_cursor_position(),
+                    state.project.tempo_map(),
+                    state.project.meter_map(),
+                )
+            });
+        let next = MetronomeVisualState {
+            pending,
+            phase,
+            action_style: theme::action_style(active_theme),
+            icon_color: active_theme.color(if enabled {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Muted
+            }),
+        };
+        let entity = self.audio_pub.playback_subviews.metronome.clone();
+        let changed = entity.update(cx, |view, cx| {
+            let changed = view.sync(next);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && notify {
+            self.audio_pub.playback_subviews.mark_tick_activity();
+        }
+        changed
+    }
+
     pub(in crate::editor) fn sync_cpu_meter_subview(
         &self,
         cx: &mut Context<Self>,
@@ -289,10 +336,45 @@ impl EditorView {
         let mut any = false;
         any |= self.sync_edit_cursor_subview(cx, notify);
         any |= self.sync_playhead_and_position_subviews(cx, notify);
+        any |= self.sync_metronome_subview(cx, notify);
         any |= self.sync_cpu_meter_subview(cx, notify);
         any |= self.sync_output_meter_subview(cx, notify);
         any |= self.sync_live_meters_subview(cx, notify);
         any
+    }
+
+    /// Metronome toggle and beat-blink indicator for the transport left zone.
+    pub(in crate::editor) fn transport_metronome_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
+            return div()
+                .relative()
+                .w(px(crate::editor::header::CONTROL_SIZE))
+                .h(px(crate::editor::header::CONTROL_SIZE))
+                .flex_shrink_0()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.metronome = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element();
+        }
+        self.sync_metronome_subview(cx, false);
+        self.audio_pub
+            .playback_subviews
+            .metronome
+            .clone()
+            .into_any_element()
     }
 
     /// Position readout element for the transport center zone.

@@ -117,6 +117,7 @@ pub(super) struct FocalHeaderSlot {
 #[derive(Default)]
 pub(super) struct PlaybackOverlaySlots {
     pub(super) position_readout: Option<Bounds<Pixels>>,
+    pub(super) metronome: Option<Bounds<Pixels>>,
     pub(super) cpu_meter: Option<Bounds<Pixels>>,
     pub(super) output_meter: Option<Bounds<Pixels>>,
     pub(super) arrangement_body: Option<LaneBounds>,
@@ -136,6 +137,7 @@ pub(super) struct PlaybackOverlaySlots {
 impl PlaybackOverlaySlots {
     pub(super) fn begin_render(&mut self) {
         self.position_readout = None;
+        self.metronome = None;
         self.cpu_meter = None;
         self.output_meter = None;
         self.arrangement_body = None;
@@ -171,11 +173,15 @@ pub(super) use playhead_views::{
     ArrangementEditCursorView, ArrangementPlayheadView, AudioDetailPlayheadView,
     DeviceOverlaysView, FocalHeadersView, PianoRollPlayheadView,
 };
-pub(super) use transport_views::{CpuMeterView, OutputMeterView, TransportReadoutView};
+pub(super) use transport_views::{
+    CpuMeterView, MetronomeBeatPhase, MetronomeView, MetronomeVisualState, OutputMeterView,
+    TransportReadoutView, metronome_beat_phase,
+};
 
 /// Sibling playback overlay hosting all isolated 60 Hz playback entities.
 pub(super) struct PlaybackOverlayView {
     position_readout: Entity<TransportReadoutView>,
+    metronome: Entity<MetronomeView>,
     cpu_meter: Entity<CpuMeterView>,
     output_meter: Entity<OutputMeterView>,
     arrangement_edit_cursor: Entity<ArrangementEditCursorView>,
@@ -198,6 +204,7 @@ impl Render for PlaybackOverlayView {
             self.live_meters.clone().into_any_element(),
             self.device_overlays.clone().into_any_element(),
             self.position_readout.clone().into_any_element(),
+            self.metronome.clone().into_any_element(),
             self.cpu_meter.clone().into_any_element(),
             self.output_meter.clone().into_any_element(),
         ])
@@ -300,6 +307,7 @@ pub(super) struct PlaybackSubviews {
     pub(super) window_controls: crate::window_chrome::WindowsControlHitboxCache,
     pub(super) hosted: bool,
     pub(super) position_readout: Entity<TransportReadoutView>,
+    pub(super) metronome: Entity<MetronomeView>,
     pub(super) cpu_meter: Entity<CpuMeterView>,
     pub(super) output_meter: Entity<OutputMeterView>,
     pub(super) arrangement_edit_cursor: Entity<ArrangementEditCursorView>,
@@ -321,6 +329,14 @@ impl PlaybackSubviews {
         let cache_editor_view = Rc::new(Cell::new(false));
         let position_readout = cx.new(|_| {
             TransportReadoutView::new(
+                Rc::clone(&slots),
+                Rc::clone(&use_sibling_overlay),
+                active_theme,
+            )
+        });
+        let metronome = cx.new(|_| {
+            MetronomeView::new(
+                editor.clone(),
                 Rc::clone(&slots),
                 Rc::clone(&use_sibling_overlay),
                 active_theme,
@@ -357,6 +373,7 @@ impl PlaybackSubviews {
         });
         let overlay = cx.new(|_| PlaybackOverlayView {
             position_readout: position_readout.clone(),
+            metronome: metronome.clone(),
             cpu_meter: cpu_meter.clone(),
             output_meter: output_meter.clone(),
             arrangement_edit_cursor: arrangement_edit_cursor.clone(),
@@ -374,6 +391,7 @@ impl PlaybackSubviews {
             window_controls: crate::window_chrome::WindowsControlHitboxCache::default(),
             hosted: false,
             position_readout,
+            metronome,
             cpu_meter,
             output_meter,
             arrangement_edit_cursor,
@@ -406,6 +424,7 @@ impl PlaybackSubviews {
     pub(super) fn subview_render_counts(&self, cx: &gpui::App) -> SubviewRenderCounts {
         SubviewRenderCounts {
             position_readout: self.position_readout.read(cx).render_count,
+            metronome: self.metronome.read(cx).render_count,
             cpu_meter: self.cpu_meter.read(cx).render_count,
             output_meter: self.output_meter.read(cx).render_count,
             arrangement_edit_cursor: self.arrangement_edit_cursor.read(cx).render_count,
@@ -422,6 +441,7 @@ impl PlaybackSubviews {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SubviewRenderCounts {
     pub(super) position_readout: usize,
+    pub(super) metronome: usize,
     pub(super) cpu_meter: usize,
     pub(super) output_meter: usize,
     pub(super) arrangement_edit_cursor: usize,

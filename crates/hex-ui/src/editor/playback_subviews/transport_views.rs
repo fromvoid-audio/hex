@@ -1,5 +1,225 @@
-//! Isolated transport readout, CPU meter, and status-bar output meter subviews.
+//! Isolated transport readout, metronome beat icon, CPU meter, and status-bar output meter subviews.
 use super::*;
+
+const METRONOME_RECT_WIDTH: f32 = 5.0;
+const METRONOME_RECT_HEIGHT: f32 = 8.0;
+const METRONOME_RECT_GAP: f32 = 2.0;
+
+/// Which of the two metronome indicator rectangles is currently filled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::editor) enum MetronomeBeatPhase {
+    /// Left rectangle filled, right rectangle outlined (resting and even pulses: beat 1, 3, ...).
+    #[default]
+    Left,
+    /// Left rectangle outlined, right rectangle filled (odd pulses: beat 2, 4, ...).
+    Right,
+}
+
+/// Visual snapshot for [`MetronomeView`]; identical consecutive states skip repainting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor) struct MetronomeVisualState {
+    pub(super) pending: bool,
+    pub(super) phase: MetronomeBeatPhase,
+    pub(super) action_style: hex_widgets::ActionStyle,
+    pub(super) icon_color: u32,
+}
+
+/// Compute which of the two metronome indicator rectangles is filled at `frame`.
+///
+/// Matches `hex_engine::playback::metronome`'s click clock: denominator beats
+/// start at each meter marker (`ordinal = 0`, left filled) and alternate on
+/// every subsequent pulse while the metronome is enabled and playback is
+/// running. Resets to [`MetronomeBeatPhase::Left`] when disabled or stopped.
+pub(in crate::editor) fn metronome_beat_phase(
+    enabled: bool,
+    playing: bool,
+    frame: u64,
+    tempo_map: &hex_project::TempoMap,
+    meter_map: &hex_project::MeterMap,
+) -> MetronomeBeatPhase {
+    if !enabled || !playing {
+        return MetronomeBeatPhase::Left;
+    }
+    let Ok(beat) = tempo_map.frame_to_beat(frame) else {
+        return MetronomeBeatPhase::Left;
+    };
+    let points = meter_map.points();
+    let index = points
+        .partition_point(|point| point.beat().raw() <= beat.raw())
+        .saturating_sub(1);
+    let Some(point) = points.get(index) else {
+        return MetronomeBeatPhase::Left;
+    };
+    let denominator = u64::from(point.meter().denominator());
+    if denominator == 0 {
+        return MetronomeBeatPhase::Left;
+    }
+    let step = (4_u64 * hex_project::BeatTime::ONE.raw()) / denominator;
+    if step == 0 {
+        return MetronomeBeatPhase::Left;
+    }
+    let delta = beat.raw().saturating_sub(point.beat().raw());
+    let mut ordinal = delta / step;
+    // Align with `hex_engine::playback::metronome` on rounded boundary frames
+    // where `beat_to_frame(next_pulse) == frame` while `frame_to_beat(frame)`
+    // rounds slightly below `next_pulse`.
+    let next_raw =
+        u128::from(point.beat().raw()) + u128::from(ordinal).saturating_add(1) * u128::from(step);
+    if let Some(next_marker) = points.get(index + 1)
+        && u128::from(next_marker.beat().raw()) <= next_raw
+    {
+        if tempo_map
+            .beat_to_frame(next_marker.beat())
+            .is_ok_and(|marker_frame| marker_frame <= frame)
+        {
+            return MetronomeBeatPhase::Left;
+        }
+    } else if let Ok(next_raw) = u64::try_from(next_raw)
+        && tempo_map
+            .beat_to_frame(hex_project::BeatTime::from_raw(next_raw))
+            .is_ok_and(|pulse_frame| pulse_frame <= frame)
+    {
+        ordinal = ordinal.saturating_add(1);
+    }
+    if ordinal.is_multiple_of(2) {
+        MetronomeBeatPhase::Left
+    } else {
+        MetronomeBeatPhase::Right
+    }
+}
+
+fn metronome_rect(filled: bool, color: u32, selector: &'static str) -> Div {
+    let rect = div()
+        .debug_selector(move || selector.into())
+        .w(px(METRONOME_RECT_WIDTH))
+        .h(px(METRONOME_RECT_HEIGHT))
+        .rounded(px(1.0))
+        .border_1()
+        .border_color(rgb(color));
+    if filled { rect.bg(rgb(color)) } else { rect }
+}
+
+/// Isolated toolbar metronome toggle (`toggle metronome`) with two blinking beat rects.
+pub(in crate::editor) struct MetronomeView {
+    editor: WeakEntity<EditorView>,
+    state: MetronomeVisualState,
+    slots: Rc<RefCell<PlaybackOverlaySlots>>,
+    use_sibling_overlay: Rc<Cell<bool>>,
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) render_count: usize,
+}
+
+impl MetronomeView {
+    pub(super) fn new(
+        editor: WeakEntity<EditorView>,
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        use_sibling_overlay: Rc<Cell<bool>>,
+        theme: impl theme::ThemeSource,
+    ) -> Self {
+        let active_theme = theme.active_theme();
+        Self {
+            editor,
+            state: MetronomeVisualState {
+                pending: false,
+                phase: MetronomeBeatPhase::Left,
+                action_style: theme::action_style(active_theme),
+                icon_color: active_theme.color(theme::PaletteRole::Muted),
+            },
+            slots,
+            use_sibling_overlay,
+            #[cfg(all(test, feature = "ui-test-support"))]
+            render_count: 0,
+        }
+    }
+
+    pub(super) fn sync(&mut self, next: MetronomeVisualState) -> bool {
+        if self.state == next {
+            return false;
+        }
+        self.state = next;
+        true
+    }
+}
+
+impl Render for MetronomeView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "ui-test-support"))]
+        {
+            self.render_count = self.render_count.saturating_add(1);
+        }
+        let left_filled = self.state.phase == MetronomeBeatPhase::Left;
+        let right_filled = !left_filled;
+        let icon_color = self.state.icon_color;
+        let editor = self.editor.clone();
+        let button = hex_widgets::action_surface(self.state.action_style)
+            .id("toggle metronome")
+            .debug_selector(|| "toggle metronome".into())
+            .when(cfg!(target_os = "windows"), |el| el.occlude())
+            .w(px(crate::editor::header::CONTROL_SIZE))
+            .h(px(crate::editor::header::CONTROL_SIZE))
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+            .opacity(if self.state.pending { 0.45 } else { 1.0 })
+            .tooltip(|_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: "toggle metronome · §".into(),
+                })
+                .into()
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = editor.update(cx, |view, cx| {
+                    view.toggle_metronome();
+                    cx.notify();
+                });
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(METRONOME_RECT_GAP))
+                    .child(metronome_rect(
+                        left_filled,
+                        icon_color,
+                        if left_filled {
+                            "metronome-beat-left-filled"
+                        } else {
+                            "metronome-beat-left-outline"
+                        },
+                    ))
+                    .child(metronome_rect(
+                        right_filled,
+                        icon_color,
+                        if right_filled {
+                            "metronome-beat-right-filled"
+                        } else {
+                            "metronome-beat-right-outline"
+                        },
+                    )),
+            );
+        if !self.use_sibling_overlay.get() {
+            return button.into_any_element();
+        }
+        let Some(bounds) = self
+            .slots
+            .try_borrow()
+            .ok()
+            .and_then(|slots| slots.metronome)
+        else {
+            return div().into_any_element();
+        };
+        div()
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .children([button])
+            .into_any_element()
+    }
+}
 
 /// Isolated transport position readout (`project position`).
 pub(in crate::editor) struct TransportReadoutView {
@@ -507,5 +727,151 @@ mod lazy_sync_tests {
                 right: 0.5
             }
         ));
+    }
+
+    #[test]
+    fn metronome_beat_phase_alternates_on_beats_and_resets_when_off_or_stopped() {
+        use hex_project::{BeatTime, Meter, MeterMap, MeterPoint, Tempo, TempoMap};
+
+        let tempo_120 = TempoMap::constant(48_000, Tempo::new(120_000_000).unwrap()).unwrap();
+        let common = MeterMap::common_time();
+
+        // Off or stopped always rests on Left, even when positioned on an odd beat.
+        for frame in [0_u64, 24_000, 48_000, 72_000] {
+            assert_eq!(
+                metronome_beat_phase(false, true, frame, &tempo_120, &common),
+                MetronomeBeatPhase::Left
+            );
+            assert_eq!(
+                metronome_beat_phase(true, false, frame, &tempo_120, &common),
+                MetronomeBeatPhase::Left
+            );
+        }
+
+        // Enabled and playing in 4/4 at 120 BPM (24,000 frames per quarter-note beat).
+        assert_eq!(
+            metronome_beat_phase(true, true, 0, &tempo_120, &common),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 23_999, &tempo_120, &common),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 24_000, &tempo_120, &common),
+            MetronomeBeatPhase::Right
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 47_999, &tempo_120, &common),
+            MetronomeBeatPhase::Right
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 48_000, &tempo_120, &common),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 72_000, &tempo_120, &common),
+            MetronomeBeatPhase::Right
+        );
+
+        // Odd meter (3/4) keeps swapping across barlines rather than repeating Left twice.
+        let three_four = MeterMap::new(vec![MeterPoint::new(
+            BeatTime::ZERO,
+            Meter::new(3, 4).unwrap(),
+        )])
+        .unwrap();
+        let expected_three_four = [
+            MetronomeBeatPhase::Left,
+            MetronomeBeatPhase::Right,
+            MetronomeBeatPhase::Left,
+            MetronomeBeatPhase::Right,
+            MetronomeBeatPhase::Left,
+            MetronomeBeatPhase::Right,
+        ];
+        for (beat, expected) in expected_three_four.into_iter().enumerate() {
+            assert_eq!(
+                metronome_beat_phase(true, true, beat as u64 * 24_000, &tempo_120, &three_four),
+                expected,
+                "3/4 beat {beat}"
+            );
+        }
+
+        // Compound denominator (6/8) swaps on eighth-note beats (12,000 frames at 120 BPM).
+        let six_eight = MeterMap::new(vec![MeterPoint::new(
+            BeatTime::ZERO,
+            Meter::new(6, 8).unwrap(),
+        )])
+        .unwrap();
+        assert_eq!(
+            metronome_beat_phase(true, true, 0, &tempo_120, &six_eight),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 12_000, &tempo_120, &six_eight),
+            MetronomeBeatPhase::Right
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 24_000, &tempo_120, &six_eight),
+            MetronomeBeatPhase::Left
+        );
+
+        // Mid-song meter marker resets the phase cleanly to Left on the marker downbeat.
+        let meter_change = MeterMap::new(vec![
+            MeterPoint::new(BeatTime::ZERO, Meter::new(3, 4).unwrap()),
+            MeterPoint::new(
+                BeatTime::from_quarters(3).unwrap(),
+                Meter::new(4, 4).unwrap(),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            metronome_beat_phase(true, true, 48_000, &tempo_120, &meter_change),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 72_000, &tempo_120, &meter_change),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, 96_000, &tempo_120, &meter_change),
+            MetronomeBeatPhase::Right
+        );
+
+        // Non-integer-frame tempo aligns with the exact `beat_to_frame` boundary.
+        let tempo_127 = TempoMap::constant(48_000, Tempo::new(127_000_000).unwrap()).unwrap();
+        let beat_one_frame = tempo_127.beat_to_frame(BeatTime::ONE).unwrap();
+        assert_eq!(
+            metronome_beat_phase(true, true, beat_one_frame - 1, &tempo_127, &common),
+            MetronomeBeatPhase::Left
+        );
+        assert_eq!(
+            metronome_beat_phase(true, true, beat_one_frame, &tempo_127, &common),
+            MetronomeBeatPhase::Right
+        );
+    }
+
+    #[test]
+    fn metronome_view_sync_skips_unchanged_state() {
+        let slots = Rc::new(RefCell::new(PlaybackOverlaySlots::default()));
+        let use_overlay = Rc::new(Cell::new(false));
+        let active_theme = theme::ActiveTheme::from_preferences(ThemePreferences::default());
+        let mut view =
+            MetronomeView::new(WeakEntity::new_invalid(), slots, use_overlay, active_theme);
+        let initial = view.state;
+        assert!(!view.sync(initial));
+
+        let enabled_left = MetronomeVisualState {
+            icon_color: active_theme.color(theme::PaletteRole::Primary),
+            ..initial
+        };
+        assert!(view.sync(enabled_left));
+        assert!(!view.sync(enabled_left));
+
+        let enabled_right = MetronomeVisualState {
+            phase: MetronomeBeatPhase::Right,
+            ..enabled_left
+        };
+        assert!(view.sync(enabled_right));
+        assert!(!view.sync(enabled_right));
     }
 }
