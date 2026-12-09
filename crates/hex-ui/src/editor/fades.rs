@@ -31,11 +31,14 @@ impl EditorView {
             return;
         }
         let fade = clip.retained_fade();
+        let Ok(local) = clip.visible_corner_fade(state.project.tempo_map()) else {
+            return;
+        };
         let step = fade_step_frames(state.project.sample_rate());
         let (current, opposite) = if fade_in {
-            (fade.fade_in(), fade.fade_out())
+            (local.fade_in(), local.fade_out())
         } else {
-            (fade.fade_out(), fade.fade_in())
+            (local.fade_out(), local.fade_in())
         };
         let Some((next, opposite)) = adjusted_fades(current, opposite, duration, step, increase)
         else {
@@ -53,9 +56,6 @@ impl EditorView {
         {
             return;
         }
-        let Ok(local) = fade.reanchor_to_corners(duration) else {
-            return;
-        };
         let Ok(next) = ClipFade::new(duration, 0, fade_in.min(duration), fade_out.min(duration))
             .and_then(|next| {
                 next.with_shape(0, 0, local.in_curve(), local.out_curve())?

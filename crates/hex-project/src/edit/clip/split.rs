@@ -80,8 +80,9 @@ fn apply_split_audio_edit_fades(
     if !preserve_outer {
         return Ok((left, right));
     }
+    let visible_fade = original.visible_corner_fade(tempo)?;
     let (left_fade, right_fade) =
-        original_fade.split_at_corners(original.duration, left.duration)?;
+        visible_fade.split_at_corners(original.duration, left.duration)?;
     let left = left.with_authored_outer_fade(tempo, left_fade)?;
     let right = right.with_authored_outer_fade(tempo, right_fade)?;
     Ok((left, right))
@@ -239,8 +240,8 @@ fn cuts_silent_tail(clip: &Clip, frame: u64) -> bool {
             .is_some_and(|offset| offset >= clip.source_length && offset < clip.duration)
 }
 
-/// Retain the processed source within one interval. A legacy root fade belongs
-/// to the source read by section edits and grouping, including later repeats.
+/// Retain the processed source within one interval for arrangement section edits.
+/// Preserves the original fade clock and position across section boundaries.
 pub(crate) fn retained_audio_fragment(
     victim: &Clip,
     start: u64,
@@ -248,6 +249,32 @@ pub(crate) fn retained_audio_fragment(
     id: ClipId,
     tempo: &crate::TempoMap,
 ) -> Result<Clip, Invalid> {
+    let original_end = validate_fragment_interval(victim, start, end)?;
+    if victim.audio_edit().is_some_and(|edit| {
+        edit.domain.fade_clock == crate::AudioClipFadeClock::Outer || !edit.domain.fade.is_neutral()
+    }) {
+        let mut fragment = crate::audio_edit::retained_source_interval(victim, start, end, tempo)?;
+        fragment.id = id;
+        return Ok(fragment);
+    }
+    split_audio_fragment_bounds(victim, start, end, original_end, id, tempo)
+}
+
+/// Crop an audio clip to `[start, end)` through the typed split law for
+/// arrangement time-range deletes and clip overwrites: surviving outer ramps
+/// stay anchored to the fragment's corners and newly cut edges start neutral.
+pub(crate) fn split_audio_fragment(
+    victim: &Clip,
+    start: u64,
+    end: u64,
+    id: ClipId,
+    tempo: &crate::TempoMap,
+) -> Result<Clip, Invalid> {
+    let original_end = validate_fragment_interval(victim, start, end)?;
+    split_audio_fragment_bounds(victim, start, end, original_end, id, tempo)
+}
+
+fn validate_fragment_interval(victim: &Clip, start: u64, end: u64) -> Result<u64, Invalid> {
     let original_end = victim
         .start
         .checked_add(victim.duration)
@@ -257,13 +284,17 @@ pub(crate) fn retained_audio_fragment(
             "retained audio interval is outside its source clip",
         ));
     }
-    if victim.audio_edit().is_some_and(|edit| {
-        edit.domain.fade_clock == crate::AudioClipFadeClock::Outer || !edit.domain.fade.is_neutral()
-    }) {
-        let mut fragment = crate::audio_edit::retained_source_interval(victim, start, end, tempo)?;
-        fragment.id = id;
-        return Ok(fragment);
-    }
+    Ok(original_end)
+}
+
+fn split_audio_fragment_bounds(
+    victim: &Clip,
+    start: u64,
+    end: u64,
+    original_end: u64,
+    id: ClipId,
+    tempo: &crate::TempoMap,
+) -> Result<Clip, Invalid> {
     // A raw one-shot can outlive its audible source. Its silent suffix cannot
     // be represented by advancing a raw source offset past that interval; crop
     // the existing retained domain instead, preserving silence and root fades.

@@ -303,7 +303,7 @@ pub(super) fn apply_with_cuts(
                     let id = if index == 0 { original.id() } else { ClipId(0) };
                     push(
                         &mut row.audio,
-                        crate::edit::retained_audio_fragment(original, start, end, id, tempo)?,
+                        crate::edit::split_audio_fragment(original, start, end, id, tempo)?,
                     )?;
                 }
             } else {
