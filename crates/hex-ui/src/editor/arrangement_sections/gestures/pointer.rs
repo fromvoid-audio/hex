@@ -505,7 +505,6 @@ impl EditorView {
         self.interaction.time_selection = None;
         self.interaction.time_selection_project_scope = false;
         self.cancel_time_selection_gesture();
-        self.sync_section_focus_cursor_checkpoint();
     }
     pub(in crate::editor) fn place_section_cursor_at_main_point(&mut self, beat: BeatTime) {
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {

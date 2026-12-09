@@ -247,13 +247,6 @@ impl Sections {
             self.selected.as_slice()
         }
     }
-    /// Focus a single section while keeping track, clip, and time selections intact.
-    pub(super) fn select_single(&mut self, id: SectionId) {
-        self.selected = Some(id);
-        self.selection.clear();
-        self.selection.push(id);
-        self.anchor = Some(id);
-    }
     pub(super) fn held(&self) -> bool {
         self.gesture.is_some()
     }
