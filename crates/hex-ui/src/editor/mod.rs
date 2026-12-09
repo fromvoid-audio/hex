@@ -497,6 +497,7 @@ actions!(
         DeleteClip,
         DeleteSectionMarker,
         GroupSelection,
+        ConsolidateSelection,
         RenameClip,
         RenameTrack,
         SelectPreviousReturn,

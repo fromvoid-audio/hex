@@ -532,3 +532,142 @@ fn g_retains_a_repeated_audio_group_and_selects_its_one_result(cx: &mut TestAppC
         );
     });
 }
+
+#[gpui::test]
+fn secondary_g_and_alt_g_consolidate_audio_into_one_flat_clip_and_follow_undo_redo(
+    cx: &mut TestAppContext,
+) {
+    for shortcut in ["secondary-g", "alt-g"] {
+        let (_files, handle, editor, clips) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        click(&mut visual, clips[0], false);
+        click(&mut visual, clips[1], true);
+        let before = editor.read_with(&visual, |view, _| {
+            view.state.as_ref().unwrap().project.snapshot()
+        });
+        let assets_before = editor.read_with(&visual, |view, _| {
+            view.state.as_ref().unwrap().project.assets().count()
+        });
+        visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+        visual.simulate_keystrokes(shortcut);
+        pump(&editor, &mut visual);
+        let consolidated = editor.read_with(&visual, |view, _| {
+            assert!(
+                view.error.is_none(),
+                "{shortcut} consolidate failed: {:?}",
+                view.error
+            );
+            let project = &view.state.as_ref().unwrap().project;
+            let selected = view.selected_clip.expect("consolidated clip selected");
+            assert_eq!(view.selected_clip_ids(), vec![selected]);
+            assert_eq!(project.tracks()[0].clips().len(), 2);
+            let clip = project.clip(selected).unwrap();
+            assert!(
+                !clip.has_retained_audio_roots(),
+                "{shortcut} must produce one flat bounced audio clip, not a non-destructive group"
+            );
+            assert!(!clip.looping());
+            assert_eq!(project.assets().count(), assets_before + 1);
+            assert!(project.clip(clips[0]).is_none());
+            assert!(project.clip(clips[1]).is_none());
+            assert!(project.clip(clips[2]).is_some());
+            selected
+        });
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let restored = view.state.as_ref().unwrap().project.snapshot();
+            let mut expected = before;
+            expected.next_id = restored.next_id;
+            assert_eq!(restored, expected);
+            let mut expected_selected = vec![clips[0], clips[1]];
+            expected_selected.sort();
+            assert_eq!(view.selected_clip_ids(), expected_selected);
+        });
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_clip, Some(consolidated));
+            assert_eq!(view.selected_clip_ids(), vec![consolidated]);
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(consolidated)
+                    .is_some()
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn secondary_g_consolidates_single_audio_clip_and_midi_clips(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let source = clips[0];
+    click(&mut visual, source, false);
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+    visual.simulate_keystrokes("secondary-g");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let selected = view.selected_clip.unwrap();
+        assert_ne!(selected, source);
+        let clip = view.state.as_ref().unwrap().project.clip(selected).unwrap();
+        assert!(!clip.has_retained_audio_roots());
+        assert!(!clip.looping());
+    });
+
+    // MIDI clips consolidate into one clean flat MIDI clip.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let midi_track = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    for start in [BeatTime::ZERO, BeatTime::from_raw(3 << 32)] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: midi_track,
+                    start,
+                    length: BeatTime::ONE,
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+    }
+    let midi_clips: Vec<_> = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(midi_track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(|c| c.id())
+            .collect()
+    });
+    click(&mut visual, midi_clips[0], false);
+    click(&mut visual, midi_clips[1], true);
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+    visual.simulate_keystrokes("secondary-g");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        let track = project.track(midi_track).unwrap();
+        assert_eq!(track.midi_clips().len(), 1);
+        let merged = &track.midi_clips()[0];
+        assert_eq!(merged.start(), BeatTime::ZERO);
+        assert_eq!(merged.length(), BeatTime::from_raw(4 << 32));
+        assert_eq!(view.selected_clip, Some(merged.id()));
+    });
+}

@@ -529,3 +529,112 @@ fn inactive_group_keeps_latent_audio_and_activation_after_render() {
         &expected,
     );
 }
+
+#[test]
+fn consolidate_bakes_processed_audio_and_mixed_mutes_into_one_flat_clip_keeping_track_fx_live() {
+    let (folder, mut s, track, group, extra, paths) = audio_fixture(48_000);
+    let inner_event = s.project().clip(group).unwrap().audio_events().events[1].id;
+    // Deactivate one inner audio event AND deactivate `extra`: consolidate must
+    // still succeed, baking muted material as silence while preserving live track FX.
+    s.command(Command::from(hex_project::ClipCommand::EditAudioEvents {
+        clip: group,
+        operation: hex_project::AudioEventEdit::SetActive {
+            events: vec![inner_event],
+            active: false,
+        },
+    }))
+    .unwrap();
+    s.command(Command::from(hex_project::ClipCommand::SetClipActive {
+        clip: extra,
+        active: false,
+    }))
+    .unwrap();
+    s.command(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: 0.42,
+    }))
+    .unwrap();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap()
+    .with_output_gain_db(-6.0)
+    .unwrap();
+    s.command(Command::from(hex_project::DeviceCommand::InsertDevice {
+        track,
+        before: None,
+        state,
+    }))
+    .unwrap();
+
+    let original_files: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    let before = s.project().snapshot();
+    let previous = s.compile_prepared_revision(None).unwrap();
+    let expected = pcm(previous.clone(), 440);
+
+    // 1. Consolidate grouped + muted clip into one clean flat clip in place.
+    let (Created::Clip(result), prepared) = s
+        .bounce_arrangement(
+            BounceTarget::Consolidate {
+                clips: vec![group, extra],
+                range: None,
+            },
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&previous),
+        )
+        .unwrap()
+    else {
+        panic!("consolidated clip");
+    };
+    let flat = s.project().clip(result).unwrap();
+    assert!(!flat.has_retained_audio_roots());
+    assert!(!flat.looping());
+    assert!(flat.active());
+    assert_eq!((flat.start(), flat.duration()), (0, 392));
+    assert_eq!(s.project().track(track).unwrap().clips().len(), 1);
+    assert_eq!(s.project().track(track).unwrap().devices().len(), 1);
+    close(&pcm(prepared.clone(), 440), &expected);
+
+    // 2. Undo/Redo and storage round-trip preserve exact PCM and original files.
+    let after = s.project().snapshot();
+    let undone = s.undo_prepared_revision(Some(&prepared)).unwrap().unwrap();
+    let mut restored = s.project().snapshot();
+    restored.next_id = before.next_id;
+    assert_eq!(restored, before);
+    close(&pcm(undone.clone(), 440), &expected);
+    let redone = s.redo_prepared_revision(Some(&undone)).unwrap().unwrap();
+    assert_eq!(s.project().snapshot(), after);
+    close(&pcm(redone.clone(), 440), &expected);
+    let bytes = hex_storage::encode(s.project()).unwrap();
+    assert_eq!(hex_storage::decode(&bytes).unwrap().snapshot(), after);
+
+    // 3. Consolidating a single sub-range preserves exterior fragments and exact PCM.
+    let range = TimeRange::new(vec![track], 20, 320).unwrap();
+    let (Created::Clip(ranged), ranged_rev) = s
+        .bounce_arrangement(
+            BounceTarget::Consolidate {
+                clips: vec![result],
+                range: Some(range),
+            },
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&redone),
+        )
+        .unwrap()
+    else {
+        panic!("consolidated range clip");
+    };
+    let ranged_clip = s.project().clip(ranged).unwrap();
+    assert!(!ranged_clip.has_retained_audio_roots());
+    assert_eq!((ranged_clip.start(), ranged_clip.duration()), (20, 300));
+    assert_eq!(s.project().track(track).unwrap().clips().len(), 3);
+    close(&pcm(ranged_rev, 440), &expected);
+
+    for (p, raw) in paths.iter().zip(original_files) {
+        assert_eq!(fs::read(p).unwrap(), raw);
+    }
+}

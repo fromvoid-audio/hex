@@ -70,6 +70,178 @@ impl EditorView {
             self.retire_group_selection();
         }
     }
+
+    pub(super) fn consolidate_selected_clips(&mut self, window: &Window) {
+        if self.mode != EditorMode::Arrangement
+            || !self.focus.is_focused(window)
+            || self.midi_editor.focus.is_focused(window)
+            || self.audio_detail.focus.is_focused(window)
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.has_blocking_overlay()
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            return;
+        }
+        if self.persistence.close_prompt_open {
+            self.error = Some("finish the close action before editing".into());
+            return;
+        }
+        if self
+            .interaction
+            .time_selection
+            .is_some_and(|range| range.anchor_frame != range.end_frame)
+        {
+            self.consolidate_time_selection();
+            return;
+        }
+        let clips = self.selected_clip_ids();
+        if clips.is_empty() {
+            self.error = Some("select clips or a time range to consolidate".into());
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let revision = state.revision;
+        let has_audio = clips.iter().any(|id| state.project.clip(*id).is_some());
+        let has_midi = clips
+            .iter()
+            .any(|id| state.project.midi_clip(*id).is_some());
+        if has_audio && has_midi {
+            self.error = Some("audio and midi cannot share one clip; select one kind".into());
+            return;
+        }
+        if has_audio {
+            self.prepare_group_selection(false);
+            if !self.start_consolidate_bounce(hex_project::BounceTarget::Consolidate {
+                clips,
+                range: None,
+            }) {
+                self.retire_group_selection();
+            }
+            return;
+        }
+        if self.edit_pending() {
+            self.error = Some("applying edit · wait before consolidating clips".into());
+            return;
+        }
+        self.prepare_group_selection(false);
+        if !self.enqueue(Request::GroupClips {
+            project_generation: self.project_generation,
+            revision,
+            clips,
+        }) {
+            self.retire_group_selection();
+        }
+    }
+
+    fn consolidate_time_selection(&mut self) {
+        let Some(range) = self.normalized_time_selection() else {
+            self.error = Some("time selection no longer belongs to current tracks".into());
+            return;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let project = &state.project;
+        let revision = state.revision;
+        let Ok(left) = project.tempo_map().frame_to_beat(range.start()) else {
+            self.error = Some("time selection beats are out of range".into());
+            return;
+        };
+        let Ok(right) = project.tempo_map().frame_to_beat(range.end()) else {
+            self.error = Some("time selection beats are out of range".into());
+            return;
+        };
+        let mut audio_ids = Vec::new();
+        let mut midi_ids = Vec::new();
+        for &track_id in range.tracks() {
+            let Some(track) = project.track(track_id) else {
+                continue;
+            };
+            let track_audio: Vec<_> = track
+                .clips()
+                .iter()
+                .filter(|clip| {
+                    clip.start() < range.end()
+                        && clip
+                            .start()
+                            .checked_add(clip.duration())
+                            .is_some_and(|end| end > range.start())
+                })
+                .map(|clip| clip.id())
+                .collect();
+            let track_midi: Vec<_> = track
+                .midi_clips()
+                .iter()
+                .filter(|clip| {
+                    clip.start() < right
+                        && clip
+                            .start()
+                            .raw()
+                            .checked_add(clip.length().raw())
+                            .is_some_and(|end| end > left.raw())
+                })
+                .map(|clip| clip.id())
+                .collect();
+            if !track_audio.is_empty() && !track_midi.is_empty() {
+                self.error = Some("audio and midi cannot share one clip; select one kind".into());
+                return;
+            }
+            audio_ids.extend(track_audio);
+            midi_ids.extend(track_midi);
+        }
+        if !audio_ids.is_empty() && !midi_ids.is_empty() {
+            self.error = Some("select audio or midi tracks separately to consolidate".into());
+            return;
+        }
+        if !audio_ids.is_empty() {
+            self.prepare_group_selection(true);
+            if !self.start_consolidate_bounce(hex_project::BounceTarget::Consolidate {
+                clips: audio_ids,
+                range: Some(range),
+            }) {
+                self.retire_group_selection();
+            }
+            return;
+        }
+        if !midi_ids.is_empty() {
+            if self.edit_pending() {
+                self.error = Some("applying edit · wait before consolidating clips".into());
+                return;
+            }
+            // A single exact-span MIDI clip still needs `GroupClips` so
+            // loops and trims flatten into one clean clip.
+            let exact_single_midi = midi_ids.len() == 1
+                && range.tracks().len() == 1
+                && project.midi_clip(midi_ids[0]).is_some_and(|clip| {
+                    clip.start() == left && clip.length().raw() == right.raw() - left.raw()
+                });
+            self.prepare_group_selection(!exact_single_midi);
+            let request = if exact_single_midi {
+                Request::GroupClips {
+                    project_generation: self.project_generation,
+                    revision,
+                    clips: midi_ids,
+                }
+            } else {
+                Request::GroupTimeRange {
+                    project_generation: self.project_generation,
+                    revision,
+                    range,
+                    create_if_empty: false,
+                }
+            };
+            if !self.enqueue(request) {
+                self.retire_group_selection();
+            }
+            return;
+        }
+        self.error = Some("select clips or a non-empty time range to consolidate".into());
+    }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -134,6 +306,26 @@ impl EditorView {
                         (range, request),
                         (true, Request::GroupTimeRange { .. })
                             | (false, Request::GroupClips { .. })
+                            | (
+                                true,
+                                Request::BounceArrangement {
+                                    target: hex_project::BounceTarget::Consolidate {
+                                        range: Some(_),
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                            | (
+                                false,
+                                Request::BounceArrangement {
+                                    target: hex_project::BounceTarget::Consolidate {
+                                        range: None,
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
                     )
             })
     }

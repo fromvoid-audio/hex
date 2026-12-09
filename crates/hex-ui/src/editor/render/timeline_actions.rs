@@ -3,14 +3,15 @@
 use super::super::device_automation::RangeEdit;
 use super::super::{
     AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CaptureAutomation, CaptureMidi,
-    CopyArrangementTime, CopyTimeSelection, CutArrangementTime, CutTimeSelection,
-    DeleteArrangementTime, DeleteClip, DeleteSectionMarker, DuplicateArrangementTime,
-    DuplicateClip, EditorView, ExportProject, FitTimeline, GroupSelection, InsertArrangementTime,
-    InsertTimeSelection, KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp,
-    MoveLeft, MoveRight, NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection,
-    PreviousTrack, Quit, RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint,
-    ToggleLoop, ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight,
-    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    ConsolidateSelection, CopyArrangementTime, CopyTimeSelection, CutArrangementTime,
+    CutTimeSelection, DeleteArrangementTime, DeleteClip, DeleteSectionMarker,
+    DuplicateArrangementTime, DuplicateClip, EditorView, ExportProject, FitTimeline,
+    GroupSelection, InsertArrangementTime, InsertTimeSelection, KeepRollingAudioCapture,
+    LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight, NextTrack, PanTimelineLeft,
+    PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit, RemoveTrack, SetScopeEnd,
+    SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop, ToggleMute,
+    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
+    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -259,6 +260,14 @@ impl EditorView {
                 && view.focus.is_focused(window)
             {
                 view.group_selected_clips(window);
+            } else {
+                cx.propagate();
+            }
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ConsolidateSelection, window, cx| {
+            if view.mode == super::super::EditorMode::Arrangement && view.focus.is_focused(window) {
+                view.consolidate_selected_clips(window);
             } else {
                 cx.propagate();
             }

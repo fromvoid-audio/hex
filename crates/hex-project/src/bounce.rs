@@ -74,10 +74,26 @@ pub enum BounceTarget {
         clips: Vec<ClipId>,
         range: Option<TimeRange>,
     },
+    /// Explicit destructive clip/range audio consolidation (pre-device): bakes
+    /// clip-level processing (gain, fades, reverse, warp/pitch, loops, audio
+    /// events, silence for gaps and muted sources) into one clean flat WAV clip
+    /// per track in place while keeping track devices, mixer, sends, automation,
+    /// and routing live. Supports one or more clips across one or more tracks.
+    Consolidate {
+        clips: Vec<ClipId>,
+        range: Option<TimeRange>,
+    },
 }
 impl BounceTarget {
     pub fn is_audio_group(&self) -> bool {
         matches!(self, Self::AudioGroup { .. })
+    }
+    pub fn is_consolidate(&self) -> bool {
+        matches!(self, Self::Consolidate { .. })
+    }
+    /// True for pre-device clip renders (`AudioGroup` or `Consolidate`).
+    pub fn is_clip_render(&self) -> bool {
+        self.is_audio_group() || self.is_consolidate()
     }
     /// Clip and whole-track bakes include releases; ranges and grouping do not.
     pub fn includes_tails(&self) -> bool {
@@ -89,7 +105,7 @@ impl BounceTarget {
     }
     /// Only a device bake replaces live voices and needs the stopped fence.
     pub fn bakes_devices(&self, in_place: bool) -> bool {
-        in_place && !self.is_audio_group()
+        in_place && !self.is_clip_render()
     }
 }
 /// Where a new (not in-place) bounce lands and what happens to its sources.

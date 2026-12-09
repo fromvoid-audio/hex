@@ -251,7 +251,8 @@ impl Service {
         if let Request::BounceArrangement {
             target:
                 hex_project::BounceTarget::Clips(ids)
-                | hex_project::BounceTarget::AudioGroup { clips: ids, .. },
+                | hex_project::BounceTarget::AudioGroup { clips: ids, .. }
+                | hex_project::BounceTarget::Consolidate { clips: ids, .. },
             ..
         } = &request
             && (ids.is_empty()

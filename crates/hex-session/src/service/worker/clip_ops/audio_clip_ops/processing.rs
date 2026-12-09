@@ -154,7 +154,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             adoption,
             control,
         } => {
-            let grouping = target.is_audio_group();
+            let grouping = target.is_clip_render();
             let result = if captured_generation != ctx.worker.doc.project_generation
                 || captured_revision != ctx.worker.doc.revision
             {
