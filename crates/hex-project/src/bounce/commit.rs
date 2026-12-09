@@ -192,8 +192,12 @@ pub(super) fn commit_planned(
             let selection = crate::TrackSelectionIds::new(&[item.track])?;
             let destination = project.track_destination_after_selection(&selection)?;
             let index = project.track_hierarchy()?.insertion(destination)?;
-            let mut track =
-                crate::edit::new_track(project, "bounce".into(), crate::TrackKind::Ordinary, None)?;
+            let mut track = crate::edit::new_track(
+                project,
+                "bounce".into(),
+                crate::TrackKind::Ordinary,
+                destination.parent_group,
+            )?;
             track.gain = 1.0;
             let id = track.id();
             project.tracks.insert(index, track);

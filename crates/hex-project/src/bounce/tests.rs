@@ -3611,3 +3611,210 @@ fn grouped_child_whole_track_in_place_bounce_preserves_group_and_supports_multi_
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }
+
+#[test]
+fn merged_range_inside_group_places_bounce_inside_common_group_after_last_selected() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut ids = Vec::new();
+    for (index, name) in [
+        "sib_before",
+        "sub_a",
+        "sub_b",
+        "sub_c",
+        "sib_after",
+        "outside",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: format!("group-merge-{index}.wav").into(),
+                sample_rate: 48_000,
+                frames: 400,
+            }))
+            .unwrap();
+        ids.push(editor.project().tracks().last().unwrap().id());
+    }
+    let [sib_before, sub_a, sub_b, sub_c, sib_after, outside] = ids.try_into().unwrap();
+    let Created::Track(inner) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[sub_a, sub_b, sub_c]).unwrap(),
+            name: "inner".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected inner group");
+    };
+    let Created::Track(outer) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[sib_before, inner, sib_after]).unwrap(),
+            name: "outer".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected outer group");
+    };
+
+    let commit_merged = |editor: &mut crate::Editor,
+                         tracks: Vec<TrackId>,
+                         path: &str|
+     -> (usize, TrackId, Option<TrackId>) {
+        let target = BounceTarget::MergedRange {
+            range: TimeRange::new(tracks, 0, 200).unwrap(),
+            expand_groups: true,
+        };
+        let plan = editor
+            .project()
+            .plan_arrangement_bounce(&target, false)
+            .unwrap();
+        assert_eq!(plan.len(), 1);
+        editor
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+                target,
+                in_place: false,
+                adoption: BounceAdoption::NewTracksMutingSources,
+                files: vec![BounceFile {
+                    source: plan[0].source,
+                    track: plan[0].track,
+                    start: plan[0].start,
+                    frames: plan[0].end - plan[0].start,
+                    path: path.into(),
+                }],
+            }))
+            .unwrap();
+        editor.project().track_hierarchy().unwrap();
+        editor.project().validate_playback_routing().unwrap();
+        let (index, track) = editor
+            .project()
+            .tracks()
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.name() == "bounce")
+            .unwrap();
+        (index, track.id(), track.parent_group())
+    };
+
+    // Canonical order: [outer, sib_before, inner, sub_a, sub_b, sub_c, sib_after, outside]
+    let before = editor.project().snapshot();
+
+    // 1. Multiple tracks inside `inner` (not all children): placed inside `inner` right below `sub_b`.
+    let (index, bounce_id, parent) = commit_merged(&mut editor, vec![sub_a, sub_b], "m1.wav");
+    assert_eq!(parent, Some(inner));
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, bounce_id, sub_c, sib_after, outside
+        ]
+    );
+    assert_eq!(index, 5);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+
+    // 2. All children of `inner`: placed inside `inner` at the bottom (after `sub_c`, before `sib_after`).
+    let (index, bounce_id, parent) =
+        commit_merged(&mut editor, vec![sub_a, sub_b, sub_c], "m2.wav");
+    assert_eq!(parent, Some(inner));
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, bounce_id, sib_after, outside
+        ]
+    );
+    assert_eq!(index, 6);
+    assert!(editor.undo());
+
+    // 3. Spanning `inner` child and `outer` sibling: placed inside common group `outer` after `sib_after`.
+    let (index, bounce_id, parent) = commit_merged(&mut editor, vec![sub_b, sib_after], "m3.wav");
+    assert_eq!(parent, Some(outer));
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, sib_after, bounce_id, outside
+        ]
+    );
+    assert_eq!(index, 7);
+    assert!(editor.undo());
+
+    // 4. Last selected deeper than common group (`sib_before` + `sub_a`): placed inside `outer` after `inner` subtree.
+    let (index, bounce_id, parent) = commit_merged(&mut editor, vec![sib_before, sub_a], "m4.wav");
+    assert_eq!(parent, Some(outer));
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, bounce_id, sib_after, outside
+        ]
+    );
+    assert_eq!(index, 6);
+    assert!(editor.undo());
+
+    // 5. Selecting `inner` group itself inside `outer`: placed inside `outer` after `inner` (not double-routed into `inner`).
+    let (index, bounce_id, parent) =
+        commit_merged(&mut editor, vec![inner, sub_a, sub_b], "m5.wav");
+    assert_eq!(parent, Some(outer));
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, bounce_id, sib_after, outside
+        ]
+    );
+    assert_eq!(index, 6);
+    assert!(editor.undo());
+
+    // 6. Selecting top-level `outer` group or crossing outside to `outside`: placed at top level.
+    let (_, bounce_id, parent) = commit_merged(&mut editor, vec![outer, sub_a], "m6.wav");
+    assert_eq!(parent, None);
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, sib_after, bounce_id, outside
+        ]
+    );
+    assert!(editor.undo());
+
+    let (_, bounce_id, parent) = commit_merged(&mut editor, vec![sub_a, outside], "m7.wav");
+    assert_eq!(parent, None);
+    assert_eq!(
+        editor
+            .project()
+            .tracks()
+            .iter()
+            .map(crate::Track::id)
+            .collect::<Vec<_>>(),
+        vec![
+            outer, sib_before, inner, sub_a, sub_b, sub_c, sib_after, outside, bounce_id
+        ]
+    );
+    assert!(editor.undo());
+}

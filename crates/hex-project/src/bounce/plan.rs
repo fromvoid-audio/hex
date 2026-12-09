@@ -692,6 +692,57 @@ impl Project {
         }
     }
 
+    /// Strict parent-group chain from outermost root group to direct parent.
+    fn strict_parent_groups(&self, track: TrackId) -> Vec<TrackId> {
+        let mut chain = Vec::new();
+        let mut cursor = self.track(track).and_then(crate::Track::parent_group);
+        while let Some(parent) = cursor {
+            chain.push(parent);
+            cursor = self.track(parent).and_then(crate::Track::parent_group);
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Resolve the insertion anchor for a merged bounce: keep the merged track
+    /// inside the deepest strict enclosing group shared by all selected tracks
+    /// (so selections strictly inside a group land inside that group right below
+    /// the last selected track, while selections including a group row or
+    /// crossing outside it land in the enclosing parent / top level without
+    /// double-routing through a printed group bus).
+    fn merged_bounce_anchor(&self, tracks: &[TrackId]) -> Result<TrackId, Invalid> {
+        let (&first, rest) = tracks
+            .split_first()
+            .ok_or(Invalid("select arrangement tracks to bounce"))?;
+        let mut common = self.strict_parent_groups(first);
+        for &id in rest {
+            if common.is_empty() {
+                break;
+            }
+            let ancestors = self.strict_parent_groups(id);
+            let shared = common
+                .iter()
+                .zip(ancestors.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            common.truncate(shared);
+        }
+        let common_parent = common.last().copied();
+        let mut anchor = *tracks
+            .last()
+            .ok_or(Invalid("select arrangement tracks to bounce"))?;
+        while let Some(track) = self.track(anchor) {
+            if track.parent_group() == common_parent {
+                break;
+            }
+            let Some(parent) = track.parent_group() else {
+                break;
+            };
+            anchor = parent;
+        }
+        Ok(anchor)
+    }
+
     fn plan_merged_bounce(
         &self,
         range: &TimeRange,
@@ -735,12 +786,7 @@ impl Project {
                 ));
             }
         }
-        let mut track = *tracks
-            .last()
-            .ok_or(Invalid("select arrangement tracks to bounce"))?;
-        while let Some(parent) = self.track(track).and_then(crate::Track::parent_group) {
-            track = parent;
-        }
+        let track = self.merged_bounce_anchor(tracks)?;
         Ok(BounceTrack {
             source: BounceSource::Arrangement,
             track,
