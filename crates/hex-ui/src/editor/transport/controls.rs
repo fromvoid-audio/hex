@@ -128,6 +128,46 @@ impl EditorView {
             }))
     }
 
+    pub(super) fn vector_control(
+        &self,
+        icon: TransportIcon,
+        selector: &'static str,
+        tooltip_description: gpui::SharedString,
+        style: hex_widgets::ActionStyle,
+        handler: impl Fn(&mut EditorView, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let (path, icon_selector) = icon.asset();
+        let hover_text = style.hover_text.unwrap_or(style.text);
+        hex_widgets::action_surface(style)
+            .group(selector)
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+            .child(
+                div().debug_selector(move || icon_selector.into()).child(
+                    gpui::svg()
+                        .path(path)
+                        .size(px(13.0))
+                        .text_color(rgb(style.text))
+                        .group_hover(selector, move |style| style.text_color(rgb(hover_text))),
+                ),
+            )
+            .id(selector)
+            .debug_selector(move || selector.into())
+            .w(px(header::CONTROL_SIZE))
+            .h(px(header::CONTROL_SIZE))
+            .tooltip(move |_, cx| {
+                cx.new(|_| MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: tooltip_description.clone(),
+                })
+                .into()
+            })
+            .on_click(cx.listener(move |view, _, window, cx| {
+                handler(view, window, cx);
+                cx.notify();
+            }))
+    }
+
     pub(super) fn icon(
         &self,
         label: &'static str,

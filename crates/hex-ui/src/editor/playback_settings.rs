@@ -419,13 +419,6 @@ impl EditorView {
         self.settings.playback.preferences.live_mode
     }
 
-    pub(super) fn automation_record_with_record_enabled(&self) -> bool {
-        self.settings
-            .playback
-            .preferences
-            .automation_record_with_record
-    }
-
     pub(super) fn start_playback_on_record_enabled(&self) -> bool {
         self.settings.playback.preferences.start_playback_on_record
     }
@@ -442,18 +435,6 @@ impl EditorView {
     pub(super) fn toggle_live_mode(&mut self, cx: &mut Context<Self>) {
         let preferences = PlaybackPreferences {
             live_mode: !self.settings.playback.preferences.live_mode,
-            ..self.settings.playback.preferences
-        };
-        self.save_playback_preferences_change(preferences, cx);
-    }
-
-    pub(super) fn toggle_automation_record_with_record(&mut self, cx: &mut Context<Self>) {
-        let preferences = PlaybackPreferences {
-            automation_record_with_record: !self
-                .settings
-                .playback
-                .preferences
-                .automation_record_with_record,
             ..self.settings.playback.preferences
         };
         self.save_playback_preferences_change(preferences, cx);
@@ -569,51 +550,6 @@ impl EditorView {
             );
         }
         row
-    }
-
-    pub(super) fn automation_record_settings_row(&self, cx: &mut Context<Self>) -> Div {
-        let state = &self.settings.playback;
-        let style = super::device_panel::control_style(&*cx);
-        let enabled = !state.loading && !state.saving && state.writable;
-        let label = if state.loading {
-            "automation record with record · loading…"
-        } else if state.saving {
-            "automation record with record · saving…"
-        } else if state.preferences.automation_record_with_record {
-            "automation record with record · on"
-        } else {
-            "automation record with record · off"
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(
-                div()
-                    .id("automation record with record settings")
-                    .debug_selector(|| "automation record with record settings".into())
-                    .text_xs()
-                    .px(px(4.0))
-                    .py(px(3.0))
-                    .border_1()
-                    .border_color(rgb(style.border))
-                    .opacity(if enabled { 1.0 } else { 0.45 })
-                    .when(enabled, |row| {
-                        row.cursor_pointer().on_click(cx.listener(|view, _, _, cx| {
-                            view.toggle_automation_record_with_record(cx)
-                        }))
-                    })
-                    .child(theme::text(label)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(style.muted))
-                    .child(theme::text(
-                        "when on, enabling record automatically turns on automation record; \
-                         turn off to enable automation record only manually.",
-                    )),
-            )
     }
 
     pub(super) fn start_playback_on_record_settings_row(&self, cx: &mut Context<Self>) -> Div {

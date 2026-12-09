@@ -100,7 +100,7 @@ impl CaptureAutomationState {
 
 impl EditorView {
     fn automation_capture_suppressed(&self) -> bool {
-        self.automation_record_enabled()
+        self.automation_record_active()
             || self.recording.gain.blocks_edits()
             || self.recording.native_automation.busy()
     }

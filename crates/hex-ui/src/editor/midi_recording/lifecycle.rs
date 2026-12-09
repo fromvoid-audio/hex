@@ -123,7 +123,12 @@ impl EditorView {
                 }
                 return;
             }
-            Mode::Idle => {}
+            Mode::Idle => {
+                if !self.midi_record_enabled() {
+                    self.status = "midi record is off · enable midi record to record midi".into();
+                    return;
+                }
+            }
             _ => return,
         }
         if self.edit_pending()
