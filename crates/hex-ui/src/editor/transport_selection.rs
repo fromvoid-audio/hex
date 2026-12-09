@@ -401,17 +401,6 @@ impl EditorView {
         } else {
             return;
         };
-        if !self.edit_pending()
-            && self.state.as_ref().is_some_and(|state| {
-                state
-                    .project
-                    .tracks()
-                    .iter()
-                    .all(|track| track.soloed() == ids.contains(&track.id()))
-            })
-        {
-            return;
-        }
         match hex_project::TrackSelectionIds::new(&ids) {
             Ok(tracks) => {
                 self.enqueue(Request::Edit(Command::from(

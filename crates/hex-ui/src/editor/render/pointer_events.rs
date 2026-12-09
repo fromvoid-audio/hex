@@ -154,8 +154,8 @@ impl EditorView {
         false
     }
 
-    /// Handle `s` (toggle solo for selected track(s)), `shift-s` (enable and
-    /// isolate solo for selected track(s)), and `alt-s` (clear all solos) in
+    /// Handle `s` (toggle solo for selected track(s)), `shift-s` (toggle
+    /// isolated solo for selected track(s)), and `alt-s` (clear all solos) in
     /// capture phase from anywhere in `EditorView` or a sibling device overlay
     /// (including while adjusting device parameters) without altering keyboard
     /// focus or interrupting an active parameter gesture. Yields to active

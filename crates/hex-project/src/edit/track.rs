@@ -421,8 +421,12 @@ impl Project {
                 if ids.iter().any(|id| self.track(*id).is_none()) {
                     return Err(Invalid("solo selection no longer exists"));
                 }
+                let already_isolated = self
+                    .tracks
+                    .iter()
+                    .all(|track| track.soloed == ids.contains(&track.id()));
                 for track in &mut self.tracks {
-                    track.soloed = ids.contains(&track.id());
+                    track.soloed = !already_isolated && ids.contains(&track.id());
                 }
                 Ok(Created::None)
             }

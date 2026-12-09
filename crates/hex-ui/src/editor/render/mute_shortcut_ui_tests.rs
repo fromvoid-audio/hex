@@ -543,7 +543,8 @@ fn s_solos_from_sibling_eq_graph_browser_and_unmounted_focus_and_yields_to_searc
     visual.simulate_keystrokes("s");
     wait_for_soloed(&editor, &mut visual, track, true);
     visual.simulate_keystrokes("shift-s");
-    flush(&editor, &mut visual);
+    wait_for_soloed(&editor, &mut visual, track, false);
+    visual.simulate_keystrokes("shift-s");
     wait_for_soloed(&editor, &mut visual, track, true);
     visual.simulate_keystrokes("alt-s");
     wait_for_soloed(&editor, &mut visual, track, false);
@@ -695,8 +696,20 @@ fn s_toggles_additively_shift_s_isolates_and_alt_s_clears_all_solos(cx: &mut Tes
     visual.simulate_keystrokes("shift-s");
     wait_for_states(&mut visual, [true, false, false]);
 
+    // Pressing `shift-s` again on already-isolated t1 toggles solo off; pressing again re-isolates t1.
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [false, false, false]);
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [true, false, false]);
+
     // Multi-track selection [t2, t3] + `shift-s` -> enables both and disables t1.
     select_tracks(&mut visual, &[t2, t3]);
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [false, true, true]);
+
+    // Pressing `shift-s` again on already-isolated [t2, t3] toggles solo off, then re-isolates them.
+    visual.simulate_keystrokes("shift-s");
+    wait_for_states(&mut visual, [false, false, false]);
     visual.simulate_keystrokes("shift-s");
     wait_for_states(&mut visual, [false, true, true]);
 
