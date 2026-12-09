@@ -172,7 +172,7 @@ impl SessionPlayback {
                         continue;
                     }
                     let work_start = self.telemetry.render_work.track(index);
-                    let mixed = if let Some(batch) = resident_source
+                    let (mixed, key) = if let Some(batch) = resident_source
                         .filter(|batch| batch.passthrough[index] != ResidentRoute::Scalar)
                     {
                         let route = batch.passthrough[index];
@@ -182,7 +182,7 @@ impl SessionPlayback {
                             route,
                             self.telemetry.device_metering,
                         );
-                        if route == ResidentRoute::Unity {
+                        let mixed = if route == ResidentRoute::Unity {
                             frame
                         } else {
                             // The current stamp was just pushed. Admission proves
@@ -192,7 +192,8 @@ impl SessionPlayback {
                                 .mix()
                                 .with_channel_gain(self.scratch.track_faders[index].next())
                                 .apply_frame(frame)
-                        }
+                        };
+                        (mixed, mixed)
                     } else {
                         let mut audio = [[0.0; 2]];
                         let mut generator = [[0.0; 2]];
@@ -575,6 +576,7 @@ impl SessionPlayback {
                         index,
                         route,
                         mixed,
+                        key,
                         detached: detached.as_ref(),
                         detached_sends: detached_sends.as_ref(),
                         batched_sends,

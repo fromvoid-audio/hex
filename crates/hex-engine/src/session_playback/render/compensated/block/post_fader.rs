@@ -50,7 +50,7 @@ struct TrackFaderEnv<'a> {
 fn apply_compensated_track_fader(
     audio: &mut [Frame],
     env: TrackFaderEnv<'_>,
-) -> Result<(), SessionPlaybackError> {
+) -> Result<TrackAudibleMode, SessionPlaybackError> {
     let TrackFaderEnv {
         index,
         track,
@@ -64,6 +64,7 @@ fn apply_compensated_track_fader(
         live_gain,
         mixer_recording,
     } = env;
+    let solo_key_only = track.solo_muted_key_source();
     let fader_arrival = compensation.graph.plan.nodes()[compensation.graph.tracks[index].fader]
         .output_arrival_frames;
     let missing = (fader_arrival as usize)
@@ -72,27 +73,46 @@ fn apply_compensated_track_fader(
     if missing > 0 {
         audio[..missing].fill([0.0; 2]);
         if missing == audio.len() {
-            return Ok(());
+            return Ok(if solo_key_only {
+                TrackAudibleMode::Silent
+            } else {
+                TrackAudibleMode::SameAsKey
+            });
         }
     }
     let audio = &mut audio[missing..];
+    let audible_mode = if solo_key_only {
+        TrackAudibleMode::Silent
+    } else if fader.mute_audible_only() {
+        TrackAudibleMode::Fade {
+            offset: missing,
+            ramp: fader.mute_scale_ramp(),
+        }
+    } else {
+        TrackAudibleMode::SameAsKey
+    };
     let ranges = &compensation.graph.tracks[index].group_output_mutes;
     if !recording_track
         && !mixer_recording_track
         && !track.has_gain_automation()
         && ranges.is_empty()
     {
-        let base_mix = track.mix();
+        let base_mix = if solo_key_only {
+            track.mix().with_muted(false)
+        } else {
+            track.mix()
+        };
         if !fader.active() {
             base_mix
                 .with_channel_gain(fader.current())
                 .apply_block(audio);
         } else {
             for frame in audio.iter_mut() {
-                *frame = base_mix.with_channel_gain(fader.next()).apply_frame(*frame);
+                let (_, key_gain) = fader.next_split();
+                *frame = base_mix.with_channel_gain(key_gain).apply_frame(*frame);
             }
         }
-        return Ok(());
+        return Ok(audible_mode);
     }
     let fader_origin = OriginWindow::from_incoming(
         &compensation.delays,
@@ -122,32 +142,41 @@ fn apply_compensated_track_fader(
         } else {
             track.mix_at(arrangement_frame)
         };
-        if transport_is_running && !ranges.is_empty() {
+        let group_muted = transport_is_running && !ranges.is_empty() && {
             let next = ranges.partition_point(|range| range.end() <= arrangement_frame);
-            if ranges
+            ranges
                 .get(next)
                 .is_some_and(|range| range.contains(arrangement_frame))
-            {
-                mix.muted = true;
-            }
+        };
+        if solo_key_only {
+            mix.muted = group_muted || track.key_muted_at(arrangement_frame);
+        } else if group_muted {
+            mix.muted = true;
         }
         let mix = if live_gain_sample.is_some() || live_mixer.has_mix_override() {
             fader.follow(mix.channel_gain());
             if fader.mute_active() {
+                let audible_only = fader.mute_audible_only();
                 let scale = fader.next_mute_scale();
-                let gain = mix.channel_gain();
-                mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
+                if audible_only {
+                    mix
+                } else {
+                    let gain = mix.channel_gain();
+                    mix.with_channel_gain([gain[0] * scale, gain[1] * scale])
+                }
             } else {
                 mix
             }
         } else if automated {
-            mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
+            let (_, key_gain) = fader.next_automated_split(mix.channel_gain());
+            mix.with_channel_gain(key_gain)
         } else {
-            mix.with_channel_gain(fader.next())
+            let (_, key_gain) = fader.next_split();
+            mix.with_channel_gain(key_gain)
         };
         *frame = mix.apply_frame(*frame);
     }
-    Ok(())
+    Ok(audible_mode)
 }
 
 enum ReturnAccumTarget<'a> {
@@ -289,7 +318,7 @@ impl SessionPlayback {
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
 
-        apply_compensated_track_fader(
+        let _ = apply_compensated_track_fader(
             audio,
             TrackFaderEnv {
                 index,
@@ -352,7 +381,8 @@ impl SessionPlayback {
             .compensation
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        let track = &self.revision.arrangement().tracks()[index];
+        let tracks = self.revision.arrangement().tracks();
+        let track = &tracks[index];
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
         let override_gain = self
@@ -362,7 +392,7 @@ impl SessionPlayback {
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
 
-        apply_compensated_track_fader(
+        let audible_mode = apply_compensated_track_fader(
             audio,
             TrackFaderEnv {
                 index,
@@ -381,6 +411,7 @@ impl SessionPlayback {
         if !in_place_resident {
             self.scratch.resident_sources[index][..count].copy_from_slice(&scratch.audio[..count]);
         }
+        scratch.track_audible_mode[index] = audible_mode;
 
         match compensation.graph.tracks[index].output {
             crate::signal_graph::TrackOutput::Main { .. } => {}
@@ -394,15 +425,25 @@ impl SessionPlayback {
                 if !to_return && target == index {
                     return Err(SessionPlaybackError::DeviceRuntime);
                 }
+                let preserve_key = !to_return
+                    && (tracks[target].solo_muted_key_source()
+                        || self.scratch.track_faders[target].mute_audible_only());
                 let routed = &mut scratch.send[..count];
-                routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                if preserve_key {
+                    routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                } else {
+                    audible_mode
+                        .write_audible(&self.scratch.resident_sources[index][..count], routed);
+                }
                 if let Some(tails) = ctx.detached {
                     add_main_track(routed, &tails[index * count..(index + 1) * count]);
                 }
                 compensation
                     .edge_block(edge, routed)
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                if let Some(capture) = capture.as_mut() {
+                if let Some(capture) = capture.as_mut()
+                    && !(matches!(audible_mode, TrackAudibleMode::Silent) && preserve_key)
+                {
                     capture.add(OutputCaptureId::Track(route.id), ctx.frame_offset, routed)?;
                 }
                 if to_return {
@@ -418,17 +459,52 @@ impl SessionPlayback {
             }
             crate::signal_graph::TrackOutput::SendsOnly => {
                 if let Some(capture) = capture.as_mut() {
-                    if let Some(tails) = ctx.detached {
-                        let routed = &mut scratch.send[..count];
-                        routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
-                        add_main_track(routed, &tails[index * count..(index + 1) * count]);
-                        capture.add(OutputCaptureId::Track(route.id), ctx.frame_offset, routed)?;
-                    } else {
-                        capture.add(
-                            OutputCaptureId::Track(route.id),
-                            ctx.frame_offset,
-                            &self.scratch.resident_sources[index][..count],
-                        )?;
+                    match audible_mode {
+                        TrackAudibleMode::SameAsKey => {
+                            if let Some(tails) = ctx.detached {
+                                let routed = &mut scratch.send[..count];
+                                routed.copy_from_slice(
+                                    &self.scratch.resident_sources[index][..count],
+                                );
+                                add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                                capture.add(
+                                    OutputCaptureId::Track(route.id),
+                                    ctx.frame_offset,
+                                    routed,
+                                )?;
+                            } else {
+                                capture.add(
+                                    OutputCaptureId::Track(route.id),
+                                    ctx.frame_offset,
+                                    &self.scratch.resident_sources[index][..count],
+                                )?;
+                            }
+                        }
+                        TrackAudibleMode::Silent => {
+                            if let Some(tails) = ctx.detached {
+                                capture.add(
+                                    OutputCaptureId::Track(route.id),
+                                    ctx.frame_offset,
+                                    &tails[index * count..(index + 1) * count],
+                                )?;
+                            }
+                        }
+                        TrackAudibleMode::Fade { offset, ramp } => {
+                            let routed = &mut scratch.send[..count];
+                            ramp.apply_block(
+                                &self.scratch.resident_sources[index][..count],
+                                routed,
+                                offset,
+                            );
+                            if let Some(tails) = ctx.detached {
+                                add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                            }
+                            capture.add(
+                                OutputCaptureId::Track(route.id),
+                                ctx.frame_offset,
+                                routed,
+                            )?;
+                        }
                     }
                 }
             }
@@ -440,7 +516,9 @@ impl SessionPlayback {
             self.scratch
                 .mixer_recording
                 .extra_return_send_index(route.id, return_buses, track);
-        let use_generator_for_sends = if let Some(tails) = ctx.detached_sends
+        let split_audible = !matches!(audible_mode, TrackAudibleMode::SameAsKey);
+        let use_generator_for_key_sends = if !split_audible
+            && let Some(tails) = ctx.detached_sends
             && (audio_feed_count != 0 || send_count != 0 || extra_return_target.is_some())
         {
             generator.copy_from_slice(&self.scratch.resident_sources[index][..count]);
@@ -455,11 +533,40 @@ impl SessionPlayback {
             if target == index {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
-            if use_generator_for_sends {
+            let preserve_key = !split_audible
+                || tracks[target].solo_muted_key_source()
+                || self.scratch.track_faders[target].mute_audible_only();
+            if !preserve_key {
+                let routed = &mut scratch.send[..count];
+                audible_mode.write_audible(&self.scratch.resident_sources[index][..count], routed);
+                if let Some(tails) = ctx.detached_sends {
+                    add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                }
+                compensation
+                    .edge_scaled_add_block(
+                        edge,
+                        routed,
+                        gain,
+                        &mut self.scratch.resident_sources[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            } else if use_generator_for_key_sends {
                 compensation
                     .edge_scaled_add_block(
                         edge,
                         generator,
+                        gain,
+                        &mut self.scratch.resident_sources[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            } else if split_audible && let Some(tails) = ctx.detached_sends {
+                let routed = &mut scratch.send[..count];
+                routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                compensation
+                    .edge_scaled_add_block(
+                        edge,
+                        routed,
                         gain,
                         &mut self.scratch.resident_sources[target][..count],
                     )
@@ -477,7 +584,15 @@ impl SessionPlayback {
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             }
         }
-        let send_audio: &[Frame] = if use_generator_for_sends {
+        let send_audio: &[Frame] = if split_audible
+            && (send_count != 0 || extra_return_target.is_some())
+        {
+            audible_mode.write_audible(&self.scratch.resident_sources[index][..count], generator);
+            if let Some(tails) = ctx.detached_sends {
+                add_main_track(generator, &tails[index * count..(index + 1) * count]);
+            }
+            &*generator
+        } else if use_generator_for_key_sends {
             &*generator
         } else {
             &self.scratch.resident_sources[index][..count]

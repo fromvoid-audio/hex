@@ -25,6 +25,10 @@ pub struct Track {
     pub(crate) source_audio_receiver: bool,
     pub(crate) source_input_enabled: bool,
     pub(crate) audio_content_enabled: bool,
+    /// True when this track is silenced on audible outputs solely by another
+    /// track's solo (not explicitly muted) while still producing a post-fader
+    /// key signal for an active sidechain destination.
+    pub(crate) solo_muted_key_source: bool,
     pub(crate) input_monitoring: hex_project::InputMonitoring,
     pub(crate) clips: Vec<Clip>,
     /// Control-built `clip_index` over `clips`; rendering never scans them.

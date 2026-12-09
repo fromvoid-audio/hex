@@ -77,6 +77,7 @@ impl SessionPlayback {
                 || old.source_mix != new.source_mix
                 || old.source_input_enabled != new.source_input_enabled
                 || old.audio_content_enabled != new.audio_content_enabled
+                || old.solo_muted_key_source != new.solo_muted_key_source
                 || old.clips.len() != new.clips.len()
                 || !old
                     .clips

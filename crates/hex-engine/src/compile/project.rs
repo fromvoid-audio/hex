@@ -223,8 +223,10 @@ pub(super) fn compile_project_inner<'a>(
         } else {
             input_muted
         };
+        let solo_muted_key_source = muted && solo.sidechain_key_only(track_index)?;
         let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
-        let local_content_enabled = (shared_source.is_none() || !input_muted) && plays_clips;
+        let local_content_enabled =
+            (shared_source.is_none() || !input_muted || solo_muted_key_source) && plays_clips;
         if source_index != track_index && previews.is_some() && !track.midi_clips().is_empty() {
             // Authored preview remains on its canonical owner even when that owner's
             // instrument listens to a different root.
@@ -395,6 +397,7 @@ pub(super) fn compile_project_inner<'a>(
                 local_content_enabled && !track.retained_source_path(),
                 local_content_enabled,
             )
+            .with_solo_muted_key_source(solo_muted_key_source)
             .with_source_binding(
                 if is_frozen { None } else { track.source_id() },
                 if is_frozen {

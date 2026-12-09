@@ -5,18 +5,28 @@ use crate::{Frame, Invalid};
 /// Bounded solo projection for one immutable canonical track inventory. Group
 /// ancestors remain audible, and a soloed group includes its descendants.
 /// Shared-source receiver ancestors are admitted without enabling receiver-local
-/// content. No authored mute or solo flags are changed.
+/// content. Un-soloed, non-muted tracks that feed an active sidechain key
+/// (directly or through a solo-silenced upstream bus) are marked
+/// `sidechain_key_only` so their post-fader signal still drives downstream
+/// sidechain detectors while staying silent on audible outputs. No authored
+/// mute or solo flags are changed.
 pub(crate) struct TrackSoloSelection {
     pub(crate) any: bool,
     pub(crate) selected: [bool; hex_project::MAX_TRACKS],
+    pub(crate) sidechain_key_only: [bool; hex_project::MAX_TRACKS],
 }
 impl TrackSoloSelection {
     pub(crate) fn prepare(project: &hex_project::Project) -> Self {
         let tracks = project.tracks();
         let any = tracks.iter().any(|track| track.soloed());
         let mut selected = [false; hex_project::MAX_TRACKS];
+        let mut sidechain_key_only = [false; hex_project::MAX_TRACKS];
         if !any {
-            return Self { any, selected };
+            return Self {
+                any,
+                selected,
+                sidechain_key_only,
+            };
         }
         // Canonical tracks are bounded and their parent IDs have already been
         // validated. Resolve indices once before walking at most the inventory.
@@ -71,10 +81,137 @@ impl TrackSoloSelection {
                 cursor = parents[current];
             }
         }
-        Self { any, selected }
+        if !project.sidechains().is_empty() {
+            let track_index =
+                |id: hex_project::TrackId| tracks.iter().position(|candidate| candidate.id() == id);
+            let mut audible_selected = [false; hex_project::MAX_TRACKS];
+            let mut key_eligible = [false; hex_project::MAX_TRACKS];
+            for (index, track) in tracks.iter().enumerate() {
+                let shared_source = track.source_id().filter(|source| {
+                    project.source_contributors(*source).count() > 1
+                        || project
+                            .native_source(*source)
+                            .and_then(|definition| definition.receiver())
+                            .and_then(|receiver| project.track(receiver))
+                            .is_some_and(hex_project::Track::retained_source_path)
+                });
+                let is_selected = if track.receives_source_audio()
+                    && let Some(source) = shared_source
+                {
+                    tracks
+                        .iter()
+                        .enumerate()
+                        .any(|(i, c)| c.source_id() == Some(source) && selected[i])
+                } else {
+                    selected[index]
+                };
+                audible_selected[index] = is_selected;
+                let explicitly_muted = !track.soloed() && track.muted();
+                key_eligible[index] = !is_selected && !explicitly_muted;
+            }
+            // Seed from every active sidechain whose destination is audible.
+            for route in project.sidechains() {
+                let Ok(dest) = project.sidechain_destination(route.device) else {
+                    continue;
+                };
+                let dest_audible = match dest {
+                    hex_project::RoutingOwner::Main | hex_project::RoutingOwner::Return(_) => true,
+                    hex_project::RoutingOwner::Track(dest_id) => {
+                        track_index(dest_id).is_some_and(|dest_idx| {
+                            !tracks[dest_idx].is_frozen() && audible_selected[dest_idx]
+                        })
+                    }
+                };
+                if dest_audible
+                    && let Some(src_idx) = track_index(route.source)
+                    && key_eligible[src_idx]
+                {
+                    sidechain_key_only[src_idx] = true;
+                }
+            }
+            // Propagate backwards across solo-silenced upstream routing edges
+            // (groups, exclusive track outputs, audio feeds, chained sidechains,
+            // and shared-source peers) without ever unmuting into an audible bus.
+            if sidechain_key_only[..tracks.len()].iter().any(|&v| v) {
+                let mut effective_target = [None; hex_project::MAX_TRACKS];
+                for (index, track) in tracks.iter().enumerate() {
+                    effective_target[index] = match project.effective_track_output(track.id()) {
+                        Some(Some(hex_project::RoutingOwner::Track(id))) => track_index(id),
+                        _ => None,
+                    };
+                }
+                for _ in 0..tracks.len() {
+                    let mut changed = false;
+                    for index in 0..tracks.len() {
+                        if !sidechain_key_only[index]
+                            && key_eligible[index]
+                            && effective_target[index].is_some_and(|t| sidechain_key_only[t])
+                        {
+                            sidechain_key_only[index] = true;
+                            changed = true;
+                        }
+                    }
+                    for feed in project.audio_feeds() {
+                        if let hex_project::RoutingOwner::Track(src_id) = feed.source()
+                            && let Some(dest_idx) = track_index(feed.destination())
+                            && sidechain_key_only[dest_idx]
+                            && let Some(src_idx) = track_index(src_id)
+                            && !sidechain_key_only[src_idx]
+                            && key_eligible[src_idx]
+                        {
+                            sidechain_key_only[src_idx] = true;
+                            changed = true;
+                        }
+                    }
+                    for route in project.sidechains() {
+                        if let Ok(hex_project::RoutingOwner::Track(dest_id)) =
+                            project.sidechain_destination(route.device)
+                            && let Some(dest_idx) = track_index(dest_id)
+                            && !tracks[dest_idx].is_frozen()
+                            && sidechain_key_only[dest_idx]
+                            && let Some(src_idx) = track_index(route.source)
+                            && !sidechain_key_only[src_idx]
+                            && key_eligible[src_idx]
+                        {
+                            sidechain_key_only[src_idx] = true;
+                            changed = true;
+                        }
+                    }
+                    for (t_idx, track) in tracks.iter().enumerate() {
+                        if sidechain_key_only[t_idx]
+                            && let Some(source_id) = track.source_id()
+                        {
+                            for (u_idx, peer) in tracks.iter().enumerate() {
+                                if peer.source_id() == Some(source_id)
+                                    && !sidechain_key_only[u_idx]
+                                    && key_eligible[u_idx]
+                                {
+                                    sidechain_key_only[u_idx] = true;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+            }
+        }
+        Self {
+            any,
+            selected,
+            sidechain_key_only,
+        }
     }
     pub(crate) fn selected(&self, index: usize) -> Result<bool, Invalid> {
         self.selected
+            .get(index)
+            .copied()
+            .ok_or(Invalid("solo projection track is missing"))
+    }
+    pub(crate) fn sidechain_key_only(&self, index: usize) -> Result<bool, Invalid> {
+        self.sidechain_key_only
             .get(index)
             .copied()
             .ok_or(Invalid("solo projection track is missing"))
@@ -144,6 +281,11 @@ impl PreparedTrackMix {
 
     pub(crate) fn with_channel_gain(mut self, gain: Frame) -> Self {
         self.channel_gain = gain;
+        self
+    }
+
+    pub(crate) fn with_muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
         self
     }
 
@@ -258,5 +400,187 @@ mod tests {
         let solo = TrackSoloSelection::prepare(&project);
         assert!(!solo.any);
         assert!(solo.selected(hex_project::MAX_TRACKS).is_err());
+        assert!(solo.sidechain_key_only(hex_project::MAX_TRACKS).is_err());
+    }
+
+    #[test]
+    fn solo_selection_marks_sidechain_sources_and_solo_silenced_upstream_buses() {
+        use hex_project::{Command, Created, DeviceCommand, Editor, RoutingCommand, TrackCommand};
+
+        let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 32).unwrap();
+        let add_track = |editor: &mut Editor, name: &str| {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            id
+        };
+        let kick = add_track(&mut editor, "kick");
+        let snare = add_track(&mut editor, "snare");
+        let bass = add_track(&mut editor, "bass");
+        let pad = add_track(&mut editor, "pad");
+
+        // Group kick + snare under drums.
+        let Created::Track(drums) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[kick, snare]).unwrap(),
+                name: "drums".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+
+        let comp_state = hex_lattice_contract::NativeDeviceState::new(
+            hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+            1,
+            vec![1],
+        )
+        .unwrap();
+        let Created::Device(comp) = editor
+            .execute(Command::from(DeviceCommand::InsertDevice {
+                track: bass,
+                before: None,
+                state: comp_state,
+            }))
+            .unwrap()
+        else {
+            panic!("compressor")
+        };
+        editor
+            .execute(Command::from(RoutingCommand::SetSidechain {
+                device: comp,
+                source: Some(drums),
+            }))
+            .unwrap();
+
+        let idx = |editor: &Editor, id| {
+            editor
+                .project()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == id)
+                .unwrap()
+        };
+
+        // Without solo, nothing is sidechain_key_only.
+        let none = TrackSoloSelection::prepare(editor.project());
+        assert!(!none.any);
+        for i in 0..editor.project().tracks().len() {
+            assert!(!none.sidechain_key_only(i).unwrap());
+        }
+
+        // Solo bass -> drums, kick, and snare become sidechain_key_only; pad does not.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: bass,
+                exclusive: false,
+            }))
+            .unwrap();
+        let solo_bass = TrackSoloSelection::prepare(editor.project());
+        assert!(solo_bass.selected(idx(&editor, bass)).unwrap());
+        assert!(solo_bass.sidechain_key_only(idx(&editor, drums)).unwrap());
+        assert!(solo_bass.sidechain_key_only(idx(&editor, kick)).unwrap());
+        assert!(solo_bass.sidechain_key_only(idx(&editor, snare)).unwrap());
+        assert!(!solo_bass.sidechain_key_only(idx(&editor, pad)).unwrap());
+        assert!(!solo_bass.sidechain_key_only(idx(&editor, bass)).unwrap());
+
+        // Explicitly muting snare excludes snare while keeping drums + kick active.
+        editor
+            .execute(Command::from(TrackCommand::Mute {
+                track: snare,
+                muted: true,
+            }))
+            .unwrap();
+        let solo_bass_snare_muted = TrackSoloSelection::prepare(editor.project());
+        assert!(
+            solo_bass_snare_muted
+                .sidechain_key_only(idx(&editor, drums))
+                .unwrap()
+        );
+        assert!(
+            solo_bass_snare_muted
+                .sidechain_key_only(idx(&editor, kick))
+                .unwrap()
+        );
+        assert!(
+            !solo_bass_snare_muted
+                .sidechain_key_only(idx(&editor, snare))
+                .unwrap()
+        );
+
+        // Explicitly muting drums disables drums and its children as sidechain key sources.
+        editor
+            .execute(Command::from(TrackCommand::Mute {
+                track: drums,
+                muted: true,
+            }))
+            .unwrap();
+        let solo_bass_drums_muted = TrackSoloSelection::prepare(editor.project());
+        assert!(
+            !solo_bass_drums_muted
+                .sidechain_key_only(idx(&editor, drums))
+                .unwrap()
+        );
+        assert!(
+            !solo_bass_drums_muted
+                .sidechain_key_only(idx(&editor, kick))
+                .unwrap()
+        );
+
+        // Unmute drums and snare, then solo snare alongside bass: drums is now audible,
+        // so kick must NOT be marked sidechain_key_only (would leak into audible drums).
+        editor
+            .execute(Command::from(TrackCommand::Mute {
+                track: drums,
+                muted: false,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::Mute {
+                track: snare,
+                muted: false,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: snare,
+                exclusive: false,
+            }))
+            .unwrap();
+        let solo_bass_and_snare = TrackSoloSelection::prepare(editor.project());
+        assert!(solo_bass_and_snare.selected(idx(&editor, drums)).unwrap());
+        assert!(
+            !solo_bass_and_snare
+                .sidechain_key_only(idx(&editor, drums))
+                .unwrap()
+        );
+        assert!(
+            !solo_bass_and_snare
+                .sidechain_key_only(idx(&editor, kick))
+                .unwrap()
+        );
+
+        // Retargeting bass's sidechain directly to kick while snare + bass are soloed
+        // marks ONLY kick (which stays silent into audible drums, feeding only bass's key).
+        editor
+            .execute(Command::from(RoutingCommand::SetSidechain {
+                device: comp,
+                source: Some(kick),
+            }))
+            .unwrap();
+        let solo_direct_kick = TrackSoloSelection::prepare(editor.project());
+        assert!(
+            solo_direct_kick
+                .sidechain_key_only(idx(&editor, kick))
+                .unwrap()
+        );
+        assert!(
+            !solo_direct_kick
+                .sidechain_key_only(idx(&editor, drums))
+                .unwrap()
+        );
     }
 }

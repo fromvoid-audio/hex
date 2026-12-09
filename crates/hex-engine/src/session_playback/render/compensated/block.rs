@@ -723,31 +723,96 @@ impl SessionPlayback {
                 .compensation
                 .as_mut()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            // `resident_sources[index]` already includes `ctx.detached[index]`
-            // folded at the end of `finish_compensated_track_block`.
-            if capture.is_none() {
-                compensation
-                    .edge_add_block(edge, &self.scratch.resident_sources[index][..count], output)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            } else {
-                let routed: &mut [Frame] = if main_has_key {
-                    let routed = &mut scratch.audio[..count];
-                    routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
-                    routed
-                } else {
-                    &mut self.scratch.resident_sources[index][..count]
-                };
-                compensation
-                    .edge_block(edge, routed)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                if let Some(capture) = capture.as_mut() {
-                    capture.add(
-                        OutputCaptureId::Track(self.scratch.routes[index].id),
-                        ctx.frame_offset,
-                        routed,
-                    )?;
+            // `resident_sources[index]` holds the key signal (+ `ctx.detached`
+            // folded at the end of `finish_compensated_track_block`). When this
+            // track's audible output differs from its key signal (`Silent` for a
+            // solo-muted key source, or `Fade` during an audible-only solo/un-solo
+            // ramp), route the audible signal through the Main edge without
+            // mutating `resident_sources[index]` so Main-chain sidechains still
+            // observe the un-solo-muted key tap.
+            match scratch.track_audible_mode[index] {
+                TrackAudibleMode::SameAsKey => {
+                    if capture.is_none() {
+                        compensation
+                            .edge_add_block(
+                                edge,
+                                &self.scratch.resident_sources[index][..count],
+                                output,
+                            )
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    } else {
+                        let routed: &mut [Frame] = if main_has_key {
+                            let routed = &mut scratch.audio[..count];
+                            routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                            routed
+                        } else {
+                            &mut self.scratch.resident_sources[index][..count]
+                        };
+                        compensation
+                            .edge_block(edge, routed)
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                        if let Some(capture) = capture.as_mut() {
+                            capture.add(
+                                OutputCaptureId::Track(self.scratch.routes[index].id),
+                                ctx.frame_offset,
+                                routed,
+                            )?;
+                        }
+                        add_main_track(output, routed);
+                    }
                 }
-                add_main_track(output, routed);
+                TrackAudibleMode::Silent => {
+                    let routed = &mut scratch.audio[..count];
+                    if let Some(tails) = ctx.detached {
+                        routed.copy_from_slice(&tails[index * count..(index + 1) * count]);
+                    } else {
+                        routed.fill([0.0; 2]);
+                    }
+                    compensation
+                        .edge_block(edge, routed)
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    if let Some(capture) = capture.as_mut() {
+                        capture.add(
+                            OutputCaptureId::Track(self.scratch.routes[index].id),
+                            ctx.frame_offset,
+                            routed,
+                        )?;
+                    }
+                    add_main_track(output, routed);
+                }
+                TrackAudibleMode::Fade { offset, ramp } => {
+                    let routed = &mut scratch.audio[..count];
+                    if let Some(tails) = ctx.detached {
+                        let tail_slice = &tails[index * count..(index + 1) * count];
+                        let pre_tail = &mut scratch.send[..count];
+                        for ((dst, &sum), &tail) in pre_tail
+                            .iter_mut()
+                            .zip(&self.scratch.resident_sources[index][..count])
+                            .zip(tail_slice)
+                        {
+                            *dst = [sum[0] - tail[0], sum[1] - tail[1]];
+                        }
+                        ramp.apply_block(pre_tail, routed, offset);
+                        add_main_track(routed, tail_slice);
+                    } else {
+                        ramp.apply_block(
+                            &self.scratch.resident_sources[index][..count],
+                            routed,
+                            offset,
+                        );
+                    }
+                    compensation
+                        .edge_block(edge, routed)
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    if let Some(capture) = capture.as_mut() {
+                        capture.add(
+                            OutputCaptureId::Track(self.scratch.routes[index].id),
+                            ctx.frame_offset,
+                            routed,
+                        )?;
+                    }
+                    add_main_track(output, routed);
+                }
             }
             self.telemetry.render_work.finish(work_start);
         }

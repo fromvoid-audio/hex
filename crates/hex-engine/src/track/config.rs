@@ -66,6 +66,7 @@ impl Track {
             source_audio_receiver: true,
             source_input_enabled: true,
             audio_content_enabled: true,
+            solo_muted_key_source: false,
             input_monitoring: hex_project::InputMonitoring::Auto,
             mutable_instrument: false,
             mutable_looping_source: false,
@@ -135,6 +136,7 @@ impl Track {
             source_audio_receiver: true,
             source_input_enabled: true,
             audio_content_enabled: true,
+            solo_muted_key_source: false,
             input_monitoring: hex_project::InputMonitoring::Auto,
             mutable_instrument: false,
             mutable_looping_source: false,
@@ -228,6 +230,28 @@ impl Track {
     }
     pub(crate) fn audio_content_enabled(&self) -> bool {
         self.audio_content_enabled
+    }
+
+    pub(crate) fn with_solo_muted_key_source(mut self, enabled: bool) -> Self {
+        self.solo_muted_key_source = enabled;
+        self
+    }
+
+    pub(crate) fn solo_muted_key_source(&self) -> bool {
+        self.solo_muted_key_source
+    }
+
+    /// Whether this track's sidechain key path is muted at `frame`.
+    /// When `solo_muted_key_source` is active, solo silencing is bypassed on
+    /// the key path while authored mute automation (`mute_envelope`) still
+    /// applies.
+    pub(crate) fn key_muted_at(&self, frame: u64) -> bool {
+        if !self.solo_muted_key_source {
+            return self.mix_at(frame).muted();
+        }
+        self.mute_envelope
+            .as_ref()
+            .is_some_and(|env| env.value_at(frame) >= 0.5)
     }
     pub(crate) fn with_input_monitoring(mut self, mode: hex_project::InputMonitoring) -> Self {
         self.input_monitoring = mode;

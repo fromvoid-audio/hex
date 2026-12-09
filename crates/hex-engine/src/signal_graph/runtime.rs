@@ -419,21 +419,34 @@ impl SignalRuntime {
         self.graph = graph;
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn route_track_output(
         &mut self,
         index: usize,
         frame: Frame,
     ) -> Result<Frame, Invalid> {
+        self.route_track_output_split(index, frame, frame, false)
+    }
+    pub(crate) fn route_track_output_split(
+        &mut self,
+        index: usize,
+        audible: Frame,
+        key: Frame,
+        target_preserves_key: bool,
+    ) -> Result<Frame, Invalid> {
         if let Some(tap) = self.key_taps.get_mut(index) {
-            *tap = frame;
+            *tap = key;
         }
         let output = self.graph.tracks[index].output;
         let routed = match output {
-            TrackOutput::Main { edge }
-            | TrackOutput::Group { edge, .. }
-            | TrackOutput::Track { edge, .. }
-            | TrackOutput::Return { edge, .. } => self.edge(edge, frame)?,
-            TrackOutput::SendsOnly => frame,
+            TrackOutput::Main { edge } | TrackOutput::Return { edge, .. } => {
+                self.edge(edge, audible)?
+            }
+            TrackOutput::Group { edge, .. } | TrackOutput::Track { edge, .. } => {
+                let signal = if target_preserves_key { key } else { audible };
+                self.edge(edge, signal)?
+            }
+            TrackOutput::SendsOnly => audible,
         };
         match output {
             TrackOutput::Main { .. } => self.main[index] = routed,
@@ -507,6 +520,7 @@ impl SignalRuntime {
             .process_edge_scaled_write(index, input, gain, output)
             .map_err(error)
     }
+    #[cfg(any(test, feature = "instrument-test-support"))]
     pub(crate) fn fader(
         &self,
         track: &Track,
@@ -514,49 +528,70 @@ impl SignalRuntime {
         override_gain: Option<f32>,
         frame: Frame,
     ) -> Result<Frame, Invalid> {
-        Ok(self
-            .fader_mix(track, index, override_gain)
-            .map_or([0.0; 2], |mix| mix.apply_frame(frame)))
+        self.fader_split(track, index, override_gain, frame)
+            .map(|(audible, _)| audible)
     }
-    pub(crate) fn fader_mix(
+    pub(crate) fn fader_split(
         &self,
         track: &Track,
         index: usize,
         override_gain: Option<f32>,
-    ) -> Option<crate::PreparedTrackMix> {
+        frame: Frame,
+    ) -> Result<(Frame, Frame), Invalid> {
+        Ok(self
+            .fader_mix_split(track, index, override_gain)
+            .map_or(([0.0; 2], [0.0; 2]), |(audible, key)| {
+                (audible.apply_frame(frame), key.apply_frame(frame))
+            }))
+    }
+    pub(crate) fn fader_mix_split(
+        &self,
+        track: &Track,
+        index: usize,
+        override_gain: Option<f32>,
+    ) -> Option<(crate::PreparedTrackMix, crate::PreparedTrackMix)> {
         let stamp = self.fader_content_stamp(index)?;
         let frame = stamp.arrangement_frame;
-        let mut mix =
+        let audible =
             override_gain.map_or_else(|| track.mix_at(frame), |gain| track.recording_mix(gain));
-        // Apply after devices while retaining the mixer coefficients so live
-        // smoothing and automation still advance through the muted interval.
-        let ranges = &self.graph.tracks[index].group_output_mutes;
-        if stamp.transport_is_running && !ranges.is_empty() {
-            let next = ranges.partition_point(|range| range.end() <= frame);
-            if ranges.get(next).is_some_and(|range| range.contains(frame)) {
-                mix.muted = true;
-            }
-        }
-        Some(mix)
+        Some(self.finish_fader_mix_split(track, index, stamp, audible))
     }
-    pub(crate) fn fader_mix_override(
+    pub(crate) fn fader_mix_override_split(
         &self,
         track: &Track,
         index: usize,
         gain_override: Option<f32>,
         balance_override: Option<f32>,
-    ) -> Option<crate::PreparedTrackMix> {
+    ) -> Option<(crate::PreparedTrackMix, crate::PreparedTrackMix)> {
         let stamp = self.fader_content_stamp(index)?;
+        let audible =
+            track.mix_with_live_override(stamp.arrangement_frame, gain_override, balance_override);
+        Some(self.finish_fader_mix_split(track, index, stamp, audible))
+    }
+    fn finish_fader_mix_split(
+        &self,
+        track: &Track,
+        index: usize,
+        stamp: TransportStamp,
+        mut audible: crate::PreparedTrackMix,
+    ) -> (crate::PreparedTrackMix, crate::PreparedTrackMix) {
+        // Apply after devices while retaining the mixer coefficients so live
+        // smoothing and automation still advance through the muted interval.
         let frame = stamp.arrangement_frame;
-        let mut mix = track.mix_with_live_override(frame, gain_override, balance_override);
         let ranges = &self.graph.tracks[index].group_output_mutes;
-        if stamp.transport_is_running && !ranges.is_empty() {
+        let group_muted = stamp.transport_is_running && !ranges.is_empty() && {
             let next = ranges.partition_point(|range| range.end() <= frame);
-            if ranges.get(next).is_some_and(|range| range.contains(frame)) {
-                mix.muted = true;
-            }
+            ranges.get(next).is_some_and(|range| range.contains(frame))
+        };
+        if group_muted {
+            audible.muted = true;
         }
-        Some(mix)
+        let key = if track.solo_muted_key_source() {
+            audible.with_muted(group_muted || track.key_muted_at(frame))
+        } else {
+            audible
+        };
+        (audible, key)
     }
     pub(crate) fn fader_content_frame(&self, index: usize) -> Option<u64> {
         self.fader_content_stamp(index)

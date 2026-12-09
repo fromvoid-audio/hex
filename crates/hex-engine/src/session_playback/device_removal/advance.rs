@@ -236,7 +236,17 @@ impl SessionPlayback {
                         let Some(fader) = previous.route_state.track_faders.get_mut(index) else {
                             return Err(SessionPlaybackError::DeviceRuntime);
                         };
-                        fader.begin_mute(rate);
+                        if self
+                            .revision
+                            .arrangement()
+                            .tracks()
+                            .get(index)
+                            .is_some_and(crate::Track::solo_muted_key_source)
+                        {
+                            fader.begin_mute_audible_only(rate);
+                        } else {
+                            fader.begin_mute(rate);
+                        }
                         started_any = true;
                     }
                     started_any

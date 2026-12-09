@@ -430,7 +430,12 @@ impl SessionPlayback {
                 } else if previous.clocks.playing && ordinary_track {
                     if old_track.mix().muted() {
                         // Ramp newly unmuted tracks smoothly from silence over 5 ms.
-                        self.route_state.track_faders[index].begin_unmute(rate);
+                        // Preserve an active sidechain key tap when un-soloing.
+                        if old_track.solo_muted_key_source() {
+                            self.route_state.track_faders[index].begin_unmute_audible_only(rate);
+                        } else {
+                            self.route_state.track_faders[index].begin_unmute(rate);
+                        }
                     } else {
                         self.route_state.track_faders[index].cancel_mute(rate);
                     }
