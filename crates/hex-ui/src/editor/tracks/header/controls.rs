@@ -188,7 +188,7 @@ impl EditorView {
             .pr(px(2.0 + right_cut_inset))
             .when(is_group, |plate| {
                 plate.ml(px(
-                    hierarchy_indent + crate::editor::track_hierarchy_indent::RAIL_WIDTH
+                    hierarchy_indent + crate::editor::track_hierarchy_indent::RAIL_FILL_WIDTH
                 ))
             })
             .children([crate::editor::track_header::name_plate(
@@ -387,6 +387,8 @@ impl EditorView {
             });
         let branch_ends = |ancestor| !next_ancestors.iter().any(|(id, _)| *id == ancestor);
         let own_branch_ends = branch_ends(track_id);
+        let border_color = theme::color_in(active_theme, theme::PaletteRole::Border);
+        let rail_corner_radius = crate::editor::track_hierarchy_indent::RAIL_FILL_WIDTH / 2.0;
         let group_rails = self
             .timeline_nav
             .track_hierarchy_indent
@@ -403,25 +405,40 @@ impl EditorView {
                 let ends = branch_ends(ancestor);
                 div()
                     .absolute()
-                    .left(px(
-                        depth as f32 * crate::editor::track_hierarchy_indent::RAIL_WIDTH
-                    ))
-                    .top(px(-1.0))
-                    .bottom(px(if ends { 0.0 } else { -1.0 }))
+                    .left(px(1.0
+                        + depth as f32
+                            * crate::editor::track_hierarchy_indent::RAIL_WIDTH))
+                    .top_0()
+                    .bottom(px(if ends { 1.0 } else { 0.0 }))
                     .w(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH))
+                    .border_r_1()
+                    .border_color(rgb(border_color))
                     .debug_selector(move || {
                         format!("track-group-rail-{}-{}", track_id.value(), ancestor.value())
                     })
-                    .when(ends, |rail| {
-                        rail.rounded_bl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
-                    })
+                    .when(ends, |rail| rail.rounded_bl(px(rail_corner_radius)))
                     .bg(rgb(fill))
             })
             .collect::<Vec<_>>();
+        let group_cap = is_group.then(|| {
+            div()
+                .absolute()
+                .left(px(1.0 + hierarchy_indent))
+                .top(px(1.0))
+                .bottom(px(if own_branch_ends { 1.0 } else { 0.0 }))
+                .rounded_tl(px(rail_corner_radius))
+                .when(own_branch_ends, |rail| {
+                    rail.rounded_bl(px(rail_corner_radius))
+                })
+                .w(px(crate::editor::track_hierarchy_indent::RAIL_FILL_WIDTH))
+                .debug_selector(move || format!("track-color-strip-{}", track_id.value()))
+                .bg(rgb(name_fill))
+        });
+        let header_width = self.track_header_width();
         let header = crate::editor::track_header::surface(
             active_theme,
             ("arrangement-track-header", track_id.value()),
-            self.track_header_width(),
+            header_width,
             header_height,
             selected,
             None,
@@ -473,22 +490,6 @@ impl EditorView {
                 }]),
         )
         .children(self.track_resize_handles(track_id, cx))
-        .relative()
-        .children(group_rails)
-        .children(is_group.then(|| {
-            div()
-                .absolute()
-                .left(px(hierarchy_indent))
-                .top_0()
-                .bottom(px(if own_branch_ends { 0.0 } else { -1.0 }))
-                .rounded_tl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
-                .when(own_branch_ends, |rail| {
-                    rail.rounded_bl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
-                })
-                .w(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH))
-                .debug_selector(move || format!("track-color-strip-{}", track_id.value()))
-                .bg(rgb(name_fill))
-        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -496,7 +497,21 @@ impl EditorView {
                 view.open_track_color_context_menu(event.position, track_id, window, cx);
             }),
         );
-        self.device_drop_header(track_id, header, cx)
+        let header = self.device_drop_header(track_id, header, cx);
+        if group_rails.is_empty() && group_cap.is_none() {
+            return header.into_any_element();
+        }
+        // Paint group rails and caps as siblings after `header` so continuing
+        // stems cross the header's 1px top/bottom borders seamlessly instead of
+        // being painted over by `header`'s own border.
+        div()
+            .relative()
+            .w(px(header_width))
+            .h(px(header_height))
+            .flex_shrink_0()
+            .child(header)
+            .children(group_rails)
+            .children(group_cap)
             .into_any_element()
     }
 }

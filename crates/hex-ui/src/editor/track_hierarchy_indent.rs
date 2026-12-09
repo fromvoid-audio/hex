@@ -2,8 +2,16 @@
 use hex_project::{ElementColor, Project, TrackId};
 use std::collections::BTreeMap;
 
-/// Width of each visible ancestor-colour rail in a grouped track header.
-pub(super) const RAIL_WIDTH: f32 = 4.0;
+/// Colored fill width of each ancestor-colour rail in a grouped track header.
+pub(super) const RAIL_FILL_WIDTH: f32 = 4.0;
+
+/// Width of the vertical dark border separating an ancestor rail from the
+/// nested group or child track header beside it.
+pub(super) const RAIL_BORDER_WIDTH: f32 = 1.0;
+
+/// Total width of each visible ancestor-colour rail column in a grouped track
+/// header (`RAIL_FILL_WIDTH` + `RAIL_BORDER_WIDTH`).
+pub(super) const RAIL_WIDTH: f32 = RAIL_FILL_WIDTH + RAIL_BORDER_WIDTH;
 
 /// Cache canonical hierarchy depths by project identity and revision. The
 /// project inventory is validated preorder, so the bounded ancestor stack

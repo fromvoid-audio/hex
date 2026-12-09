@@ -92,31 +92,60 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
     );
     let before = snapshot(&visual, &editor);
     let scale = visual.update(|window, _| window.scale_factor());
-    let check_rail =
-        |visual: &mut VisualTestContext, track: TrackId, group: TrackId, last: bool| {
-            let key = rail(track, group);
-            let b = visual.debug_bounds(key).unwrap();
-            let header = visual
-                .debug_bounds(selector("arrangement-track-header", track))
-                .unwrap();
-            assert_eq!(b.top(), header.top());
-            assert_eq!(
-                b.bottom(),
-                header.bottom() - px(if last { 1.0 } else { 0.0 })
-            );
-            assert_eq!(b.size.width, px(4.0));
-            let (corners, _) = visual.rendered_surface_geometry(key).unwrap();
-            assert_eq!(
-                f64::from(corners.bottom_left),
-                if last { 2.0 * f64::from(scale) } else { 0.0 }
-            );
-            let plate = visual.rendered_background(selector("track-name-plate", group));
-            let pole = visual.rendered_background(key).expect("group pole fill");
+    let check_rail = |visual: &mut VisualTestContext,
+                      track: TrackId,
+                      group: TrackId,
+                      last: bool| {
+        let key = rail(track, group);
+        let b = visual.debug_bounds(key).unwrap();
+        let header = visual
+            .debug_bounds(selector("arrangement-track-header", track))
+            .unwrap();
+        assert_eq!(b.top(), header.top());
+        assert_eq!(
+            b.bottom(),
+            header.bottom() - px(if last { 1.0 } else { 0.0 })
+        );
+        assert_eq!(b.size.width, px(super::track_hierarchy_indent::RAIL_WIDTH));
+        let (corners, _) = visual.rendered_surface_geometry(key).unwrap();
+        assert_eq!(
+            f64::from(corners.bottom_left),
+            if last { 2.0 * f64::from(scale) } else { 0.0 }
+        );
+        let (_, rail_border_widths, _) = visual
+            .rendered_border(key)
+            .expect("ancestor rail paints a right border separating it from nested content");
+        assert_eq!(rail_border_widths.right, px(1.0).scale(scale));
+        assert_eq!(rail_border_widths.left, px(0.0).scale(scale));
+        assert_eq!(rail_border_widths.top, px(0.0).scale(scale));
+        assert_eq!(rail_border_widths.bottom, px(0.0).scale(scale));
+        let scaled_rail = b.scale(scale);
+        let header_border_layers =
+            visual.rendered_quad_paint_layers(selector("arrangement-track-header", track), true);
+        let rail_fill_layers = visual.rendered_quad_paint_layers(key, false);
+        assert!(!rail_fill_layers.is_empty(), "ancestor rail must paint");
+        let overlapping_borders: Vec<_> = header_border_layers
+            .into_iter()
+            .filter(|(_, mask)| !mask.intersect(&scaled_rail).is_empty())
+            .collect();
+        assert_eq!(
+            overlapping_borders.len(),
+            if last { 1 } else { 2 },
+            "continuing ancestor rail crosses both top and bottom borders; ending rail crosses top only"
+        );
+        for (border_order, _) in overlapping_borders {
             assert!(
-                plate == Some(pole),
-                "the group plate and its entire pole use the same selected/unselected fill"
+                rail_fill_layers[0].0 > border_order,
+                "ancestor rail paints after overlapping header border so continuing stems are not cut"
             );
-        };
+        }
+        let plate = visual.rendered_background(selector("track-name-plate", group));
+        let pole = visual.rendered_background(key).expect("group pole fill");
+        assert!(
+            plate == Some(pole),
+            "the group plate and its entire pole use the same selected/unselected fill"
+        );
+    };
     for track in [outer, inner] {
         let plate = visual
             .debug_bounds(selector("track-name-plate", track))
@@ -529,7 +558,7 @@ fn group_track_header_menu(cx: &mut TestAppContext, mode: super::EditorMode) {
         let selector = Box::leak(format!("track-hierarchy-indent-{}", id.value()).into_boxed_str());
         assert_eq!(
             f32::from(visual.debug_bounds(selector).unwrap().size.width),
-            4.0
+            super::track_hierarchy_indent::RAIL_WIDTH
         );
     }
     if mode == super::EditorMode::Arrangement {
@@ -543,7 +572,10 @@ fn group_track_header_menu(cx: &mut TestAppContext, mode: super::EditorMode) {
                 .debug_bounds(rail)
                 .expect("member has its group rail");
             let header = visual.debug_bounds(header).unwrap();
-            assert_eq!(f32::from(rail.size.width), 4.0);
+            assert_eq!(
+                f32::from(rail.size.width),
+                super::track_hierarchy_indent::RAIL_WIDTH
+            );
             assert!(f32::from(rail.size.height) >= f32::from(header.size.height) - 2.0);
             let lane_rail = Box::leak(
                 format!("lane-group-rail-{}-{}", id.value(), group.value()).into_boxed_str(),
