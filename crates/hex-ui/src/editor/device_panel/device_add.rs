@@ -5,16 +5,26 @@ use std::time::{Duration, Instant};
 
 pub(super) const LEADING_ADD_WIDTH: f32 = 24.0;
 pub(super) const LEADING_ADD_TRIGGER_WIDTH: f32 = 8.0;
+pub(super) const LEADING_ADD_HIGHLIGHT_WIDTH: f32 = 2.0;
+pub(super) const LEADING_ADD_HIGHLIGHT_INSET_Y: f32 = hex_widgets::DEVICE_CORNER_RADIUS;
+pub(super) const LEADING_ADD_HOVER_DELAY: Duration = Duration::from_millis(250);
 pub(super) const LEADING_ADD_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
 /// View-only hover-reveal slide transition for the leading `+` section on a
 /// populated device chain.
-#[derive(Clone, Copy, Debug, Default)]
+///
+/// Hovering from closed lights up a leading-edge highlight line immediately and
+/// waits `LEADING_ADD_HOVER_DELAY` before sliding the `+` section open so
+/// accidental pointer passes do not shift the chain. Leaving cancels any
+/// pending delay immediately, while re-hovering mid-close reverses smoothly
+/// without pausing.
+#[derive(Default)]
 pub(in crate::editor) struct LeadingAddSlide {
     hovered: bool,
     from: f32,
     target: f32,
     started_at: Option<Instant>,
+    delay_task: Option<gpui::Task<()>>,
 }
 
 impl LeadingAddSlide {
@@ -27,10 +37,23 @@ impl LeadingAddSlide {
         (nanos >= 1.0 && nanos.is_finite()).then(|| Duration::from_nanos(nanos as u64))
     }
 
+    pub(super) fn is_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    pub(super) fn pending_delay(&self, now: Instant) -> Option<Duration> {
+        let started_at = self.started_at?;
+        (now < started_at && self.active_duration().is_some())
+            .then(|| started_at.saturating_duration_since(now))
+    }
+
     pub(super) fn progress(&self, now: Instant) -> f32 {
         let (Some(started_at), Some(duration)) = (self.started_at, self.active_duration()) else {
             return self.target.clamp(0.0, 1.0);
         };
+        if now <= started_at {
+            return self.from.clamp(0.0, 1.0);
+        }
         let elapsed = now.saturating_duration_since(started_at);
         if elapsed >= duration {
             return self.target.clamp(0.0, 1.0);
@@ -45,15 +68,16 @@ impl LeadingAddSlide {
         let (Some(started_at), Some(duration)) = (self.started_at, self.active_duration()) else {
             return false;
         };
-        now.saturating_duration_since(started_at) < duration
+        now >= started_at && now.saturating_duration_since(started_at) < duration
     }
 
     pub(super) fn sample(&mut self, now: Instant) -> (f32, bool) {
         let progress = self.progress(now);
         let animating = self.is_animating(now);
-        if !animating && self.started_at.is_some() {
+        if !animating && self.pending_delay(now).is_none() && self.started_at.is_some() {
             self.from = self.target.clamp(0.0, 1.0);
             self.started_at = None;
+            self.delay_task = None;
         }
         (progress, animating)
     }
@@ -66,7 +90,14 @@ impl LeadingAddSlide {
         self.hovered = hovered;
         self.from = current;
         self.target = if hovered { 1.0 } else { 0.0 };
-        self.started_at = ((self.target - self.from).abs() > f32::EPSILON).then_some(now);
+        self.delay_task = None;
+        let delay = if hovered && current <= f32::EPSILON {
+            LEADING_ADD_HOVER_DELAY
+        } else {
+            Duration::ZERO
+        };
+        self.started_at = ((self.target - self.from).abs() > f32::EPSILON)
+            .then(|| now.checked_add(delay).unwrap_or(now));
         true
     }
 
@@ -82,18 +113,26 @@ struct LeadingAddLayout {
     total_width: f32,
     hover_width: f32,
     opacity: f32,
+    highlight_opacity: f32,
 }
 
-fn leading_add_layout(progress: f32) -> LeadingAddLayout {
+fn leading_add_layout(progress: f32, hovered: bool) -> LeadingAddLayout {
     let progress = progress.clamp(0.0, 1.0);
     let revealed_width = progress * LEADING_ADD_WIDTH;
     let trailing_gap = progress * DEVICE_CHAIN_PADDING;
+    let opacity = (progress * 1.5).min(1.0);
+    let highlight_opacity = if hovered {
+        (1.0 - opacity).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     LeadingAddLayout {
         revealed_width,
         trailing_gap,
         total_width: DEVICE_CHAIN_PADDING + revealed_width + trailing_gap,
         hover_width: (DEVICE_CHAIN_PADDING + revealed_width).max(LEADING_ADD_TRIGGER_WIDTH),
-        opacity: (progress * 1.5).min(1.0),
+        opacity,
+        highlight_opacity,
     }
 }
 
@@ -353,7 +392,8 @@ pub(super) fn button(
 ///
 /// Owns the left `DEVICE_CHAIN_PADDING` gutter. On an empty chain, the `24px`
 /// `+` section stays permanently visible. On a populated chain, hovering the
-/// left edge of the rail smoothly slides the same `+` section open so a new
+/// left edge of the rail lights up a slim highlight line immediately and, after
+/// `LEADING_ADD_HOVER_DELAY`, smoothly slides the `+` section open so a new
 /// device can be inserted before the first device in the chain.
 pub(super) fn leading_chain_section(
     view: &mut EditorView,
@@ -396,6 +436,25 @@ fn leading_slide_mut(
     }
 }
 
+fn schedule_leading_open_wakeup(
+    view: &mut EditorView,
+    section: hex_project::DeviceChainSection,
+    delay: Duration,
+    cx: &mut Context<EditorView>,
+) {
+    let delay_task = cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(delay).await;
+        let _ = view.update(cx, |view, cx| {
+            let slide = leading_slide_mut(view, section);
+            slide.delay_task = None;
+            if slide.is_hovered() {
+                view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
+            }
+        });
+    });
+    leading_slide_mut(view, section).delay_task = Some(delay_task);
+}
+
 fn leading_section_for(
     view: &mut EditorView,
     window: Option<&Window>,
@@ -403,15 +462,17 @@ fn leading_section_for(
     is_empty: bool,
     section: hex_project::DeviceChainSection,
 ) -> Stateful<Div> {
-    let (zone_id, trigger_id, slide_id) = match section {
+    let (zone_id, trigger_id, highlight_id, slide_id) = match section {
         hex_project::DeviceChainSection::Main => (
             "device-chain-leading-add-zone",
             "device-chain-leading-add-trigger",
+            "device-chain-leading-add-highlight",
             "device-chain-leading-add-slide",
         ),
         hex_project::DeviceChainSection::Out => (
             "device-out-leading-add-zone",
             "device-out-leading-add-trigger",
+            "device-out-leading-add-highlight",
             "device-out-leading-add-slide",
         ),
     };
@@ -429,15 +490,29 @@ fn leading_section_for(
     }
 
     let now = cx.background_executor().now();
-    if view.device_panel.active_native_drag.is_some() || view.browser.active_audio_drag.is_some() {
-        leading_slide_mut(view, section).set_hovered(false, now);
-    }
-    let (progress, animating) = leading_slide_mut(view, section).sample(now);
-    if animating && let Some(window) = window {
-        window.request_animation_frame();
+    let drag_active =
+        view.device_panel.active_native_drag.is_some() || view.browser.active_audio_drag.is_some();
+    let (progress, animating, hovered, reschedule_delay) = {
+        let slide = leading_slide_mut(view, section);
+        if drag_active {
+            slide.set_hovered(false, now);
+        }
+        let (progress, animating) = slide.sample(now);
+        let hovered = slide.is_hovered();
+        let reschedule_delay = (!animating && slide.delay_task.is_none())
+            .then(|| slide.pending_delay(now))
+            .flatten();
+        (progress, animating, hovered, reschedule_delay)
+    };
+    if animating {
+        if let Some(window) = window {
+            window.request_animation_frame();
+        }
+    } else if let Some(remaining) = reschedule_delay {
+        schedule_leading_open_wakeup(view, section, remaining, cx);
     }
 
-    let layout = leading_add_layout(progress);
+    let layout = leading_add_layout(progress, hovered);
 
     let trigger = div()
         .id(trigger_id)
@@ -454,6 +529,9 @@ fn leading_section_for(
                 && view.browser.active_audio_drag.is_none();
             let now = cx.background_executor().now();
             if leading_slide_mut(view, section).set_hovered(effective, now) {
+                if let Some(delay) = leading_slide_mut(view, section).pending_delay(now) {
+                    schedule_leading_open_wakeup(view, section, delay, cx);
+                }
                 view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
             }
         }));
@@ -467,8 +545,28 @@ fn leading_section_for(
         .flex()
         .flex_shrink_0()
         .pl(px(DEVICE_CHAIN_PADDING))
-        .pr(px(layout.trailing_gap))
-        .child(trigger);
+        .pr(px(layout.trailing_gap));
+
+    if layout.highlight_opacity > 0.0 {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let highlight_left = (DEVICE_CHAIN_PADDING - LEADING_ADD_HIGHLIGHT_WIDTH) * 0.5;
+        let highlight = div()
+            .debug_selector(move || highlight_id.into())
+            .absolute()
+            .left(px(highlight_left))
+            .top(px(LEADING_ADD_HIGHLIGHT_INSET_Y))
+            .w(px(LEADING_ADD_HIGHLIGHT_WIDTH))
+            .h(px(DEVICE_FRAME_HEIGHT - LEADING_ADD_HIGHLIGHT_INSET_Y * 2.0))
+            .rounded_full()
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Secondary,
+            )))
+            .opacity(layout.highlight_opacity);
+        zone = zone.child(highlight);
+    }
+
+    zone = zone.child(trigger);
 
     if layout.revealed_width > 0.0 {
         let slide = div()
@@ -573,17 +671,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leading_add_slide_opens_settles_closes_and_reverses_mid_flight() {
+    fn leading_add_slide_waits_for_hover_delay_cancels_early_and_reverses_mid_flight() {
         let t0 = Instant::now();
         let mut slide = LeadingAddSlide::default();
         assert_eq!(slide.sample(t0), (0.0, false));
+        assert!(!slide.is_hovered());
+        assert_eq!(slide.pending_delay(t0), None);
         assert!(!slide.set_hovered(false, t0));
 
+        // Hovering from closed arms the hover-intent delay without sliding yet.
         assert!(slide.set_hovered(true, t0));
         assert!(!slide.set_hovered(true, t0));
-        assert_eq!(slide.sample(t0), (0.0, true));
+        assert!(slide.is_hovered());
+        assert_eq!(slide.pending_delay(t0), Some(LEADING_ADD_HOVER_DELAY));
+        assert_eq!(slide.sample(t0), (0.0, false));
 
-        let mid = t0 + LEADING_ADD_SLIDE_DURATION / 2;
+        let mid_delay = t0 + LEADING_ADD_HOVER_DELAY / 2;
+        assert_eq!(
+            slide.pending_delay(mid_delay),
+            Some(LEADING_ADD_HOVER_DELAY - LEADING_ADD_HOVER_DELAY / 2)
+        );
+        assert_eq!(slide.sample(mid_delay), (0.0, false));
+
+        // Leaving before the delay expires cancels cleanly and never opens.
+        assert!(slide.set_hovered(false, mid_delay));
+        assert!(!slide.is_hovered());
+        assert_eq!(slide.pending_delay(mid_delay), None);
+        assert_eq!(slide.sample(mid_delay), (0.0, false));
+        assert_eq!(
+            slide.sample(t0 + LEADING_ADD_HOVER_DELAY + LEADING_ADD_SLIDE_DURATION),
+            (0.0, false)
+        );
+
+        // Hovering again from closed waits the full delay, then slides smoothly open.
+        let t1 = t0 + Duration::from_secs(1);
+        assert!(slide.set_hovered(true, t1));
+        assert_eq!(slide.sample(t1), (0.0, false));
+        let open_start = t1 + LEADING_ADD_HOVER_DELAY;
+        assert_eq!(slide.pending_delay(open_start), None);
+        assert_eq!(slide.sample(open_start), (0.0, true));
+
+        let mid = open_start + LEADING_ADD_SLIDE_DURATION / 2;
         let (mid_progress, mid_animating) = slide.sample(mid);
         assert!(mid_animating);
         assert!(
@@ -591,19 +719,21 @@ mod tests {
             "cubic ease-out should be past halfway at midpoint, got {mid_progress}"
         );
 
-        let end = t0 + LEADING_ADD_SLIDE_DURATION;
+        let end = open_start + LEADING_ADD_SLIDE_DURATION;
         assert_eq!(slide.sample(end), (1.0, false));
         assert_eq!(slide.sample(end + Duration::from_secs(1)), (1.0, false));
 
-        // Reverse from fully open back to closed.
+        // Reverse from fully open back to closed immediately (no close delay).
         assert!(slide.set_hovered(false, end));
+        assert_eq!(slide.pending_delay(end), None);
         let close_quarter = end + LEADING_ADD_SLIDE_DURATION / 4;
         let (closing, closing_animating) = slide.sample(close_quarter);
         assert!(closing_animating);
         assert!(closing > 0.0 && closing < 1.0);
 
-        // Re-hover mid-close: must reverse smoothly from `closing` without jumping.
+        // Re-hover mid-close: must reverse smoothly from `closing` without delay or jumping.
         assert!(slide.set_hovered(true, close_quarter));
+        assert_eq!(slide.pending_delay(close_quarter), None);
         let (reversed_start, reversed_animating) = slide.sample(close_quarter);
         assert!(reversed_animating);
         assert!((reversed_start - closing).abs() < 1e-5);
@@ -618,31 +748,49 @@ mod tests {
         assert!(!still_animating);
 
         slide.reset();
+        assert!(!slide.is_hovered());
         assert_eq!(slide.sample(end + Duration::from_secs(2)), (0.0, false));
     }
 
     #[test]
-    fn leading_add_layout_preserves_closed_gutter_and_monotonic_hover_hysteresis() {
-        let closed = leading_add_layout(0.0);
-        assert_eq!(closed.revealed_width, 0.0);
-        assert_eq!(closed.trailing_gap, 0.0);
-        assert_eq!(closed.total_width, DEVICE_CHAIN_PADDING);
-        assert_eq!(closed.hover_width, LEADING_ADD_TRIGGER_WIDTH);
-        assert_eq!(closed.opacity, 0.0);
+    fn leading_add_layout_preserves_closed_gutter_highlight_crossfade_and_hover_hysteresis() {
+        let closed_idle = leading_add_layout(0.0, false);
+        assert_eq!(closed_idle.revealed_width, 0.0);
+        assert_eq!(closed_idle.trailing_gap, 0.0);
+        assert_eq!(closed_idle.total_width, DEVICE_CHAIN_PADDING);
+        assert_eq!(closed_idle.hover_width, LEADING_ADD_TRIGGER_WIDTH);
+        assert_eq!(closed_idle.opacity, 0.0);
+        assert_eq!(closed_idle.highlight_opacity, 0.0);
 
-        let mut previous = closed;
+        // Waiting in the hover delay lights up the highlight line without shifting layout.
+        let closed_hovered = leading_add_layout(0.0, true);
+        assert_eq!(closed_hovered.revealed_width, 0.0);
+        assert_eq!(closed_hovered.trailing_gap, 0.0);
+        assert_eq!(closed_hovered.total_width, DEVICE_CHAIN_PADDING);
+        assert_eq!(closed_hovered.hover_width, LEADING_ADD_TRIGGER_WIDTH);
+        assert_eq!(closed_hovered.opacity, 0.0);
+        assert_eq!(closed_hovered.highlight_opacity, 1.0);
+
+        let mut previous = closed_hovered;
         for step in 1..=20 {
-            let current = leading_add_layout(step as f32 / 20.0);
+            let progress = step as f32 / 20.0;
+            let current = leading_add_layout(progress, true);
             assert!(current.revealed_width > previous.revealed_width);
             assert!(current.total_width > previous.total_width);
             assert!(current.hover_width >= previous.hover_width);
             assert!(current.hover_width >= LEADING_ADD_TRIGGER_WIDTH);
             assert!(current.hover_width >= DEVICE_CHAIN_PADDING + current.revealed_width);
             assert!(current.opacity >= previous.opacity && current.opacity <= 1.0);
+            assert!(
+                current.highlight_opacity <= previous.highlight_opacity
+                    && current.highlight_opacity >= 0.0
+            );
+            // Closing unhovered must never flash the highlight line back on.
+            assert_eq!(leading_add_layout(progress, false).highlight_opacity, 0.0);
             previous = current;
         }
 
-        let open = leading_add_layout(1.0);
+        let open = leading_add_layout(1.0, true);
         assert_eq!(open.revealed_width, LEADING_ADD_WIDTH);
         assert_eq!(open.trailing_gap, DEVICE_CHAIN_PADDING);
         assert_eq!(
@@ -651,6 +799,7 @@ mod tests {
         );
         assert_eq!(open.hover_width, DEVICE_CHAIN_PADDING + LEADING_ADD_WIDTH);
         assert_eq!(open.opacity, 1.0);
+        assert_eq!(open.highlight_opacity, 0.0);
     }
 
     #[test]
