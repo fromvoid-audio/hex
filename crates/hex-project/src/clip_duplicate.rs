@@ -26,6 +26,26 @@ pub(crate) fn apply_alias_at(
     let incoming = project.preview_clip_group_move(&ids, anchor, track, position)?;
     place_incoming(project, incoming, true, true)
 }
+
+pub(crate) fn apply_alias_to_new_tracks(
+    project: &mut Project,
+    ids: Vec<ClipId>,
+    anchor: ClipId,
+    before_track: Option<crate::TrackId>,
+    position: ClipGroupPosition,
+    initial_gain: Option<f32>,
+) -> Result<Created, Invalid> {
+    let inserted = crate::clip_group::insert_new_tracks_for_group(
+        project,
+        &ids,
+        anchor,
+        before_track,
+        position,
+        initial_gain,
+        false,
+    )?;
+    place_incoming(project, inserted.planned, true, true)
+}
 fn apply_mode(project: &mut Project, ids: Vec<ClipId>, alias: bool) -> Result<Created, Invalid> {
     if ids.is_empty() || ids.len() > MAX_CLIPS {
         return Err(Invalid("clip duplication exceeds project limits"));

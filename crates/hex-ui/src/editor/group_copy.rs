@@ -19,6 +19,13 @@ enum Kind {
         before_track: Option<TrackId>,
         position: ClipGroupPosition,
     },
+    NewTracks {
+        anchor: ClipId,
+        before_track: Option<TrackId>,
+        position: ClipGroupPosition,
+        count: usize,
+        alias: bool,
+    },
     /// A clip-clipboard paste or insert. Its reported `first..=last` range
     /// holds only pasted clips (hex-project's paste contract), so the expected
     /// count is the number of clips in that range.
@@ -86,6 +93,33 @@ impl Pending {
                 before_track: *before_track,
                 position: *position,
             },
+            ClipCommand::MoveClipsToNewTracks {
+                clips,
+                anchor,
+                before_track,
+                position,
+                copy: true,
+                ..
+            } => Kind::NewTracks {
+                anchor: *anchor,
+                before_track: *before_track,
+                position: *position,
+                count: clips.len(),
+                alias: false,
+            },
+            ClipCommand::DuplicateAliasClipsToNewTracks {
+                clips,
+                anchor,
+                before_track,
+                position,
+                ..
+            } => Kind::NewTracks {
+                anchor: *anchor,
+                before_track: *before_track,
+                position: *position,
+                count: clips.len(),
+                alias: true,
+            },
             _ => return None,
         };
         Self::new(view, kind)
@@ -116,7 +150,7 @@ impl Pending {
     /// The number of committed births the acknowledged range must contain.
     pub(super) fn expected_count(&self, project: &Project, first: ClipId, last: ClipId) -> usize {
         match &self.kind {
-            Kind::Move { count, .. } => *count,
+            Kind::Move { count, .. } | Kind::NewTracks { count, .. } => *count,
             Kind::NewTrack { .. } => 1,
             Kind::Paste { .. } | Kind::PasteInto(_) if first == last => 1,
             Kind::Paste { .. } | Kind::PasteInto(_) => project
@@ -157,7 +191,7 @@ impl Pending {
             Kind::PasteInto(target) => {
                 return matches!(request, Request::PasteTimeRangeInto(range) if range == target);
             }
-            Kind::Move { .. } | Kind::NewTrack { .. } => {}
+            Kind::Move { .. } | Kind::NewTrack { .. } | Kind::NewTracks { .. } => {}
         }
         let command = match request {
             Request::Edit(command) => command,
@@ -217,6 +251,43 @@ impl Pending {
                         position: p,
                         ..
                     }) if *c == clip && *b == before_track && *p == position
+                )
+            }
+            Kind::NewTracks {
+                anchor,
+                before_track,
+                position,
+                count,
+                alias: false,
+            } => {
+                matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::MoveClipsToNewTracks {
+                        clips,
+                        anchor: a,
+                        before_track: b,
+                        position: p,
+                        copy: true,
+                        ..
+                    }) if *a == anchor && *b == before_track && *p == position && clips.len() == count
+                )
+            }
+            Kind::NewTracks {
+                anchor,
+                before_track,
+                position,
+                count,
+                alias: true,
+            } => {
+                matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::DuplicateAliasClipsToNewTracks {
+                        clips,
+                        anchor: a,
+                        before_track: b,
+                        position: p,
+                        ..
+                    }) if *a == anchor && *b == before_track && *p == position && clips.len() == count
                 )
             }
             Kind::Paste { .. } | Kind::PasteInto(_) => false,

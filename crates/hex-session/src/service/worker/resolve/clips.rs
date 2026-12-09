@@ -47,9 +47,11 @@ impl WorkerLoop {
                         | hex_project::ClipCommand::CopyClipToNewTrack { .. }
                         | hex_project::ClipCommand::DuplicateAliasClipToNewTrack { .. } => true,
                         hex_project::ClipCommand::MoveClipsWithOverwrite { clips, .. }
-                        | hex_project::ClipCommand::DuplicateAliasClipsAt { clips, .. } => {
-                            !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
-                        }
+                        | hex_project::ClipCommand::MoveClipsToNewTracks { clips, .. }
+                        | hex_project::ClipCommand::DuplicateAliasClipsAt { clips, .. }
+                        | hex_project::ClipCommand::DuplicateAliasClipsToNewTracks {
+                            clips, ..
+                        } => !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS,
                         _ => false,
                     },
                     Command::Midi(cmd) => matches!(

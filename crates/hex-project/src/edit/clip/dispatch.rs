@@ -61,6 +61,20 @@ impl Project {
                 let track = insert_track_before_with_gain(self, name, before_track, initial_gain)?;
                 crate::clip_duplicate::apply_alias_at(self, vec![clip], clip, track, position)
             }
+            ClipCommand::DuplicateAliasClipsToNewTracks {
+                clips,
+                anchor,
+                before_track,
+                position,
+                initial_gain,
+            } => crate::clip_duplicate::apply_alias_to_new_tracks(
+                self,
+                clips,
+                anchor,
+                before_track,
+                position,
+                initial_gain,
+            ),
             ClipCommand::MakeClipsUnique(clips) => crate::clip_alias_commands::unique(self, clips),
             ClipCommand::ApplyClipSettingsToAliases(clip) => {
                 crate::clip_alias_commands::apply_settings(self, clip)
@@ -338,6 +352,22 @@ impl Project {
                 position,
                 copy,
             } => crate::clip_group::apply(self, clips, anchor, track, position, copy),
+            ClipCommand::MoveClipsToNewTracks {
+                clips,
+                anchor,
+                before_track,
+                position,
+                copy,
+                initial_gain,
+            } => crate::clip_group::apply_to_new_tracks(
+                self,
+                clips,
+                anchor,
+                before_track,
+                position,
+                copy,
+                initial_gain,
+            ),
             ClipCommand::MoveClipWithOverwrite { clip, track, start } => {
                 self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))
             }

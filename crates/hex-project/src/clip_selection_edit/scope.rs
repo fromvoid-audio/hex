@@ -147,6 +147,7 @@ impl Command {
                 | ClipCommand::SplitTimeRange { .. }
                 | ClipCommand::CreateArrangementFades { .. }
                 | ClipCommand::MoveClipsWithOverwrite { .. }
+                | ClipCommand::MoveClipsToNewTracks { .. }
                 | ClipCommand::GroupAudioEventRange { .. }
                 | ClipCommand::GroupTimeRange(_)
                 | ClipCommand::GroupTimeRangeOrCreate(_)
@@ -155,6 +156,7 @@ impl Command {
                 | ClipCommand::DuplicateAliasClips(_)
                 | ClipCommand::DuplicateAliasClipsAt { .. }
                 | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                | ClipCommand::DuplicateAliasClipsToNewTracks { .. }
                 | ClipCommand::MakeClipsUnique(_)
                 | ClipCommand::ApplyClipSettingsToAliases(_)
                 | ClipCommand::DuplicateSessionCell { .. }

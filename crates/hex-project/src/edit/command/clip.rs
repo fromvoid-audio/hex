@@ -23,6 +23,17 @@ pub enum ClipCommand {
         /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
         initial_gain: Option<f32>,
     },
+    /// Atomically insert one new hybrid track per distinct source track in `clips`
+    /// before `before_track` (or at the end when `None`) and place linked aliases
+    /// of the selected group there, preserving source track order and relative offsets.
+    DuplicateAliasClipsToNewTracks {
+        clips: Vec<ClipId>,
+        anchor: ClipId,
+        before_track: Option<TrackId>,
+        position: crate::ClipGroupPosition,
+        /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
+        initial_gain: Option<f32>,
+    },
     /// Detach selected members without copying decoded media.
     MakeClipsUnique(Vec<ClipId>),
     /// Copy current local clip settings to its group, preserving every placement.
@@ -333,6 +344,18 @@ pub enum ClipCommand {
         track: TrackId,
         position: crate::ClipGroupPosition,
         copy: bool,
+    },
+    /// Atomically insert one new hybrid track per distinct source track in `clips`
+    /// before `before_track` (or at the end when `None`), preserving source track
+    /// order and relative timeline offsets, and move or copy the selected group there.
+    MoveClipsToNewTracks {
+        clips: Vec<ClipId>,
+        anchor: ClipId,
+        before_track: Option<TrackId>,
+        position: crate::ClipGroupPosition,
+        copy: bool,
+        /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
+        initial_gain: Option<f32>,
     },
     /// Atomically insert a hybrid track before a stable anchor/end and move an
     /// existing audio clip there, preserving its ID and source metadata.

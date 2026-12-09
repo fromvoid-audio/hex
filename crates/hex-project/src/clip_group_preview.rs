@@ -159,6 +159,72 @@ impl ClipGroupMovePreview {
         if self.visible { &self.storage } else { &[] }
     }
 
+    /// Number of distinct source tracks occupied by this captured clip group.
+    pub fn distinct_source_track_count(&self) -> usize {
+        let mut count = 0;
+        let mut previous = None;
+        for original in &self.originals {
+            if previous != Some(original.track) {
+                count += 1;
+                previous = Some(original.track);
+            }
+        }
+        count
+    }
+
+    /// Clamp a requested anchor position so the earliest clip in the captured
+    /// group remains at or after frame/beat zero, matching `MoveClipsToNewTracks`.
+    pub fn clamp_anchor_position(
+        &self,
+        project: &Arc<Project>,
+        position: ClipGroupPosition,
+    ) -> Result<ClipGroupPosition, Invalid> {
+        if !self.matches_source(project) {
+            return Err(Invalid("clip group source allocation changed"));
+        }
+        let anchor = &self.originals[self.anchor];
+        let destination = match position {
+            ClipGroupPosition::Audio(frame) if !anchor.midi => frame,
+            ClipGroupPosition::Midi(beat) if anchor.midi => {
+                project.tempo_map().beat_to_frame(beat)?
+            }
+            _ => return Err(Invalid("clip group anchor kind changed")),
+        };
+        let requested = i128::from(destination) - i128::from(anchor.frame);
+        let delta = requested.max(-i128::from(self.earliest));
+        if anchor.midi {
+            let beat = match (position, self.midi_only_start) {
+                (ClipGroupPosition::Midi(beat), Some(earliest)) => {
+                    let beat_delta =
+                        super::clip_group::midi_beat_delta(anchor.beat, beat, earliest);
+                    super::clip_group::shifted_beat(anchor.beat, beat_delta)?
+                }
+                _ => super::clip_group::midi_start(
+                    project,
+                    anchor.beat,
+                    super::clip_group::translated(anchor.frame, delta)?,
+                    delta,
+                    requested,
+                    true,
+                    position,
+                )?,
+            };
+            let end = BeatTime::from_raw(
+                beat.raw()
+                    .checked_add(anchor.length)
+                    .ok_or(Invalid("midi group end overflow"))?,
+            );
+            project.tempo_map().beat_to_frame(end)?;
+            Ok(ClipGroupPosition::Midi(beat))
+        } else {
+            let start = super::clip_group::translated(anchor.frame, delta)?;
+            start
+                .checked_add(anchor.length)
+                .ok_or(Invalid("group audio end overflow"))?;
+            Ok(ClipGroupPosition::Audio(start))
+        }
+    }
+
     /// Borrow the actual indexed original under the caller's current strong
     /// source borrow. Neither the indices nor an owning source handle escape.
     pub fn original_audio<'a>(&self, project: &'a Arc<Project>, member: usize) -> Option<&'a Clip> {
