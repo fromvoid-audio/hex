@@ -135,6 +135,20 @@ pub enum AudioEventEdit {
         event: u64,
         start: i64,
     },
+    /// Copy a half-open selection to a signed root-clock position with fresh
+    /// identities, growing the retained container when needed while leaving
+    /// the source span intact.
+    DuplicateRange {
+        start: u64,
+        end: u64,
+        destination: i64,
+    },
+    /// Consolidate all events intersecting `[start, end)` into one `AudioEvent`
+    /// inside the same clip, preserving gaps, gains, fades and nested sources.
+    GroupRange {
+        start: u64,
+        end: u64,
+    },
     MoveRange {
         start: u64,
         end: u64,

@@ -33,6 +33,7 @@ use super::{
 };
 use gpui::{Bounds, Pixels};
 use hex_project::{AudioClipEdit, AudioEvent, AudioEventEdit, ClipId};
+#[cfg(all(test, feature = "ui-test-support"))]
 use hex_session::service::Request;
 pub(super) use placement::MusicalEventWaveform;
 pub(in crate::editor) use play_start::Camera as PlayStartCamera;

@@ -203,19 +203,10 @@ impl EditorView {
         {
             return;
         }
-        let Some((clip, _, revision)) = self.event_context() else {
-            return;
-        };
         let Some((start, end)) = self.event_range().filter(|(start, end)| start < end) else {
             return;
         };
-        self.enqueue(Request::GroupAudioEvents {
-            project_generation: self.project_generation,
-            revision,
-            clip,
-            start,
-            end,
-        });
+        self.event_commit(AudioEventEdit::GroupRange { start, end });
     }
 
     pub(super) fn event_delete(&mut self) {

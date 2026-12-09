@@ -846,7 +846,7 @@ fn event_ruler_selection_grid_and_shortcuts_stay_inside_clip_editor(cx: &mut Tes
 }
 
 #[gpui::test]
-fn g_extracts_a_selected_audio_event_span_as_one_clip(cx: &mut TestAppContext) {
+fn g_consolidates_selected_audio_events_into_one_event(cx: &mut TestAppContext) {
     cx.update(super::super::bind_editor_keys);
     let (_files, handle, editor) = super::super::clip_drag_ui_test::upper_rail_owned_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -863,17 +863,22 @@ fn g_extracts_a_selected_audio_event_span_as_one_clip(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("audio-events-waveform").is_some());
-    editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(hex_session::service::Request::Edit(Command::from(
-                hex_project::ClipCommand::EditAudioEvents {
-                    clip,
-                    operation: AudioEventEdit::Split { at: 48_000 },
-                }
-            ),))
-        );
-    });
-    super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
+    for operation in [
+        AudioEventEdit::Split { at: 48_000 },
+        AudioEventEdit::Delete {
+            start: 40_000,
+            end: 56_000,
+        },
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::ClipCommand::EditAudioEvents { clip, operation },
+                )))
+            );
+        });
+        super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
+    }
     visual.run_until_parked();
     let bounds = visual
         .debug_bounds("audio-events-waveform")
@@ -890,26 +895,38 @@ fn g_extracts_a_selected_audio_event_span_as_one_clip(cx: &mut TestAppContext) {
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    let before = visual.update(|window, cx| {
+    let (range, before) = visual.update(|window, cx| {
         editor.read_with(cx, |view, _| {
             assert!(view.audio_detail.focus.is_focused(window));
             let range = view.audio_detail.event.range.expect("event range");
             assert!(range.0 > 0 && range.1 < 96_000);
-            view.state.as_ref().unwrap().project.snapshot()
+            (range, view.state.as_ref().unwrap().project.snapshot())
         })
     });
     visual.simulate_keystrokes("g");
     super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
-    let (_grouped, after) = editor.read_with(&visual, |view, _| {
+    let after = editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
         let project = &view.state.as_ref().unwrap().project;
-        let grouped = view.selected_clip.expect("created event span selected");
-        let item = project.clip(grouped).expect("created clip exists");
-        assert!(item.start() > 0 && item.start() < 96_000);
-        assert!(item.duration() < 96_000);
-        assert!(item.editable_audio_events().unwrap().events.len() >= 2);
-        assert_eq!(project.tracks()[0].clips().len(), 3);
-        (grouped, project.snapshot())
+        assert_eq!(project.tracks()[0].clips().len(), 1);
+        assert_eq!(view.selected_clip, Some(clip));
+        let item = project.clip(clip).expect("original clip stays intact");
+        assert_eq!((item.start(), item.duration()), (0, 96_000));
+        let events = item.editable_audio_events().unwrap();
+        let grouped: Vec<_> = events
+            .events
+            .iter()
+            .filter(|event| event.start < range.1 && range.0 < event.end)
+            .collect();
+        assert_eq!(
+            grouped.len(),
+            1,
+            "selected span consolidates into 1 audio event"
+        );
+        assert_eq!((grouped[0].start, grouped[0].end), range);
+        assert_eq!(view.audio_detail.event.selected, Some(grouped[0].id));
+        assert!(view.audio_detail.event.range.is_none());
+        project.snapshot()
     });
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Undo));
@@ -927,6 +944,44 @@ fn g_extracts_a_selected_audio_event_span_as_one_clip(cx: &mut TestAppContext) {
     super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after);
+    });
+    // Pressing `d` on the newly consolidated single event duplicates it cleanly.
+    let grouped_id = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project
+            .clip(clip)
+            .unwrap()
+            .editable_audio_events()
+            .unwrap()
+            .events
+            .iter()
+            .find(|event| event.start == range.0 && event.end == range.1)
+            .unwrap()
+            .id
+    });
+    editor.update(&mut visual, |view, _| {
+        view.audio_detail.event.selected = Some(grouped_id);
+        view.audio_detail.event.range = None;
+    });
+    visual.simulate_keystrokes("d");
+    super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let span = range.1 - range.0;
+        assert!(
+            events
+                .events
+                .iter()
+                .any(|event| event.start == range.1 && event.end == range.1 + span)
+        );
     });
 }
 

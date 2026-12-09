@@ -18,6 +18,7 @@ pub(super) struct Preview {
     source: Option<Source>,
     origin_shift: i64,
     frame_shift: i128,
+    grouped_start: Option<u64>,
     musical: Option<Arc<MusicalWaveformClock>>,
 }
 struct MusicalWaveformClock {
@@ -93,7 +94,12 @@ enum Source {
     },
 }
 impl Preview {
-    fn capture(state: &ViewState, clip: ClipId, model: AudioEventPlacementPreview) -> Option<Self> {
+    fn capture(
+        state: &ViewState,
+        clip: ClipId,
+        operation: &AudioEventEdit,
+        model: AudioEventPlacementPreview,
+    ) -> Option<Self> {
         let original = state.project.clip(clip)?;
         let source = state
             .audio_clip_waveforms
@@ -122,7 +128,21 @@ impl Preview {
         let tempo = state.project.tempo_map();
         let frame_shift = i128::from(after.root_frame_at(after.view_start, tempo).ok()?)
             - i128::from(before.root_frame_at(before.view_start, tempo).ok()?);
-        let musical = matches!(before.domain.clock, AudioDomainClock::Beats(_)).then(|| {
+        let grouped_start = match *operation {
+            AudioEventEdit::GroupRange { start, .. } => {
+                if matches!(before.domain.clock, AudioDomainClock::Beats(_))
+                    && matches!(after.domain.clock, AudioDomainClock::Frames(_))
+                {
+                    before.root_frame_at(start, tempo).ok()
+                } else {
+                    Some(start)
+                }
+            }
+            _ => None,
+        };
+        let musical = (matches!(before.domain.clock, AudioDomainClock::Beats(_))
+            && matches!(after.domain.clock, AudioDomainClock::Beats(_)))
+        .then(|| {
             Arc::new(MusicalWaveformClock {
                 tempo: tempo.clone(),
                 original: before,
@@ -134,6 +154,7 @@ impl Preview {
             source,
             origin_shift,
             frame_shift,
+            grouped_start,
             musical,
         })
     }
@@ -145,6 +166,9 @@ impl Preview {
     }
     pub(super) fn position(&self, position: u64) -> Option<u64> {
         u64::try_from(i128::from(position) + i128::from(self.origin_shift)).ok()
+    }
+    pub(super) fn grouped_start(&self) -> Option<u64> {
+        self.grouped_start
     }
     pub(super) fn clip(&self) -> &Clip {
         self.model.clip()
@@ -192,23 +216,32 @@ impl Preview {
                 end: self.position(end)?,
                 destination: placed(destination)?,
             }),
+            AudioEventEdit::DuplicateRange {
+                start,
+                end,
+                destination,
+            } => Some(AudioEventEdit::Paste {
+                at: placed(destination)?,
+                length: end.checked_sub(start)?,
+                events: Vec::new(),
+            }),
             _ => None,
         }
     }
 
     pub(super) fn range(&self, operation: &AudioEventEdit) -> Option<(u64, u64)> {
-        let AudioEventEdit::MoveRange {
-            start,
-            end,
-            destination,
-        } = self.rebased_operation(operation)?
-        else {
-            return None;
-        };
-        Some((
-            destination,
-            destination.checked_add(end.checked_sub(start)?)?,
-        ))
+        match self.rebased_operation(operation)? {
+            AudioEventEdit::MoveRange {
+                start,
+                end,
+                destination,
+            } => Some((
+                destination,
+                destination.checked_add(end.checked_sub(start)?)?,
+            )),
+            AudioEventEdit::Paste { at, length, .. } => Some((at, at.checked_add(length)?)),
+            _ => None,
+        }
     }
 
     pub(super) fn waveform(
@@ -418,20 +451,30 @@ impl EditorView {
         Some(snapped - i128::from(clip.start()) + i128::from(first))
     }
     pub(super) fn placement_preview(&self, operation: &AudioEventEdit) -> Option<Arc<Preview>> {
+        self.placement_preview_result(operation).ok().flatten()
+    }
+
+    pub(super) fn placement_preview_result(
+        &self,
+        operation: &AudioEventEdit,
+    ) -> Result<Option<Arc<Preview>>, hex_project::Invalid> {
         if !matches!(
             operation,
             AudioEventEdit::Place { .. }
                 | AudioEventEdit::PlaceRange { .. }
                 | AudioEventEdit::Duplicate { .. }
+                | AudioEventEdit::DuplicateRange { .. }
+                | AudioEventEdit::GroupRange { .. }
         ) {
-            return None;
+            return Ok(None);
         };
-        let state = self.state.as_ref()?;
-        let clip = self.detail_clip_id()?;
-        let model = state
-            .project
-            .preview_audio_event_edit(clip, operation)
-            .ok()?;
-        Preview::capture(state, clip, model).map(Arc::new)
+        let Some(state) = self.state.as_ref() else {
+            return Ok(None);
+        };
+        let Some(clip) = self.detail_clip_id() else {
+            return Ok(None);
+        };
+        let model = state.project.preview_audio_event_edit(clip, operation)?;
+        Ok(Preview::capture(state, clip, operation, model).map(Arc::new))
     }
 }

@@ -134,35 +134,47 @@ impl EditorView {
     }
 
     pub(super) fn duplicate_selected_event(&mut self) {
-        let Some(selected) = self.audio_detail.event.selected else {
+        if let Some(selected) = self.audio_detail.event.selected {
+            let Some((clip, _, _)) = self.event_context() else {
+                return;
+            };
+            let Some(source) = self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.clip(clip))
+            else {
+                return;
+            };
+            let Some(event) = source.editable_audio_events_view().ok().and_then(|events| {
+                events
+                    .events
+                    .iter()
+                    .find(|event| event.id == selected)
+                    .copied()
+            }) else {
+                return;
+            };
+            let Ok(start) = i64::try_from(event.end) else {
+                self.error = Some("audio event duplicate exceeds its timeline".into());
+                return;
+            };
+            self.event_commit(AudioEventEdit::Duplicate {
+                event: event.id,
+                start,
+            });
+            return;
+        }
+        let Some((start, end)) = self.audio_detail.event.range.filter(|(a, b)| a < b) else {
             return;
         };
-        let Some((clip, _, _)) = self.event_context() else {
-            return;
-        };
-        let Some(source) = self
-            .state
-            .as_ref()
-            .and_then(|state| state.project.clip(clip))
-        else {
-            return;
-        };
-        let Some(event) = source.editable_audio_events_view().ok().and_then(|events| {
-            events
-                .events
-                .iter()
-                .find(|event| event.id == selected)
-                .copied()
-        }) else {
-            return;
-        };
-        let Ok(start) = i64::try_from(event.end) else {
+        let Ok(destination) = i64::try_from(end) else {
             self.error = Some("audio event duplicate exceeds its timeline".into());
             return;
         };
-        self.event_commit(AudioEventEdit::Duplicate {
-            event: event.id,
+        self.event_commit(AudioEventEdit::DuplicateRange {
             start,
+            end,
+            destination,
         });
     }
 

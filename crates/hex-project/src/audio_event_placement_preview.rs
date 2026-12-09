@@ -53,27 +53,50 @@ impl Project {
         self.preview_audio_event_edit(clip, &AudioEventEdit::Place { event, start })
     }
 
-    /// Preview a signed single-event or range placement in its exact canonical root.
+    /// Preview a signed single-event, range placement, duplicate, or group edit in its exact canonical root.
     pub fn preview_audio_event_edit(
         &self,
         clip: ClipId,
         operation: &AudioEventEdit,
     ) -> Result<AudioEventPlacementPreview, Invalid> {
         let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
-        let candidate = crate::audio_event_timeline::prepare(self, clip, operation)?;
+        let candidate = match *operation {
+            AudioEventEdit::GroupRange { start, end } => {
+                crate::audio_event_group::prepare(self, clip, start, end)?
+            }
+            _ => crate::audio_event_timeline::prepare(self, clip, operation)?,
+        };
         let root = original.audio_event_root();
+        let after_root = candidate.audio_event_root();
         let mut waveform = Vec::new();
         let musical = matches!(root.domain.clock, AudioDomainClock::Beats(_));
+        let same_clock_kind = matches!(root.domain.clock, AudioDomainClock::Frames(_))
+            == matches!(after_root.domain.clock, AudioDomainClock::Frames(_));
         let source_zero = root
             .domain
             .musical_event_source
             .map_or(0, |s| s.zero_in_destination);
-        let destination_zero = candidate
-            .audio_event_root()
+        let destination_zero = after_root
             .domain
             .musical_event_source
             .map_or(0, |s| s.zero_in_destination);
-        if root.domain.fade.is_neutral() {
+        if root.domain.fade.is_neutral() && same_clock_kind {
+            if matches!(operation, AudioEventEdit::GroupRange { .. }) {
+                let after = candidate.audio_events();
+                for target in &after.events {
+                    waveform.push(WaveformInterval {
+                        id: target.id,
+                        start: target.start,
+                        end: target.end,
+                        original_start: target.start,
+                    });
+                }
+                waveform.sort_unstable_by_key(|m| m.id);
+                return Ok(AudioEventPlacementPreview {
+                    clip: candidate,
+                    waveform,
+                });
+            }
             let before = original.editable_audio_events()?;
             let after = candidate.audio_events();
             let converted = before.sources.is_empty() && !after.sources.is_empty();

@@ -31,6 +31,14 @@ pub(crate) fn prepare(
     let original = project.clip(clip).ok_or(Invalid("clip no longer exists"))?;
     let edit = original.audio_event_root();
     let events = original.editable_audio_events()?;
+    let direct_bounds = if edit.placement.is_some()
+        || !events.sources.is_empty()
+        || edit.domain.musical_event_source.is_some()
+    {
+        (0, edit.domain.clock.length())
+    } else {
+        (edit.view_start, edit.view_end)
+    };
     if let AudioEventEdit::Duplicate { event, start } = *operation {
         // Linked frame peers share content but keep independent view origins.
         if start < 0 && project.clip_alias(clip).is_some() {
@@ -44,12 +52,45 @@ pub(crate) fn prepare(
             .find(|item| item.id == event)
             .ok_or(Invalid("audio event no longer exists"))?;
         if u64::try_from(start).is_ok_and(|start| {
-            start >= edit.view_start
+            start >= direct_bounds.0
                 && start
                     .checked_add(source.length())
-                    .is_some_and(|end| end <= edit.view_end)
+                    .is_some_and(|end| end <= direct_bounds.1)
         }) {
             let next = events.edited(operation.clone(), edit.domain.clock.length())?;
+            return finish_candidate(project, original, edit, next);
+        }
+    }
+    if let AudioEventEdit::DuplicateRange {
+        start,
+        end,
+        destination,
+    } = *operation
+    {
+        if destination < 0 && project.clip_alias(clip).is_some() {
+            return Err(Invalid(
+                "audio event duplicate cannot shift a linked source origin",
+            ));
+        }
+        let length = edit.domain.clock.length();
+        if start >= end || end > length {
+            return Err(Invalid("invalid audio event duplicate range"));
+        }
+        if !events
+            .events
+            .iter()
+            .any(|event| event.start < end && start < event.end)
+        {
+            return Err(Invalid("selected range contains no audio events"));
+        }
+        let span = end - start;
+        if u64::try_from(destination).is_ok_and(|dest| {
+            dest >= direct_bounds.0
+                && dest
+                    .checked_add(span)
+                    .is_some_and(|dest_end| dest_end <= direct_bounds.1)
+        }) {
+            let next = events.edited(operation.clone(), length)?;
             return finish_candidate(project, original, edit, next);
         }
     }
@@ -69,11 +110,18 @@ pub(crate) fn prepare(
             start,
             end,
             destination,
+        }
+        | AudioEventEdit::DuplicateRange {
+            start,
+            end,
+            destination,
         } if start < end && end <= length => (start, end - start, destination),
         _ => return Err(Invalid("invalid audio event placement range")),
     };
-    if !matches!(operation, AudioEventEdit::Duplicate { .. })
-        && i128::from(start) == i128::from(old_start)
+    if !matches!(
+        operation,
+        AudioEventEdit::Duplicate { .. } | AudioEventEdit::DuplicateRange { .. }
+    ) && i128::from(start) == i128::from(old_start)
     {
         return Ok(original.clone());
     }
@@ -144,6 +192,15 @@ pub(crate) fn prepare(
             AudioEventEdit::Duplicate {
                 event,
                 start: i64::try_from(destination)
+                    .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
+            },
+            timeline,
+        )?,
+        AudioEventEdit::DuplicateRange { .. } => events.edited(
+            AudioEventEdit::DuplicateRange {
+                start: old_start + lead,
+                end: old_start + lead + span,
+                destination: i64::try_from(destination)
                     .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
             },
             timeline,

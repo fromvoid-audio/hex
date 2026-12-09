@@ -388,11 +388,20 @@ fn signed_musical_moves_preserve_the_scope_and_its_read_phase() {
         let original = before.clip(clip).unwrap();
         let root = original.audio_event_root();
         let events = original.editable_audio_events().unwrap();
-        let source = events
-            .events
-            .iter()
-            .find(|event| event.start == beat)
-            .unwrap();
+        let source = if looping {
+            assert_eq!(
+                events.events.len(),
+                1,
+                "looped scope edits must not split audio events"
+            );
+            &events.events[0]
+        } else {
+            events
+                .events
+                .iter()
+                .find(|event| event.start == beat)
+                .unwrap()
+        };
         let (first, last) = before
             .audio_event_drag_bounds(clip, source.start, source.end)
             .unwrap();
@@ -556,4 +565,65 @@ fn long_frame_event_roots_refuse_links_and_linked_roots_keep_the_dense_limit() {
     let before = editor.project().clone();
     assert!(place(&mut editor, clip, 1, destination).is_err());
     assert_eq!(editor.project(), &before);
+}
+
+#[test]
+fn duplicate_range_preserves_source_grows_container_and_undoes_atomically() {
+    let (mut editor, clip) = imported(100);
+    for op in [
+        AudioEventEdit::Split { at: 40 },
+        AudioEventEdit::Delete { start: 40, end: 60 },
+    ] {
+        editor
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation: op,
+            }))
+            .unwrap();
+    }
+    let before = editor.project().clone();
+    // Empty gap refuses without mutating.
+    assert!(
+        editor
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::DuplicateRange {
+                    start: 40,
+                    end: 60,
+                    destination: 60,
+                },
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &before);
+
+    // Duplicating a range spanning events and a gap past the container end grows the clock.
+    editor
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::DuplicateRange {
+                start: 0,
+                end: 100,
+                destination: 100,
+            },
+        }))
+        .unwrap();
+    let after = editor.project().clone();
+    let current = after.clip(clip).unwrap();
+    assert_eq!((current.start(), current.duration()), (0, 100));
+    let spans: Vec<_> = current
+        .audio_events()
+        .events
+        .iter()
+        .map(|e| (e.start, e.end, e.source_start))
+        .collect();
+    assert_eq!(
+        spans,
+        [(0, 40, 0), (60, 100, 60), (100, 140, 0), (160, 200, 60)]
+    );
+    assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
 }

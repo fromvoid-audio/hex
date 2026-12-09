@@ -426,7 +426,7 @@ fn event_selection_fade_retains_source_domain_and_other_authored_knots() {
             operation: AudioViewResizeOperation::CycleRange {
                 start: 24_000,
                 end: 72_000,
-                looping: true,
+                looping: false,
             },
         }))
         .unwrap();

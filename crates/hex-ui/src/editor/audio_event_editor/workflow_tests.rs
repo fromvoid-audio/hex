@@ -1137,6 +1137,86 @@ fn whole_event_duplicate_key_selects_each_independent_copy(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn d_duplicates_selected_audio_event_range_and_chains_past_container_end(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 24_000 },
+    );
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Delete {
+            start: 24_000,
+            end: 36_000,
+        },
+    );
+    focus_events(&mut visual);
+    editor.update(&mut visual, |view, _| {
+        view.audio_detail.event.selected = None;
+        view.audio_detail.event.range = Some((0, 48_000));
+    });
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let spans: Vec<_> = events
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (0, 24_000, 0),
+                (36_000, 48_000, 36_000),
+                (48_000, 72_000, 0),
+                (84_000, 96_000, 36_000)
+            ]
+        );
+        assert_eq!(view.audio_detail.event.range, Some((48_000, 96_000)));
+        assert!(view.audio_detail.event.selected.is_none());
+    });
+    // Pressing `d` again chains past the original clip end without moving the clip window.
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let current = view.state.as_ref().unwrap().project.clip(clip).unwrap();
+        assert_eq!(current.duration(), 96_000);
+        assert_eq!(view.audio_detail.event.range, Some((96_000, 144_000)));
+        let events = current.audio_events();
+        let spans: Vec<_> = events
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (0, 24_000, 0),
+                (36_000, 48_000, 36_000),
+                (48_000, 72_000, 0),
+                (84_000, 96_000, 36_000),
+                (96_000, 120_000, 0),
+                (132_000, 144_000, 36_000),
+            ]
+        );
+    });
+}
+
+#[gpui::test]
 fn invalid_final_event_move_discards_the_earlier_gap_preview(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     let first = hex_project::AudioEvents::identity(96000).events[0];
@@ -3187,12 +3267,25 @@ fn held_f_keeps_authored_fade_knots_aligned_in_an_offset_loop(cx: &mut TestAppCo
             assert_eq!(projection.play_start_position().unwrap(), Some(length / 4));
             assert_eq!(projection.occurrence_count() >= 2, looping);
             let events = c.editable_audio_events().unwrap();
-            let middle = events
-                .events
-                .iter()
-                .find(|e| e.start == length / 4 && e.end == length * 3 / 4)
-                .unwrap();
-            assert_eq!(middle.source_start, length / 4);
+            let middle = if looping {
+                assert_eq!(
+                    events.events.len(),
+                    1,
+                    "looped scope edits must not split audio events"
+                );
+                let whole = &events.events[0];
+                assert_eq!((whole.start, whole.end), (0, length));
+                assert_eq!(whole.source_start, 0);
+                whole
+            } else {
+                let cropped = events
+                    .events
+                    .iter()
+                    .find(|e| e.start == length / 4 && e.end == length * 3 / 4)
+                    .unwrap();
+                assert_eq!(cropped.source_start, length / 4);
+                cropped
+            };
             assert_eq!(middle.fade.unwrap().source_start(), 0);
             assert_eq!(
                 middle.fade.unwrap().shape(),
