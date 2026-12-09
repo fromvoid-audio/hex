@@ -262,66 +262,34 @@ fn plain_and_shift_s_still_solo_outside_numeric_text_edit(cx: &mut TestAppContex
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     // Leave focus on the numeric control: focus alone must not disable Solo.
-    visual.simulate_keystrokes("s");
-    pump_until(&editor, cx, |view| {
-        view.state.as_ref().unwrap().revision == revision + 1
-    });
-    editor.read_with(cx, |view, _| {
-        assert!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        )
-    });
-    visual.simulate_keystrokes("s");
-    pump_until(&editor, cx, |view| {
-        view.state.as_ref().unwrap().revision == revision + 2
-    });
-    editor.read_with(cx, |view, _| {
-        assert!(
-            !view
-                .state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        )
-    });
-    visual.simulate_keystrokes("shift-s");
-    pump_until(&editor, cx, |view| {
-        view.state.as_ref().unwrap().revision == revision + 3
-    });
-    editor.read_with(cx, |view, _| {
-        assert!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        )
-    });
-    visual.simulate_keystrokes("alt-s");
-    pump_until(&editor, cx, |view| {
-        view.state.as_ref().unwrap().revision == revision + 4
-    });
-    editor.read_with(cx, |view, _| {
-        assert!(
-            !view
-                .state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        )
-    });
+    for (step, (keys, expected_soloed)) in [
+        ("s", true),
+        ("s", false),
+        ("shift-s", true),
+        ("shift-s", false),
+        ("shift-s", true),
+        ("alt-s", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let expected_revision = revision + (step as u64) + 1;
+        visual.simulate_keystrokes(keys);
+        pump_until(&editor, cx, |view| {
+            view.state.as_ref().unwrap().revision == expected_revision
+        });
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .soloed(),
+                expected_soloed,
+                "after `{keys}` at step {step}"
+            );
+        });
+    }
 }

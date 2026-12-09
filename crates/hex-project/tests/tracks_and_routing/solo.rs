@@ -228,7 +228,9 @@ fn isolate_solo_tracks_enables_selection_disables_others_and_clear_all_solos_res
     let single = hex_project::TrackSelectionIds::new(&[first]).unwrap();
     editor
         .execute(Command::from(
-            hex_project::TrackCommand::IsolateSoloTracks { tracks: single },
+            hex_project::TrackCommand::IsolateSoloTracks {
+                tracks: single.clone(),
+            },
         ))
         .unwrap();
     assert!(editor.project().track(first).unwrap().soloed());
@@ -238,8 +240,49 @@ fn isolate_solo_tracks_enables_selection_disables_others_and_clear_all_solos_res
     assert_eq!(editor.project(), &before_isolate);
     assert!(editor.redo());
 
-    // Isolating a multi-track selection enables every selected track and clears others.
+    // Pressing isolate again on an already-isolated track toggles solo off with single-step Undo/Redo.
+    let before_toggle_off = editor.project().clone();
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::IsolateSoloTracks { tracks: single },
+        ))
+        .unwrap();
+    assert!(editor.project().tracks().iter().all(|t| !t.soloed()));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before_toggle_off);
+    assert!(editor.redo());
+    assert!(editor.project().tracks().iter().all(|t| !t.soloed()));
+
+    // Isolating a partially soloed multi-track selection (when no outsider is soloed)
+    // enables every selected track rather than toggling off.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: second,
+            exclusive: false,
+        }))
+        .unwrap();
     let pair = hex_project::TrackSelectionIds::new(&[second, third]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::IsolateSoloTracks {
+                tracks: pair.clone(),
+            },
+        ))
+        .unwrap();
+    assert!(!editor.project().track(first).unwrap().soloed());
+    assert!(editor.project().track(second).unwrap().soloed());
+    assert!(editor.project().track(third).unwrap().soloed());
+
+    // Repeating isolate on the exact already-isolated multi-track selection toggles all solos off,
+    // and repeating again isolates them back on.
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::IsolateSoloTracks {
+                tracks: pair.clone(),
+            },
+        ))
+        .unwrap();
+    assert!(editor.project().tracks().iter().all(|t| !t.soloed()));
     editor
         .execute(Command::from(
             hex_project::TrackCommand::IsolateSoloTracks { tracks: pair },
