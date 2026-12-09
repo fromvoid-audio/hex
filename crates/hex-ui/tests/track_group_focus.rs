@@ -68,10 +68,13 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     let mut indent = track_hierarchy_indent::HierarchyIndent::default();
     indent.reconcile(1, 1, project);
     assert_eq!(indent.pixels(outer), 0.0);
-    assert_eq!(indent.pixels(inner), 4.0);
-    assert_eq!(indent.pixels(inside), 8.0);
+    assert_eq!(indent.pixels(inner), track_hierarchy_indent::RAIL_WIDTH);
+    assert_eq!(
+        indent.pixels(inside),
+        2.0 * track_hierarchy_indent::RAIL_WIDTH
+    );
     assert_eq!(indent.pixels(unrelated), 0.0);
-    assert_eq!(indent.pixels(outside), 4.0);
+    assert_eq!(indent.pixels(outside), track_hierarchy_indent::RAIL_WIDTH);
     let source =
         subtree::SourceRows::capture(project, &TrackSelectionIds::new(&[outer, inner]).unwrap())
             .unwrap();
@@ -221,8 +224,8 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     assert!(!projection.enabled);
 
     indent.reconcile(1, 2, editor.project());
-    assert_eq!(indent.pixels(inside), 4.0);
-    assert_eq!(indent.pixels(outside), 4.0);
+    assert_eq!(indent.pixels(inside), track_hierarchy_indent::RAIL_WIDTH);
+    assert_eq!(indent.pixels(outside), track_hierarchy_indent::RAIL_WIDTH);
     editor
         .execute(Command::from(hex_project::TrackCommand::UngroupTrack(
             outer,
@@ -1216,7 +1219,7 @@ mod source_hierarchy_indent_tests {
             projection.ancestors(ids[0]),
             &[(outer, ElementColor::Red), (inner, ElementColor::Blue)]
         );
-        assert_eq!(projection.pixels(ids[0]), 8.0);
+        assert_eq!(projection.pixels(ids[0]), 2.0 * RAIL_WIDTH);
         editor
             .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track: outer,

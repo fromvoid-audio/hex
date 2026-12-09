@@ -529,28 +529,101 @@ fn track_headers_omit_lighter_left_strip_and_paint_single_pixel_dark_border(
             .is_none()
     );
     let child_header = bounds(&mut visual, "arrangement-track-header", child.value());
+    let child_rail_selector =
+        Box::leak(format!("track-group-rail-{}-{}", child.value(), group.value()).into_boxed_str());
     let child_rail = visual
-        .debug_bounds(Box::leak(
-            format!("track-group-rail-{}-{}", child.value(), group.value()).into_boxed_str(),
-        ))
+        .debug_bounds(child_rail_selector)
         .expect("grouped child retains ancestor rail");
     let child_plate = bounds(&mut visual, "track-name-plate", child.value());
     assert_eq!(child_rail.left(), child_header.left() + px(1.0));
+    assert_eq!(
+        child_rail.size.width,
+        px(crate::editor::track_hierarchy_indent::RAIL_WIDTH)
+    );
     assert_eq!(child_plate.left(), child_rail.right());
     assert_eq!(child_plate.top(), child_header.top() + px(1.0));
     assert_eq!(child_plate.bottom(), child_header.bottom() - px(1.0));
+    let (rail_border_color, rail_border_widths, _) = visual
+        .rendered_border(child_rail_selector)
+        .expect("grouped child rail renders a 1px dark right border");
+    assert_eq!(rail_border_color, expected_border_color);
+    assert_eq!(rail_border_widths.right, expected_border_width);
+    assert_eq!(rail_border_widths.left, px(0.0).scale(scale));
+    assert_eq!(rail_border_widths.top, px(0.0).scale(scale));
+    assert_eq!(rail_border_widths.bottom, px(0.0).scale(scale));
 
     // Group head retains its matching-color rail cap (not a lighter accent strip) joined
-    // seamlessly to its name plate.
+    // seamlessly to its name plate, and both the group cap and child rail paint after their
+    // headers' borders so the left spine flows unbroken from the group down through its children.
     let group_header = bounds(&mut visual, "arrangement-track-header", group.value());
     let group_cap = bounds(&mut visual, "track-color-strip", group.value());
     let group_plate = bounds(&mut visual, "track-name-plate", group.value());
     assert_eq!(group_cap.left(), group_header.left() + px(1.0));
     assert_eq!(group_cap.top(), group_header.top() + px(1.0));
+    assert_eq!(group_cap.bottom(), group_header.bottom());
+    assert_eq!(
+        group_cap.size.width,
+        px(crate::editor::track_hierarchy_indent::RAIL_FILL_WIDTH)
+    );
     assert_eq!(group_plate.left(), group_cap.right());
+    assert_eq!(
+        group_cap.right(),
+        child_rail.right() - px(crate::editor::track_hierarchy_indent::RAIL_BORDER_WIDTH)
+    );
+    assert!(
+        visual
+            .rendered_border(selector("track-color-strip", group.value()))
+            .is_none(),
+        "group head rail cap has no right border so it merges seamlessly with its name plate"
+    );
     assert_eq!(
         visual.rendered_background(selector("track-color-strip", group.value())),
         visual.rendered_background(selector("track-name-plate", group.value()))
+    );
+    let assert_paints_over_header_borders =
+        |visual: &mut VisualTestContext,
+         header_sel: &'static str,
+         rail_sel: &'static str,
+         rail_bounds: gpui::Bounds<gpui::Pixels>,
+         expected_overlaps: usize,
+         context: &str| {
+            let scaled_rail = rail_bounds.scale(scale);
+            let border_layers = visual.rendered_quad_paint_layers(header_sel, true);
+            let rail_layers = visual.rendered_quad_paint_layers(rail_sel, false);
+            assert!(!rail_layers.is_empty(), "{context}: rail did not paint");
+            let intersecting: Vec<_> = border_layers
+                .into_iter()
+                .filter(|(_, mask)| !mask.intersect(&scaled_rail).is_empty())
+                .collect();
+            assert_eq!(
+                intersecting.len(),
+                expected_overlaps,
+                "{context}: unexpected intersecting header border count: {intersecting:?}"
+            );
+            for (border_order, mask) in intersecting {
+                assert!(
+                    rail_layers[0].0 > border_order,
+                    "{context}: rail {:?} must paint after overlapping header border {:?} ({mask:?})",
+                    rail_layers[0].0,
+                    border_order
+                );
+            }
+        };
+    assert_paints_over_header_borders(
+        &mut visual,
+        selector("arrangement-track-header", group.value()),
+        selector("track-color-strip", group.value()),
+        group_cap,
+        1,
+        "expanded group cap crosses bottom border",
+    );
+    assert_paints_over_header_borders(
+        &mut visual,
+        selector("arrangement-track-header", child.value()),
+        child_rail_selector,
+        child_rail,
+        1,
+        "last child rail crosses top border only",
     );
 }
 
