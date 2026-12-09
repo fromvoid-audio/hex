@@ -34,10 +34,10 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
-        // `s` (toggle selected track(s) solo), `shift-s` (toggle isolated solo
-        // for selected track(s)), `alt-s` (clear all solos), and `\` (mute/unmute
-        // selected track(s) or focused Return) are primary capture-phase
-        // hotkeys handled in `EditorView::handle_solo_key_down`,
+        // `s` (toggle isolated solo for selected track(s)), `shift-s`
+        // (additively toggle selected track(s) solo), `alt-s` (clear all
+        // solos), and `\` (mute/unmute selected track(s) or focused Return) are
+        // primary capture-phase hotkeys handled in `EditorView::handle_solo_key_down`,
         // `EditorView::handle_mute_key_down`, `DeviceOverlaysView`, and
         // `intercept_keystrokes` so they work from anywhere (including device
         // parameter adjustments). `s`/`shift-s`/`alt-s` yield to automation
