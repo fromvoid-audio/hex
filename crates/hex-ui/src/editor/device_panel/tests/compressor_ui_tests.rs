@@ -73,7 +73,7 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     assert!(graph.size.height >= px(50.0));
-    for parameter in 1..=18 {
+    for parameter in 1..=20 {
         let control = visual
             .debug_bounds(Box::leak(
                 format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
@@ -655,8 +655,8 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
                         .unwrap()
                 )
             );
-            assert_eq!(changed_state.state_version(), 4);
-            assert_eq!(changed_state.payload().len(), 72);
+            assert_eq!(changed_state.state_version(), 5);
+            assert_eq!(changed_state.payload().len(), 80);
         });
         editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
         pump_until(&editor, cx, |view| {
@@ -991,4 +991,174 @@ fn compressor_threshold_and_output_handles_drag_preview_commit_reset_and_undo(
     wait_idle(cx);
     visual.run_until_parked();
     assert!(read_param(cx, 1) > before_act + 3.0);
+}
+
+#[gpui::test]
+fn compressor_attack_and_release_curves_select_preview_undo_redo_and_reopen(
+    cx: &mut TestAppContext,
+) {
+    let service = Service::new(48_000, 8, 8_000_000).expect("service");
+    let _ = receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "curves".into(),
+            },
+        )))
+        .expect("track");
+    let Created::Track(track) = receive_service_event(&service).created.expect("track") else {
+        panic!("track")
+    };
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+                "hex.compressor",
+            )),
+            before: None,
+        })
+        .expect("compressor");
+    let state = receive_service_event(&service).state;
+    let device = state.project.track(track).expect("track").devices()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1100.0), px(640.0)));
+    visual.run_until_parked();
+
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
+    };
+    let read_choice = |cx: &mut TestAppContext, param: u32| -> u32 {
+        editor.read_with(cx, |view, _| {
+            let state = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            match hex_engine::native_device_parameter(
+                state,
+                hex_lattice_contract::ParameterId::from_static(param),
+            )
+            .unwrap()
+            {
+                ParameterValue::Choice(v) => v,
+                other => panic!("expected choice, got {other:?}"),
+            }
+        })
+    };
+    let wait_idle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+        });
+    };
+
+    let body = visual.debug_bounds(selector("device-body")).expect("body");
+    for name in [
+        "compressor-attack-curve-preview",
+        "compressor-release-curve-preview",
+    ] {
+        let preview = visual.debug_bounds(selector(name)).expect("curve preview");
+        assert!(preview.origin.x >= body.origin.x);
+        assert!(preview.origin.y >= body.origin.y);
+        assert!(preview.origin.x + preview.size.width <= body.origin.x + body.size.width);
+        assert!(preview.origin.y + preview.size.height <= body.origin.y + body.size.height);
+        assert!(preview.size.height >= px(24.0));
+    }
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-release-curve-illustrative"))
+            .is_none(),
+        "Exponential release is not illustrative"
+    );
+
+    // Select Slow Start (choice 3) for Attack Curve (param 19).
+    let atk_sel = Box::leak(format!("device-{}-parameter-19", device.value()).into_boxed_str());
+    let atk_pos = visual
+        .debug_bounds(atk_sel)
+        .expect("atk curve selector")
+        .center();
+    visual.simulate_click(atk_pos, Modifiers::default());
+    visual.run_until_parked();
+    let atk_opt =
+        Box::leak(format!("device-{}-parameter-19-option-3", device.value()).into_boxed_str());
+    let atk_opt_pos = visual
+        .debug_bounds(atk_opt)
+        .expect("slow start option")
+        .center();
+    visual.simulate_click(atk_opt_pos, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert_eq!(read_choice(cx, 19), 3);
+
+    // Select Adaptive (choice 5) for Release Curve (param 20).
+    let rel_sel = Box::leak(format!("device-{}-parameter-20", device.value()).into_boxed_str());
+    let rel_pos = visual
+        .debug_bounds(rel_sel)
+        .expect("rel curve selector")
+        .center();
+    visual.simulate_click(rel_pos, Modifiers::default());
+    visual.run_until_parked();
+    let rel_opt =
+        Box::leak(format!("device-{}-parameter-20-option-5", device.value()).into_boxed_str());
+    let rel_opt_pos = visual
+        .debug_bounds(rel_opt)
+        .expect("adaptive option")
+        .center();
+    visual.simulate_click(rel_opt_pos, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert_eq!(read_choice(cx, 20), 5);
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-release-curve-illustrative"))
+            .is_some(),
+        "Adaptive release shows illustrative indicator"
+    );
+
+    // Undo restores Release Curve to Exponential and hides illustrative indicator; Redo restores it.
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert_eq!(read_choice(cx, 20), 0);
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-release-curve-illustrative"))
+            .is_none()
+    );
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Redo)));
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert_eq!(read_choice(cx, 20), 5);
+
+    // Save & reopen persists both Attack Curve (3) and Release Curve (5).
+    let expected = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state()
+            .clone()
+    });
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-compressor-curves", "hex");
+    let path = _temp_file.path().to_path_buf();
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::SaveNew(path.clone())))
+    });
+    wait_idle(cx);
+    let reload = Service::new(48_000, 8, 8_000_000).unwrap();
+    let _ = receive_service_event(&reload);
+    reload.submit(Request::Open(path.clone())).unwrap();
+    let reopened = receive_service_event(&reload);
+    assert!(reopened.error.is_none());
+    assert_eq!(
+        reopened.state.project.device(device).unwrap().state(),
+        &expected
+    );
+    let _ = std::fs::remove_file(path);
 }

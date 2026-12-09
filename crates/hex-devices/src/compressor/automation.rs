@@ -41,6 +41,8 @@ impl CompressorSettings {
             sidechain_eq_mode,
             sidechain_eq_freq_hz,
             sidechain_eq_q,
+            attack_curve,
+            release_curve,
         } = self;
         let _: [&f32; 11] = [
             threshold_db,
@@ -61,6 +63,7 @@ impl CompressorSettings {
         let _: [&bool; 2] = [auto_release, auto_makeup];
         let _: &Lookahead = lookahead;
         let _: &SidechainEqMode = sidechain_eq_mode;
+        let _: [&BallisticsCurve; 2] = [attack_curve, release_curve];
     }
 }
 
@@ -107,6 +110,11 @@ impl PreparedCompressor {
             .map_err(|_| DeviceContractError::InvalidParameterValue)?,
             sidechain_gain_linear: db_to_linear(settings.sidechain_gain_db),
             lookahead_frames: settings.lookahead.frames(sample_rate),
+            ballistics_coeffs: BallisticsCoeffs::new(
+                sample_rate,
+                settings.attack_ms,
+                settings.release_ms,
+            ),
         })
     }
     fn check_inline(&self) {
@@ -121,10 +129,12 @@ impl PreparedCompressor {
             auto_release_alpha,
             sidechain_gain_linear,
             lookahead_frames,
+            ballistics_coeffs,
         } = self;
         settings.check_inline();
         let _: &[bool; PARAM_COUNT] = admitted;
         let _: [&u32; 2] = [sample_rate, lookahead_frames];
+        let _: &BallisticsCoeffs = ballistics_coeffs;
         let _: [&f64; 6] = [
             attack_alpha,
             release_alpha,
@@ -156,13 +166,16 @@ impl CompressorRuntime {
             auto_release_alpha,
             sidechain_gain_linear,
             lookahead_frames,
+            ballistics_coeffs,
             energy,
             detector_ramp,
             envelope,
             log_envelope_db,
             auto_release_env_db,
             gain_db,
+            makeup_db_smoothed,
             reduction_db,
+            ballistics,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -177,9 +190,11 @@ impl CompressorRuntime {
         let _: [&hex_dsp::LinearRamp; 2] = [detector_ramp, mix_ramp];
         let _: &hex_lattice::DynamicsMeter = meter;
         let _: &SidechainEq = sidechain_eq;
+        let _: &BallisticsCoeffs = ballistics_coeffs;
+        let _: &GainBallistics = ballistics;
         let _: &usize = lookahead_pos;
         let _: &[StereoFrame; MAX_LOOKAHEAD_FRAMES] = lookahead_buf;
-        let _: [&f64; 11] = [
+        let _: [&f64; 12] = [
             attack_alpha,
             release_alpha,
             gain_alpha,
@@ -190,17 +205,25 @@ impl CompressorRuntime {
             log_envelope_db,
             auto_release_env_db,
             gain_db,
+            makeup_db_smoothed,
             reduction_db,
         ];
     }
 
     #[inline]
     fn install_effective_settings(&mut self, settings: CompressorSettings) {
+        let was_custom = self.uses_custom_ballistics();
+        let will_be_custom = settings.attack_curve != BallisticsCurve::Exponential
+            || settings.release_curve != BallisticsCurve::Exponential;
         if settings.attack_ms != self.settings.attack_ms {
             self.attack_alpha = time_alpha(settings.attack_ms, self.sample_rate);
+            self.ballistics_coeffs
+                .update_attack(self.sample_rate, settings.attack_ms);
         }
         if settings.release_ms != self.settings.release_ms {
             self.release_alpha = time_alpha(settings.release_ms, self.sample_rate);
+            self.ballistics_coeffs
+                .update_release(self.sample_rate, settings.release_ms);
         }
         if settings.dry_wet != self.settings.dry_wet {
             self.mix_ramp
@@ -230,6 +253,14 @@ impl CompressorRuntime {
             && settings.envelope == EnvelopeMode::Logarithmic
         {
             self.log_envelope_db = linear_amplitude_to_clamped_db(self.envelope);
+        }
+        if !was_custom && will_be_custom {
+            self.ballistics
+                .sync_from_applied_gr((-self.reduction_db).max(0.0), self.auto_release_env_db);
+            self.makeup_db_smoothed = (self.gain_db - self.reduction_db).clamp(-24.0, 48.0);
+        } else if was_custom && !will_be_custom {
+            self.reduction_db = -self.ballistics.applied_gr_db();
+            self.gain_db = self.reduction_db + self.makeup_db_smoothed;
         }
         self.settings = settings;
     }
@@ -280,9 +311,20 @@ impl CompressorRuntime {
             value,
         )? {
             let settings = *self.controls.effective_ref();
+            let was_custom = self.uses_custom_ballistics();
+            let will_be_custom = settings.attack_curve != BallisticsCurve::Exponential
+                || settings.release_curve != BallisticsCurve::Exponential;
             match slot_idx {
-                2 => self.attack_alpha = time_alpha(settings.attack_ms, self.sample_rate),
-                3 => self.release_alpha = time_alpha(settings.release_ms, self.sample_rate),
+                2 => {
+                    self.attack_alpha = time_alpha(settings.attack_ms, self.sample_rate);
+                    self.ballistics_coeffs
+                        .update_attack(self.sample_rate, settings.attack_ms);
+                }
+                3 => {
+                    self.release_alpha = time_alpha(settings.release_ms, self.sample_rate);
+                    self.ballistics_coeffs
+                        .update_release(self.sample_rate, settings.release_ms);
+                }
                 6 => self
                     .mix_ramp
                     .retarget(f64::from(settings.dry_wet), self.sample_rate.div_ceil(200)),
@@ -304,6 +346,14 @@ impl CompressorRuntime {
             {
                 self.log_envelope_db = linear_amplitude_to_clamped_db(self.envelope);
             }
+            if !was_custom && will_be_custom {
+                self.ballistics
+                    .sync_from_applied_gr((-self.reduction_db).max(0.0), self.auto_release_env_db);
+                self.makeup_db_smoothed = (self.gain_db - self.reduction_db).clamp(-24.0, 48.0);
+            } else if was_custom && !will_be_custom {
+                self.reduction_db = -self.ballistics.applied_gr_db();
+                self.gain_db = self.reduction_db + self.makeup_db_smoothed;
+            }
             self.settings = settings;
         }
         Ok(())
@@ -320,6 +370,7 @@ impl CompressorRuntime {
         meter: &mut super::CompressorBlockMeter,
     ) -> Result<bool, DeviceContractError> {
         if bypassed
+            || self.uses_custom_ballistics()
             || self.lookahead_frames != 0
             || !self.detector_ramp.is_settled()
             || !self.mix_ramp.is_settled()
@@ -615,7 +666,7 @@ mod tests {
     #[test]
     fn all_automatable_dense_controls_match_canonical_pcm_at_both_rates() {
         let ids = automatable_ids();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 19);
         let mut values = Dense {
             ids: ids.clone(),
             start: 0,

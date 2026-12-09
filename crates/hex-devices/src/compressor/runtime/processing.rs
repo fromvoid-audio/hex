@@ -19,6 +19,7 @@ impl CompressorRuntime {
         }
         let mut meter = CompressorBlockMeter::new();
         if !bypassed
+            && !self.uses_custom_ballistics()
             && self.lookahead_frames == 0
             && self.detector_ramp.is_settled()
             && self.mix_ramp.is_settled()
@@ -428,6 +429,7 @@ impl NativeProcessorRuntime for CompressorRuntime {
         self.attack_alpha = self.base.attack_alpha;
         self.release_alpha = self.base.release_alpha;
         self.sidechain_gain_linear = self.base.sidechain_gain_linear;
+        self.ballistics_coeffs = self.base.ballistics_coeffs;
         self.sidechain_eq = SidechainEq::new(
             self.settings.sidechain_eq_mode,
             self.settings.sidechain_eq_freq_hz,
@@ -465,6 +467,7 @@ impl NativeProcessorRuntime for CompressorRuntime {
                 self.attack_alpha = previous.attack_alpha;
                 self.release_alpha = previous.release_alpha;
                 self.sidechain_gain_linear = previous.sidechain_gain_linear;
+                self.ballistics_coeffs = previous.ballistics_coeffs;
                 self.sidechain_eq = previous.sidechain_eq;
             } else {
                 let mut eq = previous.sidechain_eq;
@@ -494,7 +497,20 @@ impl NativeProcessorRuntime for CompressorRuntime {
             };
             self.auto_release_env_db = previous.auto_release_env_db;
             self.gain_db = previous.gain_db;
+            self.makeup_db_smoothed = previous.makeup_db_smoothed;
             self.reduction_db = previous.reduction_db;
+            self.ballistics = previous.ballistics;
+            if !previous.uses_custom_ballistics() && self.uses_custom_ballistics() {
+                self.ballistics.sync_from_applied_gr(
+                    (-previous.reduction_db).max(0.0),
+                    previous.auto_release_env_db,
+                );
+                self.makeup_db_smoothed =
+                    (previous.gain_db - previous.reduction_db).clamp(-24.0, 48.0);
+            } else if previous.uses_custom_ballistics() && !self.uses_custom_ballistics() {
+                self.reduction_db = -previous.ballistics.applied_gr_db();
+                self.gain_db = self.reduction_db + previous.makeup_db_smoothed;
+            }
             // A scratch twin starts a new render transaction. Its previous
             // readings may belong to an aborted block.
             self.meter = DynamicsMeter::default();

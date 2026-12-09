@@ -8,6 +8,7 @@
 //! Seventeen controls consume the shared borrowed final-value stream; Lookahead is
 //! structural because it changes declared algorithmic latency.
 mod automation;
+pub mod ballistics;
 mod definition;
 mod math;
 mod runtime;
@@ -26,6 +27,10 @@ use hex_lattice_contract::{
 };
 use std::any::Any;
 
+pub use ballistics::{
+    BallisticsCoeffs, BallisticsCurve, BallisticsCurvePreview, GainBallistics,
+    LINEAR_REFERENCE_EXCURSION_DB, ballistics_curve_preview, reference_step_response,
+};
 pub use definition::{COMPRESSOR_DEFINITION, CompressorDefinition, PreparedCompressor};
 pub use runtime::CompressorRuntime;
 pub use settings::{CompressorTransferCurve, transfer_curve};
@@ -56,9 +61,13 @@ pub const COMPRESSOR_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.comp
 /// - v4 (26 Nov 2026, 72 bytes): adds mode, envelope, auto release, auto makeup,
 ///   lookahead, sidechain gain/mix, and sidechain EQ mode/freq/Q; v3 defaults
 ///   migrate losslessly to bit-exact v3 processing.
-pub const COMPRESSOR_STATE_VERSION: u32 = 4;
-const STATE_BYTES: usize = 72;
-const PARAM_COUNT: usize = 18;
+/// - v5 (09 Dec 2026, 80 bytes): adds independent Attack Curve and Release Curve
+///   ballistics shapes (`Exponential`, `Linear`, `FastStart`, `SlowStart`,
+///   `SCurve`, `Adaptive`); v1–v4 migrate to `(Exponential, Exponential)` and
+///   preserve bit-exact legacy processing.
+pub const COMPRESSOR_STATE_VERSION: u32 = 5;
+const STATE_BYTES: usize = 80;
+const PARAM_COUNT: usize = 20;
 use hex_lattice_contract::{
     MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
 };
@@ -89,7 +98,11 @@ pub mod parameter {
     pub const SIDECHAIN_EQ_MODE: ParameterId = ParameterId::from_static(16);
     pub const SIDECHAIN_EQ_FREQ: ParameterId = ParameterId::from_static(17);
     pub const SIDECHAIN_EQ_Q: ParameterId = ParameterId::from_static(18);
+    pub const ATTACK_CURVE: ParameterId = ParameterId::from_static(19);
+    pub const RELEASE_CURVE: ParameterId = ParameterId::from_static(20);
 }
 
+#[cfg(test)]
+mod ballistics_tests;
 #[cfg(test)]
 mod tests;

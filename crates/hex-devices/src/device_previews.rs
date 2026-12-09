@@ -5,7 +5,10 @@ pub use crate::auto_pan::{
     AutoPanWaveformPreview, waveform_preview as native_auto_pan_waveform_preview,
 };
 pub use crate::compressor::{
-    CompressorTransferCurve, transfer_curve as native_compressor_transfer_curve,
+    BallisticsCurve as CompressorBallisticsCurve,
+    BallisticsCurvePreview as CompressorBallisticsCurvePreview, CompressorTransferCurve,
+    ballistics_curve_preview as native_compressor_ballistics_curve_preview,
+    transfer_curve as native_compressor_transfer_curve,
 };
 pub use crate::filter::response as native_filter_response;
 pub use crate::operator_state::algorithms::CATALOG as native_operator_algorithms;

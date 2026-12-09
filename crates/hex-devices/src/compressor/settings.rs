@@ -182,6 +182,24 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
         default: ParameterValue::Float(0.707),
         presentation: ParameterPresentation::Logarithmic,
     },
+    ParameterDescriptor {
+        id: parameter::ATTACK_CURVE,
+        label: hex_lattice_contract::ParameterLabel::from_static("attack curve"),
+        kind: ParameterKind::Choice {
+            labels: BallisticsCurve::LABELS,
+        },
+        default: ParameterValue::Choice(BallisticsCurve::Exponential.to_choice()),
+        presentation: ParameterPresentation::Linear,
+    },
+    ParameterDescriptor {
+        id: parameter::RELEASE_CURVE,
+        label: hex_lattice_contract::ParameterLabel::from_static("release curve"),
+        kind: ParameterKind::Choice {
+            labels: BallisticsCurve::LABELS,
+        },
+        default: ParameterValue::Choice(BallisticsCurve::Exponential.to_choice()),
+        presentation: ParameterPresentation::Linear,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +297,8 @@ pub(super) struct CompressorSettings {
     pub(super) sidechain_eq_mode: SidechainEqMode,
     pub(super) sidechain_eq_freq_hz: f32,
     pub(super) sidechain_eq_q: f32,
+    pub(super) attack_curve: BallisticsCurve,
+    pub(super) release_curve: BallisticsCurve,
 }
 
 pub(super) const BINDINGS: [crate::parameter_binding::Binding<CompressorSettings>; PARAM_COUNT] = [
@@ -484,6 +504,32 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<CompressorSettings
         |c| c.sidechain_eq_q,
         |c, v| c.sidechain_eq_q = v,
     ),
+    crate::parameter_binding::Binding::choice(
+        DESCRIPTORS[18],
+        hex_lattice_contract::ParameterSemantics {
+            modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+            smoothing: hex_lattice_contract::ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::CHOICE_ENVELOPE
+        },
+        |c| c.attack_curve.to_choice(),
+        |c, v| {
+            c.attack_curve = BallisticsCurve::from_choice(v)?;
+            Ok(())
+        },
+    ),
+    crate::parameter_binding::Binding::choice(
+        DESCRIPTORS[19],
+        hex_lattice_contract::ParameterSemantics {
+            modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+            smoothing: hex_lattice_contract::ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::CHOICE_ENVELOPE
+        },
+        |c| c.release_curve.to_choice(),
+        |c, v| {
+            c.release_curve = BallisticsCurve::from_choice(v)?;
+            Ok(())
+        },
+    ),
 ];
 
 impl Default for CompressorSettings {
@@ -507,6 +553,8 @@ impl Default for CompressorSettings {
             sidechain_eq_mode: SidechainEqMode::Off,
             sidechain_eq_freq_hz: 100.0,
             sidechain_eq_q: 0.707,
+            attack_curve: BallisticsCurve::Exponential,
+            release_curve: BallisticsCurve::Exponential,
         }
     }
 }
@@ -527,6 +575,7 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<CompressorSettings, De
         1 => 24,
         2 => 28,
         3 => 32,
+        4 => 72,
         COMPRESSOR_STATE_VERSION => STATE_BYTES,
         _ => return Err(DeviceContractError::UnsupportedStateVersion),
     };
@@ -564,55 +613,65 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<CompressorSettings, De
         } else {
             Detector::Peak
         },
-        mode: if expected == STATE_BYTES {
+        mode: if expected >= 72 {
             CompressorMode::from_choice(read_u32(32))?
         } else {
             defaults.mode
         },
-        envelope: if expected == STATE_BYTES {
+        envelope: if expected >= 72 {
             EnvelopeMode::from_choice(read_u32(36))?
         } else {
             defaults.envelope
         },
-        auto_release: if expected == STATE_BYTES {
+        auto_release: if expected >= 72 {
             decode_bool_u32(read_u32(40))?
         } else {
             defaults.auto_release
         },
-        auto_makeup: if expected == STATE_BYTES {
+        auto_makeup: if expected >= 72 {
             decode_bool_u32(read_u32(44))?
         } else {
             defaults.auto_makeup
         },
-        lookahead: if expected == STATE_BYTES {
+        lookahead: if expected >= 72 {
             Lookahead::from_choice(read_u32(48))?
         } else {
             defaults.lookahead
         },
-        sidechain_gain_db: if expected == STATE_BYTES {
+        sidechain_gain_db: if expected >= 72 {
             read_f32(52)
         } else {
             defaults.sidechain_gain_db
         },
-        sidechain_mix: if expected == STATE_BYTES {
+        sidechain_mix: if expected >= 72 {
             read_f32(56)
         } else {
             defaults.sidechain_mix
         },
-        sidechain_eq_mode: if expected == STATE_BYTES {
+        sidechain_eq_mode: if expected >= 72 {
             SidechainEqMode::from_choice(read_u32(60))?
         } else {
             defaults.sidechain_eq_mode
         },
-        sidechain_eq_freq_hz: if expected == STATE_BYTES {
+        sidechain_eq_freq_hz: if expected >= 72 {
             read_f32(64)
         } else {
             defaults.sidechain_eq_freq_hz
         },
-        sidechain_eq_q: if expected == STATE_BYTES {
+        sidechain_eq_q: if expected >= 72 {
             read_f32(68)
         } else {
             defaults.sidechain_eq_q
+        },
+        attack_curve: if expected >= STATE_BYTES {
+            BallisticsCurve::from_stable_id(read_u32(72))?
+        } else {
+            defaults.attack_curve
+        },
+        release_curve: if expected >= STATE_BYTES {
+            BallisticsCurve::from_stable_id(read_u32(76))?
+        } else {
+            defaults.release_curve
         },
     };
     validate(settings)?;
@@ -673,6 +732,8 @@ pub(super) fn encode(
     payload.extend_from_slice(&(settings.sidechain_eq_mode as u32).to_le_bytes());
     payload.extend_from_slice(&settings.sidechain_eq_freq_hz.to_le_bytes());
     payload.extend_from_slice(&settings.sidechain_eq_q.to_le_bytes());
+    payload.extend_from_slice(&settings.attack_curve.to_stable_id().to_le_bytes());
+    payload.extend_from_slice(&settings.release_curve.to_stable_id().to_le_bytes());
     NativeDeviceState::new(COMPRESSOR_TYPE_ID, COMPRESSOR_STATE_VERSION, payload)
 }
 

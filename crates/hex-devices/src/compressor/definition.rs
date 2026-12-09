@@ -151,6 +151,7 @@ pub struct PreparedCompressor {
     pub(super) auto_release_alpha: f64,
     pub(super) sidechain_gain_linear: f64,
     pub(super) lookahead_frames: u32,
+    pub(super) ballistics_coeffs: BallisticsCoeffs,
 }
 
 impl PreparedNativeProcessor for PreparedCompressor {
@@ -219,6 +220,7 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedCompressor {
             auto_release_alpha: self.auto_release_alpha,
             sidechain_gain_linear: self.sidechain_gain_linear,
             lookahead_frames: self.lookahead_frames,
+            ballistics_coeffs: self.ballistics_coeffs,
             energy: [0.0; 2],
             detector_ramp: hex_dsp::LinearRamp::settled(f64::from(
                 self.settings.detector == Detector::Rms,
@@ -227,7 +229,9 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedCompressor {
             log_envelope_db: SILENCE_FLOOR_DB,
             auto_release_env_db: 0.0,
             gain_db: initial_makeup,
+            makeup_db_smoothed: initial_makeup,
             reduction_db: 0.0,
+            ballistics: GainBallistics::new(),
             meter: DynamicsMeter::default(),
             mix_ramp: hex_dsp::LinearRamp::settled(f64::from(self.settings.dry_wet)),
             sidechain_eq: SidechainEq::new(
