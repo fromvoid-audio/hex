@@ -1115,4 +1115,59 @@ mod cropped_capacity_regression {
             vec![(0, 25, true), (25, 75, false), (75, 100, true)]
         );
     }
+
+    #[test]
+    fn changing_looped_clip_scope_does_not_split_audio_events() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: "loop-scope".into(),
+                path: "loop-scope.wav".into(),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        for operation in [
+            crate::AudioViewResizeOperation::ScopeRange {
+                start: 24_000,
+                end: 72_000,
+                looping: true,
+            },
+            crate::AudioViewResizeOperation::CycleRange {
+                start: 12_000,
+                end: 60_000,
+                looping: true,
+            },
+        ] {
+            editor
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation,
+                }))
+                .unwrap();
+            let current = editor.project().clip(clip).unwrap();
+            let editable = current.editable_audio_events().unwrap();
+            assert_eq!(editable.events.len(), 1);
+            assert_eq!(
+                (editable.events[0].start, editable.events[0].end),
+                (0, 96_000)
+            );
+        }
+        // Subsequent inner edit must keep the single event unsplit at loop bounds.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetGain {
+                    event: 1,
+                    gain: crate::ClipGain::new(-3_000).unwrap(),
+                },
+            }))
+            .unwrap();
+        let events = editor.project().clip(clip).unwrap().audio_events();
+        assert_eq!(events.events.len(), 1);
+        assert_eq!((events.events[0].start, events.events[0].end), (0, 96_000));
+    }
 }

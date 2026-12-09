@@ -934,14 +934,14 @@ fn borrowed_fade_events_and_gain_match_first_fade_and_repeated_view_ack() {
             .with_curve_laws([FadeCurveLaw::SmoothStep; 2]);
         let event_fade =
             AudioEventFade::new(0, ClipFade::new(root_length, 0, 2_113, 3_171).unwrap()).unwrap();
-        // The real editor/command first materialize virtual crop fragments.
-        // Resolve the visible event from that same basis before applying a fade.
+        // The real editor/command resolve events from `editable_audio_events`.
+        // Looped scopes keep the underlying event unsplit across `view_start`.
         let editable = row.editable_audio_events().unwrap();
         let view_start = row.audio_edit().map_or(0, |edit| edit.view_start);
         let event = editable
             .events
             .iter()
-            .find(|event| event.start == view_start)
+            .find(|event| event.start <= view_start && view_start < event.end)
             .unwrap()
             .id;
         let operation = AudioEventEdit::SetFade {

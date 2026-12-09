@@ -10,10 +10,12 @@ impl AudioEvents {
         }
         if matches!(
             operation,
-            AudioEventEdit::Place { .. } | AudioEventEdit::PlaceRange { .. }
+            AudioEventEdit::Place { .. }
+                | AudioEventEdit::PlaceRange { .. }
+                | AudioEventEdit::GroupRange { .. }
         ) {
             return Err(Invalid(
-                "free audio event placement edits the clip's whole timeline",
+                "whole-clip audio event edit requires the clip container",
             ));
         }
         let next = self.edited_inner(operation, length)?;
@@ -200,9 +202,11 @@ impl AudioEvents {
         self.validate_geometry(length)?;
         let mut next = self.clone();
         match operation {
-            AudioEventEdit::Place { .. } | AudioEventEdit::PlaceRange { .. } => {
+            AudioEventEdit::Place { .. }
+            | AudioEventEdit::PlaceRange { .. }
+            | AudioEventEdit::GroupRange { .. } => {
                 return Err(Invalid(
-                    "free audio event placement edits the clip's whole timeline",
+                    "whole-clip audio event edit requires the clip container",
                 ));
             }
             AudioEventEdit::SetRetainedPathActive {
@@ -395,6 +399,27 @@ impl AudioEvents {
                     end,
                     ..source
                 });
+            }
+            AudioEventEdit::DuplicateRange {
+                start,
+                end,
+                destination,
+            } => {
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event duplicate range"));
+                }
+                let span = end - start;
+                let destination = u64::try_from(destination)
+                    .map_err(|_| Invalid("audio event duplicate precedes its container"))?;
+                destination
+                    .checked_add(span)
+                    .filter(|dest_end| *dest_end <= length)
+                    .ok_or(Invalid("audio event duplicate exceeds its container"))?;
+                let copied = next.copy_range(start, end);
+                if copied.is_empty() {
+                    return Err(Invalid("selected range contains no audio events"));
+                }
+                next.paste(destination, span, copied, length)?;
             }
             AudioEventEdit::Move { event, start } => {
                 let index = next

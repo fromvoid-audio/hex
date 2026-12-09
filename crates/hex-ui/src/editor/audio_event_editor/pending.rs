@@ -42,7 +42,32 @@ impl EditorView {
         let Some(source) = self.state.as_ref().and_then(|s| s.project.clip(clip)) else {
             return;
         };
-        let placement = self.placement_preview(&operation);
+        let placement = match self.placement_preview_result(&operation) {
+            Ok(placement) => placement,
+            Err(error) => {
+                self.error = Some(error.0.into());
+                return;
+            }
+        };
+        if matches!(operation, AudioEventEdit::GroupRange { .. })
+            && let Some(preview) = &placement
+            && preview.clip() == source
+        {
+            if let Some(target_start) = preview.grouped_start()
+                && let Some(item) = preview
+                    .clip()
+                    .audio_events()
+                    .events
+                    .iter()
+                    .find(|item| item.start == target_start)
+            {
+                self.install_audio_placement_selection(PlacementSelection::Event {
+                    id: item.id,
+                    start: item.start,
+                });
+            }
+            return;
+        }
         let preview = if let Some(placement) = &placement {
             placement.clip().audio_events()
         } else {
@@ -193,6 +218,39 @@ impl EditorView {
                             .iter()
                             .find(|item| item.start == start && item.id != event)
                             .map(|item| PlacementSelection::Event { id: item.id, start });
+                    }
+                    if let AudioEventEdit::DuplicateRange {
+                        start,
+                        end,
+                        destination,
+                    } = p.operation
+                    {
+                        return p
+                            .placement
+                            .as_ref()
+                            .and_then(|placement| placement.range(&p.operation))
+                            .or_else(|| {
+                                let dest = destination.max(0) as u64;
+                                dest.checked_add(end.checked_sub(start)?)
+                                    .map(|dest_end| (dest, dest_end))
+                            })
+                            .map(PlacementSelection::Range);
+                    }
+                    if let AudioEventEdit::GroupRange { start, .. } = p.operation {
+                        let target_start = p
+                            .placement
+                            .as_ref()
+                            .and_then(|placement| placement.grouped_start())
+                            .unwrap_or(start);
+                        return p
+                            .preview
+                            .events
+                            .iter()
+                            .find(|item| item.start == target_start)
+                            .map(|item| PlacementSelection::Event {
+                                id: item.id,
+                                start: item.start,
+                            });
                     }
                     return p
                         .placement?

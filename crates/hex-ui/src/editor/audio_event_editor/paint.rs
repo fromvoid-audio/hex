@@ -46,6 +46,15 @@ pub(super) fn replacement_spans(
                     .map(|end| (destination, end))
             }
             AudioEventEdit::Paste { at, length, .. } => at.checked_add(length).map(|end| (at, end)),
+            AudioEventEdit::DuplicateRange {
+                start,
+                end,
+                destination,
+            } => u64::try_from(destination).ok().and_then(|dest| {
+                end.checked_sub(start)
+                    .and_then(|span| dest.checked_add(span))
+                    .map(|dest_end| (dest, dest_end))
+            }),
             // Insert moves existing content instead of replacing it.
             _ => None,
         }

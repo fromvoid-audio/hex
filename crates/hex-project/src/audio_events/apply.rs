@@ -13,13 +13,17 @@ impl Clip {
     pub fn editable_audio_events(&self) -> Result<AudioEvents, Invalid> {
         Ok(self.editable_audio_events_view()?.into_owned())
     }
-    /// Borrow an existing complete sequence. Cropped views own their virtual boundary fragments.
+    /// Borrow an existing complete sequence. Non-looped cropped views own their
+    /// virtual boundary fragments; looped clip scopes keep their events unsplit.
     pub fn editable_audio_events_view(&self) -> Result<Cow<'_, AudioEvents>, Invalid> {
         let events = self.audio_events_view();
         let Some(root) = self.audio_edit() else {
             return Ok(events);
         };
-        if root.view_start == 0 && root.view_end == root.domain.clock.length() {
+        let looping = root.placement.map_or(root.domain.looping, |placement| {
+            placement.mode == crate::AudioViewMode::Repeat
+        });
+        if (root.view_start == 0 && root.view_end == root.domain.clock.length()) || looping {
             return Ok(events);
         }
         events
@@ -66,11 +70,17 @@ pub(crate) fn apply(
     if matches!(operation, AudioEventEdit::SetFade { .. }) && !original.active() {
         return Err(Invalid("fade edits are disabled for muted clips"));
     }
+    if let AudioEventEdit::GroupRange { start, end } = operation {
+        let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
+        *project.clip_mut(clip)? = candidate;
+        return Ok(());
+    }
     if matches!(
         operation,
         AudioEventEdit::Place { .. }
             | AudioEventEdit::PlaceRange { .. }
             | AudioEventEdit::Duplicate { .. }
+            | AudioEventEdit::DuplicateRange { .. }
     ) {
         let candidate = crate::audio_event_timeline::prepare(project, clip, &operation)?;
         *project.clip_mut(clip)? = candidate;
