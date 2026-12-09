@@ -12,12 +12,24 @@ pub(super) fn sink(
     sink_with_capture(input, notes, note_input, activation, None)
 }
 
+#[cfg(test)]
 pub(super) fn sink_with_capture(
     input: Option<Arc<LiveExpressionInput>>,
     notes: Arc<hex_midi::HeldNoteInput>,
     note_input: Arc<hex_live_input::ComputerKeyboardInput>,
     activation: hex_live_input::LiveNoteActivation,
     capture: Option<Arc<super::super::capture_midi::HardwareCapture>>,
+) -> hex_midi::Sink {
+    sink_with_capture_and_fault(input, notes, note_input, activation, capture, None)
+}
+
+pub(super) fn sink_with_capture_and_fault(
+    input: Option<Arc<LiveExpressionInput>>,
+    notes: Arc<hex_midi::HeldNoteInput>,
+    note_input: Arc<hex_live_input::ComputerKeyboardInput>,
+    activation: hex_live_input::LiveNoteActivation,
+    capture: Option<Arc<super::super::capture_midi::HardwareCapture>>,
+    delivery_fault: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> hex_midi::Sink {
     let capture_cancel = capture.clone();
     let notes_cancel = Arc::clone(&notes);
@@ -86,6 +98,9 @@ pub(super) fn sink_with_capture(
                 }
                 hex_midi::NoteEvent::AllNotesOff => LiveNoteEvent::AllNotesOff,
                 hex_midi::NoteEvent::InputLost(_) => {
+                    if let Some(fault) = &delivery_fault {
+                        fault.store(true, std::sync::atomic::Ordering::Release);
+                    }
                     if input.cancel_activation(activation).is_ok()
                         && let Some(capture) = &capture
                     {
@@ -103,9 +118,14 @@ pub(super) fn sink_with_capture(
                         | Error::ConcurrentProducer
                         | Error::InvalidEvent
                         | Error::IdentityExhausted
-                ) && let Some(capture) = &capture
-                {
-                    capture.hardware_input_lost();
+                        | Error::StaleCommit
+                ) {
+                    if let Some(fault) = &delivery_fault {
+                        fault.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    if let Some(capture) = &capture {
+                        capture.hardware_input_lost();
+                    }
                 }
                 held_cancel.cancel();
             } else if let Some(capture) = &capture {

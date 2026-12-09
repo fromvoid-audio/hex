@@ -1400,3 +1400,122 @@ fn nested_modal_mouse_keeps_inner_modal_topmost_and_blocks_outer_clicks(
         "inner .modal_mouse() must remain topmost and block clicks to the outer modal"
     );
 }
+
+#[gpui::test]
+fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            })
+        )));
+    });
+    pump(&editor, &mut visual);
+
+    editor.update(&mut visual, |view, cx| {
+        let target = view.controller_target().expect("instrument target");
+        let port = hex_midi::Port {
+            id: 77,
+            name: "hardware keys".into(),
+        };
+
+        // 1. Audio-graph root retirement racing with hex-midi Active::drop():
+        //    root cancels note_input (not rejected), worker tears down Active
+        //    (cancelling held_notes + activation) and sends Ok(false).
+        let retired = Arc::new(
+            hex_live_input::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        let activation = retired.begin_live_notes_activation_on_control().unwrap();
+        let held = Arc::new(hex_midi::HeldNoteInput::default());
+        let delivery_fault = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sink = monitoring::sink_with_capture_and_fault(
+            None,
+            Arc::clone(&held),
+            Arc::clone(&retired),
+            activation,
+            None,
+            Some(Arc::clone(&delivery_fault)),
+        );
+        view.recording.controller_input.selected_port = Some(port.clone());
+        view.recording.controller_input.target = Some(target);
+        view.recording.controller_input.note_input = Some((Arc::clone(&retired), activation));
+        view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+        view.recording.controller_input.note_delivery_fault = Some(Arc::clone(&delivery_fault));
+        view.recording.controller_input.connected = true;
+        view.error = None;
+
+        // Simulate audio-graph root retirement followed by hex-midi Active::drop.
+        retired.cancel();
+        assert!((sink.is_cancelled)());
+        held.cancel();
+        (sink.cancel)();
+        let conn_act = view.recording.controller_input.activation;
+        assert_eq!(
+            view.recording
+                .controller_input
+                .connection_event(conn_act, Ok(false)),
+            None
+        );
+
+        assert!(view.tick_controller_input(cx));
+        assert!(
+            view.error.is_none(),
+            "audio root retirement must not report a disconnect error: {:?}",
+            view.error
+        );
+        assert_eq!(
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|p| p.id),
+            Some(77),
+            "configured controller port must survive audio root retirement"
+        );
+
+        // 2. Genuine note-delivery fault (InputLost / queue fault) still reports
+        //    an error and clears port selection even if Active::drop ran.
+        let live = Arc::new(
+            hex_live_input::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        let live_activation = live.begin_live_notes_activation_on_control().unwrap();
+        let fault_held = Arc::new(hex_midi::HeldNoteInput::default());
+        let fault_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fault_sink = monitoring::sink_with_capture_and_fault(
+            None,
+            Arc::clone(&fault_held),
+            Arc::clone(&live),
+            live_activation,
+            None,
+            Some(Arc::clone(&fault_flag)),
+        );
+        view.recording.controller_input.selected_port = Some(port);
+        view.recording.controller_input.target = Some(target);
+        view.recording.controller_input.note_input = Some((Arc::clone(&live), live_activation));
+        view.recording.controller_input.held_notes = Some(Arc::clone(&fault_held));
+        view.recording.controller_input.note_delivery_fault = Some(Arc::clone(&fault_flag));
+        view.recording.controller_input.connected = true;
+        view.error = None;
+
+        (fault_sink.note)(hex_midi::TimestampedNoteEvent {
+            timestamp_ns: 1,
+            event: hex_midi::NoteEvent::InputLost(hex_midi::HeldNoteFault::TokenLimit),
+        });
+        assert!(fault_flag.load(std::sync::atomic::Ordering::Acquire));
+        assert!(view.tick_controller_input(cx));
+        assert_eq!(
+            view.error.as_deref(),
+            Some("controller note input stopped · reconnect the port")
+        );
+        assert!(view.recording.controller_input.selected_port.is_none());
+    });
+}

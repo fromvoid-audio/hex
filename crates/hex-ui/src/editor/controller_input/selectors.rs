@@ -483,50 +483,40 @@ impl EditorView {
         let target = self.controller_target();
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
         let same_target = target == self.recording.controller_input.target;
+        let delivery_fault = self
+            .recording
+            .controller_input
+            .note_delivery_fault
+            .as_ref()
+            .is_some_and(|fault| fault.load(std::sync::atomic::Ordering::Acquire));
         let held_cancelled = self
             .recording
             .controller_input
             .held_notes
             .as_ref()
             .is_some_and(|notes| notes.is_cancelled());
-        if same_target
-            && let Some((input, activation)) = self.recording.controller_input.note_input.as_ref()
-        {
-            if input.is_cancelled() && !input.rejected() && !held_cancelled {
-                // Audio-graph root retirement (for example fresh VST3 runtime
-                // publication or output restart) is not a CoreMIDI port fault.
-                // Cancel the old sink while preserving the user's configured port(s)
-                // so the next prepared root reconnects automatically.
-                self.recording.controller_input.cancel();
-                return true;
-            }
-            if input.is_cancelled()
-                || input
-                    .live_notes()
-                    .is_none_or(|notes| !notes.same_current_activation(*activation))
-            {
-                self.error = Some("controller note input stopped · reconnect the port".into());
-                self.recording.controller_input.cancel();
-                self.recording.controller_input.clear_selection();
-                self.reset_controller_selector(cx);
-                return true;
-            }
-        }
-        if same_target && held_cancelled {
-            self.error = Some("controller note input stopped · reconnect the port".into());
-            self.recording.controller_input.cancel();
-            self.recording.controller_input.step_faulted = true;
-            self.recording.controller_input.clear_selection();
-            self.reset_controller_selector(cx);
-            return true;
-        }
-        if self
+        let expression_cancelled = self
             .recording
             .controller_input
             .input
             .as_ref()
-            .is_some_and(|input| input.is_cancelled())
+            .is_some_and(|input| input.is_cancelled());
+        if same_target
+            && !delivery_fault
+            && let Some((input, _)) = self.recording.controller_input.note_input.as_ref()
+            && input.is_cancelled()
+            && !input.rejected()
         {
+            // Audio-graph root retirement (for example fresh VST3 runtime
+            // publication or output restart) is not a CoreMIDI port fault.
+            // Even if the MIDI worker already tore down its active connection
+            // (cancelling held_notes and the live-note activation on Drop),
+            // preserve the user's configured port(s) so the next prepared root
+            // reconnects automatically.
+            self.recording.controller_input.cancel();
+            return true;
+        }
+        if expression_cancelled && !delivery_fault {
             // Suppress re-probing this exact (target, revision) until target or revision
             // advances (e.g. while an edit that retired the lease is delivering R+1, or
             // after an actual PrepareLiveExpression failure on this revision).
@@ -535,6 +525,28 @@ impl EditorView {
                     Some((generation, track, instrument, revision));
             }
             self.recording.controller_input.cancel();
+            return true;
+        }
+        if same_target
+            && let Some((input, activation)) = self.recording.controller_input.note_input.as_ref()
+            && (delivery_fault
+                || input.is_cancelled()
+                || input
+                    .live_notes()
+                    .is_none_or(|notes| !notes.same_current_activation(*activation)))
+        {
+            self.error = Some("controller note input stopped · reconnect the port".into());
+            self.recording.controller_input.cancel();
+            self.recording.controller_input.clear_selection();
+            self.reset_controller_selector(cx);
+            return true;
+        }
+        if same_target && (delivery_fault || held_cancelled) {
+            self.error = Some("controller note input stopped · reconnect the port".into());
+            self.recording.controller_input.cancel();
+            self.recording.controller_input.step_faulted = true;
+            self.recording.controller_input.clear_selection();
+            self.reset_controller_selector(cx);
             return true;
         }
         if !self.recording.controller_input.has_selected_ports() {
@@ -717,8 +729,16 @@ impl EditorView {
         {
             old.close();
         }
-        let sink =
-            monitoring::sink_with_capture(expression, held, note_input, activation, Some(capture));
+        let delivery_fault = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.recording.controller_input.note_delivery_fault = Some(Arc::clone(&delivery_fault));
+        let sink = monitoring::sink_with_capture_and_fault(
+            expression,
+            held,
+            note_input,
+            activation,
+            Some(capture),
+            Some(delivery_fault),
+        );
         self.recording.controller_input.connecting = true;
         let command = if let Some(config) = mpe_config {
             hex_midi::Command::ConnectMpe {

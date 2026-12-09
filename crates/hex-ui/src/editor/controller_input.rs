@@ -52,6 +52,7 @@ pub(super) struct ControllerInput {
     target: Option<(u64, hex_project::TrackId, hex_project::DeviceId)>,
     input: Option<Arc<LiveExpressionInput>>,
     held_notes: Option<Arc<hex_midi::HeldNoteInput>>,
+    note_delivery_fault: Option<Arc<std::sync::atomic::AtomicBool>>,
     step_owner: Option<(u64, hex_project::TrackId, hex_project::ClipId)>,
     live_owner: Option<(u64, hex_project::TrackId, hex_project::ClipId)>,
     live_floor: u64,
@@ -288,6 +289,7 @@ impl ControllerInput {
         if let Some(input) = self.input.take() {
             input.cancel();
         }
+        self.note_delivery_fault = None;
         if let Some(notes) = self.held_notes.take() {
             notes.cancel();
         }
