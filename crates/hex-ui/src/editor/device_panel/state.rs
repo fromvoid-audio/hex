@@ -136,6 +136,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) compressor_previews: HashMap<DeviceId, compressor_panel::PreviewCache>,
     pub(super) compressor_modes: HashMap<DeviceId, compressor_panel::display::Mode>,
     pub(super) compressor_displays: HashMap<DeviceId, compressor_panel::display::DisplayState>,
+    pub(super) gate_displays: HashMap<DeviceId, gate_panel::display::GateDisplayState>,
     pub(super) filter_previews: HashMap<DeviceId, filter_panel::Preview>,
     pub(in crate::editor) compressor_sidechains: compressor_panel::sidechain::Controls,
     pub(in crate::editor) device_output_routes: super::output_routing::Controls,

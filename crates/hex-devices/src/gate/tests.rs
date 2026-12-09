@@ -806,3 +806,58 @@ fn settled_block_fast_paths_match_scalar_frame_oracle_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn patch_parameters_updates_threshold_and_return_atomically_and_rejects_inverted_pair() {
+    let state = GATE_DEFINITION.default_state().unwrap();
+    // Moving threshold below the default return (-45 dBFS) succeeds when return
+    // moves together in one snapshot, regardless of entry order.
+    let lowered = hex_lattice_contract::DeviceParameterSnapshot::new(&[
+        (parameter::THRESHOLD, ParameterValue::Float(-55.0)),
+        (parameter::RETURN, ParameterValue::Float(-60.0)),
+    ])
+    .unwrap();
+    let patched = GATE_DEFINITION.patch_parameters(&state, &lowered).unwrap();
+    assert_eq!(
+        GATE_DEFINITION
+            .read_parameter(&patched, parameter::THRESHOLD)
+            .unwrap(),
+        ParameterValue::Float(-55.0)
+    );
+    assert_eq!(
+        GATE_DEFINITION
+            .read_parameter(&patched, parameter::RETURN)
+            .unwrap(),
+        ParameterValue::Float(-60.0)
+    );
+    // Raising return above the previous threshold (-55 dBFS) also succeeds when
+    // threshold rises together.
+    let raised = hex_lattice_contract::DeviceParameterSnapshot::new(&[
+        (parameter::RETURN, ParameterValue::Float(-25.0)),
+        (parameter::THRESHOLD, ParameterValue::Float(-20.0)),
+    ])
+    .unwrap();
+    let patched = GATE_DEFINITION.patch_parameters(&patched, &raised).unwrap();
+    assert_eq!(
+        GATE_DEFINITION
+            .read_parameter(&patched, parameter::THRESHOLD)
+            .unwrap(),
+        ParameterValue::Float(-20.0)
+    );
+    assert_eq!(
+        GATE_DEFINITION
+            .read_parameter(&patched, parameter::RETURN)
+            .unwrap(),
+        ParameterValue::Float(-25.0)
+    );
+    // Combined states where return > threshold are still rejected.
+    let invalid = hex_lattice_contract::DeviceParameterSnapshot::new(&[
+        (parameter::THRESHOLD, ParameterValue::Float(-30.0)),
+        (parameter::RETURN, ParameterValue::Float(-25.0)),
+    ])
+    .unwrap();
+    assert_eq!(
+        GATE_DEFINITION.patch_parameters(&patched, &invalid),
+        Err(DeviceContractError::InvalidParameterValue)
+    );
+}

@@ -251,6 +251,16 @@ fn release_active_graph_captures(
             graph.release_pointer_capture(cx);
         }
     }
+    for display in view.device_panel.compressor_displays.values() {
+        if Some(display.entity_id()) != excluded_graph {
+            display.release_pointer_capture(cx);
+        }
+    }
+    for display in view.device_panel.gate_displays.values() {
+        if Some(display.entity_id()) != excluded_graph {
+            display.release_pointer_capture(cx);
+        }
+    }
     for preview in view.device_panel.operator_previews.values_mut() {
         preview.routing_popup = None;
         if let Some(control) = preview.filter_response.as_ref()
@@ -395,7 +405,14 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.saturator_previews.clear();
     view.device_panel.compressor_previews.clear();
     view.device_panel.filter_previews.clear();
-    view.device_panel.compressor_displays.clear();
+    let compressor_displays = std::mem::take(&mut view.device_panel.compressor_displays);
+    for (_, display) in compressor_displays {
+        display.cancel_drag(cx);
+    }
+    let gate_displays = std::mem::take(&mut view.device_panel.gate_displays);
+    for (_, display) in gate_displays {
+        display.cancel_drag(cx);
+    }
     if full_reset {
         view.device_panel.compressor_modes.clear();
     }
@@ -495,6 +512,12 @@ pub(in crate::editor) fn cancel_all_controls(view: &mut EditorView, cx: &mut Con
     }
     operator_panel::envelope::cancel_all(view, cx);
     operator_panel::harmonics::retire(view, cx, |_| false);
+    for display in view.device_panel.compressor_displays.values() {
+        display.cancel_drag(cx);
+    }
+    for display in view.device_panel.gate_displays.values() {
+        display.cancel_drag(cx);
+    }
     view.device_panel.views.clear();
     view.device_panel.pending_values.clear();
     retire_removed_eq8_graphs(view, cx, &HashSet::new());
@@ -585,6 +608,9 @@ pub(in crate::editor) fn retire_transfer_previews(
     });
     panel.compressor_displays.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.compressor"))
+    });
+    panel.gate_displays.retain(|device, _| {
+        type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.gate"))
     });
     panel.overdrive_previews.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.overdrive"))

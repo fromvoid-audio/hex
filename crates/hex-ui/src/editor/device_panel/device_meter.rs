@@ -154,12 +154,24 @@ pub(super) fn dynamics(
     state.update_dynamics(routing, reading, playing, elapsed)
 }
 
+/// Live dynamics meter reading borrowed from the committed, audible endpoint.
+/// Shared by isolated Compressor and Gate displays; holds no audio reference.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::editor::device_panel) struct DynamicsReading {
+    /// Identity of the borrowed audible endpoint. No reference is retained.
+    pub source: usize,
+    pub input: f32,
+    pub output: f32,
+    pub reduction: f32,
+    pub detector: f32,
+}
+
 /// Use the same input/output drain as the inter-device meter strip. Dynamics
 /// has its own drain and comes only from the committed, audible endpoint.
-pub(super) fn compressor_reading(
+pub(super) fn dynamics_reading(
     view: &mut EditorView,
     device: &hex_project::Device,
-) -> Option<super::compressor_panel::display::Reading> {
+) -> Option<DynamicsReading> {
     use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
     let id = device.id();
@@ -192,7 +204,7 @@ pub(super) fn compressor_reading(
     }
     let source = source_addr.or(if has_source { state.last_source } else { None })?;
     let dynamics = dynamics?;
-    Some(super::compressor_panel::display::Reading {
+    Some(DynamicsReading {
         source,
         input: state.input_level,
         output: state.levels[0].max(state.levels[1]),

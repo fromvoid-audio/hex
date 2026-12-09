@@ -187,3 +187,159 @@ fn gate_compact_panel_fits_track_and_return_and_keeps_edits_undoable(cx: &mut Te
         );
     });
 }
+
+#[gpui::test]
+fn gate_live_display_handles_adjust_threshold_return_floor_and_preserve_hysteresis(
+    cx: &mut TestAppContext,
+) {
+    let service = Service::new(48_000, 8, 8_000_000).expect("service");
+    let _ = receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gate handles".into(),
+            },
+        )))
+        .expect("track");
+    let Created::Track(track) = receive_service_event(&service).created.expect("track") else {
+        panic!("track")
+    };
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.gate")),
+            before: None,
+        })
+        .expect("gate");
+    let state = receive_service_event(&service).state;
+    let device = state.project.track(track).expect("track").devices()[0].id();
+    let original = state.project.device(device).unwrap().state().clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1000.0), px(640.0)));
+    visual.run_until_parked();
+
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
+    };
+    let read_param = |cx: &mut TestAppContext, param: u32| -> f32 {
+        editor.read_with(cx, |view, _| {
+            let state = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            match hex_engine::native_device_parameter(
+                state,
+                hex_lattice_contract::ParameterId::from_static(param),
+            )
+            .unwrap()
+            {
+                ParameterValue::Float(v) => v,
+                other => panic!("expected float, got {other:?}"),
+            }
+        })
+    };
+    let wait_idle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0
+                && view.pending_requests.is_empty()
+                && view.device_panel.gesture.snapshot().is_none()
+                && view.device_panel.gesture_barriers.is_empty()
+        });
+    };
+
+    let body = visual.debug_bounds(selector("device-body")).expect("body");
+    let activity = visual
+        .debug_bounds(selector("gate-activity"))
+        .expect("gate activity plot");
+    assert!(activity.origin.x >= body.origin.x);
+    assert!(activity.origin.x + activity.size.width <= body.origin.x + body.size.width);
+    assert!(activity.size.width >= px(60.0) && activity.size.height >= px(60.0));
+
+    // 1. Dragging Gate Threshold handle down past the initial Return (-45 dBFS)
+    // moves both Threshold and Return atomically, preserving the 5 dB hysteresis.
+    let thresh_handle = visual
+        .debug_bounds(selector("gate-threshold-handle"))
+        .expect("threshold handle");
+    let start = thresh_handle.center();
+    let moved = point(start.x, start.y + px(30.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    let new_thresh = read_param(cx, 1);
+    let new_ret = read_param(cx, 2);
+    assert!(
+        new_thresh < -46.0,
+        "threshold dragged below initial return (-45): {new_thresh}"
+    );
+    assert!(
+        (new_thresh - new_ret - 5.0).abs() < 0.25,
+        "hysteresis preserved: thresh={new_thresh}, ret={new_ret}"
+    );
+    editor.read_with(cx, |view, _| assert!(view.error.is_none()));
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    wait_idle(cx);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state(),
+            &original,
+            "one Undo restores both threshold and return"
+        );
+    });
+
+    // 2. Dragging Return handle adjusts hysteresis independently.
+    let ret_handle = visual
+        .debug_bounds(selector("gate-return-handle"))
+        .expect("return handle");
+    let r_start = ret_handle.center();
+    let r_moved = point(r_start.x, r_start.y + px(18.0));
+    visual.simulate_mouse_down(r_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(r_moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(r_moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!(read_param(cx, 2) < -48.0);
+    assert!((read_param(cx, 1) - (-40.0)).abs() < 1e-4);
+
+    // 3. Dragging Floor handle raises floor, and double-click resets to -60 dB.
+    let floor_handle = visual
+        .debug_bounds(selector("gate-floor-handle"))
+        .expect("floor handle");
+    let f_start = floor_handle.center();
+    let f_moved = point(f_start.x, f_start.y - px(28.0));
+    visual.simulate_mouse_down(f_start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(f_moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(f_moved, MouseButton::Left, Modifiers::default());
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!(read_param(cx, 3) > -50.0);
+    let floor_after = visual
+        .debug_bounds(selector("gate-floor-handle"))
+        .expect("moved floor handle");
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: floor_after.center(),
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    wait_idle(cx);
+    visual.run_until_parked();
+    assert!((read_param(cx, 3) - (-60.0)).abs() < 1e-4);
+}
