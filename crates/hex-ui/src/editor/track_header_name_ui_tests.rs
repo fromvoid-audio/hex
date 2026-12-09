@@ -289,3 +289,174 @@ fn colored_names_stay_bounded_when_headers_or_rows_are_compacted(cx: &mut TestAp
     );
     editor.read_with(&visual, |v, _| assert_eq!(v.worker_requests_pending, 0));
 }
+
+#[gpui::test]
+fn group_head_chamfers_lower_right_and_children_continue_background_gray_stripe(
+    cx: &mut TestAppContext,
+) {
+    let (_environment, mut visual, editor, tracks) = setup(cx);
+    // Add a third top-level track that stays ungrouped for comparison.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
+                name: "ungrouped".into(),
+            })
+        )));
+    });
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    let ungrouped = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .last()
+            .unwrap()
+            .id()
+    });
+
+    // Nest tracks[0] inside an inner group, then group [inner, tracks[1]] in an outer group.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[tracks[0]]).unwrap(),
+                name: "inner".into(),
+            })
+        )));
+    });
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    let inner = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .unwrap()
+            .id()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[inner, tracks[1]]).unwrap(),
+                name: "outer".into(),
+            })
+        )));
+    });
+    clip_drag_ui_test::pump_move(&editor, &mut visual);
+    let outer = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.id() != inner)
+            .unwrap()
+            .id()
+    });
+    visual.run_until_parked();
+
+    let expected_bg: gpui::Background =
+        gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Background)).into();
+    let scale = visual.update(|window, _| window.scale_factor());
+    let chamfer = px(crate::editor::track_header::GROUP_CHAMFER).scale(scale);
+
+    // Top-level ungrouped track has neither a group chamfer nor a cut stripe.
+    assert!(
+        visual
+            .debug_bounds(selector("track-group-chamfer", ungrouped.value()))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("track-group-cut-stripe", ungrouped.value()))
+            .is_none()
+    );
+
+    let right_edge_bg_stripes =
+        |visual: &mut VisualTestContext,
+         prefix: &str,
+         id: TrackId,
+         plate: gpui::Bounds<gpui::ScaledPixels>| {
+            visual
+                .rendered_filled_quads(selector(prefix, id.value()))
+                .into_iter()
+                .filter(|(quad, fill)| {
+                    *fill == expected_bg
+                        && quad.top() == plate.top()
+                        && quad.bottom() == plate.bottom()
+                        && quad.right() == plate.right()
+                        && quad.size.width < plate.size.width
+                })
+                .map(|(quad, _)| quad)
+                .collect::<Vec<_>>()
+        };
+
+    // Outer group head (depth 0): chamfered lower-right corner, no straight right stripe.
+    let outer_plate = bounds(&mut visual, "track-name-plate", outer.value());
+    let outer_plate_scaled = outer_plate.scale(scale);
+    let outer_chamfer = bounds(&mut visual, "track-group-chamfer", outer.value());
+    assert_eq!(outer_chamfer, outer_plate);
+    assert!(
+        right_edge_bg_stripes(
+            &mut visual,
+            "track-group-chamfer",
+            outer,
+            outer_plate_scaled
+        )
+        .is_empty(),
+        "depth-0 group head paints only its diagonal chamfer path, no right stripe quad"
+    );
+
+    // Direct child of outer group (depth 1): straight vertical UI-background-gray stripe
+    // of width GROUP_CHAMFER flush with outer group plate's right edge.
+    let direct_child = tracks[1];
+    let direct_plate = bounds(&mut visual, "track-name-plate", direct_child.value()).scale(scale);
+    let direct_name = bounds(&mut visual, "track-name", direct_child.value()).scale(scale);
+    let direct_stripes = right_edge_bg_stripes(
+        &mut visual,
+        "track-group-cut-stripe",
+        direct_child,
+        direct_plate,
+    );
+    assert_eq!(direct_stripes.len(), 1);
+    let direct_stripe = direct_stripes[0];
+    assert_eq!(direct_stripe.size.width, chamfer);
+    assert_eq!(direct_stripe.right(), outer_plate_scaled.right());
+    assert_eq!(direct_stripe.right(), direct_plate.right());
+    assert_eq!(direct_stripe.top(), direct_plate.top());
+    assert_eq!(direct_stripe.bottom(), direct_plate.bottom());
+    assert!(
+        direct_name.right() <= direct_stripe.left(),
+        "child track title must stay clear of its right-edge background stripe"
+    );
+
+    // Nested inner group (depth 1): carries outer group's background-gray stripe AND its own chamfer.
+    let inner_plate = bounds(&mut visual, "track-name-plate", inner.value()).scale(scale);
+    let inner_stripes =
+        right_edge_bg_stripes(&mut visual, "track-group-chamfer", inner, inner_plate);
+    assert_eq!(inner_stripes.len(), 1);
+    let inner_stripe = inner_stripes[0];
+    assert_eq!(inner_stripe.size.width, chamfer);
+    assert_eq!(inner_stripe.right(), outer_plate_scaled.right());
+    assert_eq!(inner_stripe.right(), inner_plate.right());
+
+    // Grandchild inside nested inner group (depth 2): straight vertical stripe of width 2 * GROUP_CHAMFER.
+    let grandchild = tracks[0];
+    let grandchild_plate = bounds(&mut visual, "track-name-plate", grandchild.value()).scale(scale);
+    let grandchild_name = bounds(&mut visual, "track-name", grandchild.value()).scale(scale);
+    let grandchild_stripes = right_edge_bg_stripes(
+        &mut visual,
+        "track-group-cut-stripe",
+        grandchild,
+        grandchild_plate,
+    );
+    assert_eq!(grandchild_stripes.len(), 1);
+    let grandchild_stripe = grandchild_stripes[0];
+    assert_eq!(grandchild_stripe.size.width, chamfer * 2.0);
+    assert_eq!(grandchild_stripe.right(), outer_plate_scaled.right());
+    assert_eq!(grandchild_stripe.right(), grandchild_plate.right());
+    assert!(grandchild_name.right() <= grandchild_stripe.left());
+}

@@ -164,6 +164,12 @@ impl EditorView {
                 })
                 .into()
             });
+        let group_depth = self
+            .timeline_nav
+            .track_hierarchy_indent
+            .ancestors(track_id)
+            .len();
+        let right_cut_inset = group_depth as f32 * crate::editor::track_header::GROUP_CHAMFER;
         let header_height = self.track_body_height(track_id);
         let name_area = div()
             .id(("track-name-area", track_id.value()))
@@ -176,11 +182,15 @@ impl EditorView {
             .flex_col()
             .justify_start()
             .relative()
-            .px(px(2.0))
+            .pl(px(2.0))
+            .pr(px(2.0 + right_cut_inset))
             .when(is_group, |plate| plate.ml(px(hierarchy_indent)))
             .children([crate::editor::track_header::name_plate(
-                format!("track-name-plate-{}", track_id.value()),
+                active_theme,
+                track_id,
                 name_fill,
+                group_depth,
+                is_group,
             )])
             .child(track_name_view)
             .children(
