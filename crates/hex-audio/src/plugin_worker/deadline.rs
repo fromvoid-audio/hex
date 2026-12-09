@@ -19,6 +19,9 @@ pub(super) struct Deadline {
     signal: Option<Arc<Signal>>,
 }
 
+const DEADLINE_RETENTION_QUANTA: u32 =
+    2 + hex_plugin_host::transport::MAX_CONCEALED_OUTPUT_GAPS as u32;
+
 impl Deadline {
     fn policy_window(period: Duration) -> (Duration, Duration, Duration) {
         let constraint = period.mul_f64(0.75).min(Duration::from_millis(4));
@@ -27,9 +30,9 @@ impl Deadline {
             .min(Duration::from_millis(1))
             .min(constraint / 2);
         // Retain deadline priority across transient multi-quantum gaps (up to
-        // the twelve-quantum concealment bound and 80 ms quiet window) so a
-        // brief hiccup does not demote the transport worker mid-stream.
-        let interval = (period * 14).max(super::QUIET_TRANSPORT);
+        // the transport pipeline + concealment bound and 80 ms quiet window) so
+        // a brief hiccup does not demote the transport worker mid-stream.
+        let interval = (period * DEADLINE_RETENTION_QUANTA).max(super::QUIET_TRANSPORT);
         (computation, constraint, interval)
     }
 
@@ -169,7 +172,7 @@ mod tests {
                 assert!(computation <= constraint / 2);
                 assert!(constraint <= period);
                 assert!(interval >= super::super::QUIET_TRANSPORT);
-                assert!(interval >= period * 14);
+                assert!(interval >= period * DEADLINE_RETENTION_QUANTA);
                 let mut deadline = Deadline {
                     policy: CoreAudioWorkerTimeConstraint::for_current_thread(
                         period,

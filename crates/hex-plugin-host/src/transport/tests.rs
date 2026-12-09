@@ -639,17 +639,19 @@ fn native_instrument_recovers_after_several_late_replies_without_replaying_them(
         native_pcm_channel_from_completed_prefix(BINDING, 8, 37).unwrap();
     let mut output = [[0.0; 2]; 8];
     let counts = allocation_counter::measure(|| {
-        // The worker remains occupied across all twelve concealed deadlines
-        // (2 pipeline quanta + 12 concealed quanta = 14 queued blocks). Every
-        // input stays ordered; only missing output is concealed.
-        for value in 1..=14 {
+        // The worker remains occupied across all MAX_CONCEALED_OUTPUT_GAPS
+        // concealed deadlines (2 pipeline quanta + MAX_CONCEALED_OUTPUT_GAPS
+        // concealed quanta queued). Every input stays ordered; only missing
+        // output is concealed.
+        let max_queued = 2 + usize::from(MAX_CONCEALED_OUTPUT_GAPS);
+        for value in 1..=max_queued {
             callback
                 .stage(&[[value as f32; 2]; 8], &[], &mut output)
                 .unwrap();
             callback.finish(true).unwrap();
             assert_eq!(output, [[0.0; 2]; 8]);
         }
-        for sequence in 37..51 {
+        for sequence in 37..(37 + max_queued as u64) {
             let reply = worker.receive().unwrap().unwrap();
             assert_eq!(reply.sequence, sequence);
             assert_eq!(reply.pcm[0], [(sequence - 36) as f32; 2]);
@@ -667,7 +669,7 @@ fn native_instrument_recovers_after_several_late_replies_without_replaying_them(
         }
         callback.stage(&[[0.0; 2]; 8], &[], &mut output).unwrap();
         callback.finish(true).unwrap();
-        assert_eq!(output, [[13.0; 2]; 8]);
+        assert_eq!(output, [[(1 + MAX_CONCEALED_OUTPUT_GAPS) as f32; 2]; 8]);
         assert_eq!(callback.take_accepted_manual_parameter(), None);
         assert!(!control.is_revoked());
     });
@@ -781,7 +783,8 @@ fn native_instrument_revokes_after_bounded_consecutive_missed_replies() {
     let (control, mut callback, mut worker) =
         native_pcm_channel_from_completed_prefix(BINDING, 8, 0).unwrap();
     let mut output = [[0.0; 2]; 8];
-    for _ in 0..14 {
+    let max_queued = 2 + usize::from(MAX_CONCEALED_OUTPUT_GAPS);
+    for _ in 0..max_queued {
         callback.stage(&[[0.0; 2]; 8], &[], &mut output).unwrap();
         callback.finish(true).unwrap();
     }
@@ -796,7 +799,10 @@ fn native_instrument_revokes_after_bounded_consecutive_missed_replies() {
     );
     assert!(control.is_revoked());
     let terminal = control.deadline_miss().unwrap();
-    assert_eq!(terminal.miss.reply_sequence, 12);
+    assert_eq!(
+        terminal.miss.reply_sequence,
+        u64::from(MAX_CONCEALED_OUTPUT_GAPS)
+    );
     assert_eq!(
         terminal.miss.worker_phase,
         DeadlineWorkerPhase::AwaitingPickup
@@ -847,6 +853,71 @@ fn transient_eight_quantum_burst_recovers_without_missing_output_on_256_frame_br
         callback.stage(&[[11.0; 2]; 256], &[], &mut output).unwrap();
         callback.finish(true).unwrap();
         assert_eq!(output[0], [9.0; 2]);
+        assert!(!control.is_revoked());
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn transient_42ms_burst_recovers_without_missing_output_on_128_frame_bridge() {
+    // Regression: a ~42 ms transient SDK parameter-edit burst (e.g. Output
+    // Thermal while dragging a control) at 44.1 kHz / 128 frames (~2.90 ms per
+    // quantum) spans ~15 concealed quanta before the worker finishes the slow
+    // block and catches up the queued backlog. The bridge must conceal and
+    // recover without terminal MissingOutput or callback allocation.
+    let (control, mut callback, mut worker) =
+        native_pcm_channel_from_completed_prefix(BINDING, 128, 8_248).unwrap();
+    let mut output = [[0.0; 2]; 128];
+    let counts = allocation_counter::measure(|| {
+        // Warm up the 2-quantum pipeline (8248, 8249).
+        for step in 0..2_u64 {
+            callback
+                .stage(&[[(step + 1) as f32; 2]; 128], &[], &mut output)
+                .unwrap();
+            callback.finish(true).unwrap();
+        }
+        // Complete block 8248 cleanly; block 8249 stalls for 16 consecutive
+        // 128-frame quanta (~46.4 ms at 44.1 kHz), exceeding the old 12-quantum cap.
+        let first = worker.receive().unwrap().unwrap();
+        assert_eq!(first.sequence, 8_248);
+        worker.complete(first).unwrap();
+        let slow = worker.receive().unwrap().unwrap();
+        assert_eq!(slow.sequence, 8_249);
+        for step in 0..16_u64 {
+            callback
+                .stage(&[[(step + 3) as f32; 2]; 128], &[], &mut output)
+                .unwrap();
+            callback.finish(true).unwrap();
+        }
+        assert!(!control.is_revoked());
+        // Worker completes the slow block and catches up the queued backlog
+        // across two callbacks (simulating non-instant catch-up).
+        worker.complete(slow).unwrap();
+        for seq in 8_250..8_258 {
+            let req = worker.receive().unwrap().unwrap();
+            assert_eq!(req.sequence, seq);
+            worker.complete(req).unwrap();
+        }
+        callback.stage(&[[19.0; 2]; 128], &[], &mut output).unwrap();
+        callback.finish(true).unwrap();
+        assert!(!control.is_revoked());
+        for seq in 8_258..8_267 {
+            let req = worker.receive().unwrap().unwrap();
+            assert_eq!(req.sequence, seq);
+            worker.complete(req).unwrap();
+        }
+        // Next callback consumes the current aligned reply (8265) cleanly.
+        callback.stage(&[[20.0; 2]; 128], &[], &mut output).unwrap();
+        callback.finish(true).unwrap();
+        assert_eq!(output[0], [18.0; 2]);
         assert!(!control.is_revoked());
     });
     assert_eq!(

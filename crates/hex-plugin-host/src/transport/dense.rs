@@ -111,7 +111,7 @@ pub struct DenseEffectCallback {
     staging: Box<DenseStaging>,
 }
 
-/// Reserve the additional eight-slot ring on control before publication.
+/// Reserve the additional `QUEUE_CAPACITY`-slot ring on control before publication.
 pub fn dense_effect_channel_from_completed_prefix(
     binding: Binding,
     quantum: u16,

@@ -43,11 +43,13 @@ fn held_worker_misses_pipeline(location: usize) {
         );
         return;
     }
-    // Two pipeline quanta precede the six consecutive missing replies that
-    // ordinary audio-only endpoints conceal. Keep the source clip sounding
-    // through the seventh gap so losing the aligned dry path is observable.
+    // Two pipeline quanta precede the MAX_CONCEALED_OUTPUT_GAPS consecutive
+    // missing replies that ordinary audio-only endpoints conceal. Keep the
+    // source clip sounding through the terminal gap so losing the aligned dry
+    // path is observable.
     const QUANTUM: usize = 2;
-    const TERMINAL_BLOCK: u64 = 2 + 6;
+    const TERMINAL_BLOCK: u64 =
+        2 + hex_plugin_host::transport::MAX_CONCEALED_OUTPUT_GAPS as u64;
     const TERMINAL_FRAME: u64 = TERMINAL_BLOCK * QUANTUM as u64;
     let _serial = serial();
     let PreparedFixture {

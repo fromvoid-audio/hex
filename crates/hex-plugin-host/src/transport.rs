@@ -10,10 +10,10 @@
 //! staged across contiguous graph segments until the complete physical callback
 //! passes final host conversion; only then may it reach a worker.
 //! Malformed output or saturation revokes the entire one-shot exchange.
-//! Native PCM workers may conceal up to six consecutive missing replies and
-//! discard their late output. The audio host uses aligned dry input for effects
-//! and silence for instruments. No stale-buffer replay, waiting, waking,
-//! allocation or DSP rollback occurs; persistent misses still revoke the epoch.
+//! Native PCM workers may conceal up to `MAX_CONCEALED_OUTPUT_GAPS` consecutive
+//! missing replies and discard their late output. The audio host uses aligned dry
+//! input for effects and silence for instruments. No stale-buffer replay, waiting,
+//! waking, allocation or DSP rollback occurs; persistent misses still revoke the epoch.
 //! A one-slot atomic observation reports the first accepted concealed quantum
 //! and worker phase; a boolean records additional gaps while the slot is busy.
 //! The callback performs one bounded publication attempt only after host-format
@@ -69,11 +69,18 @@ pub const MAX_EVENTS: usize = 64;
 /// for authored playback and computer keys. Byte-only MIDI and replies keep
 /// the smaller generic event bound.
 pub const MAX_IDENTIFIED_INPUT_NOTES: usize = 160;
-pub const QUEUE_CAPACITY: usize = 16;
-// Two pipeline quanta and twelve concealed quanta fit in the bounded input ring
-// (~69.7 ms at 44.1 kHz / 256 frames, absorbing transient multi-VST3 spikes
-// while keeping genuinely stalled workers deterministically bounded).
-const MAX_CONCEALED_OUTPUT_GAPS: u8 = 12;
+pub const QUEUE_CAPACITY: usize = 64;
+/// Maximum consecutive missing native PCM replies concealed before revoking
+/// the transport epoch with [`Fault::MissingOutput`].
+///
+/// Two pipeline quanta plus sixty concealed quanta (62) fit in the 64-slot
+/// bounded rings with two slots of headroom: ~174 ms at 44.1 kHz / 128 frames,
+/// ~87 ms at 44.1 kHz / 64 frames, and ~348 ms at 44.1 kHz / 256 frames. This
+/// absorbs transient VST3 SDK parameter-edit bursts (e.g. 42+ ms spikes while
+/// dragging controls at low buffer sizes) while still revoking genuinely stalled
+/// workers deterministically.
+pub const MAX_CONCEALED_OUTPUT_GAPS: u8 = 60;
+const _: () = assert!(2 + MAX_CONCEALED_OUTPUT_GAPS as usize <= QUEUE_CAPACITY);
 
 /// Input content at the exact physical quantum start. This stays inside
 /// the copied transport and has no meaning when the stage clock is absent.
@@ -362,7 +369,7 @@ struct InFlight {
     editor_scope: Option<NonZeroU64>,
 }
 
-/// Allocate only on control. The two rings have eight fixed inline slots each.
+/// Allocate only on control. Both rings have `QUEUE_CAPACITY` fixed inline slots.
 pub fn channel(binding: Binding, quantum: u16) -> Result<(Control, Callback, Worker), Fault> {
     channel_from_completed_prefix(binding, quantum, 0)
 }
