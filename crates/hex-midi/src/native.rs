@@ -220,6 +220,22 @@ mod platform {
         })
     }
 
+    pub(super) fn active_connection_termination(
+        present: bool,
+        notes_cancelled: bool,
+        sink_cancelled: bool,
+    ) -> Option<Result<bool, String>> {
+        if !present {
+            Some(Err("controller input disconnected".into()))
+        } else if notes_cancelled || sink_cancelled {
+            // Hardware endpoint is still present; the audio/host sink retired or
+            // cancelled its own lease rather than a CoreMIDI port disconnect.
+            Some(Ok(false))
+        } else {
+            None
+        }
+    }
+
     fn connect_ports(
         activation: u64,
         ports: Vec<Port>,
@@ -227,14 +243,16 @@ mod platform {
         sink: Sink,
         wake_tx: &SyncSender<Request>,
         activity: &Arc<AtomicU64>,
-    ) -> Result<Active, String> {
+    ) -> Result<Option<Active>, String> {
+        if sink.notes.is_cancelled() || (sink.is_cancelled)() {
+            sink.notes.cancel();
+            (sink.cancel)();
+            return Ok(None);
+        }
         let setup_changed = Arc::new(AtomicBool::new(false));
         let pump_stop = Arc::new(AtomicBool::new(false));
         let pump_wake = Arc::new(WorkerWake::new());
         let result = (|| {
-            if sink.notes.is_cancelled() || (sink.is_cancelled)() {
-                return Err("controller activation was cancelled".into());
-            }
             if ports.is_empty() || ports.len() > MAX_AGGREGATED_PORTS {
                 return Err("controller port count must be between 1 and 16".into());
             }
@@ -362,7 +380,7 @@ mod platform {
             Ok((inputs, client, pump_thread, aggregator, sources))
         })();
         match result {
-            Ok((inputs, client, pump_thread, aggregator, sources)) => Ok(Active {
+            Ok((inputs, client, pump_thread, aggregator, sources)) => Ok(Some(Active {
                 activation,
                 ports: Some(inputs),
                 client: Some(client),
@@ -375,7 +393,7 @@ mod platform {
                 cancel: sink.cancel,
                 is_cancelled: sink.is_cancelled,
                 notes: sink.notes,
-            }),
+            })),
             Err(error) => {
                 // publish/note may have moved into the aggregator; stop any pump
                 // thread cleanly before cancelling remaining owners.
@@ -440,10 +458,11 @@ mod platform {
                         &wake_tx,
                         &activity,
                     ) {
-                        Ok(connection) => {
+                        Ok(Some(connection)) => {
                             active = Some(connection);
                             Ok(true)
                         }
+                        Ok(None) => Ok(false),
                         Err(error) => Err(error),
                     };
                     outbox.send(&events, Event::Connection { activation, result });
@@ -464,10 +483,11 @@ mod platform {
                         &wake_tx,
                         &activity,
                     ) {
-                        Ok(connection) => {
+                        Ok(Some(connection)) => {
                             active = Some(connection);
                             Ok(true)
                         }
+                        Ok(None) => Ok(false),
                         Err(error) => Err(error),
                     };
                     outbox.send(&events, Event::Connection { activation, result });
@@ -488,10 +508,11 @@ mod platform {
                         &wake_tx,
                         &activity,
                     ) {
-                        Ok(connection) => {
+                        Ok(Some(connection)) => {
                             active = Some(connection);
                             Ok(true)
                         }
+                        Ok(None) => Ok(false),
                         Err(error) => Err(error),
                     };
                     outbox.send(&events, Event::Connection { activation, result });
@@ -553,16 +574,14 @@ mod platform {
                 } else {
                     true
                 };
-                if !present || connection.notes.is_cancelled() || (connection.is_cancelled)() {
+                if let Some(result) = active_connection_termination(
+                    present,
+                    connection.notes.is_cancelled(),
+                    (connection.is_cancelled)(),
+                ) {
                     let activation = connection.activation;
                     active.take();
-                    outbox.send(
-                        &events,
-                        Event::Connection {
-                            activation,
-                            result: Err("controller input disconnected".into()),
-                        },
-                    );
+                    outbox.send(&events, Event::Connection { activation, result });
                 }
             }
         }
@@ -836,5 +855,82 @@ mod tests {
             "input pump shutdown stalled: {:?}",
             shutdown_start.elapsed()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sink_cancellation_while_port_present_reports_clean_disconnect_not_port_error() {
+        assert_eq!(
+            platform::active_connection_termination(true, false, false),
+            None
+        );
+        assert_eq!(
+            platform::active_connection_termination(true, false, true),
+            Some(Ok(false))
+        );
+        assert_eq!(
+            platform::active_connection_termination(true, true, false),
+            Some(Ok(false))
+        );
+        assert_eq!(
+            platform::active_connection_termination(false, false, false),
+            Some(Err("controller input disconnected".into()))
+        );
+        assert_eq!(
+            platform::active_connection_termination(false, false, true),
+            Some(Err("controller input disconnected".into()))
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn connect_with_precancelled_sink_emits_clean_disconnected_without_error() {
+        let worker = crate::Worker::start().unwrap();
+        let handle = worker.handle();
+        let held = Arc::new(HeldNoteInput::default());
+        let cancel_called = Arc::new(AtomicBool::new(false));
+        let cancel_flag = Arc::clone(&cancel_called);
+        let sink = Sink {
+            publish: Box::new(|_| {}),
+            note: Box::new(|_| {}),
+            notes: Arc::clone(&held),
+            cancel: Box::new(move || cancel_flag.store(true, Ordering::SeqCst)),
+            is_cancelled: Box::new(|| true),
+        };
+        handle
+            .send(Command::Connect {
+                activation: 17,
+                port: Port {
+                    id: u32::MAX,
+                    name: "synthetic".into(),
+                },
+                channel: 0,
+                sink,
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let event = loop {
+            match handle.try_event() {
+                Ok(event) => break event,
+                Err(std::sync::mpsc::TryRecvError::Empty)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    std::thread::yield_now();
+                }
+                Err(err) => panic!("expected connection event: {err:?}"),
+            }
+        };
+        assert!(
+            matches!(
+                event,
+                Event::Connection {
+                    activation: 17,
+                    result: Ok(false),
+                }
+            ),
+            "unexpected event: {event:?}"
+        );
+        assert!(held.is_cancelled());
+        assert!(cancel_called.load(Ordering::SeqCst));
     }
 }
