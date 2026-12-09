@@ -99,17 +99,19 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
             if !console {
                 let arrangement = p.midi_clip(clip).unwrap();
                 assert_eq!(
-                    arrangement.length(),
-                    BeatTime::from_quarters(2).unwrap(),
-                    "arranger clip length follows newly selected scope"
+                    (arrangement.start(), arrangement.length()),
+                    (BeatTime::ZERO, BeatTime::from_quarters(4).unwrap()),
+                    "enabling or toggling clip loop keeps arranger clip position and length"
                 );
-                assert_eq!(
-                    arrangement.scope_range(),
-                    Some((
+                let expected_scope = if enabled {
+                    (
                         BeatTime::from_raw(selection.0),
-                        BeatTime::from_raw(selection.1)
-                    ))
-                );
+                        BeatTime::from_raw(selection.1),
+                    )
+                } else {
+                    (BeatTime::ZERO, BeatTime::from_quarters(4).unwrap())
+                };
+                assert_eq!(arrangement.scope_range(), Some(expected_scope));
             }
         });
     }
@@ -203,7 +205,7 @@ fn clip_editor_audio_w_l_and_brace_align_scope_and_keep_released_paint(cx: &mut 
     });
     visual.simulate_keystrokes("w");
     clip_drag_ui_test::pump_move(&editor, &mut visual);
-    let arrangement = (before.start() + selected.0, selected.1 - selected.0);
+    let arrangement = (before.start(), before.duration());
     editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
         let p = &v.state.as_ref().unwrap().project;

@@ -20,11 +20,11 @@ pub enum MidiViewResizeOperation {
     /// the same beats while its end and every note keep their song beat.
     /// Looped and directed clips keep their source controls instead.
     PlayStart { source_start: BeatTime },
-    /// Set the clip editor's scope bounds. With looping off (or when enabling
-    /// looping on a changed range), Arrangement bounds follow the scope while
-    /// preserving each authored note's song beat. With looping already on (or
-    /// when toggling looping without changing the scope), Arrangement bounds
-    /// stay fixed.
+    /// Set the clip editor's scope bounds. With looping off, Arrangement
+    /// bounds follow the scope while preserving each authored note's song
+    /// beat. With looping on (whether enabling looping or editing an existing
+    /// loop) or when toggling looping without changing the scope, Arrangement
+    /// bounds stay fixed.
     ScopeRange {
         start: BeatTime,
         end: BeatTime,
@@ -129,11 +129,11 @@ impl MidiClip {
     }
 
     /// Preview or materialize a clip-local scope edit without cloning note data
-    /// unless `source_length` must grow. When `looping` is off (or enabling
-    /// looping on a changed interval), Arrangement bounds follow the scope and
-    /// authored notes retain their song beats. When already looping (or
-    /// toggling looping without changing the scope), Arrangement bounds remain
-    /// fixed.
+    /// unless `source_length` must grow. With `looping` off on a changed
+    /// interval, Arrangement bounds follow the scope and authored notes retain
+    /// their song beats. With `looping` on (whether enabling looping or editing
+    /// an existing loop) or when toggling looping without changing the scope,
+    /// Arrangement bounds remain fixed.
     pub fn with_scope_range(
         &self,
         start: BeatTime,
@@ -147,7 +147,7 @@ impl MidiClip {
             .scope_range()
             .ok_or(Invalid("midi scope exceeds beat range"))?;
         let unchanged_range = (start, end) == (old_start, old_end);
-        let moves_gate = !(unchanged_range || self.looping() && looping);
+        let moves_gate = !unchanged_range && !looping;
         let mut next = self.clone();
         if moves_gate {
             let shift = i128::from(start.raw()) - i128::from(old_start.raw());
@@ -616,5 +616,53 @@ mod tests {
                 .with_scope_range(b(2), b(2), false)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn enabling_loop_on_shorter_scope_keeps_midi_arrangement_bounds() {
+        let b = |quarters: u64| BeatTime::from_quarters(quarters).unwrap();
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip_id) = editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track,
+                start: b(2),
+                length: b(4),
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let before = editor.project().snapshot();
+        editor
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
+                clip: clip_id,
+                operation: MidiViewResizeOperation::ScopeRange {
+                    start: b(1),
+                    end: b(3),
+                    looping: true,
+                },
+            }))
+            .unwrap();
+        let looped = editor.project().midi_clip(clip_id).unwrap();
+        assert!(looped.looping());
+        assert_eq!((looped.start(), looped.length()), (b(2), b(4)));
+        assert_eq!(looped.scope_range(), Some((b(1), b(3))));
+        let after = editor.project().snapshot();
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
     }
 }

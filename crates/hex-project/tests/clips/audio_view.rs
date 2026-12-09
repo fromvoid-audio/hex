@@ -2740,66 +2740,102 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
 }
 
 #[test]
-fn scope_changes_keep_active_repeat_bounds_and_place_new_loops_in_both_clocks() {
+fn scope_changes_keep_arrangement_bounds_when_looping_and_align_when_unlooped() {
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
-        for (mut editor, id, first, last, new_loop_bounds) in [
-            {
-                let (e, id) = frame_fixture(mode);
-                (e, id, 24_000, 40_000, (12_000, 28_000))
-            },
-            {
-                let (e, id) = beat_fixture_in(mode);
-                (e, id, 3 * Q, 4 * Q, (48_000, 72_000))
-            },
-            {
-                let (mut e, id) = beat_fixture_in(mode);
-                e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
-                    tempo: Tempo::new(60_000_000).unwrap(),
-                }))
-                .unwrap();
-                (e, id, 3 * Q, 4 * Q, (72_000, 96_000))
-            },
-        ] {
-            let before = editor.project().snapshot();
-            let old = editor.project().clip(id).unwrap();
-            let expected = if mode == AudioViewMode::Repeat {
-                (old.start(), old.start() + old.duration())
-            } else {
-                new_loop_bounds
-            };
-            editor
-                .execute(Command::from(
-                    hex_project::ClipCommand::ResizeAudioClipView {
-                        clip: id,
-                        operation: AudioViewResizeOperation::ScopeRange {
-                            start: first,
-                            end: last,
-                            looping: true,
+        for looping in [true, false] {
+            for (mut editor, id, first, last, unlooped_bounds) in [
+                {
+                    let (e, id) = frame_fixture(mode);
+                    (e, id, 24_000, 40_000, (12_000, 28_000))
+                },
+                {
+                    let (e, id) = beat_fixture_in(mode);
+                    (e, id, 3 * Q, 4 * Q, (48_000, 72_000))
+                },
+                {
+                    let (mut e, id) = beat_fixture_in(mode);
+                    e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
+                        tempo: Tempo::new(60_000_000).unwrap(),
+                    }))
+                    .unwrap();
+                    (e, id, 3 * Q, 4 * Q, (72_000, 96_000))
+                },
+            ] {
+                let before = editor.project().snapshot();
+                let old = editor.project().clip(id).unwrap();
+                let expected = if looping {
+                    (old.start(), old.start() + old.duration())
+                } else {
+                    unlooped_bounds
+                };
+                editor
+                    .execute(Command::from(
+                        hex_project::ClipCommand::ResizeAudioClipView {
+                            clip: id,
+                            operation: AudioViewResizeOperation::ScopeRange {
+                                start: first,
+                                end: last,
+                                looping,
+                            },
                         },
-                    },
-                ))
-                .unwrap();
-            let next = editor.project().clip(id).unwrap();
-            assert_eq!((next.start(), next.start() + next.duration()), expected);
-            let edit = next.audio_edit().unwrap();
-            assert_eq!((edit.view_start, edit.view_end), (first, last));
-            assert_eq!(edit.placement.unwrap().mode, AudioViewMode::Repeat);
-            let projection = AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
-            assert_eq!(
-                projection.root_position_for_frame(next.start()).unwrap(),
-                Some(first)
-            );
-            let after = editor.project().snapshot();
-            assert_eq!(
-                Project::from_snapshot(after.clone()).unwrap().snapshot(),
-                after
-            );
-            assert!(editor.undo());
-            assert_eq!(editor.project().snapshot(), before);
-            assert!(editor.redo());
-            assert_eq!(editor.project().snapshot(), after);
+                    ))
+                    .unwrap();
+                let next = editor.project().clip(id).unwrap();
+                assert_eq!((next.start(), next.start() + next.duration()), expected);
+                let edit = next.audio_edit().unwrap();
+                assert_eq!((edit.view_start, edit.view_end), (first, last));
+                assert_eq!(
+                    edit.placement.unwrap().mode,
+                    if looping {
+                        AudioViewMode::Repeat
+                    } else {
+                        AudioViewMode::Once
+                    }
+                );
+                let projection =
+                    AudioViewProjection::new(next, editor.project().tempo_map()).unwrap();
+                assert_eq!(
+                    projection.root_position_for_frame(next.start()).unwrap(),
+                    Some(first)
+                );
+                let after = editor.project().snapshot();
+                assert_eq!(
+                    Project::from_snapshot(after.clone()).unwrap().snapshot(),
+                    after
+                );
+                assert!(editor.undo());
+                assert_eq!(editor.project().snapshot(), before);
+                assert!(editor.redo());
+                assert_eq!(editor.project().snapshot(), after);
+            }
         }
     }
+
+    // Enabling looping on a shorter scope for a fresh unlooped audio clip (no prior AudioClipEdit)
+    // preserves its Arrangement start and duration while looping the selected cycle.
+    let (mut editor, id) = base(false);
+    let before = editor.project().snapshot();
+    let old = editor.project().clip(id).unwrap();
+    let expected = (old.start(), old.duration());
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: 24_000,
+                    end: 48_000,
+                    looping: true,
+                },
+            },
+        ))
+        .unwrap();
+    let next = editor.project().clip(id).unwrap();
+    assert_eq!((next.start(), next.duration()), expected);
+    let edit = next.audio_edit().unwrap();
+    assert_eq!((edit.view_start, edit.view_end), (24_000, 48_000));
+    assert_eq!(edit.placement.unwrap().mode, AudioViewMode::Repeat);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
 }
 
 #[test]
