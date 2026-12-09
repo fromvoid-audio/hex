@@ -161,7 +161,14 @@ impl EditorView {
             changed
         });
 
-        let arrangement_position = self.state.as_ref().map(|_| self.audible_cursor_position());
+        let playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+        let arrangement_position = self
+            .state
+            .as_ref()
+            .map(|_| self.audible_cursor_position())
+            .filter(|&frame| frame > 0 || playing);
         let arrangement_entity = self
             .audio_pub
             .playback_subviews
