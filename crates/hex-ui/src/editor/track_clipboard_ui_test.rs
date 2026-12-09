@@ -100,7 +100,10 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
                 .debug_bounds(selector("arrangement-track-header", track))
                 .unwrap();
             assert_eq!(b.top(), header.top());
-            assert_eq!(b.bottom(), header.bottom());
+            assert_eq!(
+                b.bottom(),
+                header.bottom() - px(if last { 1.0 } else { 0.0 })
+            );
             assert_eq!(b.size.width, px(4.0));
             let (corners, _) = visual.rendered_surface_geometry(key).unwrap();
             assert_eq!(
@@ -121,8 +124,8 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
         let header = visual
             .debug_bounds(selector("arrangement-track-header", track))
             .unwrap();
-        assert_eq!(plate.top(), header.top());
-        assert_eq!(plate.bottom(), header.bottom());
+        assert_eq!(plate.top(), header.top() + px(1.0));
+        assert_eq!(plate.bottom(), header.bottom() - px(1.0));
         let own_rail = visual
             .debug_bounds(selector("track-color-strip", track))
             .unwrap();
@@ -166,7 +169,7 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
             .unwrap()
             .size
             .height,
-        grown.size.height
+        grown.size.height - px(2.0)
     );
     visual.update(|window, cx| editor.read(cx).focus.focus(window));
     visual.simulate_keystrokes("h");

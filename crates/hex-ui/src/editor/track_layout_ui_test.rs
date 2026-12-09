@@ -270,7 +270,7 @@ fn tall_track_header_keeps_controls_at_default_offset_and_extends_plate_and_mete
         Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
     let plate = bounds(&mut visual, "track-name-plate", track);
     let meter = bounds(&mut visual, "track-output-meter", track);
-    assert_eq!(plate.top(), tall.top());
+    assert_eq!(plate.top(), tall.top() + px(1.0));
     assert_eq!(plate.bottom(), tall.bottom() - px(1.0));
     assert!(meter.left() >= tall_controls.right());
     assert_eq!(meter.size.height, tall.size.height - px(6.0));

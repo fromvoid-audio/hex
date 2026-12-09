@@ -550,7 +550,9 @@ impl EditorView {
         let handle = if row == Row::Main {
             handle.top_0()
         } else {
-            handle.bottom_0()
+            // Span the bottom 1px border so the resize edge stays clear of the
+            // 18px title/controls row at minimum 22px header height.
+            handle.bottom(px(-1.0))
         };
         handle.on_mouse_down(
             MouseButton::Left,

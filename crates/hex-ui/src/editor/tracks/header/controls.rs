@@ -91,12 +91,6 @@ impl EditorView {
                     track_selected,
                 )
             }))
-            .children((!is_group && hierarchy_indent > 0.0).then(|| {
-                div()
-                    .w(px(hierarchy_indent))
-                    .flex_shrink_0()
-                    .debug_selector(move || format!("track-hierarchy-indent-{}", track_id.value()))
-            }))
             .id(("track-name", track_id.value()))
             .on_mouse_down(
                 MouseButton::Left,
@@ -182,9 +176,13 @@ impl EditorView {
             .flex_col()
             .justify_start()
             .relative()
-            .pl(px(2.0))
+            .pl(px(if is_group { 2.0 } else { 4.0 }))
             .pr(px(2.0 + right_cut_inset))
-            .when(is_group, |plate| plate.ml(px(hierarchy_indent)))
+            .when(is_group, |plate| {
+                plate.ml(px(
+                    hierarchy_indent + crate::editor::track_hierarchy_indent::RAIL_WIDTH
+                ))
+            })
             .children([crate::editor::track_header::name_plate(
                 active_theme,
                 track_id,
@@ -197,6 +195,18 @@ impl EditorView {
                 (header_height >= TRACK_ROW_HEIGHT)
                     .then(|| self.build_track_io_row(&state.project, state.revision, track, cx)),
             );
+        let name_column = div()
+            .h_full()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .children((!is_group && hierarchy_indent > 0.0).then(|| {
+                div()
+                    .w(px(hierarchy_indent))
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("track-hierarchy-indent-{}", track_id.value()))
+            }))
+            .child(name_area);
         let sample_source = crate::editor::sample_recorder::Arm::Output(
             hex_engine::OutputCaptureId::Track(track_id),
         );
@@ -382,18 +392,19 @@ impl EditorView {
                 } else {
                     identity.muted
                 };
+                let ends = branch_ends(ancestor);
                 div()
                     .absolute()
                     .left(px(
                         depth as f32 * crate::editor::track_hierarchy_indent::RAIL_WIDTH
                     ))
-                    .top_0()
-                    .bottom_0()
+                    .top(px(-1.0))
+                    .bottom(px(if ends { 0.0 } else { -1.0 }))
                     .w(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH))
                     .debug_selector(move || {
                         format!("track-group-rail-{}-{}", track_id.value(), ancestor.value())
                     })
-                    .when(branch_ends(ancestor), |rail| {
+                    .when(ends, |rail| {
                         rail.rounded_bl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
                     })
                     .bg(rgb(fill))
@@ -407,10 +418,8 @@ impl EditorView {
             selected,
             None,
         )
+        .pl_0()
         .pb_0()
-        .when(is_group || hierarchy_indent > 0.0, |header| {
-            header.border_b_0()
-        })
         .debug_selector(move || format!("arrangement-track-header-{}", track_id.value()))
         .track_focus(&header_focus)
         .key_context("hex_track_header")
@@ -428,7 +437,8 @@ impl EditorView {
                 .flex()
                 .items_start()
                 .gap(px(2.0))
-                .children([name_area, header_controls])
+                .child(name_column)
+                .child(header_controls)
                 .children(self.track_performance_indicator(
                     active_theme,
                     hex_engine::OutputCaptureId::Track(track_id),
@@ -457,30 +467,20 @@ impl EditorView {
         .children(self.track_resize_handles(track_id, cx))
         .relative()
         .children(group_rails)
-        .child(
+        .children(is_group.then(|| {
             div()
                 .absolute()
                 .left(px(hierarchy_indent))
-                .top(px(if is_group || hierarchy_indent > 0.0 {
-                    0.0
-                } else {
-                    1.0
-                }))
-                .bottom_0()
-                .when(is_group, |rail| {
-                    rail.rounded_tl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
-                })
-                .when(is_group && own_branch_ends, |rail| {
+                .top_0()
+                .bottom(px(if own_branch_ends { 0.0 } else { -1.0 }))
+                .rounded_tl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
+                .when(own_branch_ends, |rail| {
                     rail.rounded_bl(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH / 2.0))
                 })
                 .w(px(crate::editor::track_hierarchy_indent::RAIL_WIDTH))
                 .debug_selector(move || format!("track-color-strip-{}", track_id.value()))
-                .bg(rgb(if is_group {
-                    name_fill
-                } else {
-                    theme::element_colors(active_theme, track.color()).accent
-                })),
-        )
+                .bg(rgb(name_fill))
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {

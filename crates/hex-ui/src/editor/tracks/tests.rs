@@ -958,8 +958,8 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
             format!("track-group-rail-{}-{}", tracks[1].value(), group.value()).into_boxed_str(),
         ))
         .unwrap();
-    let child_strip = visual
-        .debug_bounds(sel("track-color-strip", tracks[1].value()))
+    let child_plate = visual
+        .debug_bounds(sel("track-name-plate", tracks[1].value()))
         .unwrap();
     let full_height = editor.read_with(&visual, |view, _| view.track_height(tracks[1]));
     assert!(
@@ -971,7 +971,7 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
     assert!(after_child.right() <= child_divider.left());
     assert!(after_child.right() < child_header.left());
     assert!(after_child.right() < child_rail.left());
-    assert!(after_child.right() < child_strip.left());
+    assert!(after_child.right() < child_plate.left());
 
     for name in [
         sel("section-hidden-before", group.value()),

@@ -1035,9 +1035,14 @@ fn selected_track_header_has_no_selection_outline_and_color_strip_stays_distinct
             "selection must not shift controls"
         );
         let strip = Box::leak(format!("track-color-strip-{}", id.value()).into_boxed_str());
-        assert_eq!(visual.debug_bounds(strip).unwrap().size.width, gpui::px(4.));
+        assert!(visual.debug_bounds(strip).is_none());
+        let plate = Box::leak(format!("track-name-plate-{}", id.value()).into_boxed_str());
         assert_eq!(
-            visual.rendered_background(strip).unwrap(),
+            visual.debug_bounds(plate).unwrap().left(),
+            bounds.left() + gpui::px(1.)
+        );
+        assert_eq!(
+            visual.rendered_background(plate).unwrap(),
             gpui::rgb(theme::element_colors(&visual, color).accent).into()
         );
         editor.read_with(&visual, |view, _| {
