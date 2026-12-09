@@ -217,7 +217,7 @@ fn hints_follow_blank_resolution_and_node_hits_own_both_hover_and_press(cx: &mut
             .visual
             .debug_bounds(selector)
             .expect("actual icon is mounted beside pointer");
-        assert_eq!(icon.size, size(px(18.0), px(14.0)));
+        assert_eq!(icon.size, size(px(24.0), px(16.0)));
         assert!(f.visual.rendered_background(selector).is_some());
         assert_eq!(
             f.visual.rendered_cursor_style(),
