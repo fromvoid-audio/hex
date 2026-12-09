@@ -213,7 +213,7 @@ impl EditorView {
         }
     }
 
-    fn scroll_arrangement_row_into_view(&self, target_row: usize) {
+    pub(in crate::editor) fn scroll_arrangement_row_into_view(&self, target_row: usize) {
         let count = self.tracks.scroll.list.item_count();
         if target_row >= count {
             return;
