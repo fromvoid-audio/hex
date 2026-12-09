@@ -154,6 +154,7 @@ impl EditorView {
             {
                 self.timeline_nav.sections.selected = Some(kept.id());
                 self.timeline_nav.sections.selection = vec![kept.id()];
+                self.sync_section_focus_cursor_checkpoint();
             }
             let cut_time_start = match self
                 .timeline_nav
@@ -294,6 +295,9 @@ impl EditorView {
                             });
                     }
                 }
+                if self.device_panel.main_selected == Some(self.project_generation) {
+                    self.sync_section_focus_cursor_checkpoint();
+                }
                 self.status = match kind {
                     "duplicate" => "time duplicated",
                     "insert" => "time inserted",
@@ -327,6 +331,7 @@ impl EditorView {
             {
                 self.timeline_nav.sections.selected = Some(*id);
                 self.timeline_nav.sections.selection = vec![*id];
+                self.sync_section_focus_cursor_checkpoint();
             }
             if (event.error.is_some() || event.project_replaced)
                 && self.timeline_nav.sections.queued.take().is_some()
@@ -520,7 +525,9 @@ impl EditorView {
                     && !self.timeline_nav.sections.naming()
                     && self.interaction.context_menu.is_none()))
         {
-            if !self.timeline_nav.arrangement_focus.projection.enabled {
+            if !self.timeline_nav.arrangement_focus.projection.enabled
+                && !self.timeline_nav.arrangement_focus.has_peek()
+            {
                 self.timeline_nav.sections.selected = None;
                 self.timeline_nav.sections.selection.clear();
             }

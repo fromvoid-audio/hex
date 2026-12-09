@@ -12,6 +12,11 @@
 //! Exiting focus and returning on the same section selection seeds any newly selected
 //! previously-hidden tracks into retention (peek-and-grab). Smart Q sweeps unmatched
 //! retained tracks when any are visible, and turns focus off once the view is clean.
+//! Placing the Arrangement cursor (edit cursor, time selection, or locked play-start)
+//! inside a section highlights and prepares that section without running or changing
+//! the track filter, disturbing track/clip/time selection, or overriding manual section
+//! clicks; pressing Smart Q then runs the filter on that prepared section.
+//! Playback playhead movement does not change section highlight or filter.
 //!
 //! Fold state is view-only: collapsed groups retain their row while hiding all
 //! descendants. Nested folds persist when an outer group is opened; document
@@ -29,12 +34,28 @@ struct PeekContext {
     previously_visible: BTreeSet<TrackId>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CursorFollowKey {
+    generation: u64,
+    frame: u64,
+    /// Placement timestamp from `locked_play_start` or `edit_cursor`, so placing
+    /// a fresh cursor at the same frame re-engages preparation after a manual
+    /// section click or Q toggle.
+    placed_at: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) projection: visibility::Projection,
     restore_scroll: Option<(TrackId, gpui::Pixels)>,
     pub(super) pending_restore: Option<(TrackId, gpui::Pixels)>,
     peek: Option<PeekContext>,
+    /// Section highlighted/prepared by the Arrangement cursor without running
+    /// the track filter until the user invokes Smart Q.
+    cursor_section: Option<SectionId>,
+    /// Last Arrangement cursor state observed or checkpointed on manual section
+    /// selection / Q toggle, so manual picks are not overridden by an older cursor.
+    last_cursor: Option<CursorFollowKey>,
     toggle: Option<Entity<Toggle>>,
     toggle_subscription: Option<Subscription>,
 }
@@ -50,6 +71,14 @@ impl State {
         self.restore_scroll = None;
         self.pending_restore = None;
         self.peek = None;
+        self.cursor_section = None;
+        self.last_cursor = None;
+    }
+    pub(super) fn has_peek(&self) -> bool {
+        self.peek.is_some()
+    }
+    pub(super) fn cursor_section(&self) -> Option<SectionId> {
+        self.cursor_section
     }
     pub(super) fn reveal_created_track(&mut self, track: TrackId) {
         self.projection.reveal_created_track(track);
@@ -69,6 +98,8 @@ impl State {
             self.restore_scroll = None;
             self.pending_restore = None;
             self.peek = None;
+            self.cursor_section = None;
+            self.last_cursor = None;
         }
         if !self.projection.enabled
             && self.peek.as_ref().is_some_and(|peek| {
@@ -255,29 +286,154 @@ impl EditorView {
         Some((row, track.id(), clip))
     }
     pub(super) fn reconcile_arrangement_focus(&mut self) {
-        if let Some(state) = &self.state {
+        if self.state.is_some() {
+            self.update_cursor_section_focus();
             let armed = self.arrangement_focus_armed_tracks();
-            if self.timeline_nav.arrangement_focus.rebuild(
-                self.project_generation,
-                state.revision,
-                &state.project,
-                self.timeline_nav.sections.selected_ids(),
-                &armed,
-            ) {
+            if let Some(state) = &self.state
+                && self.timeline_nav.arrangement_focus.rebuild(
+                    self.project_generation,
+                    state.revision,
+                    &state.project,
+                    self.timeline_nav.sections.selected_ids(),
+                    &armed,
+                )
+            {
                 self.invalidate_arrangement_track_layout();
             }
         } else {
             self.timeline_nav.arrangement_focus.reset();
         }
     }
+
+    /// Snapshot the current Arrangement cursor and clear any cursor-prepared
+    /// section so an explicit section click, loop focus, or Q toggle is not
+    /// overridden by an earlier cursor position.
+    pub(super) fn sync_section_focus_cursor_checkpoint(&mut self) {
+        self.timeline_nav.arrangement_focus.cursor_section = None;
+        self.timeline_nav.arrangement_focus.last_cursor = self.arrangement_cursor_key();
+    }
+
+    fn arrangement_cursor_key(&self) -> Option<CursorFollowKey> {
+        let locked = self
+            .valid_locked_play_start()
+            .map(|cursor| CursorFollowKey {
+                generation: self.project_generation,
+                frame: cursor.frame,
+                placed_at: Some(cursor.pulse_started),
+            });
+        let edit = if self.tracks.automation_view.enabled
+            && let Some(cursor) = self.project_point_cursor()
+        {
+            Some(CursorFollowKey {
+                generation: self.project_generation,
+                frame: cursor.frame,
+                placed_at: Some(cursor.pulse_started),
+            })
+        } else {
+            let edit_cursor = self
+                .interaction
+                .edit_cursor
+                .filter(|cursor| cursor.generation == self.project_generation);
+            if let Some(selection) = self.normalized_time_selection() {
+                Some(CursorFollowKey {
+                    generation: self.project_generation,
+                    frame: selection.start(),
+                    placed_at: edit_cursor.map(|cursor| cursor.pulse_started),
+                })
+            } else {
+                edit_cursor.map(|cursor| CursorFollowKey {
+                    generation: self.project_generation,
+                    frame: cursor.frame,
+                    placed_at: Some(cursor.pulse_started),
+                })
+            }
+        };
+        match (locked, edit) {
+            (Some(locked), Some(edit)) if edit.placed_at > locked.placed_at => Some(edit),
+            (Some(locked), _) => Some(locked),
+            (None, edit) => edit,
+        }
+    }
+
+    /// Highlight/prepare the section containing a newly placed Arrangement
+    /// cursor without running or changing the track filter.
+    fn update_cursor_section_focus(&mut self) {
+        if let Some(id) = self.timeline_nav.arrangement_focus.cursor_section
+            && self
+                .state
+                .as_ref()
+                .is_none_or(|state| state.project.arrangement_section(id).is_none())
+        {
+            self.timeline_nav.arrangement_focus.cursor_section = None;
+        }
+        if self.mode != super::EditorMode::Arrangement {
+            return;
+        }
+        if self.timeline_nav.sections.held()
+            || self.timeline_nav.sections.naming()
+            || self.section_install_pending()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.locked_play_start_drag_active()
+        {
+            return;
+        }
+        let Some(current) = self.arrangement_cursor_key() else {
+            if self.timeline_nav.arrangement_focus.last_cursor.is_some() {
+                self.timeline_nav.arrangement_focus.last_cursor = None;
+                self.timeline_nav.arrangement_focus.cursor_section = None;
+            }
+            return;
+        };
+        if self.timeline_nav.arrangement_focus.last_cursor != Some(current) {
+            self.timeline_nav.arrangement_focus.last_cursor = Some(current);
+            let section_id = self
+                .state
+                .as_ref()
+                .and_then(|state| arrangement_section_at_frame(&state.project, current.frame));
+            match section_id {
+                Some(id) if self.timeline_nav.arrangement_focus.projection.enabled => {
+                    if self.timeline_nav.sections.selected_ids().contains(&id) {
+                        self.timeline_nav.arrangement_focus.cursor_section = None;
+                    } else {
+                        self.timeline_nav.arrangement_focus.cursor_section = Some(id);
+                    }
+                }
+                Some(id) => {
+                    if self.timeline_nav.sections.selected_ids() != [id] {
+                        self.timeline_nav.sections.clear_selection();
+                    }
+                    self.timeline_nav.arrangement_focus.cursor_section = Some(id);
+                }
+                None => {
+                    self.timeline_nav.arrangement_focus.cursor_section = None;
+                }
+            }
+        }
+        if self.timeline_nav.arrangement_focus.projection.enabled
+            && let Some(id) = self.timeline_nav.arrangement_focus.cursor_section
+            && self.timeline_nav.sections.selected_ids().contains(&id)
+        {
+            self.timeline_nav.arrangement_focus.cursor_section = None;
+        }
+    }
     /// Enable section focus strictly from loop auto-focus without peek-and-grab.
     pub(super) fn enable_arrangement_focus_strict(&mut self) {
         self.timeline_nav.arrangement_focus.peek = None;
+        self.sync_section_focus_cursor_checkpoint();
         if !self.timeline_nav.arrangement_focus.projection.enabled {
             self.toggle_arrangement_focus();
         } else {
             self.reconcile_arrangement_focus();
         }
+    }
+    fn promote_cursor_section(&mut self) -> bool {
+        let Some(section_id) = self.timeline_nav.arrangement_focus.cursor_section.take() else {
+            return false;
+        };
+        self.timeline_nav.sections.select_single(section_id);
+        self.sync_section_focus_cursor_checkpoint();
+        true
     }
     pub(super) fn toggle_arrangement_focus(&mut self) {
         if self.state.is_none() {
@@ -287,6 +443,11 @@ impl EditorView {
         self.cancel_pending_loop_focus();
         self.reconcile_arrangement_focus();
         if self.timeline_nav.arrangement_focus.projection.enabled {
+            if self.promote_cursor_section() {
+                self.reconcile_arrangement_focus();
+                self.status = "section focus updated · q clears section focus".into();
+                return;
+            }
             if self
                 .timeline_nav
                 .arrangement_focus
@@ -322,8 +483,10 @@ impl EditorView {
             self.timeline_nav.arrangement_focus.projection.enabled = false;
             self.timeline_nav.arrangement_focus.pending_restore =
                 self.timeline_nav.arrangement_focus.restore_scroll.take();
+            self.sync_section_focus_cursor_checkpoint();
             self.status = "section focus off · q focuses selected sections".into();
         } else {
+            self.promote_cursor_section();
             let top = self.tracks.scroll.list.logical_scroll_top();
             self.timeline_nav.arrangement_focus.restore_scroll = self
                 .arrangement_list_track_index(top.item_ix)
@@ -413,6 +576,7 @@ impl EditorView {
         let enabled = self.arrangement_view_change_available_with_tempo(tempo_editing, cx);
         let focus_enabled = self.timeline_nav.arrangement_focus.projection.enabled;
         let sweepable = self.arrangement_focus_sweepable_count();
+        let pending_cursor_section = self.timeline_nav.arrangement_focus.cursor_section.is_some();
         if let Some(toggle) = &self.timeline_nav.arrangement_focus.toggle {
             toggle.update(cx, |toggle, cx| {
                 toggle.set_checked(focus_enabled, cx);
@@ -420,7 +584,9 @@ impl EditorView {
                 let _ = toggle.set_external_style(theme::control_style(active_theme), cx);
             });
         }
-        let tooltip = if !focus_enabled {
+        let tooltip = if pending_cursor_section {
+            "focus section at cursor · q".to_string()
+        } else if !focus_enabled {
             "focus selected sections · q".to_string()
         } else if sweepable == 1 {
             "hide 1 unmatched track · q".to_string()
@@ -439,26 +605,29 @@ impl EditorView {
             .h(px(20.0))
             .flex_shrink_0()
             .children(self.timeline_nav.arrangement_focus.toggle.clone())
-            .when(focus_enabled && sweepable > 0, |control| {
-                control.child(
-                    div()
-                        .debug_selector(|| "section-focus-dirty-dot".into())
-                        .absolute()
-                        .top(px(1.0))
-                        .right(px(1.0))
-                        .size(px(5.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgb(theme::color_in(
-                            active_theme,
-                            theme::PaletteRole::Background,
-                        )))
-                        .bg(rgb(theme::color_in(
-                            active_theme,
-                            theme::PaletteRole::WarmAccent,
-                        ))),
-                )
-            })
+            .when(
+                focus_enabled && (sweepable > 0 || pending_cursor_section),
+                |control| {
+                    control.child(
+                        div()
+                            .debug_selector(|| "section-focus-dirty-dot".into())
+                            .absolute()
+                            .top(px(1.0))
+                            .right(px(1.0))
+                            .size(px(5.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Background,
+                            )))
+                            .bg(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::WarmAccent,
+                            ))),
+                    )
+                },
+            )
             .tooltip(move |_, cx| {
                 let description = tooltip.clone();
                 cx.new(|_| super::transport::MiniTooltip {
@@ -470,5 +639,23 @@ impl EditorView {
             .on_click(|_, _, cx| cx.stop_propagation())
     }
 }
+/// Return the arrangement section covering `frame` (`start <= frame < end`).
+fn arrangement_section_at_frame(project: &Project, frame: u64) -> Option<SectionId> {
+    let sections = project.arrangement_sections();
+    if sections.is_empty() {
+        return None;
+    }
+    let tempo = project.tempo_map();
+    let index = sections.partition_point(|section| {
+        tempo
+            .beat_to_frame(section.end())
+            .is_ok_and(|end| end <= frame)
+    });
+    let section = sections.get(index)?;
+    let start = tempo.beat_to_frame(section.start()).ok()?;
+    let end = tempo.beat_to_frame(section.end()).ok()?;
+    (start <= frame && frame < end).then_some(section.id())
+}
+
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;

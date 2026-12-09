@@ -179,9 +179,23 @@ impl EditorView {
                 self.timeline_nav.sections.selection.contains(&id)
                     || self.timeline_nav.sections.selected == Some(id)
             });
-            let selected = (copy_preview && new_copy) || (!copy_preview && canonical_selected);
+            let cursor_focused = m
+                .id
+                .is_some_and(|id| self.timeline_nav.arrangement_focus.cursor_section() == Some(id));
             let focused =
                 self.timeline_nav.arrangement_focus.projection.enabled && canonical_selected;
+            let highlighted = if self.timeline_nav.arrangement_focus.projection.enabled
+                && self
+                    .timeline_nav
+                    .arrangement_focus
+                    .cursor_section()
+                    .is_some()
+            {
+                cursor_focused
+            } else {
+                canonical_selected || cursor_focused
+            };
+            let selected = (copy_preview && new_copy) || (!copy_preview && highlighted);
             let owned_hover = crate::section_surface::Hover {
                 held: display.held,
                 pointer: display.pointer_hover,

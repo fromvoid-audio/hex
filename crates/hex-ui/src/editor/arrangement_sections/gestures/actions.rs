@@ -718,6 +718,7 @@ impl EditorView {
         }
         if let Some(id) = a.section {
             self.timeline_nav.sections.selected = Some(id);
+            self.sync_section_focus_cursor_checkpoint();
         }
         match a.kind {
             MenuKind::EditSceneInConsole(_) => {}
