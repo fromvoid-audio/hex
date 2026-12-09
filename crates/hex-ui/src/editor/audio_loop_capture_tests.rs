@@ -286,6 +286,15 @@ fn narrow_audio_scope_prioritizes_body_at_center_and_keeps_distinguishable_edges
             assert_eq!(after_end.0, after_start.0);
             assert!(after_end.1 > after_start.1);
         }
+
+        let undo_steps = if expect_distinguishable_edges { 4 } else { 2 };
+        for _ in 0..undo_steps {
+            editor.update(&mut visual, |v, _| {
+                assert!(v.enqueue(Request::Undo));
+            });
+            crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+        }
+        visual.run_until_parked();
     }
 }
 
@@ -482,8 +491,12 @@ fn assert_scope_body(cx: &mut TestAppContext, looping: bool) {
     let after = editor.read_with(&visual, |v, _| {
         let project = &v.state.as_ref().unwrap().project;
         let clip = project.clip(clip).unwrap();
-        let start = if looping { 24_000 } else { 48_000 };
-        assert_eq!((clip.start(), clip.duration()), (start, 48_000));
+        let expected = if looping {
+            (0, 96_000)
+        } else {
+            (48_000, 48_000)
+        };
+        assert_eq!((clip.start(), clip.duration()), expected);
         let scope = clip.audio_event_root();
         assert_eq!((scope.view_start, scope.view_end), (48_000, 96_000));
         project.snapshot()

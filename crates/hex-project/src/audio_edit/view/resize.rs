@@ -17,9 +17,9 @@ pub enum AudioViewResizeOperation {
         end: u64,
         looping: bool,
     },
-    /// Set the scope to the selected processing-root cycle. A clip that stays
-    /// in Repeat keeps its arrangement gate; other scope edits align the gate
-    /// with the new range.
+    /// Set the scope to the selected processing-root cycle. When `looping` is
+    /// enabled, the clip keeps its arrangement gate; unlooped scope edits align
+    /// the gate with the new range.
     /// Scope movement is independent of the first read cursor. Keep an
     /// existing play start inside the new scope, otherwise use the scope start.
     /// Frozen processing keeps its original source clock and exact gate frames.
@@ -286,8 +286,7 @@ pub fn preview_view_resize(
         };
         let unchanged_range = (first, last) == (view_start, view_end);
         let aligns_scope = matches!(operation, AudioViewResizeOperation::ScopeRange { .. });
-        let was_looping = old.map_or(clip.looping(), |p| p.mode == AudioViewMode::Repeat);
-        let moves_gate = aligns_scope && !unchanged_range && !(was_looping && looping);
+        let moves_gate = aligns_scope && !unchanged_range && !looping;
         let old_phase = old.map_or(0, |p| p.cycle_phase);
         let phase = if !aligns_scope {
             if unchanged_range {
@@ -307,7 +306,7 @@ pub fn preview_view_resize(
                 .filter(|cursor| (first..last).contains(cursor))
                 .map_or(0, |cursor| cursor - first)
         };
-        // For an active repeat, only the cycle and read phase change.
+        // Enabling or editing a repeat keeps the arrangement gate fixed.
         let shift = if moves_gate {
             i128::from(first) - i128::from(view_start)
         } else {
