@@ -4,7 +4,7 @@
 use super::Fault;
 
 /// Total distinct parameter/offset pairs in one native quantum, in either
-/// direction. Inline storage travels through the existing eight-slot rings;
+/// direction. Inline storage travels through the existing bounded rings;
 /// channel and endpoint storage quotes account for its actual size.
 pub const MAX_PARAMETER_POINTS: usize = hex_lattice_contract::MAX_FOREIGN_PARAMETER_POINTS;
 

@@ -225,13 +225,22 @@ impl Hosting {
             .checked_add(Self::CAPTURE_RESPONSE_DATA_BYTES)
     }
     /// Per-source listed DATA includes two packets, initial and restored state,
-    /// one worker capture response and bounded metadata/queues. Reserve
-    /// both bounded helper/source file workspaces and protocol work before any
-    /// load. Root compares actual source-specific quotes against these limits.
+    /// one worker capture response, the largest admitted dense transport rings,
+    /// and bounded metadata. Reserve both bounded helper/source file workspaces
+    /// and protocol work before any load. Root compares actual source-specific
+    /// quotes against these limits.
     pub fn source_data_reservation() -> Result<crate::NativeSourceDataReservation, String> {
-        let retained = 2 * hex_plugin_host::protocol::PACKET_LIMIT
-            + 3 * hex_plugin_state::MAX_ENVELOPE_BYTES
-            + 2 * 1024 * 1024;
+        let transport_bytes = hex_plugin_host::transport::dense_channel_storage_bound()
+            .ok_or("native dense transport reservation overflow")?
+            .data_bytes;
+        let retained = 2_usize
+            .checked_mul(hex_plugin_host::protocol::PACKET_LIMIT)
+            .and_then(|bytes| {
+                bytes.checked_add(3_usize.checked_mul(hex_plugin_state::MAX_ENVELOPE_BYTES)?)
+            })
+            .and_then(|bytes| bytes.checked_add(transport_bytes))
+            .and_then(|bytes| bytes.checked_add(2 * 1024 * 1024))
+            .ok_or("native source retained reservation overflow")?;
         let peak = usize::try_from(hex_plugin_worker::MAX_BINARY)
             .ok()
             .and_then(|file| file.checked_mul(2))
@@ -546,6 +555,26 @@ mod tests {
             "vst3 class identity is invalid"
         );
         assert_eq!(digest(&"ab".repeat(32)).unwrap(), [0xab; 32]);
+    }
+
+    #[test]
+    fn source_data_reservation_covers_max_state_packets_and_dense_transport_rings() {
+        let reservation = Hosting::source_data_reservation().unwrap();
+        let dense_transport = hex_plugin_host::transport::dense_channel_storage_bound()
+            .unwrap()
+            .data_bytes;
+        let minimum = 2 * hex_plugin_host::protocol::PACKET_LIMIT
+            + 3 * hex_plugin_state::MAX_ENVELOPE_BYTES
+            + dense_transport
+            + hex_plugin_host::NATIVE_DIAGNOSTIC_DATA_BYTES;
+        assert!(
+            reservation.max_retained_data_bytes > minimum,
+            "retained reservation {} must exceed worst-case state + packets + dense rings ({minimum})",
+            reservation.max_retained_data_bytes
+        );
+        assert!(
+            reservation.max_construction_peak_data_bytes >= reservation.max_retained_data_bytes
+        );
     }
 }
 

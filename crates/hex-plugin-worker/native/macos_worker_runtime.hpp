@@ -61,9 +61,9 @@ public:
         const auto ticks = [&](double ns) { return static_cast<uint32_t>(ns * ticks_per_ns); };
         policy_ = {ticks(period_ns), ticks(computation_ns), ticks(constraint_ns), true};
         // Retain deadline priority across transient multi-quantum gaps (up to
-        // the twelve-quantum concealment bound and 80 ms quiet window) so a brief
-        // hiccup never demotes the helper to standard priority mid-stream.
-        idle_ = std::chrono::milliseconds(std::max(80, static_cast<int>(std::ceil(14 * period_ns / 1e6))));
+        // the 2 + 60 transport concealment bound and 80 ms quiet window) so a
+        // brief hiccup never demotes the helper to standard priority mid-stream.
+        idle_ = std::chrono::milliseconds(std::max(80, static_cast<int>(std::ceil(62 * period_ns / 1e6))));
     }
     WorkerDeadline(const WorkerDeadline&) = delete;
     WorkerDeadline& operator=(const WorkerDeadline&) = delete;
