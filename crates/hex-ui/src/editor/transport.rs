@@ -75,23 +75,7 @@ impl EditorView {
             .gap(px(2.0))
             .flex_shrink_0()
             .child(field)
-            .child(
-                self.control_icon_description(
-                    "m",
-                    "toggle metronome",
-                    "toggle metronome · §".into(),
-                    theme::action_style(active_theme),
-                    |view, _, _| view.toggle_metronome(),
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .opacity(if self.metronome_pending() { 0.45 } else { 1.0 })
-                .text_color(rgb(active_theme.color(if self.metronome_enabled() {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
-            )
+            .child(self.transport_metronome_element(cx))
             .children([self.launch_quantization_control(cx)])
             .children([self.input_quantization_control(cx)])
             .child(self.control_icon(

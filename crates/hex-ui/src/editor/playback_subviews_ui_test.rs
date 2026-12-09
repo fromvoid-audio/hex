@@ -2527,3 +2527,270 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
         "after gesture release, cached EditorView must skip render on 60 Hz playback ticks"
     );
 }
+
+#[gpui::test]
+fn metronome_toolbar_icon_blinks_on_beats_when_enabled_without_rerendering_editor(
+    cx: &mut TestAppContext,
+) {
+    let project = Project::new(48_000).unwrap();
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    struct CloseBackendOnDrop {
+        backend: Option<hex_audio::worker_fixture::HeadlessBackend>,
+        output: Option<hex_audio::WorkerPreparedOutput>,
+    }
+    impl Drop for CloseBackendOnDrop {
+        fn drop(&mut self) {
+            if let Some(mut backend) = self.backend.take() {
+                backend.close();
+            }
+            drop(self.output.take());
+        }
+    }
+    let client = output.take_client().unwrap();
+    let _audio_guard = CloseBackendOnDrop {
+        backend: Some(backend),
+        output: Some(output),
+    };
+
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1360.0), px(640.0)));
+    visual.run_until_parked();
+
+    let start = Instant::now();
+    editor.update(&mut visual, |view, cx| {
+        view.audio = Some(crate::EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "metronome blink fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Resting off state: left rect filled, right rect outline, 18x18 control bounds.
+    let button = visual
+        .debug_bounds("toggle metronome")
+        .expect("metronome button");
+    assert_eq!(
+        button.size,
+        size(
+            px(crate::editor::header::CONTROL_SIZE),
+            px(crate::editor::header::CONTROL_SIZE)
+        )
+    );
+    let left_filled = visual
+        .debug_bounds("metronome-beat-left-filled")
+        .expect("resting left filled rect");
+    let right_outline = visual
+        .debug_bounds("metronome-beat-right-outline")
+        .expect("resting right outline rect");
+    assert!(left_filled.right() < right_outline.left());
+    assert!(visual.debug_bounds("metronome-beat-left-outline").is_none());
+    assert!(visual.debug_bounds("metronome-beat-right-filled").is_none());
+
+    // Clicking the hosted toolbar icon queues a metronome enable action.
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: button.center(),
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        position: button.center(),
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| view.metronome_pending()),
+        "clicking the hosted metronome icon must queue a metronome toggle"
+    );
+
+    // Clear queued test command, start playback with metronome OFF: beats must NOT blink.
+    let output_source = editor.read_with(&visual, |view, _| {
+        view.audio
+            .as_ref()
+            .and_then(|audio| audio.control.output_identity())
+            .unwrap_or(1)
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.audio_pub.pending_audio_commands.clear();
+        view.audio_pub.pending_metronome_ticket = None;
+        let status = view.audio_status().unwrap();
+        status.playing.store(true, Relaxed);
+        status.metronome_enabled.store(false, Relaxed);
+        status.position.store(24_000, Relaxed);
+        status.audible_position.store(24_000, Relaxed);
+        let mut frame = crate::editor::refresh::capture_audio_frame(status);
+        frame.source = output_source;
+        let _ = view.observe_audio_frame_for_tick(Some(frame), false, false, start, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("metronome-beat-left-filled").is_some());
+    assert!(
+        visual
+            .debug_bounds("metronome-beat-right-outline")
+            .is_some()
+    );
+
+    // Enable metronome at beat 1 (frame 0) and capture baseline render counts.
+    editor.update(&mut visual, |view, cx| {
+        let status = view.audio_status().unwrap();
+        status.metronome_enabled.store(true, Relaxed);
+        status.position.store(0, Relaxed);
+        status.audible_position.store(0, Relaxed);
+        let mut frame = crate::editor::refresh::capture_audio_frame(status);
+        frame.source = output_source;
+        let _ = view.observe_audio_frame_for_tick(
+            Some(frame),
+            true,
+            false,
+            start + Duration::from_millis(16),
+            cx,
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("metronome-beat-left-filled").is_some());
+    assert!(
+        visual
+            .debug_bounds("metronome-beat-right-outline")
+            .is_some()
+    );
+
+    let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let baseline_metronome_renders = editor.read_with(&visual, |view, cx| {
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .metronome
+    });
+
+    // Advance across beats 2, mid-beat 2.5, beat 3, and beat 4 at 120 BPM (24,000 frames/beat):
+    // rects swap on every beat via the isolated MetronomeView without re-rendering root EditorView.
+    for (step, (position_frame, audible_frame, expect_left_filled)) in [
+        (24_000_u64, 24_000_u64, false),
+        (24_000_u64, 36_000_u64, false),
+        (48_000_u64, 48_000_u64, true),
+        (72_000_u64, 72_000_u64, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before_step_metronome = editor.read_with(&visual, |view, cx| {
+            view.audio_pub
+                .playback_subviews
+                .subview_render_counts(cx)
+                .metronome
+        });
+        let root_redraw = editor.update(&mut visual, |view, cx| {
+            let status = view.audio_status().unwrap();
+            status.position.store(position_frame, Relaxed);
+            status.audible_position.store(audible_frame, Relaxed);
+            let mut frame = crate::editor::refresh::capture_audio_frame(status);
+            frame.source = output_source;
+            view.observe_audio_frame_for_tick(
+                Some(frame),
+                false,
+                false,
+                start + Duration::from_millis(32 + 16 * step as u64),
+                cx,
+            )
+        });
+        assert!(
+            !root_redraw,
+            "beat swap at frame {audible_frame} must not trigger root EditorView redraw"
+        );
+        visual.run_until_parked();
+        let after_step_metronome = editor.read_with(&visual, |view, cx| {
+            view.audio_pub
+                .playback_subviews
+                .subview_render_counts(cx)
+                .metronome
+        });
+        if audible_frame == 36_000 {
+            assert_eq!(
+                after_step_metronome, before_step_metronome,
+                "mid-beat audible advance without phase change must not notify MetronomeView"
+            );
+        } else {
+            assert!(
+                after_step_metronome > before_step_metronome,
+                "beat boundary at frame {audible_frame} must repaint MetronomeView"
+            );
+        }
+        if expect_left_filled {
+            assert!(
+                visual.debug_bounds("metronome-beat-left-filled").is_some()
+                    && visual
+                        .debug_bounds("metronome-beat-right-outline")
+                        .is_some(),
+                "frame {audible_frame} must show left filled / right outline"
+            );
+        } else {
+            assert!(
+                visual.debug_bounds("metronome-beat-left-outline").is_some()
+                    && visual.debug_bounds("metronome-beat-right-filled").is_some(),
+                "frame {audible_frame} must show left outline / right filled"
+            );
+        }
+    }
+
+    let after_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let after_metronome_renders = editor.read_with(&visual, |view, cx| {
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .metronome
+    });
+
+    // Stopping playback while metronome remains enabled returns to resting Left phase.
+    editor.update(&mut visual, |view, cx| {
+        let status = view.audio_status().unwrap();
+        status.playing.store(false, Relaxed);
+        let mut frame = crate::editor::refresh::capture_audio_frame(status);
+        frame.source = output_source;
+        let _ = view.observe_audio_frame_for_tick(
+            Some(frame),
+            false,
+            false,
+            start + Duration::from_millis(128),
+            cx,
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let stopped_left_filled = visual.debug_bounds("metronome-beat-left-filled").is_some();
+    let stopped_right_outline = visual
+        .debug_bounds("metronome-beat-right-outline")
+        .is_some();
+
+    editor.update(&mut visual, |view, _| {
+        if let Some(mut audio) = view.audio.take() {
+            audio.control.close();
+        }
+    });
+    drop(_audio_guard);
+
+    assert_eq!(
+        after_editor_renders, baseline_editor_renders,
+        "metronome beat blinking must never re-render cached EditorView"
+    );
+    assert_eq!(
+        after_metronome_renders,
+        baseline_metronome_renders + 3,
+        "MetronomeView must repaint only on the 3 beat flips (24k, 48k, 72k), skipping mid-beat 36k"
+    );
+    assert!(
+        stopped_left_filled && stopped_right_outline,
+        "stopping playback while metronome is enabled must return to resting left-filled state"
+    );
+}
