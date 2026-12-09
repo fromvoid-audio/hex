@@ -301,6 +301,7 @@ mod tests {
                     color: hex_project::ElementColor::Orange,
                     selected: false,
                     hovered: false,
+                    focus_border: crate::theme::SectionFocusBorder::Default,
                     coverage: Some(coverage),
                 },
             );

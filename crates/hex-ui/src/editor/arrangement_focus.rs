@@ -608,6 +608,15 @@ impl EditorView {
             .when(
                 focus_enabled && (sweepable > 0 || pending_cursor_section),
                 |control| {
+                    let dot_state = if pending_cursor_section {
+                        theme::SectionFocusBorder::ReadyToFilter
+                    } else {
+                        theme::SectionFocusBorder::FilteredDirty
+                    };
+                    let dot_color = theme::section_focus_border_color(active_theme, dot_state)
+                        .unwrap_or_else(|| {
+                            theme::color_in(active_theme, theme::PaletteRole::WarmAccent)
+                        });
                     control.child(
                         div()
                             .debug_selector(|| "section-focus-dirty-dot".into())
@@ -621,10 +630,7 @@ impl EditorView {
                                 active_theme,
                                 theme::PaletteRole::Background,
                             )))
-                            .bg(rgb(theme::color_in(
-                                active_theme,
-                                theme::PaletteRole::WarmAccent,
-                            ))),
+                            .bg(rgb(dot_color)),
                     )
                 },
             )

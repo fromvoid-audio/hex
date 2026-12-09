@@ -407,6 +407,93 @@ pub const SECTION_FOCUS_HATCH: SectionFocusHatch = SectionFocusHatch {
     outline_device_px: 2.0,
 };
 
+/// Semantic section border state communicating what pressing Smart Q will do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SectionFocusBorder {
+    /// Ordinary selection/hover border (not conveying a pending Q filter action).
+    #[default]
+    Default,
+    /// Section is cleanly, fully filtered: pressing Q disables section focus.
+    FilteredClean,
+    /// Section is focused with unmatched/retained tracks: pressing Q sweeps/filters more.
+    FilteredDirty,
+    /// Unfiltered section prepared by the cursor: pressing Q runs the filter on it.
+    ReadyToFilter,
+}
+
+fn rgb_distance_sq(a: u32, b: u32) -> i32 {
+    let dr = ((a >> 16) & 0xff) as i32 - ((b >> 16) & 0xff) as i32;
+    let dg = ((a >> 8) & 0xff) as i32 - ((b >> 8) & 0xff) as i32;
+    let db = (a & 0xff) as i32 - (b & 0xff) as i32;
+    dr * dr + dg * dg + db * db
+}
+
+pub(super) fn resolve_section_focus_borders(surface: u32, primary: u32) -> [u32; 3] {
+    const MIN_DIST_SQ: i32 = 90 * 90;
+    let prefer_light = contrast_ratio(surface, 0xffffff) >= contrast_ratio(surface, 0x000000);
+    let pick = |light: [u32; 4], dark: [u32; 4], avoid: &[u32]| -> u32 {
+        let ordered = if prefer_light {
+            [
+                light[0], light[1], light[2], light[3], dark[0], dark[1], dark[2], dark[3],
+            ]
+        } else {
+            [
+                dark[0], dark[1], dark[2], dark[3], light[0], light[1], light[2], light[3],
+            ]
+        };
+        if let Some(color) = ordered.into_iter().find(|&c| {
+            contrast_ratio(c, surface) >= 3.0
+                && avoid
+                    .iter()
+                    .all(|&other| rgb_distance_sq(c, other) >= MIN_DIST_SQ)
+        }) {
+            return color;
+        }
+        ordered
+            .into_iter()
+            .filter(|&c| avoid.iter().all(|&other| c != other))
+            .max_by(|&a, &b| {
+                let score = |c| {
+                    let min_dist = avoid
+                        .iter()
+                        .map(|&other| rgb_distance_sq(c, other))
+                        .min()
+                        .unwrap_or(MIN_DIST_SQ)
+                        .min(MIN_DIST_SQ) as f32
+                        / MIN_DIST_SQ as f32;
+                    contrast_ratio(c, surface).min(4.5) * min_dist
+                };
+                score(a).total_cmp(&score(b))
+            })
+            .unwrap_or(ordered[0])
+    };
+    let ready = pick(
+        [0x4cd98a, 0x3dd6cc, 0x5cc8ff, 0xc084fc],
+        [0x15804d, 0x0f766e, 0x1d4ed8, 0x7e22ce],
+        &[primary],
+    );
+    let dirty = pick(
+        [0xf5dc48, 0xd07cf5, 0x3dd6cc, 0xff9f43],
+        [0xa16207, 0x7e22ce, 0x0f766e, 0xc2410c],
+        &[primary, ready],
+    );
+    [primary, dirty, ready]
+}
+
+/// Border color for a section's Smart Q focus state, or `None` for ordinary borders.
+pub fn section_focus_border_color(
+    theme: impl ThemeSource,
+    border: SectionFocusBorder,
+) -> Option<u32> {
+    let borders = theme.active_theme().tokens.section_focus_borders;
+    match border {
+        SectionFocusBorder::Default => None,
+        SectionFocusBorder::FilteredClean => Some(borders[0]),
+        SectionFocusBorder::FilteredDirty => Some(borders[1]),
+        SectionFocusBorder::ReadyToFilter => Some(borders[2]),
+    }
+}
+
 pub fn section_focus_ink(theme: impl ThemeSource, identity: hex_project::ElementColor) -> u32 {
     (element_colors(theme, identity).accent << 8) | u32::from(SECTION_FOCUS_HATCH.alpha)
 }

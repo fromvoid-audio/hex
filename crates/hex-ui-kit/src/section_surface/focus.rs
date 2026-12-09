@@ -6,7 +6,7 @@ use focus_geometry::{HatchGeometry, segments};
 use hex_ui_model::section_focus_geometry as focus_geometry;
 
 /// Insert before the miniature map and title. This layer owns no hitbox/input.
-pub fn overlay(identity: ElementColor, chamfer: f32) -> Div {
+pub fn overlay(identity: ElementColor, chamfer: f32, border: theme::SectionFocusBorder) -> Div {
     div().absolute().inset_0().children([canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
@@ -46,13 +46,9 @@ pub fn overlay(identity: ElementColor, chamfer: f32) -> Div {
             {
                 window.paint_path(path, rgba(theme::section_focus_ink(active_theme, identity)));
             }
-            paint_outline(
-                bounds,
-                chamfer,
-                active_theme.color(theme::PaletteRole::Primary),
-                style.outline_device_px,
-                window,
-            );
+            let outline = theme::section_focus_border_color(active_theme, border)
+                .unwrap_or_else(|| active_theme.color(theme::PaletteRole::Primary));
+            paint_outline(bounds, chamfer, outline, style.outline_device_px, window);
         },
     )
     .absolute()

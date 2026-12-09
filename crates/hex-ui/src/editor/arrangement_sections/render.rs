@@ -182,20 +182,33 @@ impl EditorView {
             let cursor_focused = m
                 .id
                 .is_some_and(|id| self.timeline_nav.arrangement_focus.cursor_section() == Some(id));
-            let focused =
-                self.timeline_nav.arrangement_focus.projection.enabled && canonical_selected;
-            let highlighted = if self.timeline_nav.arrangement_focus.projection.enabled
-                && self
-                    .timeline_nav
-                    .arrangement_focus
-                    .cursor_section()
-                    .is_some()
-            {
+            let focus_enabled = self.timeline_nav.arrangement_focus.projection.enabled;
+            let focused = focus_enabled && canonical_selected;
+            let has_cursor_section = self
+                .timeline_nav
+                .arrangement_focus
+                .cursor_section()
+                .is_some();
+            let focus_dirty = self.arrangement_focus_sweepable_count() > 0;
+            let highlighted = if focus_enabled && has_cursor_section {
                 cursor_focused
             } else {
                 canonical_selected || cursor_focused
             };
             let selected = (copy_preview && new_copy) || (!copy_preview && highlighted);
+            let focus_border = if copy_preview {
+                theme::SectionFocusBorder::Default
+            } else if cursor_focused {
+                theme::SectionFocusBorder::ReadyToFilter
+            } else if focused {
+                if focus_dirty {
+                    theme::SectionFocusBorder::FilteredDirty
+                } else {
+                    theme::SectionFocusBorder::FilteredClean
+                }
+            } else {
+                theme::SectionFocusBorder::Default
+            };
             let owned_hover = crate::section_surface::Hover {
                 held: display.held,
                 pointer: display.pointer_hover,
@@ -205,7 +218,9 @@ impl EditorView {
                 || m.id.is_some_and(|id| hover_marker == Some(id));
             let colors = theme::section_colors(active_theme, m.color, selected, owned_hover);
             let hover = theme::section_colors(active_theme, m.color, selected, true);
-            let border = colors.2;
+            let focus_border_color = theme::section_focus_border_color(active_theme, focus_border);
+            let border = focus_border_color.unwrap_or(colors.2);
+            let hover_border = focus_border_color.unwrap_or(hover.2);
             let pixel_width = self
                 .timeline_caches
                 .main_track_lane_bounds
@@ -226,6 +241,7 @@ impl EditorView {
                     color: m.color,
                     selected,
                     hovered: owned_hover,
+                    focus_border,
                     coverage: coverage.cloned(),
                 },
             )
@@ -293,11 +309,12 @@ impl EditorView {
                 }));
             }
             if focused {
-                element =
-                    element.children([crate::section_surface::focus::overlay(m.color, chamfer)
-                        .debug_selector(move || {
-                            format!("arrangement-section-focus-hatch-{index}")
-                        })]);
+                element = element.children([crate::section_surface::focus::overlay(
+                    m.color,
+                    chamfer,
+                    focus_border,
+                )
+                .debug_selector(move || format!("arrangement-section-focus-hatch-{index}"))]);
             }
             let (section_range, preview_viewport) = section_preview_span(
                 map_state,
@@ -340,7 +357,7 @@ impl EditorView {
                         width: (end - start) as f32 / viewport.length as f32,
                         stroke,
                         color: border,
-                        hover: hover.2,
+                        hover: hover_border,
                         visible: true,
                         native_leading: has_border && (selected || owned_hover),
                         bottom_inset: chamfer,
