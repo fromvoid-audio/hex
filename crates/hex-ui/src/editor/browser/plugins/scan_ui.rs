@@ -218,7 +218,11 @@ impl EditorView {
             }));
             self.browser.plugins.busy = true;
             self.browser.plugins.diagnostics = None;
-            self.browser.plugins.status = "scanning vst3…".into();
+            self.browser.plugins.status = if request.is_full() {
+                "rescanning all vst3…".into()
+            } else {
+                "scanning vst3…".into()
+            };
             let this = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
                 let result = cx

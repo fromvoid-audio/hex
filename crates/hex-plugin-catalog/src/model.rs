@@ -12,7 +12,8 @@ pub struct Entry {
     /// Absent in version 2 files; always paired with `failure`.
     #[serde(default)]
     pub failed_bundle: Option<Bundle>,
-    /// Absent in older catalogs, so the old failure is eligible for retry.
+    /// Discovery tool digest observed when a scan failed, retained for
+    /// provenance and catalog v4/v5 compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_tools_sha256: Option<String>,
 }
@@ -74,19 +75,14 @@ impl Catalog {
         Ok(())
     }
 
-    /// A remembered failure applies only to the same bundle and scan tools.
+    /// A remembered failure applies whenever the bundle identity on disk is
+    /// unchanged since the failed scan, even across Hex builds. Full scans
+    /// bypass this check to retry remembered failures explicitly.
     #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-    pub(crate) fn failed_unchanged(
-        &self,
-        path: &Path,
-        current: &Bundle,
-        tools_sha256: &str,
-    ) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.path == path
-                && entry.failed_bundle.as_ref() == Some(current)
-                && entry.failed_tools_sha256.as_deref() == Some(tools_sha256)
-        })
+    pub(crate) fn failed_unchanged(&self, path: &Path, current: &Bundle) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.path == path && entry.failed_bundle.as_ref() == Some(current))
     }
 
     /// Record a CLAP bundle scan result (static bundle identity + optional descriptors).

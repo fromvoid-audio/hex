@@ -170,17 +170,12 @@ pub fn scan_folders_with_mode(
             return Err("plugin catalog module capacity reached before scanning".into());
         }
         let package = Package::inspect(app)?;
-        let tools = ScanTools {
-            scan: &package.scan_sha256,
-            receipt: &package.build.receipt_sha256,
-            helper: &package.build.helper_sha256,
-        };
         let batch = scan_batch(
             &mut staged,
             enumeration.bundles,
             &token,
             &mut diagnostics,
-            |catalog, path| cached_result(mode, catalog, path, tools),
+            |catalog, path| cached_result(mode, catalog, path),
             |path| discover(app, path, Some(&package), &token, deadline),
         )?;
         Ok((
@@ -307,18 +302,10 @@ pub(in crate::worker) enum CachedResult {
     Failure,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::worker) struct ScanTools<'a> {
-    pub(in crate::worker) scan: &'a str,
-    pub(in crate::worker) receipt: &'a str,
-    pub(in crate::worker) helper: &'a str,
-}
-
 pub(in crate::worker) fn cached_result(
     mode: ScanMode,
     catalog: &Catalog,
     path: &Path,
-    tools: ScanTools<'_>,
 ) -> Option<CachedResult> {
     if mode == ScanMode::Full {
         return None;
@@ -327,16 +314,14 @@ pub(in crate::worker) fn cached_result(
     if entry.failure.is_some() {
         let current = Bundle::inspect(path).ok()?;
         return catalog
-            .failed_unchanged(path, &current, tools.scan)
+            .failed_unchanged(path, &current)
             .then_some(CachedResult::Failure);
     }
     let report = entry.last_good.as_ref()?;
-    (report.receipt_sha256 == tools.receipt
-        && report.helper_sha256 == tools.helper
-        && report
-            .discovery
-            .as_ref()
-            .is_some_and(|found| found.cacheable())
+    (report
+        .discovery
+        .as_ref()
+        .is_some_and(|found| found.cacheable())
         && report.executable.as_ref().is_some_and(|executable| {
             crate::fingerprint::verify_vst3_unchanged(&report.bundle, executable).is_ok()
         }))

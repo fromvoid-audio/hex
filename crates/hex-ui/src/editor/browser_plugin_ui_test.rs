@@ -2302,3 +2302,47 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
         assert!(view.audio_pub.pending_audio_commands.is_empty());
     });
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn browser_vst3_scan_button_live_updates_label_when_option_is_held(cx: &mut TestAppContext) {
+    let (handle, editor, _track, directory, _wave) = browser_drag_fixture(cx);
+    let physical = directory.0.canonicalize().unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.update(&mut visual, |view, cx| {
+        view.set_plugin_test_app(physical.join("absent.app"), physical.join("browser.json"));
+        view.select_browser_source(BrowserSection::Plugins, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let normal_width = visual.debug_bounds("browser-vst3-scan").unwrap().size.width;
+
+    visual.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        },
+        capslock: Default::default(),
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.option_held);
+    });
+    let option_width = visual.debug_bounds("browser-vst3-scan").unwrap().size.width;
+    assert!(
+        option_width > normal_width,
+        "holding option must repaint scan vst3 as rescan all vst3 ({option_width:?} <= {normal_width:?})"
+    );
+
+    visual.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers::default(),
+        capslock: Default::default(),
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.interaction.option_held);
+    });
+    let released_width = visual.debug_bounds("browser-vst3-scan").unwrap().size.width;
+    assert_eq!(released_width, normal_width);
+}
