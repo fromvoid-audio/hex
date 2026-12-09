@@ -6,8 +6,8 @@
 //! fail to paint any styled span.
 use gpui::{
     Bounds, Context, Hsla, IntoElement, ParentElement, Render, SharedString, StrikethroughStyle,
-    Styled, TestAppContext, TextRun, UnderlineStyle, VisualTestContext, Window, canvas, div, font,
-    point, px, size,
+    Styled, StyledText, TestAppContext, TextRun, UnderlineStyle, VisualTestContext, Window, canvas,
+    div, font, point, px, size,
 };
 
 const RUN_COUNTS: [usize; 6] = [1, 4, 5, 32, 33, 80];
@@ -113,4 +113,69 @@ fn decoration_runs_survive_inline_storage_boundaries(cx: &mut TestAppContext) {
         PAINTED.load(std::sync::atomic::Ordering::Relaxed) >= RUN_COUNTS.len(),
         "every line must actually shape and paint"
     );
+}
+
+struct TruncatedFlexHeader {
+    label: SharedString,
+    styled: bool,
+}
+
+impl Render for TruncatedFlexHeader {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut status = div()
+            .w(px(150.0))
+            .max_w(px(150.0))
+            .min_w(px(56.0))
+            .line_clamp(1)
+            .text_ellipsis()
+            .text_xs();
+        if self.styled {
+            let runs = styled_runs(&self.label, 3);
+            status = status.child(StyledText::new(self.label.clone()).with_runs(runs));
+        } else {
+            status = status.child(self.label.clone());
+        }
+        div()
+            .w_full()
+            .h(px(22.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(div().w(px(300.0)).flex_shrink_0())
+            .child(div().w(px(300.0)).flex_shrink_0())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(4.0))
+                    .min_w_0()
+                    .child(div().w(px(150.0)).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .min_w_0()
+                            .child(status)
+                            .child(div().w(px(100.0)).flex_shrink_0()),
+                    ),
+            )
+    }
+}
+
+#[gpui::test]
+fn truncated_text_remeasure_preserves_utf8_run_boundaries(cx: &mut TestAppContext) {
+    for styled in [false, true] {
+        let window = cx.add_window(move |_, _| TruncatedFlexHeader {
+            label: "coreaudio · 48000 hz · 256".into(),
+            styled,
+        });
+        let visual = VisualTestContext::from_window(window.into(), cx);
+        for width in (900..=1050).step_by(2) {
+            visual.simulate_resize(size(px(width as f32), px(80.0)));
+            visual.run_until_parked();
+        }
+    }
 }
