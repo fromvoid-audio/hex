@@ -149,10 +149,15 @@ impl EditorView {
                 self.wake_poll();
                 return;
             }
-            if self.paused_republish_waiting_for_current() {
+            if self.paused_republish_waiting_for_current()
+                || self.paused_republish_needs_stopped_restore_for_current()
+            {
                 self.tick_paused_republish();
             }
-            if !self.settings.playback.loading && self.paused_republish_blocks_play() {
+            if !self.settings.playback.loading
+                && (self.paused_republish_blocks_play()
+                    || self.audio_pub.stopped_playback_restore.is_some())
+            {
                 let note_chase = self.settings.playback.policy();
                 self.audio_pub.deferred_play = Some((
                     hex_engine::PlaybackAction::Transport(
@@ -170,6 +175,14 @@ impl EditorView {
                 return;
             }
             if self.paused_republish_exhausted_for_current() {
+                if !self.settings.playback.loading
+                    && self.defer_play_with_exhausted_paused_republish_restore(
+                        *frame,
+                        self.settings.playback.policy(),
+                    )
+                {
+                    return;
+                }
                 self.error = Some("stop playback to apply edit before playing".into());
                 return;
             }

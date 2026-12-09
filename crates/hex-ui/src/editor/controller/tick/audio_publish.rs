@@ -301,6 +301,7 @@ impl EditorView {
                     )
                 {
                     self.audio_pub.stopped_playback_restore = None;
+                    self.audio_pub.deferred_play = None;
                 }
                 visible_change |= self.audio_pub.audio_admission.rejected(
                     project,
@@ -379,6 +380,9 @@ impl EditorView {
                             project,
                             output: submitted_output,
                             ..
+                        } | crate::editor::audio_admission::PausedRepublish::NeedsStoppedRestore {
+                            project,
+                            output: submitted_output,
                         } | crate::editor::audio_admission::PausedRepublish::Exhausted {
                             project,
                             output: submitted_output,

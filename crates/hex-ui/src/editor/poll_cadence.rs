@@ -358,6 +358,7 @@ impl EditorView {
                     super::audio_admission::PausedRepublish::Unresolved { .. }
                         | super::audio_admission::PausedRepublish::WaitingForPause { .. }
                         | super::audio_admission::PausedRepublish::Submitted { .. }
+                        | super::audio_admission::PausedRepublish::NeedsStoppedRestore { .. }
                 )
             )
             || super::device_panel::vst3_parameters::query_pending(self)

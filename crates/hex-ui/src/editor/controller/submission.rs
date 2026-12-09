@@ -516,6 +516,7 @@ impl EditorView {
         });
         if matches!(request, Request::RestoreStoppedPlayback) {
             visible |= self.audio_pub.stopped_playback_restore.take().is_some();
+            self.audio_pub.deferred_play = None;
         }
         if kinds.sample_drop {
             visible |= self.browser.pending_sample_drop.take().is_some();

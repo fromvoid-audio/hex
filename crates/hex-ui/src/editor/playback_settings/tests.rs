@@ -1546,3 +1546,81 @@ fn device_and_tuning_gesture_begins_wait_for_stopped_vst3_restore_without_breaki
     });
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn vst3_waiting_for_pause_triggers_stopped_restore_directly_on_pause(cx: &mut TestAppContext) {
+    use super::super::audio_admission::{PausedRepublish, ProjectRevision, StoppedPlaybackRestore};
+    let fixture = open_applied_source(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )],
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        let revision = view.state.as_ref().unwrap().revision;
+        assert!(revision > 0);
+        let output = view
+            .audio
+            .as_ref()
+            .unwrap()
+            .control
+            .output_identity()
+            .unwrap();
+        let project = ProjectRevision {
+            generation: view.project_generation,
+            revision,
+        };
+        // Simulate an unapplied live edit refused while playing (applied_project_revision < revision).
+        view.audio_pub.applied_project_revision = Some(revision - 1);
+        view.audio_pub.paused_republish = Some(PausedRepublish::WaitingForPause {
+            project,
+            output,
+            audio_revision: 99,
+        });
+
+        assert!(view.tick_paused_republish());
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert_eq!(
+            view.audio_pub.paused_republish,
+            Some(PausedRepublish::Exhausted { project, output })
+        );
+        assert!(view.audio_pub.vst3_pause_reset_attempted);
+        assert!(view.error.is_none());
+
+        // If the restore fails and clears stopped_playback_restore while still
+        // paused, tick_paused_republish must not spin endlessly.
+        view.audio_pub.stopped_playback_restore = None;
+        assert!(!view.tick_paused_republish());
+
+        // When a hard blocker (e.g. save dialog) prevents stopped restore while
+        // exhausted, recovery returns false rather than enqueuing a restore.
+        view.persistence.save_dialog_open = true;
+        assert!(!view.defer_play_with_exhausted_paused_republish_restore(0, NoteChase::On));
+        view.persistence.save_dialog_open = false;
+
+        // When only a transient worker request is in flight, Space defers into
+        // NeedsStoppedRestore + deferred_play instead of refusing playback.
+        view.worker_requests_pending = 1;
+        assert!(view.defer_play_with_exhausted_paused_republish_restore(0, NoteChase::On));
+        assert_eq!(
+            view.audio_pub.paused_republish,
+            Some(PausedRepublish::NeedsStoppedRestore { project, output })
+        );
+        assert!(view.audio_pub.deferred_play.is_some());
+        view.worker_requests_pending = 0;
+        assert!(view.tick_paused_republish());
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert!(view.audio_pub.deferred_play.is_some());
+    });
+    fixture.finish(cx);
+}
