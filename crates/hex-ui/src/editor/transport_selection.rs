@@ -477,9 +477,7 @@ impl EditorView {
                 self.arrangement_row_index(index)
             };
             if let Some(row) = row {
-                self.tracks
-                    .scroll
-                    .scroll_to_item(self.arrangement_list_row(row), gpui::ScrollStrategy::Top);
+                self.scroll_arrangement_row_into_view(self.arrangement_list_row(row));
             }
         }
     }
@@ -708,5 +706,246 @@ impl EditorView {
 
     pub(super) fn audio_label(&self) -> Option<&str> {
         self.audio.as_ref().map(|audio| audio.label.as_str())
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests {
+    use super::super::clip_drag_ui_test::editor_window;
+    use super::*;
+    use gpui::{Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
+    use hex_project::{Command, Created, Editor, Project, TrackCommand};
+    use std::sync::Arc;
+
+    fn multi_track_editor(
+        cx: &mut TestAppContext,
+        count: usize,
+    ) -> (VisualTestContext, gpui::Entity<EditorView>, Vec<TrackId>) {
+        cx.update(super::bind_editor_keys);
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut ids = Vec::with_capacity(count);
+        for index in 0..count {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack {
+                    name: format!("track {}", index + 1),
+                }))
+                .unwrap()
+            else {
+                panic!("expected track id");
+            };
+            ids.push(id);
+        }
+        let (handle, view) = editor_window(cx, editor.project().clone(), Arc::default());
+        let visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(420.0)));
+        visual.run_until_parked();
+        (visual, view, ids)
+    }
+
+    fn scroll_top_tuple(view: &EditorView) -> (usize, Pixels) {
+        let top = view.tracks.scroll.list.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    }
+
+    fn header_bounds(
+        visual: &mut VisualTestContext,
+        track: TrackId,
+    ) -> Option<gpui::Bounds<Pixels>> {
+        let key = Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
+        visual.debug_bounds(key)
+    }
+
+    fn name_bounds(visual: &mut VisualTestContext, track: TrackId) -> Option<gpui::Bounds<Pixels>> {
+        let key = Box::leak(format!("track-name-{}", track.value()).into_boxed_str());
+        visual.debug_bounds(key)
+    }
+
+    fn fits_in_viewport(bounds: gpui::Bounds<Pixels>, viewport: gpui::Bounds<Pixels>) -> bool {
+        bounds.top() >= viewport.top() - px(0.5) && bounds.bottom() <= viewport.bottom() + px(0.5)
+    }
+
+    #[gpui::test]
+    fn keyboard_track_header_navigation_only_scrolls_when_header_would_leave_viewport(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut visual, editor, tracks) = multi_track_editor(cx, 14);
+        let first_name = name_bounds(&mut visual, tracks[0]).expect("first track name");
+        visual.simulate_click(first_name.center(), Modifiers::default());
+        visual.run_until_parked();
+
+        let viewport =
+            editor.read_with(&visual, |view, _| view.tracks.scroll.list.viewport_bounds());
+        visual.update(|window, cx| {
+            editor.read_with(cx, |view, _| {
+                assert_eq!(view.selected_track, Some(tracks[0]));
+                assert!(view.track_header_focused(window));
+            });
+        });
+
+        let fully_visible_count = tracks
+            .iter()
+            .take_while(|&&track| {
+                header_bounds(&mut visual, track)
+                    .is_some_and(|bounds| fits_in_viewport(bounds, viewport))
+            })
+            .count();
+        assert!(
+            fully_visible_count >= 2 && fully_visible_count < tracks.len(),
+            "expected some visible tracks and some offscreen tracks, got {fully_visible_count} of {}",
+            tracks.len()
+        );
+
+        let initial_top = editor.read_with(&visual, |view, _| scroll_top_tuple(view));
+        let initial_offset = editor.read_with(&visual, |view, _| view.tracks.scroll.offset());
+
+        // Stepping down across every already-visible track header must not scroll at all.
+        for &track in &tracks[1..fully_visible_count] {
+            visual.simulate_keystrokes("down");
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                editor.read_with(cx, |view, _| {
+                    assert_eq!(view.selected_track, Some(track));
+                    assert!(view.track_header_focused(window));
+                    assert_eq!(
+                        scroll_top_tuple(view),
+                        initial_top,
+                        "visible track header must not change logical scroll top"
+                    );
+                    assert_eq!(
+                        view.tracks.scroll.offset(),
+                        initial_offset,
+                        "visible track header must not scroll"
+                    );
+                });
+            });
+        }
+
+        // Stepping down onto the first clipped/offscreen track scrolls minimally to reveal it at the bottom.
+        let revealed_down = tracks[fully_visible_count];
+        visual.simulate_keystrokes("down");
+        visual.run_until_parked();
+        let after_down_top = editor.read_with(&visual, |view, _| scroll_top_tuple(view));
+        let after_down_offset = editor.read_with(&visual, |view, _| view.tracks.scroll.offset());
+        visual.update(|window, cx| {
+            editor.read_with(cx, |view, _| {
+                assert_eq!(view.selected_track, Some(revealed_down));
+                assert!(view.track_header_focused(window));
+            });
+        });
+        assert!(
+            after_down_offset.y < initial_offset.y,
+            "offscreen track below viewport must scroll down into view"
+        );
+        let revealed_bounds =
+            header_bounds(&mut visual, revealed_down).expect("revealed track header");
+        assert!(
+            fits_in_viewport(revealed_bounds, viewport),
+            "revealed track header {revealed_bounds:?} must fit inside viewport {viewport:?}"
+        );
+        assert!(
+            revealed_bounds.bottom() >= viewport.bottom() - px(1.0)
+                && revealed_bounds.top() > viewport.top() + px(1.0),
+            "downward reveal should align near bottom rather than jumping to top: {revealed_bounds:?} vs {viewport:?}"
+        );
+
+        // Stepping back up through headers still completely inside the viewport must not scroll.
+        let top_still_visible = (0..fully_visible_count)
+            .rev()
+            .take_while(|&index| {
+                header_bounds(&mut visual, tracks[index])
+                    .is_some_and(|bounds| fits_in_viewport(bounds, viewport))
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !top_still_visible.is_empty(),
+            "at least one preceding track must still be fully visible after minimal downward scroll"
+        );
+        for index in &top_still_visible {
+            visual.simulate_keystrokes("up");
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(view.selected_track, Some(tracks[*index]));
+                assert_eq!(
+                    scroll_top_tuple(view),
+                    after_down_top,
+                    "upward navigation across visible tracks must not scroll"
+                );
+                assert_eq!(view.tracks.scroll.offset(), after_down_offset);
+            });
+        }
+
+        // Stepping up onto the clipped/above track scrolls minimally upward to align it at the top.
+        let clipped_above_index = top_still_visible.last().unwrap() - 1;
+        let clipped_above = tracks[clipped_above_index];
+        visual.simulate_keystrokes("up");
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_track, Some(clipped_above));
+            assert!(
+                view.tracks.scroll.offset().y > after_down_offset.y,
+                "clipped/above track must scroll upward into view"
+            );
+        });
+        let above_bounds =
+            header_bounds(&mut visual, clipped_above).expect("revealed upper track header");
+        assert!(
+            fits_in_viewport(above_bounds, viewport)
+                && above_bounds.top() <= viewport.top() + px(1.0),
+            "upward reveal should top-align the track header: {above_bounds:?} vs {viewport:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn keyboard_track_navigation_reveals_manually_scrolled_offscreen_target(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut visual, editor, tracks) = multi_track_editor(cx, 14);
+
+        // Selected track is offscreen ABOVE the viewport; pressing Down reveals tracks[2] at top.
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.focus.focus(window);
+                view.select_track(tracks[1], window);
+                view.tracks
+                    .scroll
+                    .scroll_to_item(6, gpui::ScrollStrategy::Top);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("down");
+        visual.run_until_parked();
+        let viewport = editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_track, Some(tracks[2]));
+            view.tracks.scroll.list.viewport_bounds()
+        });
+        let upper = header_bounds(&mut visual, tracks[2]).expect("tracks[2] revealed");
+        assert!(
+            fits_in_viewport(upper, viewport) && upper.top() <= viewport.top() + px(1.0),
+            "offscreen-above target should align to viewport top: {upper:?} vs {viewport:?}"
+        );
+
+        // Selected track is offscreen BELOW the viewport; pressing Up reveals tracks[11] at bottom.
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.select_track(tracks[12], window);
+                view.tracks
+                    .scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("up");
+        visual.run_until_parked();
+        let viewport = editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_track, Some(tracks[11]));
+            view.tracks.scroll.list.viewport_bounds()
+        });
+        let lower = header_bounds(&mut visual, tracks[11]).expect("tracks[11] revealed");
+        assert!(
+            fits_in_viewport(lower, viewport) && lower.bottom() >= viewport.bottom() - px(1.0),
+            "offscreen-below target should align to viewport bottom: {lower:?} vs {viewport:?}"
+        );
     }
 }

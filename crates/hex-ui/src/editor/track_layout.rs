@@ -225,10 +225,12 @@ pub(super) fn scroll_offset_to_reveal_row(
     }
     if target_bottom > scroll_y + viewport_height {
         if target_height >= viewport_height {
-            return Some(gpui::ListOffset {
-                item_ix: target_row,
-                offset_in_item: px(0.0),
-            });
+            return (current.item_ix != target_row || current.offset_in_item != px(0.0)).then_some(
+                gpui::ListOffset {
+                    item_ix: target_row,
+                    offset_in_item: px(0.0),
+                },
+            );
         }
         let goal_y = (target_bottom - viewport_height).max(0.0);
         let mut y = 0.0;
@@ -913,6 +915,16 @@ mod scroll_reveal_tests {
                 1
             )),
             Some((1, 0.0))
+        );
+        // Tall target already aligned to the viewport top does not scroll.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(1, 0.0),
+                200.0,
+                1
+            )),
+            None
         );
         // Unknown/zero/NaN viewport falls back to top-aligning target.
         assert_eq!(
