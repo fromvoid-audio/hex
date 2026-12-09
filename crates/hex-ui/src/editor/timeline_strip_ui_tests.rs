@@ -57,14 +57,27 @@ fn arrangement_elapsed_row_tracks_frames_above_beats_under_pan_and_zoom(cx: &mut
             cx.notify();
         });
         visual.run_until_parked();
-        surface(&mut visual, "arrangement-time-ruler", 24.0);
+        surface(
+            &mut visual,
+            "arrangement-time-ruler",
+            arrangement::ARRANGEMENT_RULER_HEIGHT,
+        );
         let ruler = visual.debug_bounds("timeline-ruler").unwrap();
         let elapsed = visual.debug_bounds("arrangement-elapsed-row").unwrap();
         let beats = visual.debug_bounds("arrangement-beat-row").unwrap();
         assert_eq!(elapsed.top(), ruler.top());
         assert_eq!(elapsed.bottom(), beats.top());
         assert_eq!(beats.bottom(), ruler.bottom());
-        assert!((f32::from(elapsed.size.height - beats.size.height)).abs() <= 1.0);
+        assert_eq!(elapsed.size.height, px(arrangement::ELAPSED_ROW_HEIGHT));
+        assert!(elapsed.size.height < beats.size.height);
+
+        for selector in ["waveform-zoom-toggle", "waveform-zoom-slider"] {
+            let control = visual.debug_bounds(selector).unwrap();
+            assert!(
+                control.top() >= ruler.top() && control.bottom() <= ruler.bottom(),
+                "{selector} {control:?} must fit vertically inside ruler {ruler:?}"
+            );
+        }
 
         let elapsed_tick = visual.debug_bounds("elapsed-ruler-tick-48000").unwrap();
         let beat_tick = visual.debug_bounds("ruler-tick-72000").unwrap();
@@ -92,7 +105,11 @@ fn arrangement_audio_and_midi_share_timeline_surface_styling(cx: &mut TestAppCon
         for width in [1280.0, 960.0] {
             visual.simulate_resize(size(px(width), px(800.0)));
             visual.run_until_parked();
-            surface(&mut visual, "arrangement-time-ruler", 24.0);
+            surface(
+                &mut visual,
+                "arrangement-time-ruler",
+                arrangement::ARRANGEMENT_RULER_HEIGHT,
+            );
             surface(&mut visual, "arrangement-loop-rail-row", 18.0);
             surface(&mut visual, "midi-source-ruler", 24.0);
             surface(&mut visual, "midi-loop-ruler", 18.0);

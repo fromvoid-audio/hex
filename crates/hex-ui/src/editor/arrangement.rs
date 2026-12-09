@@ -10,6 +10,9 @@ mod body;
 mod main_row;
 mod ruler_and_grid;
 
+pub(super) use ruler_and_grid::ARRANGEMENT_RULER_CONTROL_HEIGHT;
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(super) use ruler_and_grid::{ARRANGEMENT_RULER_HEIGHT, ELAPSED_ROW_HEIGHT};
 use ruler_and_grid::{loop_guides, timeline_grid_layer, vertical_timeline_guide};
 /// Visible leading gutter width before frame `0` (bar `1`) in the Arrangement timeline.
 pub(super) const LEADING_BUFFER_WIDTH: f32 = 4.0;
