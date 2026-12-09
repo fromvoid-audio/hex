@@ -408,4 +408,124 @@ impl EditorView {
             |_| self.audio_label().unwrap_or("audio ready").to_string(),
         )
     }
+
+    pub(in crate::editor) fn output_sample_rate_label(&self) -> String {
+        self.audio
+            .as_ref()
+            .filter(|audio| audio.status().is_some() && audio.sample_rate > 0)
+            .map_or_else(
+                || "offline".into(),
+                |audio| format_sample_rate(audio.sample_rate),
+            )
+    }
+
+    pub(super) fn audio_status_pill(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let active = self.audio_status().is_some();
+        let label = self.output_sample_rate_label();
+        let tooltip_description = if active {
+            theme::text(format!(
+                "{} · click for audio engine menu",
+                self.output_label()
+            ))
+        } else {
+            theme::text("offline · click to restart audio engine")
+        };
+        let mut style = theme::action_style(active_theme);
+        if !active {
+            style.text = active_theme.color(theme::PaletteRole::Muted);
+            style.hover_text = Some(style.text);
+        }
+        hex_widgets::action(theme::text(&label), style)
+            .id("audio output status")
+            .debug_selector(|| "audio output status".into())
+            .h(px(header::CONTROL_SIZE))
+            .px(px(6.0))
+            .text_xs()
+            .tooltip(move |_, cx| {
+                cx.new(|_| MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: tooltip_description.clone(),
+                })
+                .into()
+            })
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                    view.open_audio_status_menu(event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                    view.open_audio_status_menu(event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+    }
+
+    pub(in crate::editor) fn open_audio_status_menu(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_blocking_overlay() || self.persistence.close_prompt_open {
+            return;
+        }
+        let focus = cx.focus_handle();
+        let previous_focus = window.focused(cx);
+        focus.focus(window);
+        self.interaction.context_menu = Some(crate::context_menu::PopupMenu {
+            scroll: gpui::ScrollHandle::new(),
+            position,
+            icon_grid: None,
+            selected: 0,
+            focus,
+            previous_focus,
+            items: vec![crate::context_menu::MenuItem {
+                label: "restart audio engine",
+                swatch: None,
+                checked: false,
+                action: crate::editor::context_menu::EditorContextAction::RestartAudioEngine,
+            }],
+        });
+        cx.notify();
+    }
+}
+
+pub(in crate::editor) fn format_sample_rate(sample_rate: u32) -> String {
+    if sample_rate >= 1_000 && sample_rate.is_multiple_of(1_000) {
+        format!("{} khz", sample_rate / 1_000)
+    } else if sample_rate >= 1_000 && sample_rate.is_multiple_of(100) {
+        format!(
+            "{}.{} khz",
+            sample_rate / 1_000,
+            (sample_rate % 1_000) / 100
+        )
+    } else {
+        format!("{sample_rate} hz")
+    }
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod tests {
+    use super::format_sample_rate;
+
+    #[test]
+    fn sample_rate_pill_formats_standard_and_non_standard_rates_compactly() {
+        for (rate, expected) in [
+            (44_100, "44.1 khz"),
+            (48_000, "48 khz"),
+            (88_200, "88.2 khz"),
+            (96_000, "96 khz"),
+            (176_400, "176.4 khz"),
+            (192_000, "192 khz"),
+            (22_050, "22050 hz"),
+            (800, "800 hz"),
+        ] {
+            assert_eq!(format_sample_rate(rate), expected);
+        }
+    }
 }

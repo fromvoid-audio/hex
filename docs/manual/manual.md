@@ -688,7 +688,7 @@ select the time range to render and press **`command+shift+e`** (or choose **fil
 
 open settings via **hex → settings…** or **`command+,`**.
 
-- **audio output settings**: choose your macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). if the toolbar reports unavailable output, check macos device connections and click **restart default audio output · stays stopped**.
+- **audio output settings**: choose your macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). if the toolbar reports unavailable output, check macos device connections, click the sample-rate / `offline` pill in the toolbar, and choose **restart audio engine**.
 - **audio input selection**: choose your physical recording input device via **`in`** in the transport (multi-channel arbitrary i/o pair routing beyond stereo is not yet generally configurable).
 - **midi input & mpe**: select a midi input port and channel (also accessible from the status bar midi pill), use **refresh** to rediscover devices, or choose **off** to disconnect. unavailable saved ports never silently switch to another device. for mpe controllers, match lower/upper zone, member channels, and pitch-bend range to your hardware.
 - **vst3 & workflow preferences**: toggle **space controls transport in vst3 editors** (restart required) and automation-with-record preferences.

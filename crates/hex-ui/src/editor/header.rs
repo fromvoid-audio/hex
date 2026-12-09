@@ -14,7 +14,7 @@ pub(super) const WINDOW_CONTROL_HEIGHT: f32 = TOOLBAR_HEIGHT;
 pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = if cfg!(target_os = "windows") {
     1_420.0
 } else {
-    1_340.0
+    1_380.0
 };
 pub(super) fn toolbar_height(width: f32) -> f32 {
     if width < WIDE_TOOLBAR_MIN_WIDTH {
@@ -400,14 +400,15 @@ mod ui_tests {
             } else {
                 assert!(center_zone.bottom() <= right_zone.top());
             }
-            for selector in [
-                "restart default audio output · stays stopped",
-                "audio output status",
-            ] {
-                let control = visual.debug_bounds(selector).unwrap();
-                assert!(control.size.width > px(0.0));
-                assert!(control.left() >= toolbar.left() && control.right() <= toolbar.right());
-            }
+            assert!(
+                visual
+                    .debug_bounds("restart default audio output · stays stopped")
+                    .is_none(),
+                "{width}: direct audio reload button must be replaced by the sample-rate pill menu"
+            );
+            let status = visual.debug_bounds("audio output status").unwrap();
+            assert!(status.size.width > px(0.0));
+            assert!(status.left() >= toolbar.left() && status.right() <= toolbar.right());
             if cfg!(target_os = "macos") {
                 let mut right = toolbar.left();
                 for selector in [
@@ -545,18 +546,19 @@ mod ui_tests {
                     assert_eq!(toolbar.size.height, px(super::toolbar_height(width)));
                     let name = visual.debug_bounds("workspace-view-toggle").unwrap();
                     let status = visual.debug_bounds("audio output status").unwrap();
-                    let restart = visual
-                        .debug_bounds("restart default audio output · stays stopped")
-                        .unwrap();
-                    // Ioskeley Mono: enough actual shaped width for all seven
-                    // characters of 'offline', not an invisible sliver.
                     assert!(
-                        status.size.width >= px(80.0) * (7.0 / 12.0),
+                        visual
+                            .debug_bounds("restart default audio output · stays stopped")
+                            .is_none()
+                    );
+                    // Ioskeley Mono: enough actual shaped width for the sample-rate
+                    // or 'offline' pill, not an invisible sliver.
+                    assert!(
+                        status.size.width >= px(42.0),
                         "{width} {mode:?}: status={status:?} name={name:?}"
                     );
                     assert_eq!(name.size.width, px(super::CONTROL_SIZE));
                     assert!(status.right() <= name.left());
-                    assert!(restart.right() <= status.left());
                     assert!(status.right() <= toolbar.right() - px(8.0));
                     assert!(status.size.height <= toolbar.size.height);
                     let policy = visual.debug_bounds("input-quantization").unwrap();
@@ -595,7 +597,6 @@ mod ui_tests {
                         "transport-loop-toggle",
                         "automation-view-toggle",
                         "workspace-view-toggle",
-                        "restart default audio output · stays stopped",
                     ] {
                         let control = visual.debug_bounds(selector).unwrap();
                         assert_eq!(
@@ -745,12 +746,14 @@ mod ui_tests {
                     let toolbar = visual.debug_bounds("editor-toolbar").unwrap();
                     let name = visual.debug_bounds("workspace-view-toggle").unwrap();
                     let status = visual.debug_bounds("audio output status").unwrap();
-                    let restart = visual
-                        .debug_bounds("restart default audio output · stays stopped")
-                        .unwrap();
+                    assert!(
+                        visual
+                            .debug_bounds("restart default audio output · stays stopped")
+                            .is_none()
+                    );
                     editor.read_with(&visual, |v, _| assert_eq!(v.state.is_none(), loading));
                     eprintln!(
-                        "actual startup loading={loading} width={width} mode={mode:?} status={status:?} name={name:?} restart={restart:?}"
+                        "actual startup loading={loading} width={width} mode={mode:?} status={status:?} name={name:?}"
                     );
                     let seven_chars = px(80.0) * (7.0 / 12.0);
                     assert!(
@@ -760,10 +763,9 @@ mod ui_tests {
                     let readout = visual.debug_bounds("project position").unwrap();
                     assert!(readout.size.width >= seven_chars);
                     assert!(
-                        readout.bottom() <= restart.top() || readout.right() <= restart.left(),
-                        "{width}: readout={readout:?} restart={restart:?}"
+                        readout.bottom() <= status.top() || readout.right() <= status.left(),
+                        "{width}: readout={readout:?} status={status:?}"
                     );
-                    assert!(restart.right() <= status.left());
                     assert!(status.right() <= toolbar.right() - px(8.0));
                     assert!(status.size.height <= toolbar.size.height);
                     assert_eq!(name.size.width, px(super::CONTROL_SIZE));
@@ -786,7 +788,6 @@ mod ui_tests {
                         "toggle metronome",
                         "transport-loop-toggle",
                         "workspace-view-toggle",
-                        "restart default audio output · stays stopped",
                     ] {
                         let control = visual.debug_bounds(selector).unwrap();
                         assert_eq!(
@@ -812,5 +813,113 @@ mod ui_tests {
                 }
             }
         }
+    }
+
+    #[gpui::test]
+    fn audio_status_pill_shows_sample_rate_only_and_restarts_from_click_menu(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            Project::new(48_000).unwrap(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.0), px(540.0)));
+        visual.run_until_parked();
+
+        // Direct reload icon button is gone; offline pill displays "offline".
+        assert!(
+            visual
+                .debug_bounds("restart default audio output · stays stopped")
+                .is_none()
+        );
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.output_sample_rate_label(), "offline");
+        });
+
+        // Attach a live headless audio client with a verbose CoreAudio label and check
+        // that the pill shows only the compact sample rate.
+        let deadline = crate::test_wait::hang_deadline();
+        let (mut output, _backend) = loop {
+            match hex_audio::worker_fixture::open(48_000) {
+                Ok(output) => break output,
+                Err(error)
+                    if error == "audio output is open or still shutting down"
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::yield_now()
+                }
+                Err(error) => panic!("headless toolbar fixture: {error}"),
+            }
+        };
+        let client = output.take_client().unwrap();
+        editor.update(&mut visual, |view, cx| {
+            view.audio = Some(crate::EditorAudio {
+                control: client,
+                sample_rate: 48_000,
+                label: "coreaudio · 48000 hz · 2 channels".into(),
+                spectrum_error: None,
+                mode: hex_session::DocumentAudioMode::Resident,
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.output_sample_rate_label(), "48 khz");
+        });
+
+        editor.update(&mut visual, |view, cx| {
+            view.audio.as_mut().unwrap().sample_rate = 44_100;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.output_sample_rate_label(), "44.1 khz");
+        });
+
+        // Clicking the pill opens a context menu with "restart audio engine".
+        let pill = visual
+            .debug_bounds("audio output status")
+            .expect("audio sample-rate pill");
+        assert_eq!(pill.size.height, px(super::CONTROL_SIZE));
+        visual.simulate_mouse_down(pill.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.simulate_mouse_up(pill.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let menu = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .expect("audio status click must open context menu");
+            assert_eq!(menu.items.len(), 1);
+            assert_eq!(menu.items[0].label, "restart audio engine");
+            assert!(view.audio_pub.pending_recovery_generation.is_none());
+        });
+
+        // Escape dismisses without restarting audio.
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_none());
+            assert!(view.audio_pub.pending_recovery_generation.is_none());
+        });
+
+        // Clicking the pill and selecting "restart audio engine" triggers audio recovery.
+        visual.simulate_mouse_down(pill.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.simulate_mouse_up(pill.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let item = visual
+            .debug_bounds("context-menu-item")
+            .expect("restart audio engine menu item");
+        visual.simulate_mouse_down(item.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.simulate_mouse_up(item.center(), MouseButton::Left, gpui::Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_none());
+            assert_eq!(view.status, "restarting audio output");
+            assert!(view.audio_pub.pending_recovery_generation.is_some());
+        });
+        editor.update(&mut visual, |view, _| view.audio = None);
     }
 }
