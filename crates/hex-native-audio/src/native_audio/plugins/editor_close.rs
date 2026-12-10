@@ -284,9 +284,10 @@ impl Plugins {
         if !owner.upgrade().is_some_and(|owner| owner.is_valid()) {
             return Admission::Refused;
         }
-        // Restoration will return each original controller and reuse its
-        // helper under a new binding. Wait for the new source set.
-        if self.restore.is_some() {
+        // Restoration or fresh-output reopen will return/publish hosted
+        // bindings asynchronously. Wait for the settled source set instead of
+        // recording an empty close attempt that later invalidates on restore.
+        if self.restore.is_some() || self.reopen.is_some() {
             return Admission::Pending;
         }
         let Some(control) = control else {
@@ -730,6 +731,39 @@ mod tests {
         assert_eq!(
             plugins.prepare_editor_close(None, 1, &Arc::downgrade(&owner)),
             Admission::Pending
+        );
+    }
+
+    #[test]
+    fn reopen_in_progress_keeps_editor_close_preflight_pending() {
+        let owner = Arc::new(PluginEditorCloseAttempt::default());
+        let context = AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 616,
+        };
+        let mut plugins = Plugins {
+            reopen: Some(reopen::Reopen::pending_for_test(context)),
+            ..Default::default()
+        };
+
+        // While fresh-output plugin state restoration is still pending (e.g.
+        // right after cancelling a project open), close preflight must wait
+        // rather than admitting an empty EditorClose that invalidates once
+        // the restored VST3 source becomes live.
+        assert_eq!(
+            plugins.prepare_editor_close(None, context.project_generation, &Arc::downgrade(&owner)),
+            Admission::Pending
+        );
+        assert!(plugins.editor_close.is_none());
+        assert!(owner.is_valid());
+
+        // Once reopen finishes with no hosted sources, close can hold cleanly.
+        plugins.reopen = None;
+        assert_eq!(
+            plugins.prepare_editor_close(None, context.project_generation, &Arc::downgrade(&owner)),
+            Admission::Held {
+                admitted_edits: false,
+            }
         );
     }
 }

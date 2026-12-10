@@ -2608,6 +2608,39 @@ fn resident_same_context_submissions_keep_tags_and_refuse_before_enqueue_when_ev
         .unwrap(),
         ResidentPublicationAcceptance::Submitted { .. }
     ));
+    // Reclaiming retired graphs inside publish_resident_graph frees an
+    // observation row as soon as the callback retires it and no UI consumer
+    // holds it, without requiring an external control.reclaim() call.
+    drop(held_views);
+    sink.flush_events();
+    drop(receiver.try_recv().unwrap());
+    backend.render(&mut pcm).unwrap();
+    for _ in 0..=RUNTIME_CELLS {
+        let view = Arc::new(
+            hex_engine::PreparedPlaybackObservation::prepare_on_control(&prepared).unwrap(),
+        );
+        assert!(matches!(
+            sink.publish_resident_graph(
+                resident::ResidentGraphPublication {
+                    playback: graph(),
+                    resources: None,
+                    observation: view,
+                    metadata: second_metadata,
+                    policy: ResidentPublicationPolicy::InheritRuntime,
+                    metadata_limit: 0,
+                    file_sources: None,
+                    tempo_edit: None,
+                    device_insert_control: None,
+                },
+                &mut admit,
+            )
+            .unwrap(),
+            ResidentPublicationAcceptance::Submitted { .. }
+        ));
+        sink.flush_events();
+        drop(receiver.try_recv().unwrap());
+        backend.render(&mut pcm).unwrap();
+    }
     sink.close();
     drop(backend);
 }
