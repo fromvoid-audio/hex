@@ -527,6 +527,10 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            if view.merge_bounce_key_up(event, window) {
+                cx.stop_propagation();
+                cx.notify();
+            }
             if view.drag_bounce_key_up(event) {
                 cx.notify();
             }

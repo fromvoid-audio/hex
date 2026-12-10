@@ -70,6 +70,20 @@ pub(super) struct TimeRangeMoveGesture {
     preview: Option<TimeRangeMovePreview>,
 }
 
+#[cfg(test)]
+impl TimeRangeMoveGesture {
+    pub(super) fn preview_existing_tracks(&self) -> Option<(TrackId, TrackId)> {
+        match self.preview.as_ref()?.destination {
+            TimeRangeMoveDestination::ExistingTracks {
+                first_track,
+                last_track,
+                ..
+            } => Some((first_track, last_track)),
+            TimeRangeMoveDestination::NewTracks { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TimeRangeMoveDestination {
     ExistingTracks {

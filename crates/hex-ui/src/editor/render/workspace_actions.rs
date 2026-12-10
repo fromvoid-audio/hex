@@ -488,6 +488,7 @@ impl EditorView {
         let drag_stopped = cx.stop_active_drag(window);
         let device_drag_stopped = self.cancel_active_native_device_drag();
         let pan_canceled = self.cancel_arrangement_pan() | self.device_panel.navigation.cancel();
+        let merge_hold_canceled = self.cancel_merge_bounce_hold(false);
         if drag_stopped {
             self.retire_active_clip_drag();
         }
@@ -498,6 +499,7 @@ impl EditorView {
             && !drag_stopped
             && !device_drag_stopped
             && !pan_canceled
+            && !merge_hold_canceled
         {
             self.stop_from_escape();
         }

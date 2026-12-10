@@ -99,6 +99,7 @@ impl EditorView {
             last_tick: Instant::now(),
             preview: None,
         });
+        self.activate_merge_bounce_for_drag();
         true
     }
 
@@ -174,6 +175,7 @@ impl EditorView {
             last_tick: Instant::now(),
             preview: None,
         });
+        self.activate_merge_bounce_for_drag();
         self.interaction.suppress_cursor_click = false;
         true
     }
@@ -218,7 +220,9 @@ impl EditorView {
         gesture.pointer_x = x;
         gesture.pointer_y = y;
         gesture.free_modifier = free;
-        if !self.interaction.time_selection_project_scope
+        let merge_bounce = self.merge_bounce_drag_active();
+        if !merge_bounce
+            && !self.interaction.time_selection_project_scope
             && let Some((before_track, timeline, insertion_line_y)) =
                 self.painted_track_insertion_target(x, y)
         {
@@ -259,25 +263,30 @@ impl EditorView {
         else {
             return true;
         };
-        let Some((source_first, source_last, source_contiguous)) =
-            time_range_track_span(&state.project, &gesture.range)
-        else {
-            return true;
-        };
-        let (first_index, last_index) = if source_contiguous {
-            let row_count = gesture.range.tracks().len();
-            let max_first = state.project.tracks().len().saturating_sub(row_count);
-            let first_index = pointer_index
-                .saturating_sub(gesture.grab_track_offset)
-                .min(max_first);
-            let Some(last_index) = first_index.checked_add(gesture.range.tracks().len() - 1) else {
-                gesture.preview = None;
-                self.interaction.time_range_move_gesture = Some(gesture);
+        let (first_index, last_index, source_contiguous) = if merge_bounce {
+            (pointer_index, pointer_index, false)
+        } else {
+            let Some((source_first, source_last, source_contiguous)) =
+                time_range_track_span(&state.project, &gesture.range)
+            else {
                 return true;
             };
-            (first_index, last_index)
-        } else {
-            (source_first, source_last)
+            if source_contiguous {
+                let row_count = gesture.range.tracks().len();
+                let max_first = state.project.tracks().len().saturating_sub(row_count);
+                let first_index = pointer_index
+                    .saturating_sub(gesture.grab_track_offset)
+                    .min(max_first);
+                let Some(last_index) = first_index.checked_add(gesture.range.tracks().len() - 1)
+                else {
+                    gesture.preview = None;
+                    self.interaction.time_range_move_gesture = Some(gesture);
+                    return true;
+                };
+                (first_index, last_index, true)
+            } else {
+                (source_first, source_last, false)
+            }
         };
         let Some(rows) = state.project.tracks().get(first_index..=last_index) else {
             gesture.preview = None;
@@ -340,10 +349,24 @@ impl EditorView {
         Some((candidate_frame, end_frame))
     }
 
+    pub(in super::super) fn refresh_time_range_move_preview(&mut self) {
+        let Some((x, y, free)) = self
+            .interaction
+            .time_range_move_gesture
+            .as_ref()
+            .filter(|gesture| gesture.preview.is_some())
+            .map(|gesture| (gesture.pointer_x, gesture.pointer_y, gesture.free_modifier))
+        else {
+            return;
+        };
+        self.update_time_range_move_gesture(x, y, free);
+    }
+
     pub(in super::super) fn finish_time_range_move_gesture(&mut self) -> bool {
         let Some(gesture) = self.interaction.time_range_move_gesture.take() else {
             return false;
         };
+        let merge_bounce = self.take_merge_bounce_drag();
         if self.mode != EditorMode::Arrangement
             || gesture.generation != self.project_generation
             || self
@@ -372,6 +395,21 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return true;
         };
+        if merge_bounce {
+            match preview.destination {
+                TimeRangeMoveDestination::ExistingTracks { first_track, .. } => {
+                    self.drop_time_range_merge_bounce(
+                        gesture.range,
+                        first_track,
+                        preview.start_frame,
+                    );
+                }
+                TimeRangeMoveDestination::NewTracks { .. } => {
+                    self.error = Some("merge bounce needs an existing track".into());
+                }
+            }
+            return true;
+        }
         let source_revision = gesture.revision;
         let source = gesture.range.clone();
         let project_scope = self.interaction.time_selection_project_scope;
@@ -676,6 +714,7 @@ impl EditorView {
     }
 
     pub(in super::super) fn cancel_time_range_move_gesture(&mut self) -> bool {
+        self.disarm_merge_bounce_in_drag();
         self.interaction.time_range_move_gesture.take().is_some()
     }
 

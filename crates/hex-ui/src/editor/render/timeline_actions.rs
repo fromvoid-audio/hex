@@ -459,7 +459,7 @@ impl EditorView {
         )
         .on_action(cx.trace(
             |view, _: &super::super::BounceMixedRangeAndMute, window, cx| {
-                view.bounce_arrangement_selection(window, true, true);
+                view.handle_shift_b_down(window);
                 cx.notify();
             },
         ))
