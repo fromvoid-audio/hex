@@ -231,7 +231,8 @@ fn compatible_history_transfer_preserves_candidate_configuration() {
     let mut continued = old;
     continued.reconfigure(changed);
     let mut candidate = UtilityFilterProcessor::new(changed);
-    assert!(!candidate.can_retarget_parameters_from(&old));
+    assert!(candidate.can_retarget_parameters_from(&old));
+    assert!(candidate.permits_memoryless_parameter_retarget());
     assert!(!candidate.can_retarget_source_host_matrix_from(&old));
     assert!(!candidate.can_retarget_source_parameters_from(&old));
     assert!(candidate.inherit_history_from(&old));

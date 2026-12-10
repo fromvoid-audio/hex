@@ -712,6 +712,10 @@ impl NativeProcessorRuntime for UtilityFilterProcessor {
             })
     }
 
+    fn permits_memoryless_parameter_retarget(&self) -> bool {
+        self.automation.is_none()
+    }
+
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         previous
             .as_any()
@@ -720,16 +724,7 @@ impl NativeProcessorRuntime for UtilityFilterProcessor {
     }
 
     fn can_retarget_parameters_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
-        previous
-            .as_any()
-            .downcast_ref::<Self>()
-            .is_some_and(|previous| {
-                self.prepared.sample_rate == previous.prepared.sample_rate
-                    && (self.automation.is_some()
-                        || previous.automation.is_some()
-                        || self.prepared.with_output_mute(false)
-                            == previous.prepared.with_output_mute(false))
-            })
+        self.can_copy_history_from(previous)
     }
 
     fn copy_history_from(&mut self, previous: &dyn NativeProcessorRuntime) {

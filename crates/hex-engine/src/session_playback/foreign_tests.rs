@@ -4245,3 +4245,228 @@ fn foreign_preroll_and_pause_transitions_batch_and_match_scalar_bit_for_bit() {
         "pause_to_play",
     );
 }
+
+#[test]
+fn utility_filter_toggles_retarget_live_alongside_active_foreign_effect() {
+    use hex_devices::utility::{UTILITY_DEFINITION, UTILITY_TYPE_ID, parameter};
+
+    for location in 0..3 {
+        let mut f = fixture(&[&[], &[]], 1024);
+        let track = f.tracks[0];
+        let bus = (location == 1).then(|| {
+            let Created::ReturnTrack(bus) = f
+                .editor
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "effect return".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("return");
+            };
+            f.editor
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track: bus,
+                    gain: 1.0,
+                }))
+                .unwrap();
+            bus
+        });
+        let owner = match location {
+            0 => ProcessorChainOwner::Track(track.value()),
+            1 => ProcessorChainOwner::Return(bus.unwrap().value()),
+            _ => ProcessorChainOwner::Main,
+        };
+        let insert = |device_state: NativeDeviceState| match location {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: device_state,
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus.unwrap(),
+                before: None,
+                state: device_state,
+            }),
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: device_state,
+            }),
+        };
+        let Created::Device(foreign_device) = f.editor.execute(insert(state(19).unwrap())).unwrap()
+        else {
+            panic!("foreign");
+        };
+        let Created::Device(utility_device) = f
+            .editor
+            .execute(insert(UTILITY_DEFINITION.default_state().unwrap()))
+            .unwrap()
+        else {
+            panic!("utility");
+        };
+        let identity = ProcessorInstanceIdentity::new(owner, foreign_device.value()).unwrap();
+        let definition = BorrowedDefinition {
+            binding_epoch: Some(7),
+            instances: vec![(identity, 3)],
+            unbounded_tail: true,
+        };
+        let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &UTILITY_DEFINITION];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let prepare = |project: &hex_project::Project| {
+            let revision = PreparedRevision::prepare_with_effect_registry(
+                project,
+                &f.media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap();
+            SessionPlayback::new(Arc::new(revision)).unwrap()
+        };
+        let mut endpoint = Borrowed::new(owner, foreign_device.value());
+        let mut active = prepare(f.editor.project());
+        active.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = [[0.0; 2]; 32];
+        active
+            .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+            .unwrap();
+        assert!(
+            out.iter().any(|frame| frame[0] != 0.0 || frame[1] != 0.0),
+            "location={location} must render non-zero audio through active foreign effect"
+        );
+
+        let patch_utility =
+            |editor: &mut hex_project::Editor, param: ParameterId, value: ParameterValue| {
+                let current = match location {
+                    0 => editor
+                        .project()
+                        .track(track)
+                        .unwrap()
+                        .devices()
+                        .iter()
+                        .find(|d| d.id() == utility_device)
+                        .unwrap()
+                        .state()
+                        .clone(),
+                    1 => editor
+                        .project()
+                        .return_tracks()
+                        .iter()
+                        .find(|r| r.id() == bus.unwrap())
+                        .unwrap()
+                        .devices()
+                        .iter()
+                        .find(|d| d.id() == utility_device)
+                        .unwrap()
+                        .state()
+                        .clone(),
+                    _ => editor
+                        .project()
+                        .main_devices()
+                        .iter()
+                        .find(|d| d.id() == utility_device)
+                        .unwrap()
+                        .state()
+                        .clone(),
+                };
+                assert_eq!(current.type_id(), UTILITY_TYPE_ID);
+                let next = UTILITY_DEFINITION
+                    .patch_parameter(&current, param, value)
+                    .unwrap();
+                editor
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: utility_device,
+                            state: next,
+                        },
+                    ))
+                    .unwrap();
+            };
+
+        // 1. Memoryless -> Stateful (bass_mono: false -> true), the exact session-log failure.
+        patch_utility(
+            &mut f.editor,
+            parameter::BASS_MONO,
+            ParameterValue::Bool(true),
+        );
+        let mut next = prepare(f.editor.project());
+        next.try_inherit_state_live_from(&mut active)
+            .expect("bass_mono false->true must retarget live without ForeignTailSourceBusy");
+        active = next;
+        endpoint.next_offset = 0;
+        active
+            .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+            .unwrap();
+
+        // 2. Stateful -> Stateful (cutoff + dc_remove + audition).
+        for (param, value) in [
+            (parameter::BASS_MONO_CUTOFF, ParameterValue::Float(140.0)),
+            (parameter::DC_REMOVE, ParameterValue::Bool(true)),
+            (parameter::BASS_MONO_AUDITION, ParameterValue::Bool(true)),
+        ] {
+            patch_utility(&mut f.editor, param, value);
+            let mut next = prepare(f.editor.project());
+            next.try_inherit_state_live_from(&mut active)
+                .expect("stateful Utility filter edit must retarget live");
+            active = next;
+            endpoint.next_offset = 0;
+            active
+                .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+                .unwrap();
+        }
+
+        // 3. Stateful -> Memoryless (dc_remove=false, bass_mono=false).
+        patch_utility(
+            &mut f.editor,
+            parameter::DC_REMOVE,
+            ParameterValue::Bool(false),
+        );
+        patch_utility(
+            &mut f.editor,
+            parameter::BASS_MONO,
+            ParameterValue::Bool(false),
+        );
+        let mut next = prepare(f.editor.project());
+        next.try_inherit_state_live_from(&mut active)
+            .expect("stateful->memoryless Utility toggle must retarget live");
+        active = next;
+        endpoint.next_offset = 0;
+        active
+            .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+            .unwrap();
+
+        // 4. Muted Memoryless -> Muted Stateful -> Muted Memoryless stays strictly silent.
+        patch_utility(&mut f.editor, parameter::MUTE, ParameterValue::Bool(true));
+        let mut next = prepare(f.editor.project());
+        next.try_inherit_state_live_from(&mut active).unwrap();
+        active = next;
+        // Let the 5 ms host-matrix mute ramp settle (~240 frames at 48 kHz).
+        let mut settle = [[0.0; 2]; 512];
+        endpoint.next_offset = 0;
+        active
+            .render_with_foreign_processors(&mut settle, None, None, None, &mut endpoint)
+            .unwrap();
+        for bass_mono in [true, false] {
+            patch_utility(
+                &mut f.editor,
+                parameter::BASS_MONO,
+                ParameterValue::Bool(bass_mono),
+            );
+            let mut next = prepare(f.editor.project());
+            next.try_inherit_state_live_from(&mut active)
+                .expect("muted Utility bass_mono toggle must retarget live");
+            active = next;
+            let mut silent = [[1.0; 2]; 64];
+            endpoint.next_offset = 0;
+            active
+                .render_with_foreign_processors(&mut silent, None, None, None, &mut endpoint)
+                .unwrap();
+            if location != 1 {
+                assert_eq!(
+                    silent, [[0.0; 2]; 64],
+                    "location={location} bass_mono={bass_mono}: muted Utility must not leak audio"
+                );
+            }
+        }
+    }
+}
