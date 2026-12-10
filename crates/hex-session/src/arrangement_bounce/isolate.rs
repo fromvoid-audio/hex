@@ -6,7 +6,7 @@ use hex_project::{BounceTarget, BounceTrack, TrackContentSnapshot};
 /// Upstream tracks required solely as silent (`SendsOnly`) sidechain-key
 /// sources when isolating an ordinary track or group bounce, paired with their
 /// live output destination.
-fn sidechain_key_dependencies(
+pub(super) fn sidechain_key_dependencies(
     project: &Project,
     targets: &std::collections::BTreeSet<hex_project::TrackId>,
 ) -> std::collections::BTreeMap<u64, hex_project::TrackOutputDestination> {
@@ -118,6 +118,13 @@ pub(crate) fn isolated(
     item: &BounceTrack,
     in_place: bool,
 ) -> Result<Project, String> {
+    let redirected;
+    let target = if let BounceTarget::MergeInto { target: dest, .. } = target {
+        redirected = BounceTarget::Track(*dest);
+        &redirected
+    } else {
+        target
+    };
     let group_members = if matches!(
         target,
         BounceTarget::Range(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_)
@@ -155,7 +162,8 @@ pub(crate) fn isolated(
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
             BounceTarget::AudioGroup { .. }
             | BounceTarget::Consolidate { .. }
-            | BounceTarget::MergedRange { .. } => false,
+            | BounceTarget::MergedRange { .. }
+            | BounceTarget::MergeInto { .. } => false,
         };
     let mut snapshot = if single_track {
         project

@@ -44,7 +44,9 @@ impl InPlaceBounceDisplay {
         plan: &[BounceTrack],
     ) -> Option<Self> {
         let selected_ids: &[TrackId] = match target {
-            BounceTarget::Track(id) => std::slice::from_ref(id),
+            BounceTarget::Track(id) | BounceTarget::MergeInto { target: id, .. } => {
+                std::slice::from_ref(id)
+            }
             BounceTarget::Tracks(ids) => ids,
             _ => return None,
         };
@@ -167,6 +169,10 @@ impl BounceTargetDisplay {
             | BounceTarget::AudioGroup {
                 clips: ids,
                 range: None,
+            }
+            | BounceTarget::MergeInto {
+                source: hex_project::BounceMergeSource::Clips { clips: ids, .. },
+                ..
             } => {
                 let mut unique = BTreeSet::new();
                 unique.extend(ids.iter().copied());
@@ -210,6 +216,10 @@ impl BounceTargetDisplay {
             }
             | BounceTarget::AudioGroup {
                 range: Some(range), ..
+            }
+            | BounceTarget::MergeInto {
+                source: hex_project::BounceMergeSource::Range { range, .. },
+                ..
             } => {
                 if range.end() <= range.start() || range.tracks().is_empty() {
                     return None;

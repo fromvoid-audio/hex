@@ -18,6 +18,7 @@ mod execute;
 mod freeze;
 mod isolate;
 mod media;
+mod merge_into;
 pub(crate) mod parallel;
 pub(crate) mod streamed;
 

@@ -4,6 +4,27 @@ use std::collections::BTreeSet;
 
 const EXTERNAL_ROUTING_UNSUPPORTED: &str = "bounce does not support external audio or midi routing";
 
+struct TrackArrangementExtent {
+    span: Option<(u64, u64)>,
+    clips: Vec<ClipId>,
+}
+
+/// Resolved source and target extents for [`BounceTarget::MergeInto`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeIntoPlan {
+    /// Original timeline span `[source_start, source_end)` of the dragged sources.
+    pub source_start: u64,
+    pub source_end: u64,
+    /// Shifted destination start frame where the dragged sources land on `target`.
+    pub source_shifted_start: u64,
+    /// Original tracks contributing to the dragged sources (canonical order).
+    pub source_tracks: Vec<TrackId>,
+    /// Target track's own active Arrangement span, if any (before merging).
+    pub target_span: Option<(u64, u64)>,
+    /// All Arrangement clips on the target track (active and inactive) to clear on adoption.
+    pub target_clips: Vec<ClipId>,
+}
+
 pub(super) fn has_arrangement_clips(track: &crate::Track) -> bool {
     !track.clips().is_empty() || !track.midi_clips().is_empty()
 }
@@ -282,8 +303,10 @@ impl Project {
         Ok(())
     }
 
-    fn plan_ordinary_whole_track(&self, track: &crate::Track) -> Result<Vec<BounceTrack>, Invalid> {
-        let mut items = Vec::new();
+    fn ordinary_track_arrangement_extent(
+        &self,
+        track: &crate::Track,
+    ) -> Result<TrackArrangementExtent, Invalid> {
         let mut clips = Vec::new();
         let mut start = u64::MAX;
         let mut end = 0;
@@ -317,13 +340,25 @@ impl Project {
                 .checked_add(freeze.duration)
                 .ok_or(Invalid("bounce source interval overflows"))?;
         }
-        if start != u64::MAX {
+        let span = if start != u64::MAX {
             if end
                 .checked_sub(start)
                 .is_none_or(|n| n == 0 || n > MAX_ARRANGEMENT_BOUNCE_FRAMES)
             {
                 return Err(Invalid("bounce exceeds its finite frame budget"));
             }
+            Some((start, end))
+        } else {
+            None
+        };
+        Ok(TrackArrangementExtent { span, clips })
+    }
+
+    fn plan_ordinary_whole_track(&self, track: &crate::Track) -> Result<Vec<BounceTrack>, Invalid> {
+        let mut items = Vec::new();
+        let TrackArrangementExtent { span, clips } =
+            self.ordinary_track_arrangement_extent(track)?;
+        if let Some((start, end)) = span {
             items.push(BounceTrack {
                 source: crate::BounceSource::Arrangement,
                 track: track.id(),
@@ -334,6 +369,207 @@ impl Project {
         }
         items.extend(console::plan(self, track.id())?);
         Ok(items)
+    }
+
+    /// Resolve and validate a [`BounceTarget::MergeInto`] bounce plan.
+    pub fn plan_merge_into_bounce(
+        &self,
+        source: &BounceMergeSource,
+        target: TrackId,
+    ) -> Result<MergeIntoPlan, Invalid> {
+        let target_track = self
+            .track(target)
+            .ok_or(Invalid("merge bounce target track no longer exists"))?;
+        if target_track.kind() != crate::TrackKind::Ordinary {
+            return Err(Invalid("merge bounce requires an ordinary target track"));
+        }
+        self.validate_ordinary_whole_track(target, target_track)?;
+        let (source_start, source_end, source_shifted_start, source_tracks) = match source {
+            BounceMergeSource::Clips {
+                clips,
+                anchor,
+                position,
+            } => {
+                if clips.is_empty() || clips.len() > crate::MAX_CLIPS {
+                    return Err(Invalid("select arrangement clips to bounce"));
+                }
+                let selected: BTreeSet<_> = clips.iter().copied().collect();
+                if selected.len() != clips.len() {
+                    return Err(Invalid("bounce contains duplicate clips"));
+                }
+                if !selected.contains(anchor) {
+                    return Err(Invalid("merge bounce anchor is not a dragged clip"));
+                }
+                let mut found = 0usize;
+                let mut source_tracks = Vec::new();
+                let mut midi_source_tracks = BTreeSet::new();
+                let mut source_start = u64::MAX;
+                let mut source_end = 0u64;
+                let mut anchor_start = None;
+                for track in self.tracks() {
+                    let mut matched = false;
+                    for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
+                        let last = clip
+                            .start()
+                            .checked_add(clip.duration())
+                            .ok_or(Invalid("bounce source interval overflows"))?;
+                        source_start = source_start.min(clip.start());
+                        source_end = source_end.max(last);
+                        if clip.id() == *anchor {
+                            anchor_start = Some(clip.start());
+                        }
+                        found += 1;
+                        matched = true;
+                    }
+                    for clip in track
+                        .midi_clips()
+                        .iter()
+                        .filter(|c| selected.contains(&c.id()))
+                    {
+                        let (first, last) = midi_frames(self, clip)
+                            .map_err(|_| Invalid("bounce source interval overflows"))?;
+                        source_start = source_start.min(first);
+                        source_end = source_end.max(last);
+                        if clip.id() == *anchor {
+                            anchor_start = Some(first);
+                        }
+                        midi_source_tracks.insert(track.id());
+                        found += 1;
+                        matched = true;
+                    }
+                    if matched {
+                        source_tracks.push(track.id());
+                    }
+                }
+                if found != selected.len() {
+                    return Err(Invalid("bounce clip no longer exists in arrangement"));
+                }
+                let anchor_start =
+                    anchor_start.ok_or(Invalid("merge bounce anchor no longer exists"))?;
+                if source_tracks.contains(&target) {
+                    return Err(Invalid(
+                        "merge bounce target must be a different track from the dragged sources",
+                    ));
+                }
+                let drop_start = match *position {
+                    crate::ClipGroupPosition::Audio(frame) => frame,
+                    crate::ClipGroupPosition::Midi(beat) => self.tempo_map().beat_to_frame(beat)?,
+                };
+                let frame_shift = i128::from(drop_start) - i128::from(anchor_start);
+                let source_shifted_start = u64::try_from(i128::from(source_start) + frame_shift)
+                    .map_err(|_| Invalid("merge bounce starts before the arrangement"))?;
+                let duration = source_end
+                    .checked_sub(source_start)
+                    .filter(|&n| n > 0 && n <= MAX_ARRANGEMENT_BOUNCE_FRAMES)
+                    .ok_or(Invalid("bounce exceeds its finite frame budget"))?;
+                source_shifted_start
+                    .checked_add(duration)
+                    .ok_or(Invalid("merge bounce end overflows"))?;
+                self.validate_bounce_incoming_routing(|id| source_tracks.contains(&id))?;
+                if source_tracks.len() > 1 {
+                    for &id in &midi_source_tracks {
+                        if let Some(receiver) = self
+                            .track(id)
+                            .and_then(crate::Track::source_id)
+                            .and_then(|source_id| self.native_source(source_id))
+                            .and_then(crate::NativeSource::receiver)
+                            && !source_tracks.contains(&receiver)
+                        {
+                            return Err(Invalid(
+                                "include the shared instrument receiver in the bounce selection",
+                            ));
+                        }
+                    }
+                }
+                self.validate_frozen_bounce_mutes(&BounceTarget::Clips(clips.clone()))?;
+                (
+                    source_start,
+                    source_end,
+                    source_shifted_start,
+                    source_tracks,
+                )
+            }
+            BounceMergeSource::Range {
+                range,
+                expand_groups,
+                start,
+            } => {
+                if range.duration() == 0 || range.duration() > MAX_ARRANGEMENT_BOUNCE_FRAMES {
+                    return Err(Invalid("bounce exceeds its finite frame budget"));
+                }
+                start
+                    .checked_add(range.duration())
+                    .ok_or(Invalid("merge bounce end overflows"))?;
+                let expanded = self.merged_bounce_tracks(range, *expand_groups)?;
+                let tracks = expanded.tracks();
+                if tracks.contains(&target) {
+                    return Err(Invalid(
+                        "merge bounce target must be a different track from the dragged sources",
+                    ));
+                }
+                self.validate_bounce_incoming_routing(|id| tracks.contains(&id))?;
+                for &id in tracks {
+                    let track = self.track(id).ok_or(Invalid("bounce track changed"))?;
+                    if !matches!(
+                        track.output_destination(),
+                        crate::TrackOutputDestination::Default
+                            | crate::TrackOutputDestination::Main
+                    ) {
+                        return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
+                    }
+                    if !track.midi_clips().is_empty()
+                        && let Some(receiver) = track
+                            .source_id()
+                            .and_then(|source_id| self.native_source(source_id))
+                            .and_then(crate::NativeSource::receiver)
+                        && !tracks.contains(&receiver)
+                    {
+                        return Err(Invalid(
+                            "include the shared instrument receiver in the bounce selection",
+                        ));
+                    }
+                }
+                for route in self.sidechains() {
+                    if !tracks.contains(&route.source)
+                        && matches!(self.sidechain_destination(route.device)?, crate::RoutingOwner::Track(track) if tracks.contains(&track))
+                    {
+                        return Err(Invalid(
+                            "include the sidechain key track in the bounce selection",
+                        ));
+                    }
+                }
+                self.validate_frozen_bounce_mutes(&BounceTarget::MergedRange {
+                    range: range.clone(),
+                    expand_groups: *expand_groups,
+                })?;
+                (range.start(), range.end(), *start, tracks.to_vec())
+            }
+        };
+        let TrackArrangementExtent {
+            span: target_span,
+            clips: target_clips,
+        } = self.ordinary_track_arrangement_extent(target_track)?;
+        let source_shifted_end = source_shifted_start
+            .checked_add(source_end - source_start)
+            .ok_or(Invalid("merge bounce end overflows"))?;
+        let merged_start =
+            target_span.map_or(source_shifted_start, |(ts, _)| ts.min(source_shifted_start));
+        let merged_end =
+            target_span.map_or(source_shifted_end, |(_, te)| te.max(source_shifted_end));
+        if merged_end
+            .checked_sub(merged_start)
+            .is_none_or(|n| n == 0 || n > MAX_ARRANGEMENT_BOUNCE_FRAMES)
+        {
+            return Err(Invalid("bounce exceeds its finite frame budget"));
+        }
+        Ok(MergeIntoPlan {
+            source_start,
+            source_end,
+            source_shifted_start,
+            source_tracks,
+            target_span,
+            target_clips,
+        })
     }
 
     fn plan_whole_tracks_bounce(&self, ids: &[TrackId]) -> Result<Vec<BounceTrack>, Invalid> {
@@ -393,6 +629,15 @@ impl Project {
         in_place: bool,
         adoption: BounceAdoption,
     ) -> Result<(), Invalid> {
+        if matches!(target, BounceTarget::MergeInto { .. }) {
+            if !in_place {
+                return Err(Invalid("merge bounce bakes the target track in place"));
+            }
+            if adoption != BounceAdoption::NewTracks {
+                return Err(Invalid("merge bounce uses in-place target adoption"));
+            }
+            return Ok(());
+        }
         match adoption {
             BounceAdoption::NewTracks => Ok(()),
             BounceAdoption::NewTracksMutingSources
@@ -508,6 +753,33 @@ impl Project {
             }
             return crate::clip_consolidate::render::plan_consolidate(self, clips, range.as_ref());
         }
+        if let BounceTarget::MergeInto { source, target } = target {
+            if !in_place {
+                return Err(Invalid("merge bounce bakes the target track in place"));
+            }
+            let merge = self.plan_merge_into_bounce(source, *target)?;
+            let source_shifted_end = merge
+                .source_shifted_start
+                .checked_add(merge.source_end - merge.source_start)
+                .ok_or(Invalid("merge bounce end overflows"))?;
+            let start = merge
+                .target_span
+                .map_or(merge.source_shifted_start, |(ts, _)| {
+                    ts.min(merge.source_shifted_start)
+                });
+            let end = merge
+                .target_span
+                .map_or(source_shifted_end, |(_, te)| te.max(source_shifted_end));
+            let mut items = vec![BounceTrack {
+                source: BounceSource::Arrangement,
+                track: *target,
+                start,
+                end,
+                clips: merge.target_clips,
+            }];
+            items.extend(console::plan(self, *target)?);
+            return Ok(items);
+        }
         if in_place && !target.is_whole_track() {
             return Err(Invalid(
                 "bounce in place requires a complete track · use grouping for clips or time selections",
@@ -553,7 +825,8 @@ impl Project {
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
             | BounceTarget::Consolidate { .. }
-            | BounceTarget::MergedRange { .. } => {
+            | BounceTarget::MergedRange { .. }
+            | BounceTarget::MergeInto { .. } => {
                 return Err(Invalid("special bounce plan was not resolved"));
             }
         };

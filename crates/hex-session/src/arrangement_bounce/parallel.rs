@@ -182,7 +182,11 @@ pub(crate) fn run_bounce_plan<R: Send>(
             .prepare_bounce_items(plan.len())
             .map_err(|e| e.to_string())?;
     }
-    let workers = worker_count_for(plan.len());
+    let workers = if target.is_merge_into() {
+        1
+    } else {
+        worker_count_for(plan.len())
+    };
     if workers <= 1 {
         let mut media_out = Vec::with_capacity(plan.len());
         let mut files_out = Vec::with_capacity(plan.len());
@@ -193,12 +197,32 @@ pub(crate) fn run_bounce_plan<R: Send>(
             let item_control = control
                 .for_bounce_item(index, plan.len())
                 .map_err(|e| e.to_string())?;
-            let source = super::isolated(session.project(), target, item, in_place)?;
             let retained_resident = initial_resident_budget
                 .saturating_sub(remaining_resident_frames.load(Ordering::Acquire));
-            let work = prepare(session, &source, item, retained_resident, 0)
-                .map_err(PrepareBounceError::into_message)?;
-            let frames = render(path, work.runtime, &source, item, tails, &item_control)?;
+            let frames = if let BounceTarget::MergeInto {
+                source,
+                target: dest_track,
+            } = target
+                && item.source == hex_project::BounceSource::Arrangement
+            {
+                super::merge_into::render_merge_into_arrangement_item(
+                    session,
+                    source,
+                    *dest_track,
+                    item,
+                    path,
+                    retained_resident,
+                    &item_control,
+                    &cancelled,
+                    &mut prepare,
+                    render,
+                )?
+            } else {
+                let source = super::isolated(session.project(), target, item, in_place)?;
+                let work = prepare(session, &source, item, retained_resident, 0)
+                    .map_err(PrepareBounceError::into_message)?;
+                render(path, work.runtime, &source, item, tails, &item_control)?
+            };
             published.push(path.clone());
             let media = prepare_bounce_media(path, frames, &media_context, &cancelled)?;
             item_control.finish_bounce_item();
