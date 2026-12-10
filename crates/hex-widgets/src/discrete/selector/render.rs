@@ -175,7 +175,9 @@ impl gpui::Render for Selector {
             .relative()
             .track_focus(&self.focus)
             .when(self.enabled, |root| {
-                root.key_context(if self.open {
+                root.key_context(if self.open && !self.typeahead.is_empty() {
+                    "hex_selector hex_selector_open hex_selector_typing"
+                } else if self.open {
                     "hex_selector hex_selector_open"
                 } else {
                     "hex_selector"
@@ -275,7 +277,11 @@ impl gpui::Render for Selector {
         }
         if self.open && self.enabled {
             let options = self.choices.clone();
-            let current = self.highlighted.unwrap_or(self.selected);
+            let current = if self.typeahead.is_empty() {
+                Some(self.highlighted.unwrap_or(self.selected))
+            } else {
+                self.highlighted
+            };
             let compact = self.appearance == SelectorAppearance::CompactSelector;
             let field_bounds = self.measured_bounds.get();
             let field_height = if compact {
@@ -322,7 +328,14 @@ impl gpui::Render for Selector {
                 field_width.max(label_width + px(12.0))
             }
             .min((window.viewport_size().width - px(if compact { 0.0 } else { 8.0 })).max(px(1.0)));
-            let preferred_height = px(options.len() as f32 * option_height + 2.0);
+            let search_height = if self.typeahead.is_empty() {
+                0.0
+            } else if compact {
+                14.0
+            } else {
+                18.0
+            };
+            let preferred_height = px(options.len() as f32 * option_height + search_height + 2.0);
             let below = (window.viewport_size().height - field_bounds.bottom()).max(px(1.0));
             let above = field_bounds.top().max(px(1.0));
             let open_above = compact && preferred_height > below && above > below;
@@ -337,28 +350,23 @@ impl gpui::Render for Selector {
             } else {
                 px(field_height)
             };
-            let mut popup = div()
-                .id(SharedString::from(format!("{}-popup", self.id)))
-                .debug_selector(|| format!("{}-popup", self.id))
+            let mut list = div()
+                .id(SharedString::from(format!("{}-popup-list", self.id)))
                 .flex()
                 .flex_col()
-                .w(popup_width)
-                .max_h(max_popup_height)
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(&self.popup_scroll)
-                .border_1()
-                .border_color(rgb(if compact { style.accent } else { style.border }))
-                .rounded(px(if compact { 0.0 } else { 2.0 }))
-                .bg(rgb(style.surface))
-                .when(!compact, |popup| popup.shadow_md())
-                .occlude();
+                .track_scroll(&self.popup_scroll);
             for (index, choice) in options.into_iter().enumerate() {
                 let listener = cx.listener(move |selector, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     selector.choose(index, window, cx)
                 });
                 let marker_base = self.id.clone();
-                popup = popup.child(
+                let is_current = current == Some(index);
+                list = list.child(
                     div()
                         .id(SharedString::from(format!("{}-option-{index}", self.id)))
                         .debug_selector(|| format!("{}-option-{index}", self.id))
@@ -374,7 +382,7 @@ impl gpui::Render for Selector {
                         .rounded(px(if compact { 0.0 } else { 2.0 }))
                         .border_b_1()
                         .border_color(rgb(self.style.border))
-                        .bg(rgb(if index == current {
+                        .bg(rgb(if is_current {
                             self.style.hover
                         } else {
                             self.style.surface
@@ -383,7 +391,7 @@ impl gpui::Render for Selector {
                             hover.bg(rgb(style.hover)).text_color(rgb(style.hover_text))
                         })
                         .text_size(px(if compact { 8.0 } else { style.font_size }))
-                        .text_color(rgb(if index == current {
+                        .text_color(rgb(if is_current {
                             style.hover_text
                         } else {
                             style.text
@@ -414,6 +422,52 @@ impl gpui::Render for Selector {
                         }),
                 );
             }
+            let mut popup = div()
+                .id(SharedString::from(format!("{}-popup", self.id)))
+                .debug_selector(|| format!("{}-popup", self.id))
+                .flex()
+                .flex_col()
+                .w(popup_width)
+                .max_h(max_popup_height)
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(if compact { style.accent } else { style.border }))
+                .rounded(px(if compact { 0.0 } else { 2.0 }))
+                .bg(rgb(style.surface))
+                .when(!compact, |popup| popup.shadow_md())
+                .occlude();
+            if !self.typeahead.is_empty() {
+                let query_text = if current.is_some() {
+                    format!("find · {}", self.typeahead.query())
+                } else {
+                    format!("find · {} · no match", self.typeahead.query())
+                };
+                let label = self.style.text_case.present(&query_text);
+                let search_id = self.id.clone();
+                popup = popup.child(
+                    div()
+                        .debug_selector(move || format!("{search_id}-search"))
+                        .flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_shrink_0()
+                        .h(px(search_height))
+                        .px(px(if compact { 3.0 } else { 4.0 }))
+                        .items_center()
+                        .overflow_hidden()
+                        .bg(rgb(style.raised))
+                        .border_b_1()
+                        .border_color(rgb(style.border))
+                        .text_size(px(if compact { 8.0 } else { 9.0 }))
+                        .text_color(rgb(if current.is_some() {
+                            style.accent
+                        } else {
+                            style.muted
+                        }))
+                        .child(div().truncate().child(label)),
+                );
+            }
+            popup = popup.child(list);
             root = root.child(
                 deferred(
                     anchored()

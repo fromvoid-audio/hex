@@ -695,3 +695,75 @@ fn compact_dial_escape_cancels_active_drag_and_propagates_when_idle(cx: &mut Tes
         "idle Escape on CompactDial must propagate to host action"
     );
 }
+
+#[gpui::test]
+fn popup_typeahead_fuzzy_search_selects_scrolls_edits_and_confirms_on_enter(
+    cx: &mut TestAppContext,
+) {
+    let (handle, selector, _) = fixture(cx, SelectorAppearance::CompactSelector);
+    let mut choices: Vec<SharedString> = vec!["internal".into()];
+    for i in 1..=25 {
+        choices.push(format!("{i} track {i}").into());
+    }
+    choices.push("26 bass synth".into());
+    choices.push("27 electric lead".into());
+    choices.push("28 vocal chop".into());
+    selector.update(cx, |s, cx| {
+        s.choices = choices;
+        s.set_selected(0, cx).unwrap();
+    });
+    let changed = Rc::new(RefCell::new(Vec::new()));
+    let captured = changed.clone();
+    let _subscription = cx.update(|app| {
+        app.subscribe(&selector, move |_, event, _| {
+            captured.borrow_mut().push(event.index);
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(400.0), px(140.0)));
+    visual.run_until_parked();
+
+    let field = visual.debug_bounds("choice").unwrap().center();
+    visual.simulate_click(field, gpui::Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("choice-search").is_none());
+
+    // Fuzzy-match "26 bass synth" via "bs" without committing yet.
+    visual.simulate_keystrokes("b");
+    visual.simulate_keystrokes("s");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("choice-search").is_some());
+    assert!(changed.borrow().is_empty());
+    let popup = visual.debug_bounds("choice-popup").unwrap();
+    let bass_row = visual.debug_bounds("choice-option-26").unwrap();
+    assert!(
+        popup.contains(&bass_row.center()),
+        "matched option must scroll into view: popup={popup:?} row={bass_row:?}"
+    );
+    background(&mut visual, "choice-option-26", STYLE.hover);
+
+    // Backspace edits the query and re-matches "28 vocal chop" via "vc".
+    visual.simulate_keystrokes("backspace");
+    visual.simulate_keystrokes("backspace");
+    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("c");
+    visual.run_until_parked();
+    let vocal_row = visual.debug_bounds("choice-option-28").unwrap();
+    assert!(popup.contains(&vocal_row.center()));
+    background(&mut visual, "choice-option-28", STYLE.hover);
+
+    // Non-matching query must not commit an unrelated choice on Enter.
+    visual.simulate_keystrokes("z");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(selector.read_with(cx, |s, _| s.is_open()));
+    assert!(changed.borrow().is_empty());
+
+    // Backspace restores the match and Enter confirms it.
+    visual.simulate_keystrokes("backspace");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(!selector.read_with(cx, |s, _| s.is_open()));
+    assert_eq!(selector.read_with(cx, |s, _| s.selected()), 28);
+    assert_eq!(*changed.borrow(), [28]);
+}

@@ -552,6 +552,9 @@ impl EditorView {
             }
         }))
         .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+            if view.handle_track_io_menu_key_down(event, window, cx) {
+                return;
+            }
             if view.has_blocking_overlay() || view.browser_inline_text_focused(window, cx) {
                 return;
             }
