@@ -3345,6 +3345,86 @@ fn input_monitoring_in_auto_off_transition_matrix_pcm_oracle() {
 }
 
 #[test]
+fn input_monitoring_auto_passes_live_audio_when_arrangement_clip_is_muted() {
+    let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Asset(asset) = editor
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "clip.wav".into(),
+            sample_rate: 48_000,
+            frames: 64,
+        }))
+        .unwrap()
+    else {
+        panic!("asset");
+    };
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "vox".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 64,
+            duration: 64,
+            source_offset: 0,
+            source_length: 64,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+            clip,
+            active: false,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track,
+                mode: hex_project::InputMonitoring::Auto,
+            },
+        ))
+        .unwrap();
+    let mut media = BTreeMap::new();
+    media.insert(asset, Audio::new(48_000, vec![[0.3, -0.3]; 64]).unwrap());
+    let live_in = [[0.5_f32, 0.5_f32]; 128];
+    let revision = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+            .unwrap(),
+    );
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut out = [[0.0_f32; 2]; 128];
+    playback
+        .render_with_live_track_audio(
+            &mut out,
+            crate::session_playback::LiveTrackAudio {
+                track,
+                frames: &live_in,
+            },
+            None,
+            None,
+            None,
+            &mut hex_lattice::foreign::RefuseForeign,
+        )
+        .unwrap();
+    for (frame_index, frame) in out.iter().enumerate() {
+        assert!(
+            (frame[0] - 0.5).abs() < 1e-5 && (frame[1] - 0.5).abs() < 1e-5,
+            "muted clip must not inhibit Auto monitoring at frame {frame_index}: {frame:?}"
+        );
+    }
+}
+
+#[test]
 fn frozen_track_retains_dormant_sidechain_until_unfrozen() {
     let mut f = fixture(&[&[], &[]], 128);
     let main = f.tracks[0];
