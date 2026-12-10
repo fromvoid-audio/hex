@@ -388,6 +388,8 @@ mod ui_tests {
                 "pan right · alt+right",
                 "zoom in · cmd++",
                 "zoom out · cmd+-",
+                "audio-input-picker",
+                "audio-monitor-toggle",
             ] {
                 assert!(
                     visual.debug_bounds(removed).is_none(),

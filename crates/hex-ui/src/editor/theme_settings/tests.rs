@@ -80,7 +80,23 @@ fn editor_fixture(
 }
 
 fn click_bounds(visual: &mut VisualTestContext, selector: &'static str) {
-    let bounds = visual.debug_bounds(selector).expect("control bounds");
+    let mut bounds = visual.debug_bounds(selector).expect("control bounds");
+    if let Some(viewport) = visual.debug_bounds("settings preferences scroll")
+        && (bounds.bottom() > viewport.bottom() || bounds.top() < viewport.top())
+    {
+        let dy = if bounds.bottom() > viewport.bottom() {
+            -(f32::from(bounds.bottom() - viewport.bottom()) + 24.0)
+        } else {
+            f32::from(viewport.top() - bounds.top()) + 24.0
+        };
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        bounds = visual.debug_bounds(selector).expect("control bounds");
+    }
     let center = point(
         bounds.origin.x + bounds.size.width / 2.0,
         bounds.origin.y + bounds.size.height / 2.0,
@@ -319,8 +335,8 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     // Scroll the general preferences at minimum height while the picker and
     // the footer remain available for the live theme edit.
     let viewport = visual.debug_bounds("settings preferences scroll").unwrap();
-    let rates = visual.debug_bounds("settings sample rates").unwrap();
-    assert!(rates.top() >= viewport.top() && rates.bottom() <= viewport.bottom());
+    let top = visual.debug_bounds("settings audio output").unwrap();
+    assert!(top.top() >= viewport.top() && top.bottom() <= viewport.bottom());
     let footer = visual.debug_bounds("save theme settings").unwrap();
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: viewport.center(),

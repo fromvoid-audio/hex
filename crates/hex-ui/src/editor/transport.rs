@@ -108,46 +108,6 @@ impl EditorView {
                 |view, window, cx| view.open_tuning(window, cx),
                 cx,
             ))
-            .child(
-                self.control_icon_description(
-                    "in",
-                    "audio input",
-                    format!(
-                        "audio input · {}",
-                        hex_session::service::text::verbatim(self.recording.audio.input_label())
-                    )
-                    .into(),
-                    theme::action_style(active_theme),
-                    |view, window, cx| view.open_audio_input_menu(window, cx),
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .debug_selector(|| "audio-input-picker".into()),
-            )
-            .child(
-                self.control_icon(
-                    "mon",
-                    if self.recording.audio.software_monitor {
-                        "software monitor for armed input · click for hardware"
-                    } else {
-                        "hardware monitoring · click for software"
-                    },
-                    |view, _, cx| {
-                        view.toggle_software_monitor();
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .debug_selector(|| "audio-monitor-toggle".into())
-                .text_color(rgb(active_theme.color(
-                    if self.recording.audio.software_monitor {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            )
             .child(super::gain_recording::retained_controls(self, cx));
 
         // Center zone: grouped playback transport, record/capture flags, and position/loop controls.

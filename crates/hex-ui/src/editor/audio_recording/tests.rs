@@ -683,52 +683,53 @@ fn audio_record_target_refuses_a_group_track(cx: &mut TestAppContext) {
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppContext) {
-    let (project, _, _, _) = audio_project();
+fn settings_audio_input_selects_exact_identity_preserves_name_and_configures_monitoring(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::super::bind_editor_keys);
+    let (project, track, _, _) = audio_project();
     let (window, editor) = editor_window(cx, project, Default::default());
     let first: InputDeviceId = "coreaudio:interface-a".parse().unwrap();
     let second: InputDeviceId = "coreaudio:interface-b".parse().unwrap();
-    cx.update_window(window, |_, window, cx| {
-        editor.update(cx, |view, cx| {
-            view.show_audio_input_menu(
-                vec![
-                    InputDevice {
-                        id: first.clone(),
-                        name: "Studio Input".into(),
-                        formats: vec![],
-                    },
-                    InputDevice {
-                        id: second.clone(),
-                        name: "Studio Input".into(),
-                        formats: vec![],
-                    },
-                ],
-                gpui::point(gpui::px(100.0), gpui::px(100.0)),
-                window,
-                cx,
-            );
-            assert_eq!(
-                view.interaction.context_menu.as_ref().unwrap().items.len(),
-                3
-            );
-            let label = super::super::context_menu::context_item_label(
-                &view.interaction.context_menu.as_ref().unwrap().items[2],
-            );
-            assert_eq!(
-                crate::theme::text(label).as_ref(),
-                "Studio Input · coreaudio:interface-b"
-            );
-            cx.notify();
-        });
-    })
-    .unwrap();
     let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(900.0)));
     visual.run_until_parked();
-    let panel = visual.debug_bounds("context-menu-panel").unwrap();
-    let second_row = gpui::point(panel.left() + gpui::px(40.0), panel.top() + gpui::px(62.0));
-    visual.simulate_mouse_down(second_row, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(second_row, MouseButton::Left, Modifiers::default());
+
+    // Audio input and monitoring controls are no longer in the top toolbar.
+    assert!(visual.debug_bounds("audio-input-picker").is_none());
+    assert!(visual.debug_bounds("audio-monitor-toggle").is_none());
+
+    // Open Settings and populate two inputs with the same display name.
+    visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.apply_scanned_audio_inputs(vec![
+            InputDevice {
+                id: first.clone(),
+                name: "Studio Input".into(),
+                formats: vec![],
+            },
+            InputDevice {
+                id: second.clone(),
+                name: "Studio Input".into(),
+                formats: vec![],
+            },
+        ]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("settings audio input").is_some());
+    let click = |visual: &mut VisualTestContext, selector: &'static str| {
+        let bounds = visual.debug_bounds(selector).expect(selector);
+        let center = bounds.center();
+        visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+
+    // Selecting the second duplicate-named device keeps its exact identity and disambiguated label.
+    click(&mut visual, "audio input device 1");
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.recording.audio.input.as_ref().map(|(id, _)| id),
@@ -739,31 +740,67 @@ fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppC
             "Studio Input · coreaudio:interface-b"
         );
     });
-    cx.update_window(window, |_, window, cx| {
-        editor.update(cx, |view, cx| {
-            view.show_audio_input_menu(
-                vec![InputDevice {
-                    id: first,
-                    name: "Studio Input".into(),
-                    formats: vec![],
-                }],
-                gpui::point(gpui::px(100.0), gpui::px(100.0)),
-                window,
-                cx,
-            );
-            assert_eq!(
-                view.recording.audio.input.as_ref().map(|(id, _)| id),
-                Some(&second)
-            );
-            assert!(
-                view.error
-                    .as_ref()
-                    .unwrap()
-                    .contains("selected audio input is unavailable")
-            );
-        });
-    })
-    .unwrap();
+
+    // Monitoring switches cleanly between software and hardware inside Settings.
+    assert!(!editor.read_with(&visual, |view, _| view.recording.audio.software_monitor));
+    click(&mut visual, "audio monitoring software");
+    assert!(editor.read_with(&visual, |view, _| view.recording.audio.software_monitor));
+    click(&mut visual, "audio monitoring hardware");
+    assert!(!editor.read_with(&visual, |view, _| view.recording.audio.software_monitor));
+
+    // A rescan that drops the selected device preserves the selection and flags it unavailable.
+    editor.update(&mut visual, |view, cx| {
+        view.apply_scanned_audio_inputs(vec![InputDevice {
+            id: first,
+            name: "Studio Input".into(),
+            formats: vec![],
+        }]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("audio input unavailable selected")
+            .is_some()
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.recording.audio.input.as_ref().map(|(id, _)| id),
+            Some(&second)
+        );
+        assert!(
+            view.recording
+                .audio
+                .input_scan_error
+                .as_deref()
+                .is_some_and(|err| err.contains("selected audio input is unavailable"))
+        );
+    });
+
+    // Returning to system default clears the pinned device and error.
+    click(&mut visual, "audio input system default");
+    editor.read_with(&visual, |view, _| {
+        assert!(view.recording.audio.input.is_none());
+        assert!(view.recording.audio.input_scan_error.is_none());
+    });
+
+    // Active recording refuses changes to monitoring and input selection.
+    editor.update(&mut visual, |view, cx| {
+        view.recording.audio.set_test_blocks_edits(track, true);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click(&mut visual, "audio monitoring software");
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.recording.audio.software_monitor);
+        assert!(
+            view.recording
+                .audio
+                .input_scan_error
+                .as_deref()
+                .is_some_and(|err| err.contains("finish audio recording"))
+        );
+    });
 }
 
 #[gpui::test]

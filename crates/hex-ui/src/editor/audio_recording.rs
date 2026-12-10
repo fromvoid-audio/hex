@@ -3,7 +3,7 @@
 //! their existing audio and Session owners.
 //!
 //! Cohesive sibling submodules:
-//! - `input_menu`: audio input discovery, selection menu, and software monitor toggle.
+//! - `input_menu`: audio input discovery, settings controls, and software monitoring config.
 //! - `paused_input`: stopped-transport armed-track software input monitor lifecycle.
 //! - `recording_lifecycle`: coordinated take start/stop, monitor gating, poll tick, and commit.
 use super::{EditorMode, EditorView};
@@ -107,6 +107,9 @@ pub(super) struct Recorder {
     retiring_monitor_output: Option<u64>,
     pub(super) pending_commit_path: Option<PathBuf>,
     input: Option<(InputDeviceId, gpui::SharedString)>,
+    input_devices: Vec<hex_audio::input_devices::InputDevice>,
+    input_devices_probed: bool,
+    input_scan_error: Option<String>,
     listing_inputs: bool,
     pub(super) software_monitor: bool,
     armed_track: Option<(u64, hex_project::TrackId)>,
