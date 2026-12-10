@@ -1515,3 +1515,120 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
         assert!(view.recording.controller_input.selected_port.is_none());
     });
 }
+
+#[gpui::test]
+fn live_expression_defers_while_computer_keyboard_or_audio_publication_is_in_flight(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use crate::editor_backend::EditorAudio;
+    use hex_engine::playback::Playback;
+
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    output
+        .publication
+        .control()
+        .unwrap()
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 20_000_000,
+                max_construction_peak_bytes: 20_000_000,
+            },
+        )
+        .unwrap();
+    let client = output.take_client().unwrap();
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            })
+        )));
+    });
+    pump(&editor, &mut visual);
+
+    let target = editor.update(&mut visual, |view, cx| {
+        let port = hex_midi::Port {
+            id: 91,
+            name: "Synth Controller".into(),
+        };
+        view.install_controller_selectors(vec![port], cx);
+        view.select_controller_port(1, cx);
+        view.audio = Some(EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "live expression deferral fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        view.recording.controller_input.cancel();
+        view.recording.controller_input.failed_expression_revision = None;
+        view.error = None;
+
+        // 1. Simulate PrepareComputerKeyboard in flight (submitted earlier in the same tick).
+        view.recording.computer_keyboard.input =
+            Some(Arc::new(hex_live_input::ComputerKeyboardInput::default()));
+        view.recording.computer_keyboard.prepared = false;
+        let target = view
+            .controller_target()
+            .expect("fixture should have a selected instrument track");
+        assert!(view.worker_owns_keyboard_publication());
+        assert!(!view.tick_controller_input(cx));
+        assert!(
+            view.recording.controller_input.input.is_none(),
+            "PrepareLiveExpression must defer while PrepareComputerKeyboard is still pending"
+        );
+        assert!(
+            view.recording
+                .controller_input
+                .failed_expression_revision
+                .is_none()
+        );
+        assert!(view.error.is_none());
+
+        // 2. Mark computer keyboard prepared, then put a real audio publication in flight.
+        view.recording.computer_keyboard.prepared = true;
+        let pending_playback = Playback::new(hex_engine::Project::new(48_000, Vec::new()).unwrap());
+        output
+            .publication
+            .control()
+            .unwrap()
+            .publish(pending_playback)
+            .unwrap();
+        assert!(view.audio_publication_pending());
+        assert!(!view.tick_controller_input(cx));
+        assert!(
+            view.recording.controller_input.input.is_none(),
+            "PrepareLiveExpression must defer while an audio publication is in flight"
+        );
+        assert!(
+            view.recording
+                .controller_input
+                .failed_expression_revision
+                .is_none()
+        );
+        target
+    });
+
+    // 3. Render one callback block so publication_in_flight clears; now PrepareLiveExpression submits.
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(!view.audio_publication_pending());
+        assert!(view.tick_controller_input(cx));
+        assert_eq!(view.recording.controller_input.target, Some(target));
+        assert!(view.recording.controller_input.input.is_some());
+        assert!(view.error.is_none());
+        view.audio = None;
+    });
+    drop(output);
+    drop(backend);
+}
