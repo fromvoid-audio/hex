@@ -315,6 +315,7 @@ impl Command {
                 | DeviceCommand::ReplaceDeviceState { .. }
                 | DeviceCommand::ReplaceDeviceStateWithIdentityReservation { .. }
                 | DeviceCommand::SetDeviceBypass { .. }
+                | DeviceCommand::SetDevicesBypass { .. }
                 | DeviceCommand::ToggleDeviceBypass { .. }
                 | DeviceCommand::CompareDevice { .. }
                 | DeviceCommand::ReplaceDeviceComparison { .. }

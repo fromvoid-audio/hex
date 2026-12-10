@@ -1107,3 +1107,83 @@ fn device_cmd_a_selects_all_devices_from_card_or_rail_and_preserves_nested_numer
         assert!(!view.device_panel.is_selected(instrument));
     });
 }
+
+#[gpui::test]
+fn cmd_a_then_bypass_toggles_three_selected_devices_in_one_atomic_edit_and_undo(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    let type_id = state.project.device(first).unwrap().state().type_id();
+    let _state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(type_id),
+            before: None,
+        },
+    )
+    .state;
+    let state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(type_id),
+            before: None,
+        },
+    )
+    .state;
+    let all_devices = chain_ids(&state.project, DevicePanelOwner::Track(track));
+    assert!(
+        all_devices.len() >= 4,
+        "fixture must contain at least 4 devices to exceed RUNTIME_CELLS if unbatched"
+    );
+
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    click_device(&mut visual, first, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    let rev_before = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().revision);
+
+    // Pressing `/` with 4 devices selected must submit ONE atomic batch edit
+    // (one revision increment), bypass all 4 devices, and restore all 4 on one `cmd-z`.
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(
+            state.revision,
+            rev_before + 1,
+            "multi-device bypass must commit in a single revision"
+        );
+        for &id in &all_devices {
+            assert!(
+                state.project.device(id).unwrap().bypassed(),
+                "device {} should be bypassed",
+                id.value()
+            );
+        }
+    });
+
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        for &id in &all_devices {
+            assert!(
+                !project.device(id).unwrap().bypassed(),
+                "single undo must un-bypass device {}",
+                id.value()
+            );
+        }
+    });
+}

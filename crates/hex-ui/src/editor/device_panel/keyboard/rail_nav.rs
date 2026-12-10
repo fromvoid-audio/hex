@@ -442,11 +442,12 @@ pub(in super::super) fn activation_card(
                     && finalize_controls(view, cx)
                 {
                     let target_bypassed = targets.iter().any(|(_, bypassed)| !*bypassed);
-                    for (id, bypassed) in targets {
-                        if bypassed != target_bypassed {
-                            view.toggle_device_bypass(id);
-                        }
-                    }
+                    let to_change: Vec<_> = targets
+                        .into_iter()
+                        .filter(|(_, bypassed)| *bypassed != target_bypassed)
+                        .map(|(id, _)| id)
+                        .collect();
+                    view.set_devices_bypass(to_change, target_bypassed);
                     cx.notify();
                 }
             }),

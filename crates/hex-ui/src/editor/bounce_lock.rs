@@ -782,6 +782,13 @@ impl BounceLock {
                 hex_project::DeviceChainOwner::Track(track) => Some(*track),
                 _ => None,
             },
+            hex_project::DeviceCommand::SetDevicesBypass { devices, .. } => {
+                return devices
+                    .iter()
+                    .filter_map(|device| device_owner_track(project, *device))
+                    .any(|track| self.whole_tracks.contains(&track))
+                    .then_some(BOUNCE_LOCKED_TRACK_ERROR);
+            }
             hex_project::DeviceCommand::RemoveDevice(device)
             | hex_project::DeviceCommand::ReplaceDeviceState { device, .. }
             | hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {

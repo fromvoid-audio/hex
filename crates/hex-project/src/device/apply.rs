@@ -345,6 +345,31 @@ pub(crate) fn apply(
             })?;
             Ok(crate::Created::None)
         }
+        DeviceCommand::SetDevicesBypass { devices, bypassed } => {
+            if devices.is_empty() {
+                return Err(Invalid("at least one device is required"));
+            }
+            for (index, &device) in devices.iter().enumerate() {
+                if devices[..index].contains(&device) {
+                    return Err(Invalid("duplicate device in bypass edit"));
+                }
+                if project.device(device).is_none() {
+                    return Err(Invalid("device no longer exists"));
+                }
+            }
+            for device in devices {
+                project.edit_device(device, |d| {
+                    d.bypassed = bypassed;
+                    if let Some(lane) = d.automation_target_mut(
+                        hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                    ) {
+                        lane.read_selection = crate::AutomationReadSelection::Base;
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(crate::Created::None)
+        }
         DeviceCommand::ToggleDeviceBypass { device } => {
             project.edit_device(device, |d| {
                 d.bypassed = !d.bypassed;

@@ -11,34 +11,79 @@ use hex_session::service::{Event, Request};
 
 #[derive(Default)]
 pub(super) struct State {
+    next_id: u64,
     pending: Vec<Pending>,
 }
 
+enum BypassOp {
+    Toggle(DeviceId),
+    SetBatch {
+        devices: Vec<DeviceId>,
+        bypassed: bool,
+    },
+}
+
+impl BypassOp {
+    fn affects(&self, device: DeviceId) -> bool {
+        match self {
+            Self::Toggle(id) => *id == device,
+            Self::SetBatch { devices, .. } => devices.contains(&device),
+        }
+    }
+
+    fn apply_displayed(&self, device: DeviceId, state: bool) -> bool {
+        match self {
+            Self::Toggle(id) if *id == device => !state,
+            Self::SetBatch { devices, bypassed } if devices.contains(&device) => *bypassed,
+            _ => state,
+        }
+    }
+
+    fn matches_request(&self, request: &Request) -> bool {
+        let Request::Edit(Command::Device(cmd)) = request else {
+            return false;
+        };
+        match (self, cmd.as_ref()) {
+            (Self::Toggle(id), DeviceCommand::ToggleDeviceBypass { device }) => id == device,
+            (
+                Self::SetBatch { devices, bypassed },
+                DeviceCommand::SetDevicesBypass {
+                    devices: req_devices,
+                    bypassed: req_bypassed,
+                },
+            ) => bypassed == req_bypassed && devices == req_devices,
+            _ => false,
+        }
+    }
+}
+
 struct Pending {
-    device: DeviceId,
+    id: u64,
+    op: BypassOp,
     receipt: Receipt,
 }
 
 impl State {
+    fn allocate_id(&mut self) -> u64 {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.next_id
+    }
+
     pub(in crate::editor) fn has_pending(&self, device: DeviceId) -> bool {
-        self.pending.iter().any(|p| p.device == device)
+        self.pending.iter().any(|p| p.op.affects(device))
     }
 
     pub(in crate::editor) fn displayed(&self, device: DeviceId, canonical: bool) -> bool {
-        canonical ^ (self.pending.iter().filter(|p| p.device == device).count() % 2 == 1)
+        self.pending
+            .iter()
+            .fold(canonical, |state, p| p.op.apply_displayed(device, state))
     }
 
     pub(in crate::editor) fn retire_unsubmitted(&mut self, request: &Request) -> bool {
-        let Request::Edit(Command::Device(cmd)) = request else {
-            return false;
-        };
-        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
-            return false;
-        };
         if let Some(index) = self
             .pending
             .iter()
-            .position(|p| p.device == *device && p.receipt.is_queued())
+            .position(|p| p.receipt.is_queued() && p.op.matches_request(request))
         {
             self.pending.remove(index);
             true
@@ -72,7 +117,10 @@ impl EditorView {
                         Request::Edit(command)
                             if matches!(
                                 command.as_device(),
-                                Some(DeviceCommand::ToggleDeviceBypass { .. })
+                                Some(
+                                    DeviceCommand::ToggleDeviceBypass { .. }
+                                        | DeviceCommand::SetDevicesBypass { .. }
+                                )
                             )
                     )
                 })
@@ -99,12 +147,18 @@ impl EditorView {
                     .as_ref()
                     .map(|edit| edit.request.as_ref()),
             )
-            .filter_map(|r| match r {
-                Request::Edit(command) => match command.as_device() {
-                    Some(DeviceCommand::ToggleDeviceBypass { device }) => Some(*device),
-                    _ => None,
-                },
-                _ => None,
+            .filter(|r| {
+                matches!(
+                    r,
+                    Request::Edit(command)
+                        if matches!(
+                            command.as_device(),
+                            Some(
+                                DeviceCommand::ToggleDeviceBypass { .. }
+                                    | DeviceCommand::SetDevicesBypass { .. }
+                            )
+                        )
+                )
             })
             .collect::<Vec<_>>();
         let before = self.device_panel.bypass.pending.len();
@@ -112,7 +166,7 @@ impl EditorView {
             if !p.receipt.is_queued() {
                 return true;
             }
-            if let Some(index) = queued.iter().position(|device| *device == p.device) {
+            if let Some(index) = queued.iter().position(|req| p.op.matches_request(req)) {
                 queued.remove(index);
                 true
             } else {
@@ -123,8 +177,10 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn toggle_device_bypass(&mut self, device: DeviceId) {
+        let id = self.device_panel.bypass.allocate_id();
         self.device_panel.bypass.pending.push(Pending {
-            device,
+            id,
+            op: BypassOp::Toggle(device),
             receipt: Receipt::new(self.project_generation),
         });
         if !self.enqueue_device_barrier(Request::Edit(Command::from(
@@ -136,40 +192,63 @@ impl EditorView {
                 .bypass
                 .pending
                 .iter()
-                .rposition(|p| p.device == device && p.receipt.is_queued())
+                .rposition(|p| p.id == id && p.receipt.is_queued())
             {
                 self.device_panel.bypass.pending.remove(index);
             }
         }
     }
 
-    pub(in crate::editor) fn pending_bypass_matches(&self, request: &Request) -> bool {
-        let Request::Edit(Command::Device(cmd)) = request else {
-            return false;
-        };
-        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
-            return false;
-        };
+    /// Atomically bypass or un-bypass multiple selected devices in one history
+    /// edit and one audio publication so multi-device toggles never overrun
+    /// observation retirement capacity.
+    pub(in crate::editor) fn set_devices_bypass(&mut self, devices: Vec<DeviceId>, bypassed: bool) {
+        match devices.as_slice() {
+            [] => return,
+            [device] => {
+                self.toggle_device_bypass(*device);
+                return;
+            }
+            _ => {}
+        }
+        let id = self.device_panel.bypass.allocate_id();
+        self.device_panel.bypass.pending.push(Pending {
+            id,
+            op: BypassOp::SetBatch {
+                devices: devices.clone(),
+                bypassed,
+            },
+            receipt: Receipt::new(self.project_generation),
+        });
+        if !self.enqueue_device_barrier(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDevicesBypass { devices, bypassed },
+        ))) && let Some(index) = self
+            .device_panel
+            .bypass
+            .pending
+            .iter()
+            .rposition(|p| p.id == id && p.receipt.is_queued())
+        {
+            self.device_panel.bypass.pending.remove(index);
+        }
+    }
+
+    pub(in crate::editor) fn pending_bypass_id(&self, request: &Request) -> Option<u64> {
         self.device_panel
             .bypass
             .pending
             .iter()
-            .any(|p| p.device == *device && p.receipt.is_queued())
+            .find(|p| p.receipt.is_queued() && p.op.matches_request(request))
+            .map(|p| p.id)
     }
 
-    pub(in crate::editor) fn bypass_submitted(&mut self, request: &Request) {
-        let Request::Edit(Command::Device(cmd)) = request else {
-            return;
-        };
-        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
-            return;
-        };
+    pub(in crate::editor) fn bypass_submitted_by_id(&mut self, id: u64) {
         if let Some(pending) = self
             .device_panel
             .bypass
             .pending
             .iter_mut()
-            .find(|p| p.device == *device && p.receipt.is_queued())
+            .find(|p| p.id == id && p.receipt.is_queued())
         {
             pending.receipt.submitted(self.worker_requests_pending);
         }

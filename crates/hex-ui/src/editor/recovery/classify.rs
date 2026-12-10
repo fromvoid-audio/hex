@@ -489,6 +489,12 @@ pub(super) fn request_is_current_for_recovery(
                 | DeviceCommand::ToggleDeviceBypass { device } => {
                     state.project.device(*device).is_some()
                 }
+                DeviceCommand::SetDevicesBypass { devices, .. } => {
+                    !devices.is_empty()
+                        && devices
+                            .iter()
+                            .all(|device| state.project.device(*device).is_some())
+                }
                 _ => true,
             },
             Command::Track(track_cmd) => match track_cmd.as_ref() {

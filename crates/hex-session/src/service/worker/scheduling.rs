@@ -102,6 +102,7 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
                 Some(
                     hex_project::DeviceCommand::ToggleDeviceBypass { .. }
                         | hex_project::DeviceCommand::SetDeviceBypass { .. }
+                        | hex_project::DeviceCommand::SetDevicesBypass { .. }
                         | hex_project::DeviceCommand::ReplaceDeviceState { .. }
                 )
             ) || is_track_switch(command)
