@@ -16,6 +16,7 @@ pub(super) struct State {
     play_start_audition_held: bool,
     audio_gesture: Option<audio::Gesture>,
     audio_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    audio_hovered: [bool; 3],
 }
 impl State {
     pub(super) fn has_pending(&self) -> bool {
@@ -23,6 +24,22 @@ impl State {
     }
     pub(super) fn audio_bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.audio_bounds
+    }
+    pub(super) fn audio_hovered(&self) -> bool {
+        self.audio_hovered.iter().any(|&hovered| hovered)
+    }
+    pub(super) fn set_audio_hover(&mut self, index: usize, hovered: bool) -> bool {
+        if index >= self.audio_hovered.len() {
+            return false;
+        }
+        let was_hovered = self.audio_hovered();
+        self.audio_hovered[index] = hovered;
+        was_hovered != self.audio_hovered()
+    }
+    pub(super) fn clear_audio_hover(&mut self) -> bool {
+        let was_hovered = self.audio_hovered();
+        self.audio_hovered = [false; 3];
+        was_hovered
     }
     pub(super) fn retire_deferred_play_start(&mut self) {
         if self.pending.as_ref().is_some_and(|pending| {

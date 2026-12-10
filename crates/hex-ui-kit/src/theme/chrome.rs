@@ -212,3 +212,50 @@ pub fn track_selection_fill(theme: impl ThemeSource) -> u32 {
 
 /// Track membership paints below clips, independently of the brighter time band.
 pub const TRACK_SELECTION_OPACITY: f32 = 0.28;
+
+/// Resolved RGB color and opacity for a scope bar fill in idle or lit hover/active state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScopeBarFill {
+    pub color: u32,
+    pub opacity: f32,
+}
+
+impl ScopeBarFill {
+    pub fn hsla(self) -> gpui::Hsla {
+        gpui::Hsla::from(gpui::rgb(self.color)).alpha(self.opacity)
+    }
+}
+
+/// Shared scope-bar fill for the Arrangement and clip-editor loop rails.
+/// Idle preserves the primary/muted hierarchy; hover lifts brightness and
+/// opacity while keeping disabled bars clearly distinct from enabled ones.
+pub fn scope_bar_fill(theme: impl ThemeSource, enabled: bool, hovered: bool) -> ScopeBarFill {
+    let theme = theme.active_theme();
+    if enabled {
+        let primary = theme.color(PaletteRole::Primary);
+        if hovered {
+            ScopeBarFill {
+                color: mix(primary, 0xffffff, 0.28),
+                opacity: 1.0,
+            }
+        } else {
+            ScopeBarFill {
+                color: primary,
+                opacity: 0.94,
+            }
+        }
+    } else {
+        let muted = theme.color(PaletteRole::Muted);
+        if hovered {
+            ScopeBarFill {
+                color: mix(muted, theme.color(PaletteRole::Text), 0.55),
+                opacity: 0.88,
+            }
+        } else {
+            ScopeBarFill {
+                color: muted,
+                opacity: 0.62,
+            }
+        }
+    }
+}

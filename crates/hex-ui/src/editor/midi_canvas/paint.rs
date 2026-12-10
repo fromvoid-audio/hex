@@ -84,7 +84,7 @@ impl EditorView {
 
     pub(in crate::editor) fn midi_editor(
         &mut self,
-        _window: &gpui::Window,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let state = std::sync::Arc::clone(self.state.as_ref()?);
@@ -441,7 +441,7 @@ impl EditorView {
             .flex()
             .children([self.piano_keys(cx)])
             .children([roll.children(self.time_selection_cursor_layer())]);
-        let source_ruler = self.midi_source_ruler(cx);
+        let source_ruler = self.midi_source_ruler(window, cx);
         panel = panel.child(source_column).child(
             div()
                 .flex_1()

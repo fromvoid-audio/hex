@@ -280,6 +280,7 @@ impl EditorView {
                     &state,
                     empty_viewport,
                     &grid,
+                    window,
                     cx,
                 ))
                 .children([self.arrangement_body(
@@ -471,7 +472,9 @@ impl EditorView {
             .min_h_0()
             .child(self.ruler(&state, ruler_width, clip_move_guide, clip_editor_start, cx))
             .children(self.locator_strip(&locator_state, viewport, ruler_width, cx))
-            .child(super::loop_rail::view(self, &state, viewport, &grid, cx))
+            .child(super::loop_rail::view(
+                self, &state, viewport, &grid, window, cx,
+            ))
             .children([self.arrangement_body(content, cx)])
             .children(super::gain_lane::view(
                 self,

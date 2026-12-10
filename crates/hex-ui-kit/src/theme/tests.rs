@@ -675,3 +675,35 @@ fn custom_element_palette_updates_elements_clips_and_keeps_contrast_legible() {
         assert_eq!(ink >> 16, ink & 255);
     }
 }
+
+#[test]
+fn scope_bar_fill_lights_up_on_hover_and_preserves_enabled_disabled_distinction() {
+    let palettes = [
+        hex_preferences::ThemePreferences::default(),
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(225, 229, 238),
+            text: hex_preferences::RgbColor::new(24, 27, 34),
+            primary: hex_preferences::RgbColor::new(145, 25, 45),
+            secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            ..hex_preferences::ThemePreferences::default()
+        },
+    ];
+    for palette in palettes {
+        let theme = ActiveTheme::from_preferences(palette);
+        let enabled_idle = scope_bar_fill(theme, true, false);
+        let enabled_hover = scope_bar_fill(theme, true, true);
+        let disabled_idle = scope_bar_fill(theme, false, false);
+        let disabled_hover = scope_bar_fill(theme, false, true);
+
+        assert_eq!(enabled_idle.color, theme.color(PaletteRole::Primary));
+        assert_eq!(enabled_idle.opacity, 0.94);
+        assert_eq!(disabled_idle.color, theme.color(PaletteRole::Muted));
+        assert_eq!(disabled_idle.opacity, 0.62);
+
+        assert_ne!(enabled_hover, enabled_idle);
+        assert!(enabled_hover.opacity > enabled_idle.opacity);
+        assert_ne!(disabled_hover, disabled_idle);
+        assert!(disabled_hover.opacity > disabled_idle.opacity);
+        assert_ne!(enabled_hover.color, disabled_hover.color);
+    }
+}

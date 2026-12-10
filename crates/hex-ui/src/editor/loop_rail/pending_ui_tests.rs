@@ -110,15 +110,15 @@ fn painted_range(visual: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
     );
     bounds
 }
-fn assert_loop_paint(visual: &mut VisualTestContext, enabled: Option<bool>, message: &str) {
+fn assert_loop_paint(
+    visual: &mut VisualTestContext,
+    enabled: Option<bool>,
+    hovered: bool,
+    message: &str,
+) {
     let expected_fill: Option<gpui::Background> = enabled.map(|enabled| {
-        let (role, opacity) = if enabled {
-            (theme::PaletteRole::Primary, 0.94)
-        } else {
-            (theme::PaletteRole::Muted, 0.62)
-        };
-        gpui::Hsla::from(rgb(theme::color_in(&*visual, role)))
-            .alpha(opacity)
+        theme::scope_bar_fill(&*visual, enabled, hovered)
+            .hsla()
             .into()
     });
     assert_eq!(
@@ -196,9 +196,15 @@ fn toggles_display_the_requested_state_while_the_real_response_is_held(cx: &mut 
         } else {
             "held toggle and response must repaint both loop controls"
         };
-        assert_loop_paint(&mut visual, Some(enabled), message);
+        let hovered = index >= 3;
+        assert_loop_paint(&mut visual, Some(enabled), hovered, message);
         install(&editor, &mut visual, response);
-        assert_loop_paint(&mut visual, Some(enabled), "installed toggle repaint");
+        assert_loop_paint(
+            &mut visual,
+            Some(enabled),
+            hovered,
+            "installed toggle repaint",
+        );
         editor.read_with(&visual, |v, _| {
             assert_eq!(
                 v.state.as_ref().unwrap().project.loop_region(),
@@ -210,14 +216,14 @@ fn toggles_display_the_requested_state_while_the_real_response_is_held(cx: &mut 
 
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
     pump(&editor, &mut visual);
-    assert_loop_paint(&mut visual, Some(false), "undo toggle repaint");
+    assert_loop_paint(&mut visual, Some(false), true, "undo toggle repaint");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.loop_region(), Some(old));
     });
 
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
     pump(&editor, &mut visual);
-    assert_loop_paint(&mut visual, Some(true), "redo toggle repaint");
+    assert_loop_paint(&mut visual, Some(true), true, "redo toggle repaint");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
             v.state.as_ref().unwrap().project.loop_region(),
@@ -266,12 +272,17 @@ fn stale_toolbar_toggle_refusal_preserves_clear_history_and_repaints(cx: &mut Te
     );
 
     visual.run_until_parked();
-    assert_loop_paint(&mut visual, Some(true), "held refused toggle repaint");
+    assert_loop_paint(
+        &mut visual,
+        Some(true),
+        false,
+        "held refused toggle repaint",
+    );
 
     // The earlier clear terminal is used as the history oracle; install the
     // genuine failed toggle terminal, which carries that same canonical state.
     install(&editor, &mut visual, refused);
-    assert_loop_paint(&mut visual, None, "failed toggle installed repaint");
+    assert_loop_paint(&mut visual, None, false, "failed toggle installed repaint");
     editor.read_with(&visual, |v, _| {
         assert!(v.interaction.pending_loop.is_none());
         assert_eq!(v.worker_requests_pending, 0);
@@ -286,6 +297,7 @@ fn stale_toolbar_toggle_refusal_preserves_clear_history_and_repaints(cx: &mut Te
     assert_loop_paint(
         &mut visual,
         Some(false),
+        false,
         "undo failed toggle history repaint",
     );
     editor.read_with(&visual, |v, _| {
@@ -293,7 +305,12 @@ fn stale_toolbar_toggle_refusal_preserves_clear_history_and_repaints(cx: &mut Te
     });
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
     pump(&editor, &mut visual);
-    assert_loop_paint(&mut visual, None, "redo failed toggle history repaint");
+    assert_loop_paint(
+        &mut visual,
+        None,
+        false,
+        "redo failed toggle history repaint",
+    );
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.loop_region(), None);
     });
