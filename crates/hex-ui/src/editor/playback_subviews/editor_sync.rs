@@ -14,7 +14,10 @@ impl EditorView {
             || self.interaction.arrangement_pan.is_some()
             || self.device_panel.active_native_drag.is_some()
             || self.interaction.time_range_move_gesture.is_some()
-            || self.interaction.time_selection_gesture.is_some()
+            || self
+                .interaction
+                .time_selection_gesture
+                .is_some_and(|gesture| gesture.tail_press.is_none() || gesture.moved)
             || self.interaction.clip_paint_gesture.is_some()
     }
 
@@ -297,7 +300,39 @@ impl EditorView {
         changed
     }
 
-    /// Sync the isolated Arrangement edit-cursor / locked-marker pulse colors.
+    /// Returns `(line_frame, paint_unlocked_markers)` when the sibling
+    /// `ArrangementEditCursorView` owns dynamic rendering of the project-level
+    /// point cursor line and, when no other marker takes precedence, its
+    /// unlocked top/bottom play-start triangles.
+    pub(in crate::editor) fn isolated_project_point_cursor_display(
+        &self,
+        guide: Option<u64>,
+        clip_editor_start: Option<u64>,
+    ) -> (Option<u64>, bool) {
+        if !self.uses_sibling_playback_overlay()
+            || self.mode != crate::editor::EditorMode::Arrangement
+            || guide.is_some()
+            || (self.interaction.play_start_at_beginning
+                && !self.ruler_locked_play_start_drag_active())
+        {
+            return (None, false);
+        }
+        let Some(cursor) = self.project_point_cursor() else {
+            return (None, false);
+        };
+        let paint_markers = self.valid_locked_play_start().is_none()
+            && clip_editor_start.is_none()
+            && self.selected_arrangement_play_start().is_none()
+            && (self.tracks.automation_view.enabled
+                || self
+                    .interaction
+                    .time_selection
+                    .is_none_or(|selection| selection.anchor_frame == selection.end_frame));
+        (Some(cursor.frame), paint_markers)
+    }
+
+    /// Sync the isolated Arrangement edit-cursor / locked-marker pulse colors
+    /// and dynamic project-level point cursor state.
     /// Deliberately omits `mark_tick_activity()` so idle cursor pulsing never
     /// pins `PollCadence` awake at 60 Hz.
     pub(in crate::editor) fn sync_edit_cursor_subview(
@@ -314,13 +349,22 @@ impl EditorView {
             || theme::locked_time_position_marker_color(active_theme, 0.0),
             |c| c.locked_color(active_theme),
         );
+        let marker_color = theme::time_position_marker_color(active_theme);
+        let (project_point_frame, project_point_markers) =
+            self.isolated_project_point_cursor_display(None, None);
         let entity = self
             .audio_pub
             .playback_subviews
             .arrangement_edit_cursor
             .clone();
         entity.update(cx, |view, cx| {
-            let changed = view.sync(cursor_color, locked_color);
+            let changed = view.sync(
+                cursor_color,
+                locked_color,
+                marker_color,
+                project_point_frame,
+                project_point_markers,
+            );
             if changed && notify {
                 cx.notify();
             }

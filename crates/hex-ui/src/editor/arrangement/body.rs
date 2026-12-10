@@ -25,13 +25,6 @@ impl EditorView {
         let mut body = body
             .id("arrangement-content")
             .debug_selector(|| "arrangement-content".to_owned())
-            .when(self.interaction.context_menu.is_none(), |body| {
-                body.on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
-                    if let gpui::ClickEvent::Mouse(event) = event {
-                        view.place_empty_arrangement_cursor(event, window, cx);
-                    }
-                }))
-            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
@@ -48,7 +41,7 @@ impl EditorView {
         let measure_entity = cx.entity();
         body = body.child(
             canvas(
-                move |bounds, _, _| {
+                move |bounds, window, _| {
                     if let Some(viewport) = playhead_viewport
                         && let Ok(mut slots) = playhead_slots.try_borrow_mut()
                     {
@@ -58,6 +51,7 @@ impl EditorView {
                             top: f32::from(bounds.origin.y),
                             height: f32::from(bounds.size.height),
                         });
+                        slots.arrangement_body_clip = Some(window.content_mask().bounds);
                         slots.arrangement_header_width = header_width;
                         slots.arrangement_viewport = Some(viewport);
                     }
@@ -225,24 +219,18 @@ impl EditorView {
                                 }
                                 return false;
                             }
-                            // The body still handles a click. Only a drag takes
-                            // over the selection, using the full painted tail.
+                            // Empty space below tracks places a project-level point
+                            // cursor immediately on mouse-down and arms a tail drag
+                            // that promotes into project-scope range selection if moved.
                             if let Some(lane) = view.painted_arrangement_tail(x, y) {
-                                if event.click_count == 1
-                                    && !event.modifiers.shift
-                                    && !event.modifiers.alt
-                                    && !event.modifiers.control
-                                    && !cx.has_active_drag()
-                                    && view.prepare_tail_time_selection(
-                                        x,
-                                        y,
-                                        lane,
-                                        event.modifiers.platform,
-                                    )
-                                {
-                                    view.focus.focus(window);
-                                }
-                                return false;
+                                return view.press_empty_arrangement_cursor(
+                                    x,
+                                    y,
+                                    lane,
+                                    event.modifiers,
+                                    window,
+                                    cx,
+                                );
                             }
                             if view.pointer_hits_section_launch(x, y) {
                                 return false;

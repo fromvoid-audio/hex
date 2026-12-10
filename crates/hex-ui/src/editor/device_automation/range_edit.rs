@@ -89,6 +89,10 @@ impl Clipboard {
 }
 
 impl EditorView {
+    pub(in crate::editor) fn has_automation_range(&self) -> bool {
+        self.tracks.automation_view.devices.range.is_some()
+    }
+
     pub(in crate::editor) fn clear_automation_range(&mut self) {
         let lanes = &mut self.tracks.automation_view.devices;
         if lanes.range.take().is_some() {
