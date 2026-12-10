@@ -170,43 +170,30 @@ impl EditorView {
                                 .top_0()
                                 .w_full()
                                 .h(px(header_hit_height(self.track_height(track))))
-                                .when(!self.interaction.option_held && !range_locked, |handle| {
-                                    handle.cursor(CursorStyle::OpenHand)
-                                })
-                                .children((self.interaction.option_held && !range_locked).then(
-                                    || {
-                                        let cursor_owner = cx.entity();
-                                        canvas(
-                                            |bounds, window, _| {
-                                                window.insert_hitbox(
-                                                    bounds,
-                                                    gpui::HitboxBehavior::Normal,
-                                                )
-                                            },
-                                            move |_, hitbox, window, cx| {
-                                                if hitbox.is_hovered(window) {
-                                                    let position = window.mouse_position();
-                                                    let repeat = cursor_owner
-                                                        .read(cx)
-                                                        .pointer_hits_option_repeat_edge(
-                                                            f32::from(position.x),
-                                                            f32::from(position.y),
-                                                        );
-                                                    window.set_cursor_style(
-                                                        if repeat {
-                                                            CursorStyle::Loop
-                                                        } else {
-                                                            CursorStyle::OpenHand
-                                                        },
-                                                        &hitbox,
+                                .children((!range_locked).then(|| {
+                                    let cursor_owner = cx.entity();
+                                    canvas(
+                                        |bounds, window, _| {
+                                            window
+                                                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                                        },
+                                        move |_, hitbox, window, cx| {
+                                            if hitbox.is_hovered(window) {
+                                                let position = window.mouse_position();
+                                                let cursor = cursor_owner
+                                                    .read(cx)
+                                                    .time_selection_handle_cursor(
+                                                        f32::from(position.x),
+                                                        f32::from(position.y),
+                                                        scale_factor,
                                                     );
-                                                }
-                                            },
-                                        )
-                                        .absolute()
-                                        .inset_0()
-                                    },
-                                ))
+                                                window.set_cursor_style(cursor, &hitbox);
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .inset_0()
+                                }))
                                 .hover(move |style| {
                                     style.bg(rgb(theme::color_in(
                                         active_theme,

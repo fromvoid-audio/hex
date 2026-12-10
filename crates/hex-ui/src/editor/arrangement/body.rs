@@ -39,9 +39,23 @@ impl EditorView {
             .map(|state| self.visible_viewport(state.timeline_frames));
         let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let measure_entity = cx.entity();
+        let prepaint_entity = measure_entity.clone();
         body = body.child(
             canvas(
-                move |bounds, window, _| {
+                move |bounds, window, cx| {
+                    let mask = window.content_mask().bounds;
+                    let visible_bounds = clip_bounds_to_mask(bounds, mask);
+                    prepaint_entity.update(cx, |view, _| {
+                        view.timeline_caches.arrangement_bounds =
+                            Some(crate::editor::drag::LaneBounds {
+                                left: f32::from(visible_bounds.origin.x),
+                                width: f32::from(visible_bounds.size.width).max(0.0),
+                                top: f32::from(visible_bounds.origin.y),
+                                height: f32::from(visible_bounds.size.height).max(0.0),
+                            });
+                        view.timeline_caches.arrangement_bounds_epoch =
+                            view.timeline_caches.drag_layout_generation;
+                    });
                     if let Some(viewport) = playhead_viewport
                         && let Ok(mut slots) = playhead_slots.try_borrow_mut()
                     {
@@ -51,14 +65,13 @@ impl EditorView {
                             top: f32::from(bounds.origin.y),
                             height: f32::from(bounds.size.height),
                         });
-                        slots.arrangement_body_clip = Some(window.content_mask().bounds);
+                        slots.arrangement_body_clip = Some(mask);
                         slots.arrangement_header_width = header_width;
                         slots.arrangement_viewport = Some(viewport);
                     }
                 },
                 move |bounds, _, window, cx| {
                     let mask = window.content_mask().bounds;
-                    let visible_bounds = clip_bounds_to_mask(bounds, mask);
                     let hit_bounds = clip_timeline_hit_bounds(bounds, mask);
                     measure_entity.update(cx, |view, cx| {
                         if view.clip_paint_held() && view.focus.is_focused(window) {
@@ -70,15 +83,6 @@ impl EditorView {
                                 gpui::CursorStyle::Crosshair,
                             );
                         }
-                        view.timeline_caches.arrangement_bounds =
-                            Some(crate::editor::drag::LaneBounds {
-                                left: f32::from(visible_bounds.origin.x),
-                                width: f32::from(visible_bounds.size.width).max(0.0),
-                                top: f32::from(visible_bounds.origin.y),
-                                height: f32::from(visible_bounds.size.height).max(0.0),
-                            });
-                        view.timeline_caches.arrangement_bounds_epoch =
-                            view.timeline_caches.drag_layout_generation;
                         view.track_reorder_painted();
                     });
                     let zoom_entity = measure_entity.clone();
@@ -268,7 +272,13 @@ impl EditorView {
                                 cx.notify();
                                 return true;
                             }
-                            if view.pointer_hits_priority_clip_control(x, y, event.modifiers.alt) {
+                            view.interaction.option_held = event.modifiers.alt;
+                            if view.pointer_hits_priority_clip_control(
+                                x,
+                                y,
+                                event.modifiers.alt,
+                                window.scale_factor(),
+                            ) {
                                 return false;
                             }
                             if event.click_count == 2
