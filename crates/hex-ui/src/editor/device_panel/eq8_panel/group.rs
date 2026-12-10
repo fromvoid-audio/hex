@@ -273,6 +273,37 @@ pub(in crate::editor::device_panel) fn event(
 }
 
 pub(super) fn disable(view: &mut EditorView, device: DeviceId, cx: &mut Context<EditorView>) {
+    set_selected_enabled(view, device, Some(false), cx);
+}
+
+/// Toggles band enable uniformly on the EQ8 panel's selected band(s) in one
+/// atomic parameter-snapshot gesture, returning `true` when consumed.
+pub(in crate::editor::device_panel) fn toggle_selected_bands_enabled(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    apply: bool,
+) -> bool {
+    let mask = view
+        .device_panel
+        .eq8_panels
+        .get(&device)
+        .map_or(0, selection::mask);
+    if mask == 0 {
+        return false;
+    }
+    if apply {
+        set_selected_enabled(view, device, None, cx);
+    }
+    true
+}
+
+fn set_selected_enabled(
+    view: &mut EditorView,
+    device: DeviceId,
+    target_enabled: Option<bool>,
+    cx: &mut Context<EditorView>,
+) {
     if view.selection_delete_blocked() || !finalize_controls(view, cx) {
         return;
     }
@@ -289,7 +320,6 @@ pub(super) fn disable(view: &mut EditorView, device: DeviceId, cx: &mut Context<
     };
     let bank = bank(view, device, &metadata);
     let mut initial = Vec::with_capacity(BAND_COUNT);
-    let mut disabled = Vec::with_capacity(BAND_COUNT);
     for band in 0..BAND_COUNT {
         if mask & (1 << band) == 0 {
             continue;
@@ -299,15 +329,23 @@ pub(super) fn disable(view: &mut EditorView, device: DeviceId, cx: &mut Context<
             return;
         };
         initial.push((id, current));
-        disabled.push((id, ParameterValue::Bool(false)));
     }
+    let next_enabled = target_enabled.unwrap_or_else(|| {
+        !initial
+            .iter()
+            .any(|(_, current)| *current == ParameterValue::Bool(true))
+    });
+    let updated: Vec<_> = initial
+        .iter()
+        .map(|&(id, _)| (id, ParameterValue::Bool(next_enabled)))
+        .collect();
     let result = DeviceParameterSnapshot::new(&initial)
         .map_err(|_| "eq8 group parameters unavailable")
         .and_then(|initial| {
-            let disabled = DeviceParameterSnapshot::new(&disabled)
+            let updated = DeviceParameterSnapshot::new(&updated)
                 .map_err(|_| "eq8 group parameters unavailable")?;
             view.begin_device_snapshot_gesture(device, initial)?;
-            let result = view.device_panel.gesture.finish_snapshot(disabled);
+            let result = view.device_panel.gesture.finish_snapshot(updated);
             if result.is_err() {
                 let _ = view.cancel_device_gesture();
             } else {

@@ -55,6 +55,7 @@ pub(super) use actions::{
     graph_for_test, nested_pair_begin_for_test, queued_scrolls_for_test, selection_for_test,
     spectrum_intent_for_test,
 };
+pub(super) use interaction::toggle_selected_nodes_enabled;
 use interaction::{
     handle_event, marquee_event, reconcile_creation, remove_nodes, update_creation_node,
 };

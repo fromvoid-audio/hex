@@ -624,7 +624,8 @@ impl Render for DeviceOverlaysView {
         // Track a non-tab-stop container focus handle so EditorView recognizes
         // focused sibling ResponseGraphs as mounted editor surfaces and routes
         // Spacebar transport toggles, `\` track-mute toggles, `s`/`shift+s`
-        // track-solo toggles, and A/B comparison shortcuts cleanly.
+        // track-solo toggles, A/B comparison shortcuts, and `/` EQ node
+        // activation toggles cleanly.
         let mut container = div()
             .absolute()
             .inset_0()
@@ -636,6 +637,7 @@ impl Render for DeviceOverlaysView {
                             || view.handle_mute_key_down(event, window, cx)
                             || view.handle_solo_key_down(event, window, cx)
                             || view.handle_device_comparison_key_down(event, window, cx)
+                            || view.handle_eq_node_activation_key_down(event, window, cx)
                     })
                     .unwrap_or(false);
                 if handled {

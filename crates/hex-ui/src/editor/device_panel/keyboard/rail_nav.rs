@@ -574,3 +574,83 @@ pub(in super::super) fn card(
             }),
         )
 }
+
+impl EditorView {
+    /// Route plain `/` in capture phase to enable/disable selected EQ or EQ8
+    /// nodes when their response graph has focus (whether mounted inline or in
+    /// the sibling `DeviceOverlaysView`), leaving card-level `/` bypass intact
+    /// when no EQ node is selected or focus is outside the graph.
+    pub(in crate::editor) fn handle_eq_node_activation_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.keystroke.key != "/" || event.keystroke.modifiers != gpui::Modifiers::default() {
+            return false;
+        }
+        if !self.audio_detail.clip_view_open
+            || !self.device_panel.active
+            || self.selection_delete_blocked()
+            || self.has_strict_blocking_modal()
+            || self.interaction.focal_delete.key_hold.is_some()
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_text_input") || context.contains("hex_text_editing")
+            })
+            || self.device_panel.has_pending_text_edit(cx)
+            || super::super::source_naming(self)
+        {
+            return false;
+        }
+        let Some(owner) = self.device_panel.owner else {
+            return false;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if selected_owner(self, state) != Some(owner) {
+            return false;
+        }
+        let focused_in_panel = |device: DeviceId, handle: gpui::FocusHandle| {
+            (handle.is_focused(window) || handle.contains_focused(window, cx))
+                && crate::editor::device_action_owner::device_in_panel(
+                    owner,
+                    &state.project,
+                    device,
+                    NativeDeviceClass::Effect,
+                )
+                .is_some()
+        };
+        let eq_device = self
+            .device_panel
+            .eq_panels
+            .iter()
+            .find_map(|(&device, panel)| {
+                focused_in_panel(device, panel.entity_focus_handle(cx)).then_some(device)
+            });
+        if let Some(device) = eq_device {
+            return super::super::eq_panel::toggle_selected_nodes_enabled(
+                self,
+                cx,
+                device,
+                !event.is_held,
+            );
+        }
+        let eq8_device = self
+            .device_panel
+            .eq8_graphs
+            .iter()
+            .find_map(|(&device, graph)| {
+                focused_in_panel(device, graph.entity_focus_handle(cx)).then_some(device)
+            });
+        if let Some(device) = eq8_device {
+            return super::super::eq8_panel::toggle_selected_bands_enabled(
+                self,
+                cx,
+                device,
+                !event.is_held,
+            );
+        }
+        false
+    }
+}
