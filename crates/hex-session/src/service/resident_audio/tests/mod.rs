@@ -54,6 +54,7 @@ struct Observed {
     switch_peaks: Mutex<Vec<(u64, f32)>>,
     keyboard_publications: AtomicUsize,
     effect_compilations: AtomicUsize,
+    incremental_vst3_reuse: Mutex<Option<Result<bool, String>>>,
     reloaded_devices: Mutex<Vec<Option<u64>>>,
     plugin_preparations: AtomicUsize,
     plugin_ready: AtomicBool,
@@ -155,6 +156,18 @@ impl WorkerAudioSink for OfflineSink {
         hex_engine::AudioCandidateEffects::with_host_definitions(&[], prepare)
             .map(Some)
             .map_err(|error| error.to_string())
+    }
+    fn can_reuse_resident_effects_for_incremental(
+        &mut self,
+        _input: ResidentEffectPreparation<'_>,
+        _current: &PreparedRevision,
+    ) -> Result<bool, String> {
+        self.observed
+            .incremental_vst3_reuse
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Ok(false))
     }
     fn resident_publication_enabled(&self) -> bool {
         true

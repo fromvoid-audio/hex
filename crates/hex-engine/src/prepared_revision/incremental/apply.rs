@@ -56,13 +56,19 @@ pub(super) fn prepare_arrangement_midi(
         let foreign_limits = compiled
             .foreign_instrument
             .as_ref()
-            .filter(|node| !node.bypassed)
+            .filter(|node| !node.bypassed || node.automation.has_host_bypass())
             .map(|_| crate::mutable_instrument::authored_gate::FOREIGN_GATE_LIMITS);
 
         let (prepared_instrument, mutable_limits): (
             Option<Arc<dyn hex_lattice::PreparedNativeInstrument>>,
             Option<crate::midi_compile::MutableInstrumentLimits>,
-        ) = if let Some(device) = track.instrument().filter(|d| !d.bypassed()) {
+        ) = if let Some(device) = track.instrument().filter(|d| {
+            !d.bypassed()
+                || matches!(
+                    d.state().type_id(),
+                    VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID
+                )
+        }) {
             if matches!(
                 device.state().type_id(),
                 VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID

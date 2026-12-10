@@ -67,6 +67,7 @@ impl PreparedRevision {
         if previous_revision.gain_recording_track.is_some()
             || previous_revision.native_parameter_input.is_some()
             || previous_revision.scalar_automation.is_some()
+            || !previous_revision.foreign_automation.is_empty()
         {
             return Ok(None);
         }
@@ -1368,6 +1369,197 @@ mod tests {
             .unwrap()
             .is_none(),
             "send_lanes change must fall back to full compilation"
+        );
+    }
+
+    #[test]
+    fn incremental_solo_and_mute_preserve_vst3_bindings_and_foreign_program_history() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track_a) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "vst3 track".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track a");
+        };
+        let Created::Track(track_b) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "other track".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track b");
+        };
+        let vst3_state =
+            hex_lattice_contract::NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1, 2, 3, 4])
+                .unwrap();
+        let Created::Device(vst3_device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: track_a,
+                before: None,
+                state: vst3_state,
+            }))
+            .unwrap()
+        else {
+            panic!("vst3 device");
+        };
+        let empty = BTreeMap::new();
+        let table = Arc::new(SineTable::new());
+        let owner = crate::ProcessorChainOwner::Track(track_a.value());
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root: 1,
+            instance: vst3_device.value(),
+            graph: 1,
+            epoch: 1,
+        };
+        struct Vst3Fixture {
+            identity: hex_lattice::ProcessorInstanceIdentity,
+            binding: hex_lattice_contract::ForeignProcessorBinding,
+        }
+        impl NativeDeviceMetadata for Vst3Fixture {
+            fn type_id(&self) -> hex_lattice_contract::DeviceTypeId {
+                VST3_DEVICE_TYPE_ID
+            }
+            fn state_version(&self) -> u32 {
+                1
+            }
+            fn descriptors(&self) -> &'static [hex_lattice_contract::ParameterDescriptor] {
+                &[]
+            }
+            fn default_state(
+                &self,
+            ) -> Result<
+                hex_lattice_contract::NativeDeviceState,
+                hex_lattice_contract::DeviceContractError,
+            > {
+                hex_lattice_contract::NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1])
+            }
+            fn migrate_state(
+                &self,
+                state: &hex_lattice_contract::NativeDeviceState,
+            ) -> Result<
+                hex_lattice_contract::NativeDeviceState,
+                hex_lattice_contract::DeviceContractError,
+            > {
+                Ok(state.clone())
+            }
+            fn read_parameter(
+                &self,
+                _: &hex_lattice_contract::NativeDeviceState,
+                _: hex_lattice_contract::ParameterId,
+            ) -> Result<
+                hex_lattice_contract::ParameterValue,
+                hex_lattice_contract::DeviceContractError,
+            > {
+                Err(hex_lattice_contract::DeviceContractError::UnknownParameter)
+            }
+            fn patch_parameter(
+                &self,
+                _: &hex_lattice_contract::NativeDeviceState,
+                _: hex_lattice_contract::ParameterId,
+                _: hex_lattice_contract::ParameterValue,
+            ) -> Result<
+                hex_lattice_contract::NativeDeviceState,
+                hex_lattice_contract::DeviceContractError,
+            > {
+                Err(hex_lattice_contract::DeviceContractError::UnknownParameter)
+            }
+        }
+        impl hex_lattice::NativeDeviceDefinition for Vst3Fixture {
+            fn prepare_matrix(
+                &self,
+                _: &hex_lattice_contract::NativeDeviceState,
+            ) -> Result<hex_lattice::StereoMatrix, hex_lattice_contract::DeviceContractError>
+            {
+                Ok(hex_lattice::StereoMatrix::identity())
+            }
+            fn prepare_instance_runtime_factory(
+                &self,
+                identity: hex_lattice::ProcessorInstanceIdentity,
+                _: &hex_lattice_contract::NativeDeviceState,
+                _: &hex_lattice::DevicePreparationContext<'_>,
+            ) -> Result<
+                Option<hex_lattice::PreparedProcessorFactory>,
+                hex_lattice_contract::DeviceContractError,
+            > {
+                if identity != self.identity {
+                    return Ok(None);
+                }
+                let foreign = hex_lattice::foreign::PreparedForeignProcessor::new(16, 0, 16)?
+                    .with_binding(self.binding)?;
+                Ok(Some(hex_lattice::PreparedProcessorFactory::Foreign(
+                    foreign,
+                )))
+            }
+        }
+        let fixture = Vst3Fixture {
+            identity: hex_lattice::ProcessorInstanceIdentity::new(owner, vst3_device.value())
+                .unwrap(),
+            binding,
+        };
+        let base_project = editor.project_arc();
+        let base_rev =
+            crate::AudioCandidateEffects::with_host_definitions(&[&fixture], |effects| {
+                effects.prepare_semantic_revision(
+                    &base_project,
+                    &empty,
+                    Arc::clone(&table),
+                    None,
+                    &Default::default(),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            base_rev.compiled_vst3_device_state(owner, false, vst3_device.value()),
+            Some(crate::CompiledVst3DeviceState::Foreign(binding))
+        );
+        assert_eq!(base_rev.arrangement_vst3_binding_count(), 1);
+
+        // Solo and mute edits take the incremental path, reuse the SignalGraph
+        // and VST3 binding, and survive `with_foreign_program_history_from`.
+        editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                track: track_b,
+                exclusive: true,
+            }))
+            .unwrap();
+        let solo_project = editor.project_arc();
+        let solo_inc =
+            PreparedRevision::try_prepare_incremental(&base_project, &solo_project, &base_rev)
+                .unwrap()
+                .expect("solo edit with unchanged VST3 must use incremental fast-path");
+        let solo_inc = solo_inc
+            .with_foreign_program_history_from(&base_rev, |_| {
+                crate::ForeignProgramFrontier::Unknown
+            })
+            .expect("incremental solo revision must retain foreign program history");
+        assert_eq!(
+            solo_inc.compiled_vst3_device_state(owner, false, vst3_device.value()),
+            Some(crate::CompiledVst3DeviceState::Foreign(binding))
+        );
+        assert_eq!(solo_inc.arrangement_vst3_binding_count(), 1);
+        assert!(solo_inc.arrangement().tracks()[0].mix.muted());
+        assert!(!solo_inc.arrangement().tracks()[1].mix.muted());
+        assert!(Arc::ptr_eq(
+            &solo_inc.arrangement().tracks()[0].device_chain,
+            &base_rev.arrangement().tracks()[0].device_chain
+        ));
+
+        // Bypassing the VST3 device itself must still fall back to full compile.
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass {
+                    device: vst3_device,
+                },
+            ))
+            .unwrap();
+        let bypass_project = editor.project_arc();
+        assert!(
+            PreparedRevision::try_prepare_incremental(&solo_project, &bypass_project, &solo_inc)
+                .unwrap()
+                .is_none(),
+            "VST3 bypass change must fall back to full compilation"
         );
     }
 }

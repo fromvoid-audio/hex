@@ -22,6 +22,7 @@ mod powered_off;
 mod prepare;
 mod queries;
 pub(crate) mod wave_precompute;
+pub use foreign_programs::CompiledVst3DeviceState;
 use hex_project::{
     AssetId, Device, DeviceId, MAX_CLIPS, MAX_DEVICES_PER_TRACK, MAX_TRACKS, MidiSourceIdentity,
     Project, TrackId,

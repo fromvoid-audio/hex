@@ -923,4 +923,75 @@ mod pool_reclamation_tests {
         // Offline compilation without an active audio control keeps preserving.
         assert!(!plugins.refuse_unavailable_fallback(check(false, false)));
     }
+
+    #[test]
+    fn can_reuse_for_incremental_guards_reopen_and_in_flight_lifecycle_states() {
+        let service = hex_session::service::Service::new(48_000, 8, 1024).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let initial = loop {
+            match service.try_event() {
+                Ok(event) => break event,
+                Err(_) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "service init timed out"
+                    );
+                    std::thread::yield_now();
+                }
+            }
+        };
+        let snapshot = initial.state.canonical_audio_source.as_ref().unwrap();
+        let context = snapshot.context();
+        let prepared = PreparedRevision::prepare(
+            &initial.state.project,
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap();
+
+        // Pending reopen for this document generation must refuse immediately.
+        let mut plugins = Plugins {
+            reopen: Some(Reopen::pending_for_test(context)),
+            ..Plugins::default()
+        };
+        let err = plugins
+            .can_reuse_for_incremental(
+                None,
+                snapshot.effect_preparation(),
+                Some(snapshot),
+                None,
+                &prepared,
+            )
+            .unwrap_err();
+        assert!(err.contains("vst3 state restoration is pending"));
+
+        // Without reopen, an in-flight edit or missing output control must
+        // conservatively return Ok(false) so the caller runs full compilation.
+        plugins.reopen = None;
+        plugins.edit = Some(context);
+        assert!(
+            !plugins
+                .can_reuse_for_incremental(
+                    None,
+                    snapshot.effect_preparation(),
+                    Some(snapshot),
+                    None,
+                    &prepared,
+                )
+                .unwrap()
+        );
+        plugins.edit = None;
+        assert!(
+            !plugins
+                .can_reuse_for_incremental(
+                    None,
+                    snapshot.effect_preparation(),
+                    Some(snapshot),
+                    None,
+                    &prepared,
+                )
+                .unwrap()
+        );
+    }
 }

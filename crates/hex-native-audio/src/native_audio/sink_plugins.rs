@@ -423,6 +423,25 @@ impl NativeAudioSink {
         )
     }
 
+    pub(super) fn sink_can_reuse_resident_effects_for_incremental(
+        &mut self,
+        input: hex_session::service::ResidentEffectPreparation<'_>,
+        current: &hex_engine::PreparedRevision,
+    ) -> Result<bool, String> {
+        let powered_off = self
+            .desired
+            .as_ref()
+            .map(|source| source.context())
+            .and_then(|context| self.applied_powered_off(context));
+        self.plugins.can_reuse_for_incremental(
+            self.output.as_mut(),
+            input,
+            self.desired.as_deref(),
+            powered_off,
+            current,
+        )
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn sink_prepare_verified_effects(
         &mut self,

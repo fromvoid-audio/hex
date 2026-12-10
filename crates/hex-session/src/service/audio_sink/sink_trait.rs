@@ -364,6 +364,23 @@ pub trait WorkerAudioSink: Send {
     ) -> Result<Option<PreparedRevision>, String> {
         Ok(None)
     }
+    /// Check whether the host's already-prepared VST3 effect/instrument nodes
+    /// in `current` remain valid, healthy, and directly reusable for an
+    /// incremental revision whose VST3 devices, topology, states, and timing
+    /// are unchanged.
+    ///
+    /// Returns `Ok(true)` only when no reopen, pending operation, degradation,
+    /// or source mismatch requires full hosted effect compilation. Returns
+    /// `Ok(false)` to fall back to the full compiler, and `Err(_)` only when an
+    /// active host gate (such as pending VST3 state restoration) must refuse
+    /// the edit immediately.
+    fn can_reuse_resident_effects_for_incremental(
+        &mut self,
+        _input: ResidentEffectPreparation<'_>,
+        _current: &PreparedRevision,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Describe saved hosted effects for editor compilation before a new
     /// output exists. No native admission or audible substitution is authorized.
     fn prepare_saved_verified_effects(

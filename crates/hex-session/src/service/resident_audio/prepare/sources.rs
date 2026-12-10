@@ -35,8 +35,11 @@ impl Inputs<'_> {
         let Some((source, explicit_tuning)) = tuning_source else {
             return Ok(None);
         };
-        if explicit_tuning || project_has_vst3_devices(source) || project_has_vst3_devices(project)
-        {
+        if explicit_tuning {
+            return Ok(None);
+        }
+        let has_vst3 = project_has_vst3_devices(source) || project_has_vst3_devices(project);
+        if has_vst3 && self.admission.preview.is_some() {
             return Ok(None);
         }
         crate::device_comparison::validate_project(project)?;
@@ -45,44 +48,52 @@ impl Inputs<'_> {
         else {
             return Ok(None);
         };
-        let mut pending = Some(prepared);
-        let mut invoked = false;
-        let mut compile = |_effects: &hex_engine::AudioCandidateEffects<'_, '_>| {
-            if invoked {
-                return Err(hex_engine::Invalid(
-                    "host effect compiler was invoked more than once",
-                ));
-            }
-            invoked = true;
-            pending
-                .take()
-                .ok_or(hex_engine::Invalid("incremental revision already consumed"))
+        let effect_input = ResidentEffectPreparation {
+            import_cancellation: None,
+            project,
+            context,
+            restoring_plugin_state: self.restoring_plugin_state,
+            preparing_edit: self.preparing_edit,
+            reload_plugin_device: self.reload_plugin_device,
+            power_on: self.power_on,
+            running_power_off: self.running_power_off,
+            hosted_move: self.hosted_move,
         };
-        let hosted = sink
-            .prepare_resident_effects(
-                ResidentEffectPreparation {
-                    import_cancellation: None,
-                    project,
-                    context,
-                    restoring_plugin_state: self.restoring_plugin_state,
-                    preparing_edit: self.preparing_edit,
-                    reload_plugin_device: self.reload_plugin_device,
-                    power_on: self.power_on,
-                    running_power_off: self.running_power_off,
-                    hosted_move: self.hosted_move,
-                },
-                &mut compile,
-            )
-            .map_err(SessionError::NativeAudio)?;
-        let prepared = match (hosted, invoked) {
-            (Some(prepared), true) => prepared,
-            (None, false) => pending
-                .take()
-                .ok_or(SessionError::Invalid("incremental revision missing"))?,
-            _ => {
-                return Err(SessionError::Invalid(
-                    "host effect compiler result differs from its invocation",
-                ));
+        let prepared = if has_vst3 {
+            if !sink
+                .can_reuse_resident_effects_for_incremental(effect_input, &current.prepared)
+                .map_err(SessionError::NativeAudio)?
+            {
+                return Ok(None);
+            }
+            prepared
+        } else {
+            let mut pending = Some(prepared);
+            let mut invoked = false;
+            let mut compile = |_effects: &hex_engine::AudioCandidateEffects<'_, '_>| {
+                if invoked {
+                    return Err(hex_engine::Invalid(
+                        "host effect compiler was invoked more than once",
+                    ));
+                }
+                invoked = true;
+                pending
+                    .take()
+                    .ok_or(hex_engine::Invalid("incremental revision already consumed"))
+            };
+            let hosted = sink
+                .prepare_resident_effects(effect_input, &mut compile)
+                .map_err(SessionError::NativeAudio)?;
+            match (hosted, invoked) {
+                (Some(prepared), true) => prepared,
+                (None, false) => pending
+                    .take()
+                    .ok_or(SessionError::Invalid("incremental revision missing"))?,
+                _ => {
+                    return Err(SessionError::Invalid(
+                        "host effect compiler result differs from its invocation",
+                    ));
+                }
             }
         };
         let held = sink.native_sampler_hold();
