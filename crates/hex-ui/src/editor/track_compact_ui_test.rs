@@ -340,6 +340,7 @@ fn compact_rows_preserve_canonical_titles_selection_and_restore_body_on_expansio
             f32::from(audio.center().x),
             f32::from(audio.center().y),
             false,
+            1.0,
         ));
         assert_eq!(view.selected_clip_ids(), f.clips);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);

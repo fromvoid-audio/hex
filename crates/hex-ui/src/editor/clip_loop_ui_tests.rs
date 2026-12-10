@@ -1201,6 +1201,40 @@ fn option_repeat_edge_has_priority_over_a_covering_time_selection(cx: &mut TestA
                 loop_handles::audio_repeats(project.clip(f.clip).unwrap())
             });
         });
+
+        // Once repeating, hovering and dragging the top-third first-boundary
+        // loop handle under a covering time selection keeps its resize cursor
+        // and drags the repeat boundary instead of moving the time range.
+        let cycle = f
+            .visual
+            .debug_bounds(selector(&f, "cycle"))
+            .expect("first-boundary handle")
+            .center();
+        f.visual
+            .simulate_mouse_move(cycle, None, Modifiers::default());
+        f.visual.run_until_parked();
+        assert_eq!(
+            f.visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::ResizeLeftRight),
+            "first-boundary handle keeps resize cursor over covering time selection (midi={midi}, boundary={boundary})"
+        );
+        let cycle_target = drag(&mut f, "cycle", -24.0, Modifiers::default());
+        f.editor.read_with(&f.visual, |view, _| {
+            assert!(
+                view.interaction.time_selection_gesture.is_none()
+                    && view.interaction.time_range_move_gesture.is_none(),
+                "first-boundary drag must win over covering time selection (midi={midi})"
+            );
+            assert!(if midi {
+                view.midi_editor.active_trim_drag.is_some()
+            } else {
+                view.interaction.active_trim_drag.is_some()
+            });
+        });
+        f.visual
+            .simulate_mouse_up(cycle_target, MouseButton::Left, Modifiers::default());
+        f.visual.run_until_parked();
+        pump(&f.editor, &mut f.visual);
     }
 }
 
