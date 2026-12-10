@@ -125,6 +125,13 @@ impl EditorView {
             self.defer_toggle_play(start_frame, TogglePlayTarget::DeviceProposal { output });
             return;
         }
+        if !matches!(action, arrangement_seek::ToggleAction::Pause)
+            && self.audio_publication_pending()
+            && self.can_defer_toggle_play_for_inflight_publication()
+        {
+            self.defer_toggle_play(start_frame, TogglePlayTarget::Publication);
+            return;
+        }
         match action {
             arrangement_seek::ToggleAction::Pause => self.pause_from_play_toggle(),
             arrangement_seek::ToggleAction::PlayFrom(frame) => {
@@ -184,14 +191,29 @@ impl EditorView {
     }
 
     pub(super) fn defer_toggle_play(&mut self, frame: u64, target: TogglePlayTarget) {
+        self.defer_toggle_play_with_retries(frame, target, super::MAX_PLAY_START_BUSY_RETRIES);
+    }
+
+    pub(super) fn defer_toggle_play_with_retries(
+        &mut self,
+        frame: u64,
+        target: TogglePlayTarget,
+        busy_retries_remaining: u8,
+    ) {
         self.audio_pub.deferred_toggle_play = Some(DeferredTogglePlay {
             frame,
             generation: self.project_generation,
             target,
+            busy_retries_remaining,
         });
         self.status = "applying audio update · playback starts when ready".into();
         user_errors::clear_stale_playback_unavailable_error(&mut self.error);
         self.wake_poll();
+    }
+
+    pub(super) fn record_play_start_retry(&mut self, ticket: u64, frame: u64) {
+        self.audio_pub
+            .record_play_start_retry(ticket, self.project_generation, frame);
     }
 
     pub(super) fn pause_from_play_toggle(&mut self) {
@@ -201,6 +223,7 @@ impl EditorView {
         }
         self.recording.mode.disarm_normal_record();
         self.audio_pub.deferred_toggle_play = None;
+        self.audio_pub.pending_play_start_retry = None;
         self.audio_pub.deferred_metadata_seek = None;
         #[cfg(test)]
         {

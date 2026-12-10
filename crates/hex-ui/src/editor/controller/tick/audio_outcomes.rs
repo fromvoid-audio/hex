@@ -20,6 +20,7 @@ impl EditorView {
             audio.control.stop();
             self.audio_pub.pending_audio_commands.clear();
             self.audio_pub.pending_seek_ticket = None;
+            self.audio_pub.pending_play_start_retry = None;
             self.audio_pub.pending_metronome_ticket = None;
             self.session_grid.pending_session_ticket = None;
             self.audio_pub.play_intent.clear();
@@ -65,15 +66,23 @@ impl EditorView {
                     if matches!(pending.action, PlaybackAction::SetMetronome(_)) {
                         self.audio_pub.pending_metronome_ticket = Some(ticket);
                     }
-                    if matches!(
-                        pending.action,
+                    match pending.action {
                         PlaybackAction::Transport(
-                            PlaybackCommand::Seek(_)
-                                | PlaybackCommand::PlayFrom(_)
-                                | PlaybackCommand::PlayFromWithNoteChase { .. }
-                        )
-                    ) {
-                        self.audio_pub.pending_seek_ticket = Some(ticket);
+                            PlaybackCommand::PlayFrom(frame)
+                            | PlaybackCommand::PlayFromWithNoteChase { frame, .. },
+                        ) => {
+                            self.audio_pub.pending_seek_ticket = Some(ticket);
+                            self.audio_pub.record_play_start_retry(
+                                ticket,
+                                self.project_generation,
+                                frame,
+                            );
+                        }
+                        PlaybackAction::Transport(PlaybackCommand::Seek(_)) => {
+                            self.audio_pub.pending_seek_ticket = Some(ticket);
+                            self.audio_pub.pending_play_start_retry = None;
+                        }
+                        _ => {}
                     }
                     if matches!(
                         pending.action,
@@ -123,8 +132,18 @@ impl EditorView {
                     self.audio_pub.pending_metronome_ticket = None;
                     visible_change = true;
                 }
+                let mut retried_busy_play = false;
                 if self.audio_pub.pending_seek_ticket == Some(receipt.ticket) {
                     self.audio_pub.pending_seek_ticket = None;
+                    let retry_candidate =
+                        self.audio_pub
+                            .pending_play_start_retry
+                            .take()
+                            .filter(|retry| {
+                                retry.ticket == receipt.ticket
+                                    && retry.generation == self.project_generation
+                                    && retry.retries_remaining > 0
+                            });
                     visible_change = true;
                     match receipt.outcome {
                         hex_audio::prepared::ActionOutcome::Applied => {
@@ -134,10 +153,32 @@ impl EditorView {
                         hex_audio::prepared::ActionOutcome::Rejected(
                             hex_engine::PlaybackActionRejection::StreamActionCancelled,
                         ) => {}
+                        hex_audio::prepared::ActionOutcome::Rejected(
+                            hex_engine::PlaybackActionRejection::StreamActionBusy,
+                        ) if retry_candidate.is_some()
+                            && !actual_playing
+                            && !self.persistence.opening_project
+                            && !self.persistence.close_prompt_open =>
+                        {
+                            if let Some(retry) = retry_candidate {
+                                self.defer_toggle_play_with_retries(
+                                    retry.frame,
+                                    crate::editor::TogglePlayTarget::Publication,
+                                    retry.retries_remaining - 1,
+                                );
+                                retried_busy_play = true;
+                            }
+                        }
                         _ => {
                             replace_status(&mut self.status, "seek was not applied");
                         }
                     }
+                } else if self
+                    .audio_pub
+                    .pending_play_start_retry
+                    .is_some_and(|retry| retry.ticket == receipt.ticket)
+                {
+                    self.audio_pub.pending_play_start_retry = None;
                 }
                 let (pending, result) = reconcile_session_receipt(
                     self.session_grid.pending_session_ticket,
@@ -164,23 +205,25 @@ impl EditorView {
                     }
                     None => {}
                 }
-                match receipt.outcome {
-                    hex_audio::prepared::ActionOutcome::Rejected(
-                        hex_engine::PlaybackActionRejection::StreamActionCancelled,
-                    ) => {}
-                    hex_audio::prepared::ActionOutcome::Rejected(reason) => {
-                        if !action_errors.is_empty() {
-                            action_errors.push_str(" · ");
+                if !retried_busy_play {
+                    match receipt.outcome {
+                        hex_audio::prepared::ActionOutcome::Rejected(
+                            hex_engine::PlaybackActionRejection::StreamActionCancelled,
+                        ) => {}
+                        hex_audio::prepared::ActionOutcome::Rejected(reason) => {
+                            if !action_errors.is_empty() {
+                                action_errors.push_str(" · ");
+                            }
+                            action_errors.push_str(reason.message());
                         }
-                        action_errors.push_str(reason.message());
-                    }
-                    hex_audio::prepared::ActionOutcome::Interrupted => {
-                        if !action_errors.is_empty() {
-                            action_errors.push_str(" · ");
+                        hex_audio::prepared::ActionOutcome::Interrupted => {
+                            if !action_errors.is_empty() {
+                                action_errors.push_str(" · ");
+                            }
+                            action_errors.push_str("audio action interrupted");
                         }
-                        action_errors.push_str("audio action interrupted");
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
             if outcome_failure.is_some() {
@@ -283,6 +326,7 @@ impl EditorView {
             self.audio_pub.pending_metronome_ticket = None;
             self.session_grid.pending_session_ticket = None;
             self.audio_pub.pending_seek_ticket = None;
+            self.audio_pub.pending_play_start_retry = None;
             self.audio_pub.deferred_toggle_play = None;
             self.audio_pub.deferred_metadata_seek = None;
             self.audio_pub.play_intent.clear();
@@ -299,6 +343,7 @@ impl EditorView {
             self.audio_pub.pending_audio_commands.clear();
             self.audio_pub.pending_metronome_ticket = None;
             self.audio_pub.pending_seek_ticket = None;
+            self.audio_pub.pending_play_start_retry = None;
             self.session_grid.pending_session_ticket = None;
             self.audio_pub.deferred_toggle_play = None;
             self.audio_pub.deferred_metadata_seek = None;

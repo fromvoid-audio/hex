@@ -361,6 +361,8 @@ pub(in crate::editor) struct AudioPublicationState {
     pub(in crate::editor) pending_audio_commands:
         std::collections::VecDeque<super::PendingPlaybackAction>,
     pub(in crate::editor) pending_seek_ticket: Option<u64>,
+    pub(in crate::editor) pending_play_start_retry: Option<super::PendingPlayStartRetry>,
+    pub(in crate::editor) next_play_start_retries: Option<u8>,
     pub(in crate::editor) pending_metronome_ticket: Option<u64>,
     pub(in crate::editor) playback_candidates: std::collections::VecDeque<super::PlaybackCandidate>,
     pub(in crate::editor) audible_playback: Option<super::PlaybackCandidate>,
@@ -410,6 +412,8 @@ impl AudioPublicationState {
             pending_resident_publication: None,
             pending_audio_commands: std::collections::VecDeque::new(),
             pending_seek_ticket: None,
+            pending_play_start_retry: None,
+            next_play_start_retries: None,
             pending_metronome_ticket: None,
             playback_candidates: std::collections::VecDeque::new(),
             audible_playback: None,
@@ -423,6 +427,24 @@ impl AudioPublicationState {
             observed_rejected_action: 0,
             observed_rejected_revision: 0,
         }
+    }
+
+    pub(in crate::editor) fn record_play_start_retry(
+        &mut self,
+        ticket: u64,
+        generation: u64,
+        frame: u64,
+    ) {
+        let retries_remaining = self
+            .next_play_start_retries
+            .take()
+            .unwrap_or(super::MAX_PLAY_START_BUSY_RETRIES);
+        self.pending_play_start_retry = Some(super::PendingPlayStartRetry {
+            ticket,
+            generation,
+            frame,
+            retries_remaining,
+        });
     }
 }
 
