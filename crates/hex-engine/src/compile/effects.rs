@@ -18,6 +18,19 @@ pub(crate) struct CompiledEffectPlan {
     pub(crate) device_chain: Vec<hex_lattice::PreparedRuntimeInstance>,
 }
 
+/// Previous compiled chain available for incremental reuse.
+///
+/// Unchanged foreign devices can always be reused by identity and state match;
+/// when `devices` is also supplied, unchanged native sibling devices at the
+/// same chain position reuse their existing `PreparedRuntimeInstance` (and
+/// `Arc<NativeDeviceState>` / `Arc<PreparedProcessorFactory>`) directly so
+/// callback handoff keeps `Arc::ptr_eq`.
+#[derive(Clone, Copy)]
+pub(crate) struct PreviousEffectChain<'a> {
+    pub(crate) devices: Option<&'a [hex_project::Device]>,
+    pub(crate) instances: &'a [hex_lattice::PreparedRuntimeInstance],
+}
+
 pub(crate) fn compile_device_effects(
     track: &hex_project::Track,
     arrangement: &hex_project::Project,
@@ -26,7 +39,7 @@ pub(crate) fn compile_device_effects(
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<CompiledEffectPlan, Invalid> {
-    compile_device_effects_reusing_foreign(
+    compile_device_effects_reusing_previous(
         track,
         arrangement,
         registry,
@@ -37,16 +50,16 @@ pub(crate) fn compile_device_effects(
     )
 }
 
-pub(crate) fn compile_device_effects_reusing_foreign(
+pub(crate) fn compile_device_effects_reusing_previous(
     track: &hex_project::Track,
     arrangement: &hex_project::Project,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
-    reused_foreign: Option<&[hex_lattice::PreparedRuntimeInstance]>,
+    previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
-    compile_effect_devices_reusing_foreign(
+    compile_effect_devices_reusing_previous(
         EffectPower::new(track.devices())?,
         hex_lattice::ProcessorChainOwner::Track(track.id().value()),
         arrangement,
@@ -54,7 +67,7 @@ pub(crate) fn compile_device_effects_reusing_foreign(
         registry,
         native_input,
         external_inputs,
-        reused_foreign,
+        previous,
     )
 }
 
@@ -259,7 +272,7 @@ pub(crate) fn compile_effect_devices(
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<CompiledEffectPlan, Invalid> {
-    compile_effect_devices_reusing_foreign(
+    compile_effect_devices_reusing_previous(
         source_devices,
         owner,
         arrangement,
@@ -329,8 +342,38 @@ fn reuse_unchanged_foreign_instance(
     Ok(prev.clone())
 }
 
+type EffectPowerEntry<'a> = (
+    &'a hex_project::Device,
+    bool,
+    &'a crate::serial_effect_power::EffectiveBypassAutomation,
+);
+
+fn can_reuse_unchanged_native_instance(
+    old: EffectPowerEntry<'_>,
+    new: EffectPowerEntry<'_>,
+    prev: &hex_lattice::PreparedRuntimeInstance,
+    owner: hex_lattice::ProcessorChainOwner,
+    sample_rate: u32,
+) -> bool {
+    let (old_device, old_bypassed, old_bypass_override) = old;
+    let (new_device, new_bypassed, new_bypass_override) = new;
+    old_device.id() == new_device.id()
+        && old_device.parent() == new_device.parent()
+        && old_device.bypassed() == new_device.bypassed()
+        && old_device.state() == new_device.state()
+        && old_device.automation() == new_device.automation()
+        && old_device.modulation() == new_device.modulation()
+        && old_bypassed == new_bypassed
+        && old_bypass_override == new_bypass_override
+        && prev.owner == owner
+        && prev.device_id == new_device.id().value()
+        && prev.device_type == new_device.state().type_id()
+        && prev.bypassed == new_bypassed
+        && prev.sample_rate == sample_rate
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_effect_devices_reusing_foreign(
+pub(crate) fn compile_effect_devices_reusing_previous(
     mut source_devices: EffectPower<'_>,
     owner: hex_lattice::ProcessorChainOwner,
     arrangement: &hex_project::Project,
@@ -338,33 +381,83 @@ pub(crate) fn compile_effect_devices_reusing_foreign(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
-    reused_foreign: Option<&[hex_lattice::PreparedRuntimeInstance]>,
+    previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     let sample_rate = context.sample_rate;
+    let remaining = source_devices.remaining();
     let mut devices = Vec::new();
     devices
-        .try_reserve_exact(source_devices.remaining())
+        .try_reserve_exact(remaining)
         .map_err(|_| Invalid("could not reserve prepared device chain"))?;
 
+    let mut previous_power = if native_input.is_none() && external_inputs.is_empty() {
+        previous.and_then(|prev| {
+            let old_devices = prev.devices?;
+            (old_devices.len() == remaining && prev.instances.len() == remaining)
+                .then(|| EffectPower::new(old_devices).ok())
+                .flatten()
+                .map(|power| (power, prev.instances))
+        })
+    } else {
+        None
+    };
+
     let mut admission_matrix = hex_lattice::StereoMatrix::identity();
+    let mut index = 0usize;
     while let Some(entry) = source_devices.next_with_automation() {
+        let current_index = index;
+        index += 1;
+        let previous_entry = match previous_power.as_mut() {
+            Some((power, instances)) => match power.next_with_automation() {
+                Some(Ok(old)) => Some((old, &instances[current_index])),
+                _ => {
+                    previous_power = None;
+                    None
+                }
+            },
+            None => None,
+        };
         let (device, bypassed, bypass_override) = entry?;
         let authored = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
             .map_err(|_| Invalid("invalid prepared device identity"))?;
         if is_foreign_effect_type(device.state().type_id())
-            && let Some(previous_chain) = reused_foreign
+            && let Some(prev_chain) = previous
         {
             let prev = reuse_unchanged_foreign_instance(
-                previous_chain,
+                prev_chain.instances,
                 device,
                 authored.owner(),
                 bypassed,
                 sample_rate,
             )?;
             if !bypassed {
-                compose_active_stage_matrix(&mut admission_matrix, prev.matrix, device.state())?;
+                compose_active_stage_matrix(
+                    &mut admission_matrix,
+                    prev.matrix,
+                    prev.configuration.as_deref().unwrap_or(device.state()),
+                )?;
             }
             devices.push(prev);
+            continue;
+        }
+        if !is_foreign_effect_type(device.state().type_id())
+            && let Some(((old_device, old_bypassed, old_bypass_override), prev)) = previous_entry
+            && can_reuse_unchanged_native_instance(
+                (old_device, old_bypassed, &old_bypass_override),
+                (device, bypassed, &bypass_override),
+                prev,
+                authored.owner(),
+                sample_rate,
+            )
+        {
+            if !bypassed {
+                compose_active_stage_matrix(
+                    &mut admission_matrix,
+                    prev.matrix,
+                    prev.configuration.as_deref().unwrap_or(device.state()),
+                )?;
+            }
+            devices.push(prev.clone());
             continue;
         }
         let identity = if is_foreign_effect_type(device.state().type_id()) {

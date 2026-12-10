@@ -10,7 +10,7 @@ use hex_project::{
     MAX_SERIAL_DEVICE_DEPTH,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EffectiveBypassAutomation {
     /// Device uses its own authored `HostBypass` lane (if any) unchanged.
     Unchanged,

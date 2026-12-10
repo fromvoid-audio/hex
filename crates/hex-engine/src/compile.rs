@@ -14,8 +14,9 @@ pub use effects::prepare_source_effect_suffix;
 #[doc(hidden)]
 pub use effects::test_retained_track_effect_alignment;
 pub(crate) use effects::{
-    CompiledEffectPlan, compile_device_effects, compile_device_effects_reusing_foreign,
-    compile_effect_devices, compile_effect_devices_reusing_foreign, prepare_source_effect_recipes,
+    CompiledEffectPlan, PreviousEffectChain, compile_device_effects,
+    compile_device_effects_reusing_previous, compile_effect_devices,
+    compile_effect_devices_reusing_previous, prepare_source_effect_recipes,
 };
 pub(crate) use entrypoints::{
     CompileOptions, PreparedAudioSourceRef, SourceBank, project_with_pitch_sources_and_effects,
@@ -48,8 +49,8 @@ static BUILTIN_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'stat
 static BUILTIN_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentRegistry<'static>> =
     OnceLock::new();
 
-fn builtin_native_registry() -> Result<&'static hex_lattice::NativeDeviceRegistry<'static>, Invalid>
-{
+pub(crate) fn builtin_native_registry()
+-> Result<&'static hex_lattice::NativeDeviceRegistry<'static>, Invalid> {
     if let Some(registry) = BUILTIN_DEVICE_REGISTRY.get() {
         return Ok(registry);
     }
@@ -61,7 +62,7 @@ fn builtin_native_registry() -> Result<&'static hex_lattice::NativeDeviceRegistr
         .ok_or(Invalid("invalid built-in native device registry"))
 }
 
-fn builtin_native_instrument_registry()
+pub(crate) fn builtin_native_instrument_registry()
 -> Result<&'static hex_lattice::NativeInstrumentRegistry<'static>, Invalid> {
     if let Some(registry) = BUILTIN_INSTRUMENT_REGISTRY.get() {
         return Ok(registry);

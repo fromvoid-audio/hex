@@ -35,8 +35,7 @@ pub(super) fn prepare_arrangement_midi(
         }
     }
 
-    let instruments_registry = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let instruments_registry = crate::compile::builtin_native_instrument_registry()?;
     let mut replaced_previews: Vec<crate::MidiClipPreview> = Vec::new();
     let mut replaced_track_clip_ids: Vec<hex_project::ClipId> = Vec::new();
 
@@ -95,7 +94,7 @@ pub(super) fn prepare_arrangement_midi(
                 };
                 let config: Arc<dyn hex_lattice::PreparedNativeInstrument> =
                     Arc::from(crate::native_device_resources::prepare_instrument(
-                        &instruments_registry,
+                        instruments_registry,
                         device.id(),
                         device.state(),
                         &context,
@@ -306,16 +305,13 @@ pub(super) fn prepare_arrangement_midi(
 }
 
 pub(super) fn prepare_single_effect_chain(
+    previous_project: &Project,
     project: &Project,
     previous_revision: &PreparedRevision,
     target: EffectChainTarget,
 ) -> Result<Option<PreparedRevision>, Invalid> {
-    if !previous_revision.arrangement().source_effects.is_empty() {
-        return Ok(None);
-    }
-    let effects = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    crate::device_automation::validate_project_with_registry(project, &effects)?;
+    let effects = crate::compile::builtin_native_registry()?;
+    crate::device_automation::validate_project_with_registry(project, effects)?;
     let mut arrangement = previous_revision.arrangement().as_ref().clone();
     let device_context = hex_lattice::DevicePreparationContext {
         sample_rate: project.sample_rate(),
@@ -329,15 +325,19 @@ pub(super) fn prepare_single_effect_chain(
 
     match target {
         EffectChainTarget::Track(index) => {
+            let old_track = &previous_project.tracks()[index];
             let track = &project.tracks()[index];
-            let plan = crate::compile::compile_device_effects_reusing_foreign(
+            let plan = crate::compile::compile_device_effects_reusing_previous(
                 track,
                 project,
-                &effects,
+                effects,
                 &device_context,
                 None,
                 &[],
-                Some(&arrangement.tracks[index].device_chain),
+                Some(crate::compile::PreviousEffectChain {
+                    devices: Some(old_track.devices()),
+                    instances: &arrangement.tracks[index].device_chain,
+                }),
             )?;
             let compiled = &mut arrangement.tracks[index];
             if !chains_preserve_latency(&compiled.device_chain, &plan.device_chain) {
@@ -383,16 +383,20 @@ pub(super) fn prepare_single_effect_chain(
             };
         }
         EffectChainTarget::Return(index) => {
+            let old_return = &previous_project.return_tracks()[index];
             let return_track = &project.return_tracks()[index];
-            let plan = crate::compile::compile_effect_devices_reusing_foreign(
+            let plan = crate::compile::compile_effect_devices_reusing_previous(
                 EffectPower::new(return_track.devices())?,
                 hex_lattice::ProcessorChainOwner::Return(return_track.id().value()),
                 project,
                 &device_context,
-                &effects,
+                effects,
                 None,
                 &[],
-                Some(&arrangement.return_buses[index].device_chain),
+                Some(crate::compile::PreviousEffectChain {
+                    devices: Some(old_return.devices()),
+                    instances: &arrangement.return_buses[index].device_chain,
+                }),
             )?;
             let bus = &mut arrangement.return_buses[index];
             if !chains_preserve_latency(&bus.device_chain, &plan.device_chain) {
@@ -402,15 +406,18 @@ pub(super) fn prepare_single_effect_chain(
             bus.device_chain = Arc::from(plan.device_chain);
         }
         EffectChainTarget::Main => {
-            let plan = crate::compile::compile_effect_devices_reusing_foreign(
+            let plan = crate::compile::compile_effect_devices_reusing_previous(
                 EffectPower::new(project.main_devices())?,
                 hex_lattice::ProcessorChainOwner::Main,
                 project,
                 &device_context,
-                &effects,
+                effects,
                 None,
                 &[],
-                Some(&arrangement.main_device_chain),
+                Some(crate::compile::PreviousEffectChain {
+                    devices: Some(previous_project.main_devices()),
+                    instances: &arrangement.main_device_chain,
+                }),
             )?;
             if !chains_preserve_latency(&arrangement.main_device_chain, &plan.device_chain) {
                 return Ok(None);
@@ -461,6 +468,12 @@ pub(super) fn prepare_single_effect_chain(
         previous_revision.session(),
     )
     .map_err(|_| Invalid("active effect and mutable instrument runtime budget exceeded"))?;
+    if !arrangement.source_effects.is_empty() {
+        crate::source_effect_stage::SourceEffectStages::validate_preparation(
+            &arrangement,
+            &arrangement.source_effects,
+        )?;
+    }
 
     let mutable_track_revisions = if matches!(target, EffectChainTarget::Track(_)) {
         prepare_mutable_track_revisions(

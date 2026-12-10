@@ -85,7 +85,7 @@ impl PreparedRevision {
                 &changed_tracks,
             ),
             IncrementalDelta::SingleEffectChain(target) => {
-                prepare_single_effect_chain(project, previous_revision, target)
+                prepare_single_effect_chain(previous_project, project, previous_revision, target)
             }
         }
     }
@@ -280,9 +280,13 @@ fn native_effect_states_or_automation_changed(old: &[Device], new: &[Device]) ->
             return false;
         }
         // Any container/rack with children in a chain containing a foreign
-        // device must remain unchanged so inherited effective bypass power and
-        // bypass automation overrides on the foreign device stay identical.
-        if has_foreign && old.iter().any(|child| child.parent() == Some(a.id())) {
+        // device must keep identical bypass and automation lanes so inherited
+        // effective bypass power and bypass overrides on foreign children stay
+        // unchanged; pure state/comparison edits (e.g. A/B switches) preserve it.
+        if has_foreign
+            && (a.bypassed() != b.bypassed() || a.automation() != b.automation())
+            && old.iter().any(|child| child.parent() == Some(a.id()))
+        {
             return false;
         }
         a.id() == b.id()
@@ -1633,6 +1637,180 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "VST3 bypass change must fall back to full compilation"
+        );
+    }
+
+    #[test]
+    fn incremental_ab_switch_reuses_graph_sibling_native_arcs_and_matches_full_compile() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track_a) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "lead".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track_a");
+        };
+        let Created::Track(track_b) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "pad".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track_b");
+        };
+        let Created::Clip(clip_a) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track: track_a,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("clip_a");
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip: clip_a,
+                pitch: 60,
+                channel: 0,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                velocity: 100,
+            }))
+            .unwrap();
+        let Created::Device(eq_device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: track_a,
+                before: None,
+                state: hex_devices::eq::EQ_DEFINITION.default_state().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("eq");
+        };
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: track_a,
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: track_b,
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            }))
+            .unwrap();
+        // Switch EQ to slot B and modify B so A and B differ audibly.
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
+                device: eq_device,
+                expected: hex_project::DeviceVariant::A,
+                action: hex_project::DeviceComparisonAction::Switch,
+            }))
+            .unwrap();
+        let mut eq_b =
+            hex_devices::eq::EqState::decode(editor.project().device(eq_device).unwrap().state())
+                .unwrap();
+        eq_b.add(
+            hex_devices::eq::Node::new(hex_devices::eq::NodeId::new(1).unwrap(), 1000.0, 6.0, 0)
+                .unwrap(),
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: eq_device,
+                    state: eq_b.encode().unwrap(),
+                },
+            ))
+            .unwrap();
+
+        let empty = std::collections::BTreeMap::new();
+        let table = Arc::new(SineTable::new());
+        let project_b = editor.project_arc();
+        let rev_b = Arc::new(
+            PreparedRevision::prepare(&project_b, &empty, Arc::clone(&table), None).unwrap(),
+        );
+
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
+                device: eq_device,
+                expected: hex_project::DeviceVariant::B,
+                action: hex_project::DeviceComparisonAction::Switch,
+            }))
+            .unwrap();
+        let project_a = editor.project_arc();
+        let inc_a = Arc::new(
+            PreparedRevision::try_prepare_incremental(&project_b, &project_a, &rev_b)
+                .unwrap()
+                .expect("A/B switch on native EQ must use incremental fast-path"),
+        );
+        let full_a = Arc::new(
+            PreparedRevision::prepare(&project_a, &empty, Arc::clone(&table), None).unwrap(),
+        );
+
+        // SignalGraph, unrelated track chains, and unchanged native sibling
+        // devices on the edited track must all preserve Arc::ptr_eq.
+        if let (Some(g_inc), Some(g_prev)) = (
+            inc_a.arrangement().signal_graph.as_ref(),
+            rev_b.arrangement().signal_graph.as_ref(),
+        ) {
+            assert!(Arc::ptr_eq(g_inc, g_prev), "SignalGraph must be reused");
+        }
+        assert!(
+            Arc::ptr_eq(
+                &inc_a.arrangement().tracks()[1].device_chain,
+                &rev_b.arrangement().tracks()[1].device_chain,
+            ),
+            "unrelated track chain must be reused"
+        );
+        assert!(
+            Arc::ptr_eq(
+                inc_a.arrangement().tracks()[0].device_chain[1]
+                    .configuration
+                    .as_ref()
+                    .unwrap(),
+                rev_b.arrangement().tracks()[0].device_chain[1]
+                    .configuration
+                    .as_ref()
+                    .unwrap(),
+            ),
+            "unchanged native sibling device on edited track must preserve Arc::ptr_eq"
+        );
+        assert!(
+            !Arc::ptr_eq(
+                inc_a.arrangement().tracks()[0].device_chain[0]
+                    .configuration
+                    .as_ref()
+                    .unwrap(),
+                rev_b.arrangement().tracks()[0].device_chain[0]
+                    .configuration
+                    .as_ref()
+                    .unwrap(),
+            ),
+            "switched EQ device must receive its new configuration"
+        );
+        assert_eq!(
+            render_revision(inc_a, 512),
+            render_revision(full_a, 512),
+            "incremental A/B switch must render audio identical to full compile"
         );
     }
 }

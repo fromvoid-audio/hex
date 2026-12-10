@@ -94,26 +94,114 @@ pub(crate) fn validate_project(project: &Project) -> Result<(), Invalid> {
 }
 
 /// Fast O(devices) pre-check: `metadata_pair` can only be true when every
-/// canonical device keeps the same identity/audible state and at least one
-/// device's comparison bank actually differs between `source` and `target`.
-fn has_comparison_only_device_delta(source: &Project, target: &Project) -> bool {
+/// canonical device keeps the same identity/audible state and exactly one
+/// device's comparison bank differs between `source` and `target`.
+fn single_comparison_only_device_delta(
+    source: &Project,
+    target: &Project,
+) -> Option<hex_project::DeviceId> {
     let mut left = source.devices();
     let mut right = target.devices();
-    let mut saw_comparison_diff = false;
+    let mut changed_device = None;
     loop {
         match (left.next(), right.next()) {
             (Some(a), Some(b)) => {
                 if a.id() != b.id() || a.bypassed() != b.bypassed() || a.state() != b.state() {
-                    return false;
+                    return None;
                 }
-                if a.comparison() != b.comparison() {
-                    saw_comparison_diff = true;
+                if a.comparison() != b.comparison() && changed_device.replace(a.id()).is_some() {
+                    return None;
                 }
             }
-            (None, None) => return saw_comparison_diff,
-            _ => return false,
+            (None, None) => return changed_device,
+            _ => return None,
         }
     }
+}
+
+#[cfg(test)]
+fn has_comparison_only_device_delta(source: &Project, target: &Project) -> bool {
+    single_comparison_only_device_delta(source, target).is_some()
+}
+
+/// Validate any comparison-bearing device in `target` whose `(id, state,
+/// comparison)` changed relative to an already-validated `source`, avoiding
+/// redundant re-validation of unchanged devices across large projects while
+/// preserving exact refusal on any malformed comparison payload.
+pub(crate) fn validate_project_target_delta(
+    source: &Project,
+    target: &Project,
+) -> Result<(), Invalid> {
+    if source.tracks().len() != target.tracks().len()
+        || source.native_sources().len() != target.native_sources().len()
+        || source.return_tracks().len() != target.return_tracks().len()
+        || source.main_devices().len() != target.main_devices().len()
+    {
+        return validate_project(target);
+    }
+    let validate_if_changed = |class: NativeDeviceClass,
+                               old: Option<&hex_project::Device>,
+                               new: &hex_project::Device|
+     -> Result<(), Invalid> {
+        if new.comparison().is_none() {
+            return Ok(());
+        }
+        if old.is_some_and(|a| {
+            a.id() == new.id() && a.state() == new.state() && a.comparison() == new.comparison()
+        }) {
+            return Ok(());
+        }
+        validate_states(class, new.state(), new.comparison())
+    };
+    let validate_slice =
+        |old: &[hex_project::Device], new: &[hex_project::Device]| -> Result<(), Invalid> {
+            if old.len() != new.len() {
+                for device in new {
+                    validate_if_changed(NativeDeviceClass::Effect, None, device)?;
+                }
+            } else {
+                for (old_dev, new_dev) in old.iter().zip(new) {
+                    validate_if_changed(NativeDeviceClass::Effect, Some(old_dev), new_dev)?;
+                }
+            }
+            Ok(())
+        };
+    for (old_track, new_track) in source.tracks().iter().zip(target.tracks()) {
+        if let Some(device) = new_track.instrument() {
+            validate_if_changed(
+                NativeDeviceClass::Instrument,
+                old_track.instrument(),
+                device,
+            )?;
+        }
+        if let Some(device) = new_track.midi_processor() {
+            validate_if_changed(
+                NativeDeviceClass::MidiProcessor,
+                old_track.midi_processor(),
+                device,
+            )?;
+        }
+        validate_slice(old_track.devices(), new_track.devices())?;
+    }
+    for (old_source, new_source) in source.native_sources().iter().zip(target.native_sources()) {
+        let old_inst = old_source.instrument();
+        let new_inst = new_source.instrument();
+        validate_if_changed(NativeDeviceClass::Instrument, Some(old_inst), new_inst)?;
+        let mut old_effects = old_source.devices().filter(|d| d.id() != old_inst.id());
+        for new_dev in new_source.devices().filter(|d| d.id() != new_inst.id()) {
+            validate_if_changed(NativeDeviceClass::Effect, old_effects.next(), new_dev)?;
+        }
+    }
+    for (old_bus, new_bus) in source.return_tracks().iter().zip(target.return_tracks()) {
+        validate_slice(old_bus.devices(), new_bus.devices())?;
+    }
+    validate_slice(source.main_devices(), target.main_devices())?;
+    Ok(())
+}
+
+fn validate_project_pair(source: &Project, target: &Project) -> Result<(), Invalid> {
+    validate_project(source)?;
+    validate_project_target_delta(source, target)
 }
 
 /// True only for a single comparison operation (or its exact history inverse).
@@ -123,68 +211,35 @@ pub(crate) fn metadata_pair(
     source: &Project,
     target: &Project,
 ) -> Result<bool, crate::SessionError> {
-    validate_project(source)?;
-    validate_project(target)?;
-    if !has_comparison_only_device_delta(source, target) {
+    validate_project_pair(source, target)?;
+    let Some(device_id) = single_comparison_only_device_delta(source, target) else {
         return Ok(false);
-    }
-    let mut left = source.snapshot();
-    let mut right = target.snapshot();
-    let devices = |snapshot: &mut hex_project::Snapshot| {
-        snapshot
-            .tracks
-            .iter_mut()
-            .flat_map(|track| track.instrument.iter_mut().chain(track.devices.iter_mut()))
-            .chain(
-                snapshot
-                    .return_tracks
-                    .iter_mut()
-                    .flat_map(|track| track.devices.iter_mut()),
-            )
-            .chain(snapshot.main_devices.iter_mut())
-            .chain(
-                snapshot
-                    .native_sources
-                    .iter_mut()
-                    .flat_map(|source| source.devices.iter_mut()),
-            )
-            .chain(
-                snapshot
-                    .track_midi_processors
-                    .iter_mut()
-                    .map(|processor| &mut processor.device),
-            )
-            .for_each(|device| device.comparison = None);
     };
-    devices(&mut left);
-    devices(&mut right);
-    if left != right || source == target {
-        return Ok(false);
-    }
-    // Prove a real typed Switch/Copy edge, not arbitrary metadata equivalence.
+    // Prove a real typed Switch/Copy edge (and exact equality of every other
+    // Project field) directly on the single changed device without cloning two
+    // full `Project::snapshot()` copies.
     for (from, to) in [(source, target), (target, source)] {
-        for device in from.devices() {
-            if to
-                .device(device.id())
-                .is_none_or(|other| other.comparison() == device.comparison())
-            {
-                continue;
-            }
-            for action in [
-                hex_project::DeviceComparisonAction::Switch,
-                hex_project::DeviceComparisonAction::CopyFrom(device.active_variant()),
-            ] {
-                let (candidate, _) = from.preview_command(hex_project::Command::from(
-                    hex_project::DeviceCommand::CompareDevice {
-                        device: device.id(),
-                        expected: device.active_variant(),
-                        action,
-                    },
-                ))?;
-                if &candidate == to {
-                    return Ok(true);
-                }
-            }
+        let Some(from_device) = from.device(device_id) else {
+            continue;
+        };
+        let Some(to_device) = to.device(device_id) else {
+            continue;
+        };
+        let expected = from_device.active_variant();
+        let action = if expected != to_device.active_variant() {
+            hex_project::DeviceComparisonAction::Switch
+        } else {
+            hex_project::DeviceComparisonAction::CopyFrom(expected)
+        };
+        let (candidate, _) = from.preview_command(hex_project::Command::from(
+            hex_project::DeviceCommand::CompareDevice {
+                device: device_id,
+                expected,
+                action,
+            },
+        ))?;
+        if &candidate == to {
+            return Ok(true);
         }
     }
     Ok(false)

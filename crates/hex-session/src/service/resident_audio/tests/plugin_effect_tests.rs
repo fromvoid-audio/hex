@@ -739,3 +739,207 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
         "Ok(false) must fall back to full prepare_resident_effects"
     );
 }
+
+#[test]
+fn ab_comparison_switches_reuse_incremental_path_with_vst3_and_respect_fallback_and_reopen_gate() {
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{DeviceComparisonAction as Action, DeviceVariant as Slot};
+
+    let (service, observed, _) = service();
+    let submit = |request: Request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let added = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack { name: "mix".into() },
+    )));
+    assert!(added.error.is_none(), "{:?}", added.error);
+    let track = added.state.project.tracks()[0].id();
+
+    let vst3_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+        1,
+        vec![1, 2, 3, 4],
+    )
+    .unwrap();
+    let ins_vst3 = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: vst3_state,
+        },
+    )));
+    assert!(ins_vst3.error.is_none(), "{:?}", ins_vst3.error);
+    let ins_eq = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_devices::eq::EQ_DEFINITION.default_state().unwrap(),
+        },
+    )));
+    assert!(ins_eq.error.is_none(), "{:?}", ins_eq.error);
+    let eq_device = ins_eq.state.project.tracks()[0].devices()[1].id();
+    let ins_main = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_devices::utility::UTILITY_DEFINITION
+                .default_state()
+                .unwrap(),
+        },
+    )));
+    assert!(ins_main.error.is_none(), "{:?}", ins_main.error);
+    let main_util = ins_main.state.project.main_devices()[0].id();
+
+    let make_owner = |state: &crate::service::ViewState, device: hex_project::DeviceId| {
+        crate::service::preset::Owner {
+            project_generation: 0,
+            revision: state.revision,
+            device,
+            class: hex_engine::NativeDeviceClass::Effect,
+            type_id: state.project.device(device).unwrap().state().type_id(),
+        }
+    };
+
+    // Switch track EQ to B (metadata-only) and edit B so A and B differ audibly.
+    let to_b = submit(Request::CompareDevice {
+        owner: make_owner(&ins_main.state, eq_device),
+        expected: Slot::A,
+        action: Action::Switch,
+    });
+    assert!(to_b.error.is_none(), "{:?}", to_b.error);
+    let mut eq_b =
+        hex_devices::eq::EqState::decode(to_b.state.project.device(eq_device).unwrap().state())
+            .unwrap();
+    eq_b.add(
+        hex_devices::eq::Node::new(hex_devices::eq::NodeId::new(1).unwrap(), 1000.0, 4.5, 0)
+            .unwrap(),
+    )
+    .unwrap();
+    let edited_eq = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: eq_device,
+            state: eq_b.encode().unwrap(),
+        },
+    )));
+    assert!(edited_eq.error.is_none(), "{:?}", edited_eq.error);
+
+    // Switch Main Utility to B and edit B so A and B differ audibly too.
+    let main_to_b = submit(Request::CompareDevice {
+        owner: make_owner(&edited_eq.state, main_util),
+        expected: Slot::A,
+        action: Action::Switch,
+    });
+    assert!(main_to_b.error.is_none(), "{:?}", main_to_b.error);
+    let main_b_state = hex_engine::patch_native_device_parameter_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        main_to_b.state.project.device(main_util).unwrap().state(),
+        hex_devices::utility::parameter::GAIN,
+        hex_lattice_contract::ParameterValue::Float(0.5),
+    )
+    .unwrap();
+    let edited_main = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: main_util,
+            state: main_b_state,
+        },
+    )));
+    assert!(edited_main.error.is_none(), "{:?}", edited_main.error);
+
+    // 1. Audible A/B switches on both track EQ (alongside a VST3) and Main
+    //    Utility must hit the incremental path and skip full prepare_resident_effects.
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(true));
+    let before_compiles = observed.effect_compilations.load(Ordering::Acquire);
+    let eq_a = submit(Request::CompareDevice {
+        owner: make_owner(&edited_main.state, eq_device),
+        expected: Slot::B,
+        action: Action::Switch,
+    });
+    assert!(eq_a.error.is_none(), "{:?}", eq_a.error);
+    assert_eq!(
+        eq_a.state
+            .project
+            .device(eq_device)
+            .unwrap()
+            .active_variant(),
+        Slot::A
+    );
+    let eq_b_again = submit(Request::CompareDevice {
+        owner: make_owner(&eq_a.state, eq_device),
+        expected: Slot::A,
+        action: Action::Switch,
+    });
+    assert!(eq_b_again.error.is_none(), "{:?}", eq_b_again.error);
+    assert_eq!(
+        eq_b_again
+            .state
+            .project
+            .device(eq_device)
+            .unwrap()
+            .active_variant(),
+        Slot::B
+    );
+    let main_a = submit(Request::CompareDevice {
+        owner: make_owner(&eq_b_again.state, main_util),
+        expected: Slot::B,
+        action: Action::Switch,
+    });
+    assert!(main_a.error.is_none(), "{:?}", main_a.error);
+    assert_eq!(
+        main_a
+            .state
+            .project
+            .device(main_util)
+            .unwrap()
+            .active_variant(),
+        Slot::A
+    );
+    let copied = submit(Request::CompareDevice {
+        owner: make_owner(&main_a.state, main_util),
+        expected: Slot::A,
+        action: Action::CopyFrom(Slot::A),
+    });
+    assert!(copied.error.is_none(), "{:?}", copied.error);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles,
+        "audible A/B switches and copies alongside healthy VST3 must skip full prepare_resident_effects"
+    );
+
+    // 2. When host reports Ok(false), an audible A/B switch falls back cleanly
+    //    to full prepare_resident_effects.
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(false));
+    let fallback = submit(Request::CompareDevice {
+        owner: make_owner(&copied.state, eq_device),
+        expected: Slot::B,
+        action: Action::Switch,
+    });
+    assert!(fallback.error.is_none(), "{:?}", fallback.error);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 1,
+        "Ok(false) must fall back to full prepare_resident_effects"
+    );
+
+    // 3. When host refuses with a pending VST3 reopen error, the audible A/B
+    //    switch fails cleanly without falling back or mutating project state.
+    *observed.incremental_vst3_reuse.lock().unwrap() =
+        Some(Err("vst3 state restoration is pending".into()));
+    let refused = submit(Request::CompareDevice {
+        owner: make_owner(&fallback.state, eq_device),
+        expected: Slot::A,
+        action: Action::Switch,
+    });
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("vst3 state restoration is pending")),
+        "expected reopen refusal, got {:?}",
+        refused.error
+    );
+    assert_eq!(refused.state.project, fallback.state.project);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 1
+    );
+}
