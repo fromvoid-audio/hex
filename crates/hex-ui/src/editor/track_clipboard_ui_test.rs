@@ -842,8 +842,8 @@ fn track_clipboard_copy_and_duplicate_from_header(cx: &mut TestAppContext) {
     e.read_with(&v, |e, _| {
         let p = &e.state.as_ref().unwrap().project;
         assert_eq!(p.tracks().len(), 5);
-        assert_eq!(p.track(copied[0]).unwrap().name(), "track 0");
-        assert_eq!(p.track(copied[1]).unwrap().name(), "track 2");
+        assert_eq!(p.track(copied[0]).unwrap().name(), "track 3");
+        assert_eq!(p.track(copied[1]).unwrap().name(), "track 4");
         assert_eq!(
             p.track(copied[0]).unwrap().midi_clips()[0]
                 .source()
@@ -1123,7 +1123,7 @@ fn track_clipboard_context_menu_copy_then_keyboard_paste_retains_its_input_scope
         assert_eq!(ids.len(), 1);
         let state = e.state.as_ref().unwrap();
         assert_eq!(state.project.tracks().len(), 4);
-        assert_eq!(state.project.track(ids[0]).unwrap().name(), "track 1");
+        assert_eq!(state.project.track(ids[0]).unwrap().name(), "track 3");
     });
 }
 

@@ -187,6 +187,7 @@ fn fixture() -> (Project, [TrackId; 3]) {
 fn normalize_copy(copy: &Track, original: &Track) -> Track {
     let mut t = copy.clone();
     t.id = original.id;
+    t.name = original.name.clone();
     for (d, old) in t.devices.iter_mut().zip(&original.devices) {
         d.id = old.id;
     }
@@ -368,6 +369,7 @@ fn full_tracks_remap_complete_state_routes_session_and_history_in_canonical_orde
     let copied = &e.project().tracks()[2..4];
     assert_eq!([copied[0].id(), copied[1].id()], [first, last]);
     for (t, old) in copied.iter().zip(&p.tracks()[..2]) {
+        assert_eq!(t.name(), format!("{} 2", old.name()));
         assert_eq!(normalize_copy(t, old), *old);
         assert_ne!(t.id(), old.id());
         for (d, o) in t
@@ -470,6 +472,7 @@ fn setup_only_copy_preserves_chain_mix_and_automation_without_any_clip_cells() {
         let mut expected = old.clone();
         expected.content.audio_clips.clear();
         expected.content.midi_clips.clear();
+        assert_eq!(t.name(), format!("{} 2", old.name()));
         assert_eq!(normalize_copy(t, &expected), expected);
     }
     assert_eq!(&e.project().tracks()[..3], p.tracks());
@@ -1111,5 +1114,91 @@ fn paste_tracks_drops_deleted_mark_types_and_return_track_sends_and_lanes() {
     assert!(track.focal_ranges().is_empty());
     assert!(track.sends().is_empty());
     assert!(track.send_lanes().is_empty());
+    Project::from_snapshot(e.project().snapshot()).unwrap();
+}
+
+#[test]
+fn duplicate_tracks_assigns_unique_numbered_names_while_cut_paste_preserves_original() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut add_named = |name: &str| {
+        let Created::Track(id) = e
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track {name}");
+        };
+        id
+    };
+    let t1 = add_named("track 1");
+    let t2 = add_named("track 2");
+    let bass = add_named("Bass");
+
+    // Repeatedly duplicating "track 2" produces "track 3", then "track 4".
+    let Created::Tracks { first: dup1, .. } = e
+        .execute(Command::from(crate::TrackCommand::DuplicateTracks {
+            tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap()
+    else {
+        panic!("dup1")
+    };
+    assert_eq!(e.project().track(dup1).unwrap().name(), "track 3");
+
+    let Created::Tracks { first: dup2, .. } = e
+        .execute(Command::from(crate::TrackCommand::DuplicateTracks {
+            tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap()
+    else {
+        panic!("dup2")
+    };
+    assert_eq!(e.project().track(dup2).unwrap().name(), "track 4");
+
+    // Multi-track batch duplicate assigns distinct names across the whole batch.
+    let Created::Tracks {
+        first: batch_first,
+        last: batch_last,
+    } = e
+        .execute(Command::from(crate::TrackCommand::DuplicateTracks {
+            tracks: TrackSelectionIds::new(&[t1, bass]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap()
+    else {
+        panic!("batch")
+    };
+    assert_eq!(e.project().track(batch_first).unwrap().name(), "track 5");
+    assert_eq!(e.project().track(batch_last).unwrap().name(), "Bass 2");
+
+    // Cut + Paste preserves the original name because no colliding track remains.
+    let cut_clip = Arc::new(
+        e.project()
+            .capture_tracks(&TrackSelectionIds::new(&[bass]).unwrap(), false)
+            .unwrap(),
+    );
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(bass)))
+        .unwrap();
+    let Created::Tracks { first: pasted, .. } = e
+        .execute(Command::from(crate::TrackCommand::PasteTracks {
+            clipboard: cut_clip,
+            destination: crate::TrackDestination {
+                parent_group: None,
+                before: None,
+            },
+        }))
+        .unwrap()
+    else {
+        panic!("pasted")
+    };
+    assert_eq!(e.project().track(pasted).unwrap().name(), "Bass");
+
+    // Undo restores prior names and snapshot cleanly.
+    assert!(e.undo());
+    assert!(e.undo());
+    assert_eq!(e.project().track(bass).unwrap().name(), "Bass");
     Project::from_snapshot(e.project().snapshot()).unwrap();
 }
