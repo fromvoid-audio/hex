@@ -20,7 +20,11 @@ gpui::actions!(
 pub fn bind_selector_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", SelectorToggle, Some("hex_selector")),
-        KeyBinding::new("space", SelectorToggle, Some("hex_selector")),
+        KeyBinding::new(
+            "space",
+            SelectorToggle,
+            Some("hex_selector && !hex_selector_typing"),
+        ),
         KeyBinding::new("escape", SelectorCancel, Some("hex_selector_open")),
         KeyBinding::new("escape", SelectorCancel, Some("hex_selector_dial")),
         KeyBinding::new("down", SelectorNext, Some("hex_selector_open")),
@@ -131,6 +135,7 @@ pub struct Selector {
     open: bool,
     confirm_on_enter: bool,
     highlighted: Option<usize>,
+    typeahead: crate::TypeAheadSearch,
     popup_scroll: ScrollHandle,
     enabled: bool,
     style: ControlStyle,
@@ -188,6 +193,7 @@ impl Selector {
             open: false,
             confirm_on_enter: false,
             highlighted: None,
+            typeahead: crate::TypeAheadSearch::default(),
             popup_scroll: ScrollHandle::new(),
             enabled: true,
             style: config.style,
@@ -228,7 +234,8 @@ impl Selector {
     pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
         let changed = self.dial_press.take().is_some()
             | std::mem::take(&mut self.open)
-            | self.highlighted.take().is_some();
+            | self.highlighted.take().is_some()
+            | self.typeahead.clear();
         if changed {
             cx.notify();
         }
@@ -281,6 +288,7 @@ impl Selector {
             self.enabled = enabled;
             self.open = false;
             self.highlighted = None;
+            self.typeahead.clear();
             self.dial_press = None;
             let tab_stop = self.tab_navigation && self.enabled;
             if self.focus.tab_stop != tab_stop {
@@ -298,6 +306,7 @@ impl Selector {
         if self.enabled {
             self.open = !self.open;
             self.highlighted = self.open.then_some(self.selected);
+            self.typeahead.clear();
             if self.open {
                 // The popup has no previous viewport on its first paint.
                 self.popup_scroll.scroll_to_top_of_item(self.selected);
@@ -308,17 +317,22 @@ impl Selector {
     }
 
     fn activate_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_on_enter && self.open {
-            self.choose(self.highlighted.unwrap_or(self.selected), window, cx);
+        if self.open && (self.confirm_on_enter || !self.typeahead.is_empty()) {
+            if let Some(target) = self.highlighted {
+                self.choose(target, window, cx);
+            } else if self.confirm_on_enter && self.typeahead.is_empty() {
+                self.choose(self.selected, window, cx);
+            }
         } else {
             self.toggle_popup(window, cx);
         }
     }
 
     fn cancel_popup(&mut self, cx: &mut Context<Self>) {
-        if self.open || self.highlighted.is_some() {
+        if self.open || self.highlighted.is_some() || !self.typeahead.is_empty() {
             self.open = false;
             self.highlighted = None;
+            self.typeahead.clear();
             cx.notify();
         }
     }
@@ -327,6 +341,7 @@ impl Selector {
         if !self.enabled || !self.open {
             return;
         }
+        self.typeahead.clear();
         let current = self.highlighted.unwrap_or(self.selected);
         let next =
             (current + if forward { 1 } else { self.choices.len() - 1 }) % self.choices.len();
@@ -339,11 +354,28 @@ impl Selector {
         }
     }
 
+    fn apply_typeahead_match(&mut self) {
+        if self.typeahead.is_empty() {
+            self.highlighted = Some(self.selected);
+            self.popup_scroll.scroll_to_item(self.selected);
+            return;
+        }
+        let matched = crate::best_fuzzy_match(
+            self.typeahead.query(),
+            self.choices.iter().map(SharedString::as_str),
+        );
+        self.highlighted = matched;
+        if let Some(index) = matched {
+            self.popup_scroll.scroll_to_item(index);
+        }
+    }
+
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.enabled && index < self.choices.len() {
             self.selected = index;
             self.open = false;
             self.highlighted = None;
+            self.typeahead.clear();
             self.focus.focus(window);
             cx.emit(SelectorChanged {
                 index,
@@ -558,6 +590,27 @@ impl Selector {
             cx.stop_propagation();
             self.choose(next, window, cx);
             return;
+        }
+        if self.open {
+            let now = cx.background_executor().now();
+            if event.keystroke.key == "backspace" && !modified {
+                if self.typeahead.pop_char(now) {
+                    self.apply_typeahead_match();
+                }
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !(event.keystroke.key == "space" && self.typeahead.is_empty())
+                && let Some(text) = crate::printable_keystroke_text(&event.keystroke)
+            {
+                if self.typeahead.push_str(text, now) {
+                    self.apply_typeahead_match();
+                }
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
         }
         if modified && !(self.open && event.keystroke.key == "escape") {
             return;

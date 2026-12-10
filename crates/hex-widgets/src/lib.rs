@@ -83,8 +83,13 @@ mod text_edit_core;
 mod text_grapheme;
 mod text_utf16;
 mod time_position_marker;
+mod typeahead;
 pub use time_position_marker::{
     TIME_POSITION_MARKER_HEIGHT, TimeMarkerEdge, TimeMarkerEndpoint, time_position_marker,
+};
+pub use typeahead::{
+    TYPEAHEAD_RESET_TIMEOUT, TypeAheadSearch, best_fuzzy_match, fuzzy_match_score,
+    printable_keystroke_text,
 };
 mod text_click_selection;
 pub use spectrum_plot::{

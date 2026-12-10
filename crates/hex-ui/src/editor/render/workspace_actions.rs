@@ -421,6 +421,7 @@ impl EditorView {
         if send_menu_closed {
             super::super::device_panel::retire_removed_send_controls(self, cx);
         }
+        let track_io_closed = self.tracks.io.clear_menu();
         if super::super::device_panel::cancel_sampler_boundary(self)
             | self.cancel_audio_loop_gesture()
             | self.cancel_loop_rail_gesture()
@@ -445,9 +446,12 @@ impl EditorView {
             | self.cancel_trim_gesture(cx)
             | self.cancel_track_resize(cx)
             | self.cancel_track_reorder()
-            | self.tracks.io.menu.take().is_some()
+            | track_io_closed
             | send_menu_closed
         {
+            if track_io_closed {
+                self.focus.focus(window);
+            }
             cx.stop_active_drag(window);
             cx.stop_propagation();
             cx.notify();

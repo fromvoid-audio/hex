@@ -34,8 +34,33 @@ pub(super) struct TrackIoMenu {
 #[derive(Default)]
 pub(super) struct TrackIoUiState {
     pub(super) menu: Option<TrackIoMenu>,
+    pub(super) focus: Option<gpui::FocusHandle>,
+    pub(super) scroll: gpui::ScrollHandle,
+    pub(super) search: hex_widgets::TypeAheadSearch,
+    pub(super) highlighted: Option<String>,
+    pub(super) menu_key: Option<TrackIoMenu>,
     input_bounds_epoch: Option<(u64, u64)>,
     input_bounds: HashMap<TrackId, Bounds<Pixels>>,
+}
+
+impl TrackIoUiState {
+    pub(in crate::editor) fn clear_menu(&mut self) -> bool {
+        let had = self.menu.take().is_some();
+        self.menu_key = None;
+        self.search.clear();
+        self.highlighted = None;
+        self.scroll = gpui::ScrollHandle::new();
+        had
+    }
+
+    pub(super) fn sync_menu_state(&mut self) {
+        if self.menu_key != self.menu {
+            self.menu_key = self.menu;
+            self.search.clear();
+            self.highlighted = None;
+            self.scroll = gpui::ScrollHandle::new();
+        }
+    }
 }
 
 /// Evaluate dropping `source` track's header onto `destination` track's input picker.
@@ -279,20 +304,17 @@ impl EditorView {
             .border_color(border_color)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let next = TrackIoMenu {
-                    track: track_id,
-                    kind: TrackIoMenuKind::Input,
-                    generation,
-                };
-                view.session_grid.send_menu_track = None;
-                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
-                    None
-                } else {
-                    Some(next)
-                };
-                cx.notify();
+                view.toggle_track_io_menu(
+                    TrackIoMenu {
+                        track: track_id,
+                        kind: TrackIoMenuKind::Input,
+                        generation,
+                    },
+                    window,
+                    cx,
+                );
             }))
             .tooltip(move |_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -357,20 +379,17 @@ impl EditorView {
             .border_color(border_color)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let next = TrackIoMenu {
-                    track: track_id,
-                    kind: TrackIoMenuKind::Output,
-                    generation,
-                };
-                view.session_grid.send_menu_track = None;
-                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
-                    None
-                } else {
-                    Some(next)
-                };
-                cx.notify();
+                view.toggle_track_io_menu(
+                    TrackIoMenu {
+                        track: track_id,
+                        kind: TrackIoMenuKind::Output,
+                        generation,
+                    },
+                    window,
+                    cx,
+                );
             }))
             .tooltip(move |_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -514,20 +533,17 @@ impl EditorView {
             .border_color(border_color)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let next = TrackIoMenu {
-                    track: track_id,
-                    kind: TrackIoMenuKind::Input,
-                    generation,
-                };
-                view.session_grid.send_menu_track = None;
-                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
-                    None
-                } else {
-                    Some(next)
-                };
-                cx.notify();
+                view.toggle_track_io_menu(
+                    TrackIoMenu {
+                        track: track_id,
+                        kind: TrackIoMenuKind::Input,
+                        generation,
+                    },
+                    window,
+                    cx,
+                );
             }))
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -663,20 +679,17 @@ impl EditorView {
             .border_color(border_color)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let next = TrackIoMenu {
-                    track: track_id,
-                    kind: TrackIoMenuKind::Output,
-                    generation,
-                };
-                view.session_grid.send_menu_track = None;
-                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
-                    None
-                } else {
-                    Some(next)
-                };
-                cx.notify();
+                view.toggle_track_io_menu(
+                    TrackIoMenu {
+                        track: track_id,
+                        kind: TrackIoMenuKind::Output,
+                        generation,
+                    },
+                    window,
+                    cx,
+                );
             }))
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -1201,6 +1214,172 @@ mod tests {
             assert!(
                 view.session_grid.send_menu_track.is_none(),
                 "Escape on an idle send NumericControl must dismiss SendMenu"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn track_io_menu_keeps_full_row_height_with_many_tracks_and_fuzzy_searches_by_typing(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::editor::bind_editor_keys);
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+        let mut ids = Vec::new();
+        for i in 1..=25 {
+            let Created::Track(id) = editor
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: format!("track {i}"),
+                }))
+                .unwrap()
+            else {
+                panic!("track {i}");
+            };
+            ids.push(id);
+        }
+        let mut add_named = |name: &str| {
+            let Created::Track(id) = editor
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("{name}");
+            };
+            id
+        };
+        let bass_id = add_named("bass synth");
+        let vocal_id = add_named("vocal lead");
+        let target_track = ids[2];
+
+        let (handle, entity) = crate::editor::rendered_test_fixture::editor_window(
+            cx,
+            editor.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.0), px(720.0)));
+        visual.update(|window, _| window.activate_window());
+        entity.update(&mut visual, |view, cx| {
+            view.mode = EditorMode::Arrangement;
+            view.selected_track = Some(target_track);
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // Open audio input dropdown on track 3 with 27 total tracks.
+        let in_bounds = visual
+            .debug_bounds(Box::leak(
+                format!("track-input-picker-{}", target_track.value()).into_boxed_str(),
+            ))
+            .expect("input picker bounds");
+        visual.simulate_click(in_bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+
+        let menu_bounds = visual
+            .debug_bounds("track-io-menu")
+            .expect("track-io-menu bounds");
+        let list_bounds = visual
+            .debug_bounds("track-io-menu-list")
+            .expect("track-io-menu-list bounds");
+        assert!(
+            menu_bounds.size.height <= px(280.5),
+            "long track menu must stay bounded and scroll, got {:?}",
+            menu_bounds.size.height
+        );
+
+        // Regression: rows must never shrink vertically when many tracks exist.
+        let ext_row = visual
+            .debug_bounds("track-io-audio-none")
+            .expect("ext. in row");
+        let first_row = visual
+            .debug_bounds(Box::leak(
+                format!("track-io-audio-track-{}", ids[0].value()).into_boxed_str(),
+            ))
+            .expect("first track row");
+        let vocal_selector: &'static str =
+            Box::leak(format!("track-io-audio-track-{}", vocal_id.value()).into_boxed_str());
+        let bass_selector: &'static str =
+            Box::leak(format!("track-io-audio-track-{}", bass_id.value()).into_boxed_str());
+        let vocal_row_before = visual.debug_bounds(vocal_selector).expect("vocal row");
+        assert_eq!(ext_row.size.height, px(20.0));
+        assert_eq!(first_row.size.height, px(20.0));
+        assert_eq!(vocal_row_before.size.height, px(20.0));
+        assert!(
+            !list_bounds.contains(&vocal_row_before.center()),
+            "last track should start below the scroll viewport before typing"
+        );
+
+        // Ableton-style fuzzy search: typing "vl" selects and scrolls "vocal lead" into view.
+        visual.simulate_keystrokes("v");
+        visual.simulate_keystrokes("l");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("track-io-menu-search").is_some());
+        let list_after_search = visual
+            .debug_bounds("track-io-menu-list")
+            .expect("list bounds after search");
+        let vocal_row = visual.debug_bounds(vocal_selector).expect("vocal row");
+        let marker = visual
+            .debug_bounds("track-io-menu-highlighted-marker")
+            .expect("highlighted marker on fuzzy match");
+        assert!(
+            vocal_row.contains(&marker.center()),
+            "fuzzy query 'vl' must highlight vocal lead: row={vocal_row:?} marker={marker:?}"
+        );
+        assert!(
+            list_after_search.contains(&vocal_row.center()),
+            "fuzzy match must scroll into view: list={list_after_search:?} row={vocal_row:?}"
+        );
+        entity.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.tracks().len(),
+                27,
+                "typing in dropdown must not trigger workspace shortcuts"
+            );
+            assert!(view.test_probes.last_enqueued_edit.is_none());
+        });
+
+        // Non-matching query must not commit an arbitrary item on Enter.
+        visual.simulate_keystrokes("z");
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(view.tracks.io.menu.is_some());
+            assert!(view.test_probes.last_enqueued_edit.is_none());
+        });
+
+        // Backspace clears back and typing "bass" selects "bass synth", Enter commits the route.
+        visual.simulate_keystrokes("backspace");
+        visual.simulate_keystrokes("backspace");
+        visual.simulate_keystrokes("backspace");
+        for key in ["b", "a", "s", "s"] {
+            visual.simulate_keystrokes(key);
+        }
+        visual.run_until_parked();
+        let bass_row = visual.debug_bounds(bass_selector).expect("bass row");
+        let marker = visual
+            .debug_bounds("track-io-menu-highlighted-marker")
+            .expect("highlighted marker on bass synth");
+        assert!(bass_row.contains(&marker.center()));
+        assert!(list_after_search.contains(&bass_row.center()));
+
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(view.tracks.io.menu.is_none());
+            assert!(
+                matches!(
+                    view.test_probes.last_enqueued_edit.as_ref(),
+                    Some(Command::Routing(cmd))
+                        if matches!(
+                            cmd.as_ref(),
+                            hex_project::RoutingCommand::AssignTrackAudioInput {
+                                destination,
+                                source: Some(RoutingOwner::Track(source)),
+                            } if *destination == target_track && *source == bass_id
+                        )
+                ),
+                "expected AssignTrackAudioInput for bass synth, got {:?}",
+                view.test_probes.last_enqueued_edit
             );
         });
     }
