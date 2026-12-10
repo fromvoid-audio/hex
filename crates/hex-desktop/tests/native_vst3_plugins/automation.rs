@@ -307,11 +307,9 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
         h.run(Request::QueryPluginParameters(query));
         let observed = h.next().plugin_parameters.unwrap();
         let successor = observed.source.unwrap();
-        assert_eq!(successor.root, original_binding.root);
-        assert_eq!(successor.instance, original_binding.instance);
-        assert_ne!(
-            successor.graph, original_binding.graph,
-            "stopped automation edit replaces the editor's original worker"
+        assert_eq!(
+            successor, original_binding,
+            "lane-only automation edit retains the effect's original worker"
         );
     }
     let lane = event

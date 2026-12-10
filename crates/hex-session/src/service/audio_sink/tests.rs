@@ -639,6 +639,14 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
 
     editor.execute(automation(0.75)).unwrap();
     assert!(!keeps_worker(&disabled, editor.project()));
+    assert!(
+        prepare(editor.project()).preserves_authored_plugin_timing(
+            &prepare(&disabled),
+            device.value(),
+            Some(256)
+        ),
+        "lane-only edit under a compatible loop preserves authored timing"
+    );
     assert!(editor.undo());
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
@@ -648,6 +656,29 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
         }))
         .unwrap();
     assert!(!keeps_worker(&disabled, editor.project()));
+    assert!(
+        !prepare(editor.project()).preserves_authored_plugin_timing(
+            &prepare(&disabled),
+            device.value(),
+            Some(256)
+        ),
+        "incompatible loop budget does not preserve authored timing"
+    );
+    assert!(editor.undo());
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: hex_project::Tempo::new(130_000_000).unwrap(),
+        }))
+        .unwrap();
+    assert!(
+        !prepare(editor.project()).preserves_authored_plugin_timing(
+            &prepare(&disabled),
+            device.value(),
+            Some(256)
+        ),
+        "tempo map change does not preserve authored timing"
+    );
 }
 
 #[test]

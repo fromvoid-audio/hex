@@ -15,11 +15,12 @@ mod prepare;
 mod tests;
 
 pub(super) use control::{
-    CanonicalBasesRequest, NATIVE_CONTROL_BUSY_TIMEOUT, allows_approved_captured_state_reuse,
-    allows_sequenced_candidate_reuse, armed_selection, blocks_edit_source_for_pending_insert,
-    canonical_bases, captured_state_approved, check_busy_deadline, check_cancel,
-    evaluates_upstream_topology_change, original_state, poll_control, poll_control_fast,
-    poll_control_nonblocking, requested_selection, retains_instrument_worker,
+    CanonicalBasesRequest, ExtendEditTargetsCheck, NATIVE_CONTROL_BUSY_TIMEOUT,
+    allows_approved_captured_state_reuse, allows_sequenced_candidate_reuse, armed_selection,
+    blocks_edit_source_for_pending_insert, canonical_bases, captured_state_approved,
+    check_busy_deadline, check_cancel, evaluates_upstream_topology_change, original_state,
+    poll_control, poll_control_fast, poll_control_nonblocking, requested_selection,
+    retains_instrument_worker, retains_lane_edit_worker, should_extend_edit_targets,
     skips_predecessor_edit_source, source_covers_selection, source_metadata,
 };
 pub(super) use prepare::{EditDeviceTarget, PrepareEditSourceOptions};

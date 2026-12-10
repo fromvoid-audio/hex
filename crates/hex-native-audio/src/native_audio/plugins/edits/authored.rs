@@ -1,4 +1,4 @@
-//! Lane preparation extends the original instrument before source matching.
+//! Lane preparation extends the original hosted worker before source matching.
 //! SDK queries and isolated constructor facts retain their existing owners;
 //! cached UI pages supply only optional lookup hints, never eligibility.
 use super::*;
@@ -8,7 +8,9 @@ impl Plugins {
         &mut self,
         control: &mut PublicationControl,
         target: EditDeviceTarget<'_>,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
         cancellation: Option<&RequestCancellation>,
+        options: PrepareEditSourceOptions,
     ) -> Result<(), String> {
         let EditDeviceTarget {
             input,
@@ -16,13 +18,17 @@ impl Plugins {
             device,
             state,
         } = target;
-        if !destination.is_instrument() {
+        if !input.preparing_edit() || options.fresh_source || options.powering_on {
             return Ok(());
         }
-        let Some(desired) = AuthoredSelection::from_targets(input.authored_plugin_targets(device))?
+        let Some(desired_sparse) =
+            AuthoredSelection::from_targets(input.authored_plugin_targets(device))?
         else {
             return Ok(());
         };
+        let desired_dense = input
+            .modulated_plugin_target(device)?
+            .map(|(parameter, _)| parameter);
         let Some(index) = self.sources.iter().rposition(|source| {
             source.accepted
                 && !source.retiring
@@ -32,10 +38,40 @@ impl Plugins {
         }) else {
             return Ok(());
         };
+        let same_dense_parameter = self.sources[index]
+            .authored
+            .as_ref()
+            .and_then(AuthoredSelection::dense_parameter)
+            == desired_dense;
+        let mut upstream_topology_changed = false;
+        let mut preserves_timing = true;
+        if let Some(desired) = desired.filter(|source| {
+            source.context().project_generation == input.context().project_generation
+        }) {
+            let previous = desired.effect_preparation();
+            upstream_topology_changed = input.hosted_track_effect_reorder().is_none()
+                && input.upstream_chain_topology_changed(&previous, destination, device);
+            preserves_timing = input.preserves_authored_plugin_timing(
+                &previous,
+                device,
+                control.plugin_callback_quantum_on_control(),
+            );
+        }
+        if !should_extend_edit_targets(ExtendEditTargetsCheck {
+            is_instrument: destination.is_instrument(),
+            preparing_edit: input.preparing_edit(),
+            fresh_source: options.fresh_source,
+            powering_on: options.powering_on,
+            same_dense_parameter,
+            upstream_topology_changed,
+            preserves_timing,
+        }) {
+            return Ok(());
+        }
         if self.sources[index]
             .authored
             .as_ref()
-            .is_some_and(|armed| armed.covers(Some(&desired)))
+            .is_some_and(|armed| armed.covers(Some(&desired_sparse)))
         {
             return Ok(());
         }
@@ -61,9 +97,11 @@ impl Plugins {
                 continue;
             }
             // The metadata extension uses the same serialized controller as
-            // display polling. Finish an admitted read on its original owner
-            // before starting the edit, while retaining its explicit terminal.
+            // display polling and editor visibility queries. Finish any
+            // admitted read on its original owner before starting the edit,
+            // while retaining its explicit terminal.
             self.yield_parameters_to_control(control, input.context(), cancellation)?;
+            self.drain_editor_queries_for_control(control, binding, input.context(), cancellation)?;
             let hint = self
                 .observed_parameters
                 .iter()

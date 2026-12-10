@@ -158,3 +158,67 @@ fn upstream_topology_and_pending_insert_guards_cover_ready_plugin_inserts() {
     assert!(blocks_edit_source_for_pending_insert(true, true, false));
     assert!(blocks_edit_source_for_pending_insert(true, false, false));
 }
+
+#[test]
+fn lane_only_effect_edits_retain_worker_and_extend_targets_only_when_timing_and_topology_hold() {
+    // Lane-only VST3 effect edits with equal destination, processor state, and
+    // timing budget retain the existing worker instead of respawning and
+    // detaching/reopening any open VST3 editor window.
+    assert!(retains_lane_edit_worker(false, true, true, true));
+    // Incompatible loop/tempo timing, cross-track moves, or state changes
+    // still require a fresh effect worker.
+    assert!(!retains_lane_edit_worker(false, true, true, false));
+    assert!(!retains_lane_edit_worker(false, false, true, true));
+    assert!(!retains_lane_edit_worker(false, true, false, true));
+    // Instruments keep their existing lane-only retention in either timing state.
+    assert!(retains_lane_edit_worker(true, true, true, true));
+    assert!(retains_lane_edit_worker(true, true, true, false));
+    assert!(!retains_lane_edit_worker(true, false, true, true));
+    assert!(!retains_lane_edit_worker(true, true, false, true));
+
+    // In-place authored target extension applies to both effects and instruments
+    // during ordinary edits when dense modulation, upstream topology, and effect
+    // timing remain compatible.
+    let effect_lane_edit = ExtendEditTargetsCheck {
+        is_instrument: false,
+        preparing_edit: true,
+        fresh_source: false,
+        powering_on: false,
+        same_dense_parameter: true,
+        upstream_topology_changed: false,
+        preserves_timing: true,
+    };
+    assert!(should_extend_edit_targets(effect_lane_edit));
+    assert!(should_extend_edit_targets(ExtendEditTargetsCheck {
+        is_instrument: true,
+        preserves_timing: false,
+        ..effect_lane_edit
+    }));
+    // Non-edit compiles, explicit fresh/power-on preparations, dense modulation
+    // changes, upstream topology changes, and incompatible effect timing skip
+    // in-place extension because a fresh worker will be prepared instead.
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        preparing_edit: false,
+        ..effect_lane_edit
+    }));
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        fresh_source: true,
+        ..effect_lane_edit
+    }));
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        powering_on: true,
+        ..effect_lane_edit
+    }));
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        same_dense_parameter: false,
+        ..effect_lane_edit
+    }));
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        upstream_topology_changed: true,
+        ..effect_lane_edit
+    }));
+    assert!(!should_extend_edit_targets(ExtendEditTargetsCheck {
+        preserves_timing: false,
+        ..effect_lane_edit
+    }));
+}
