@@ -105,7 +105,7 @@ impl EditorView {
                 div().debug_selector(move || selector.into()).child(
                     gpui::svg()
                         .path(path)
-                        .size(px(14.0))
+                        .size(px(icon.size()))
                         .text_color(rgb(style.text))
                         .group_hover(description, move |style| style.text_color(rgb(hover_text))),
                 ),
@@ -146,7 +146,7 @@ impl EditorView {
                 div().debug_selector(move || icon_selector.into()).child(
                     gpui::svg()
                         .path(path)
-                        .size(px(13.0))
+                        .size(px(icon.size()))
                         .text_color(rgb(style.text))
                         .group_hover(selector, move |style| style.text_color(rgb(hover_text))),
                 ),
