@@ -341,23 +341,17 @@ fn workspace_three_returns_device_menu_from_root_or_track_focus(cx: &mut TestApp
                 }
             });
         });
-        let add_selector = editor.read_with(&visual, |v, _| {
+        let last = editor.read_with(&visual, |v, _| {
             let project = &v.state.as_ref().unwrap().project;
-            let last = *section_chain_ids(
+            *section_chain_ids(
                 project,
                 DevicePanelOwner::Track(track),
                 hex_project::DeviceChainSection::Main,
             )
             .last()
-            .unwrap();
-            format!("device-{}-add-after", last.value())
-        });
-        let add = visual
-            .debug_bounds(Box::leak(add_selector.into_boxed_str()))
             .unwrap()
-            .center();
-        visual.simulate_click(add, Modifiers::default());
-        visual.run_until_parked();
+        });
+        let add = device_add::reveal_and_click_after(&editor, &mut visual, last).center();
         assert!(visual.debug_bounds("device-add-menu").is_some());
         let before = editor.read_with(&visual, |v, _| {
             assert!(v.device_panel.add_menu_open);
@@ -493,23 +487,17 @@ fn workspace_four_returns_hidden_add_menu_does_not_block_tab(cx: &mut TestAppCon
         });
     });
     visual.run_until_parked();
-    let add_selector = editor.read_with(&visual, |v, _| {
+    let last = editor.read_with(&visual, |v, _| {
         let project = &v.state.as_ref().unwrap().project;
-        let last = *section_chain_ids(
+        *section_chain_ids(
             project,
             DevicePanelOwner::Track(track),
             hex_project::DeviceChainSection::Main,
         )
         .last()
-        .unwrap();
-        format!("device-{}-add-after", last.value())
-    });
-    let add = visual
-        .debug_bounds(Box::leak(add_selector.into_boxed_str()))
         .unwrap()
-        .center();
-    visual.simulate_click(add, Modifiers::default());
-    visual.run_until_parked();
+    });
+    device_add::reveal_and_click_after(&editor, &mut visual, last);
     assert!(visual.debug_bounds("device-add-menu").is_some());
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| {
@@ -600,23 +588,17 @@ fn workspace_adb3_returns_removed_last_track_menu_does_not_own_tab(cx: &mut Test
         });
     });
     visual.run_until_parked();
-    let add_selector = editor.read_with(&visual, |v, _| {
+    let last = editor.read_with(&visual, |v, _| {
         let project = &v.state.as_ref().unwrap().project;
-        let last = *section_chain_ids(
+        *section_chain_ids(
             project,
             DevicePanelOwner::Track(track),
             hex_project::DeviceChainSection::Main,
         )
         .last()
-        .unwrap();
-        format!("device-{}-add-after", last.value())
-    });
-    let add = visual
-        .debug_bounds(Box::leak(add_selector.into_boxed_str()))
         .unwrap()
-        .center();
-    visual.simulate_click(add, Modifiers::default());
-    visual.run_until_parked();
+    });
+    device_add::reveal_and_click_after(&editor, &mut visual, last);
     assert!(visual.debug_bounds("device-add-menu").is_some());
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| {

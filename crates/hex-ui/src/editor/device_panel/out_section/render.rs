@@ -259,6 +259,12 @@ pub(in crate::editor::device_panel) fn render_track_out(
             continue;
         }
         let rendered = chain_render::render_effect(view, window, cx, track_id, device);
+        let after_slot = Some(device_add::after_device_section(
+            view,
+            window,
+            cx,
+            device.id(),
+        ));
         let focus = view
             .device_panel
             .out_section
@@ -286,6 +292,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
                     && is_track_vst3_replacement_leaf(track, device.id()),
             },
             rendered,
+            after_slot,
         )
         .track_focus(&focus);
         rail = rail.child(wrap_out_card(view, cx, device.id(), focus, card));
@@ -396,6 +403,12 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                 super::super::return_view::render_return_effect(view, window, cx, owner, device)
                     .track_focus(&focus);
             let rendered = wrap_out_card(view, cx, device.id(), focus, rendered);
+            let after_slot = Some(device_add::after_device_section(
+                view,
+                window,
+                cx,
+                device.id(),
+            ));
             rail = rail.child(
                 super::super::return_drag::render_return_drop_target_in_section(
                     view,
@@ -408,6 +421,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                     },
                     visible_bounds.clone(),
                     rendered,
+                    after_slot,
                 ),
             );
         } else {
@@ -442,6 +456,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
             },
             visible_bounds,
             tail,
+            None,
         ),
     );
 

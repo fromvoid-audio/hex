@@ -304,10 +304,7 @@ fn out_section_picker_adds_effects_only_and_keeps_out_locked_at_end(cx: &mut Tes
     });
 
     // Adding after the last main device appends to Main BEFORE the locked Out device.
-    click_selector(
-        &mut visual,
-        &format!("device-{}-add-after", existing_utility.value()),
-    );
+    device_add::reveal_and_click_after(&editor, &mut visual, existing_utility);
     visual.simulate_keystrokes("utility");
     visual.run_until_parked();
     click_selector(&mut visual, "add-native-effect-hex.utility");
@@ -649,7 +646,7 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
     let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1400.0), px(720.0)));
+    visual.simulate_resize(size(px(1800.0), px(720.0)));
     visual.run_until_parked();
 
     // Add one device into Out.
@@ -757,10 +754,7 @@ fn out_section_collapsed_cmd_a_duplicate_collapse_cleanup_and_escape_resize(
         );
         dup_out
     });
-    click_selector(
-        &mut visual,
-        &format!("device-{}-add-after", dup_out.value()),
-    );
+    device_add::reveal_and_click_after(&editor, &mut visual, dup_out);
     editor.read_with(&visual, |view, _| {
         assert!(view.device_panel.add_menu_open);
     });

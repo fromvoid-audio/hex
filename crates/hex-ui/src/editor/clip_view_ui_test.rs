@@ -539,7 +539,7 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
     assert!(
         visual
             .debug_bounds(Box::leak(
-                format!("device-{}-add-after", device_id.value()).into_boxed_str(),
+                format!("device-{}-add-after-trigger", device_id.value()).into_boxed_str(),
             ))
             .is_some()
     );
@@ -693,15 +693,7 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
     let chain_before_menu = visual
         .debug_bounds("device-chain-scroll")
         .expect("device chain viewport");
-    let add = visual
-        .debug_bounds(Box::leak(
-            format!("device-{}-add-after", device_id.value()).into_boxed_str(),
-        ))
-        .expect("add device button");
-    let click_point = point(add.center().x, add.center().y);
-    visual.simulate_mouse_down(click_point, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(click_point, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
+    super::device_panel::reveal_and_click_add_after(&editor, &mut visual, device_id);
     assert!(visual.debug_bounds("device-add-menu").is_some());
     let panel_with_menu = visual.debug_bounds("device-panel").expect("device panel");
     let chain_with_menu = visual

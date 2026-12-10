@@ -23,6 +23,7 @@ pub(super) fn render(
         .unwrap_or_default();
     let alive: HashSet<_> = devices.iter().map(hex_project::Device::id).collect();
     view.device_panel.reconcile_selection(&alive);
+    view.device_panel.add_slides.retain_devices(&alive);
     let stale_keys: Vec<_> = view
         .device_panel
         .controls

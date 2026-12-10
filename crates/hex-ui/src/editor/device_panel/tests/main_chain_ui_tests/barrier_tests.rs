@@ -57,6 +57,9 @@ fn effect_bus_cancel_and_actual_refused_terminal_retire_only_dependent_add(
     let (editor, mut visual, device) = main_window(cx);
     for cancel in [true, false] {
         let before = editor.read_with(&visual, |v, _| Arc::clone(v.state.as_ref().unwrap()));
+        // Reveal the post-meter `+` bar before starting the gesture so clicking it
+        // immediately after cancel/change does not yield to the worker first.
+        device_add::reveal_after(&editor, &mut visual, device);
         begin(&editor, &mut visual, device);
         editor.update(&mut visual, |v, _| {
             if cancel {

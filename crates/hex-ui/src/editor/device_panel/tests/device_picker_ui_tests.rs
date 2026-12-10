@@ -7,8 +7,8 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
 }
 
 fn open_add_picker(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
-    let selector = if visual.debug_bounds("device-chain-empty-add").is_some() {
-        "device-chain-empty-add".to_owned()
+    if visual.debug_bounds("device-chain-empty-add").is_some() {
+        click(visual, "device-chain-empty-add");
     } else {
         let first = editor.read_with(&*visual, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
@@ -17,9 +17,8 @@ fn open_add_picker(editor: &Entity<EditorView>, visual: &mut VisualTestContext) 
                 .first()
                 .expect("populated main chain")
         });
-        format!("device-{}-add-after", first.value())
-    };
-    click(visual, Box::leak(selector.into_boxed_str()));
+        device_add::reveal_and_click_after(editor, visual, first);
+    }
 }
 #[gpui::test]
 fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestAppContext) {
@@ -277,10 +276,8 @@ fn device_picker_plus_on_first_effect_of_multi_effect_track_inserts_native_instr
         (track_ref.devices()[1].id(), track_ref.devices().to_vec())
     });
 
-    // Click `+` on the first effect card (so `before == Some(second_effect)`), then pick a native instrument.
-    let add_after =
-        Box::leak(format!("device-{}-add-after", first_effect.value()).into_boxed_str());
-    click(&mut visual, add_after);
+    // Reveal and click `+` on the first effect card (so `before == Some(second_effect)`), then pick a native instrument.
+    device_add::reveal_and_click_after(&editor, &mut visual, first_effect);
     visual.simulate_input("hex.instrument.sine");
     visual.simulate_keystrokes("enter");
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
@@ -555,9 +552,7 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
             .unwrap()
             .id()
     });
-    let add_after: &'static str =
-        Box::leak(format!("device-{}-add-after", instrument_id.value()).into_boxed_str());
-    click(&mut visual, add_after);
+    device_add::reveal_and_click_after(&editor, &mut visual, instrument_id);
     visual.simulate_input("Fixture Reverb");
     visual.run_until_parked();
     assert!(visual.debug_bounds(track_fx_selector).is_some());
@@ -571,7 +566,7 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
             .device_panel
             .pending_plugin_effect
             .as_ref()
-            .expect("activating VST3 from under-meter `+` must enqueue plugin insertion");
+            .expect("activating VST3 from post-meter `+` must enqueue plugin insertion");
         assert_eq!(
             pending.proposal.destination,
             hex_session::service::PluginEffectDestination::Track(track)

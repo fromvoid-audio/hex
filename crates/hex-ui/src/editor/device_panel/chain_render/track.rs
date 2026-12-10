@@ -109,6 +109,7 @@ pub(in crate::editor) fn render_track(
             .chain(source_effects.iter().map(hex_project::Device::id))
             .collect();
         view.device_panel.reconcile_selection(&alive);
+        view.device_panel.add_slides.retain_devices(&alive);
 
         clear_removed_processor_audition_target(
             view,
@@ -524,9 +525,21 @@ pub(in crate::editor) fn render_track(
             } else {
                 chain_window::spacer(device.id(), width)
             };
-            let card = card.mr(px(DEVICE_CHAIN_PADDING));
+            let card = if mounted {
+                let after =
+                    device_add::after_device_section(view, window.as_deref(), cx, device.id());
+                div()
+                    .h(px(DEVICE_FRAME_HEIGHT))
+                    .flex()
+                    .flex_shrink_0()
+                    .child(card)
+                    .child(after)
+                    .into_any_element()
+            } else {
+                card.mr(px(DEVICE_CHAIN_PADDING)).into_any_element()
+            };
             if let Some(mut group) = source_housing.take() {
-                group.push(card.into_any_element());
+                group.push(card);
                 source_housing = Some(group);
             } else {
                 chain = chain.child(card);
@@ -562,6 +575,8 @@ pub(in crate::editor) fn render_track(
                 render_effect(view, window.as_deref(), cx, track_id, device)
             }
         };
+        let after_slot = (class != NativeDeviceClass::MidiProcessor)
+            .then(|| device_add::after_device_section(view, window.as_deref(), cx, device.id()));
         let focus = view.device_panel.chain_window.focus(device.id(), cx);
         let card = render_device_card_target(
             view,
@@ -587,6 +602,7 @@ pub(in crate::editor) fn render_track(
                     && is_track_vst3_replacement_leaf(track, device.id()),
             },
             rendered,
+            after_slot,
         )
         .track_focus(&focus);
         let card = keyboard::card(view, cx, device.id(), class, focus.clone(), card);

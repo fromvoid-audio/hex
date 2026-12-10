@@ -2477,12 +2477,7 @@ fn clicking_a_device_meter_clears_its_held_overload_line(cx: &mut TestAppContext
     repaint(&mut visual);
     assert_eq!(visual.rendered_background(left_peak), clipping);
     assert!(visual.debug_bounds(right_peak).is_some());
-    let add = visual
-        .debug_bounds(Box::leak(
-            format!("device-{}-add-after", device.value()).into_boxed_str(),
-        ))
-        .unwrap();
-    visual.simulate_click(add.center(), Modifiers::default());
+    device_add::reveal_and_click_after(&editor, &mut visual, device);
     editor.update(&mut visual, |view, cx| {
         assert!(view.device_panel.add_menu_open);
         view.device_panel.add_menu_open = false;

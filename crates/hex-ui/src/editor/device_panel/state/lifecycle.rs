@@ -433,7 +433,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.package_schemas.clear();
     view.device_panel.package_snapshots.clear();
     view.device_panel.owner = next_owner;
-    view.device_panel.leading_add.reset();
+    view.device_panel.add_slides.reset();
     view.device_panel.reconciled_track_chain = None;
     view.device_panel.drag_selection = None;
     view.device_panel.select_only(None);

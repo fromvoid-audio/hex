@@ -122,14 +122,24 @@ pub(super) fn render_chain(
                 focus,
                 rendered,
             );
-            chain = chain.child(render_return_drop_target(
+            let after_slot = Some(device_add::after_device_section(
+                view,
+                window,
+                cx,
+                device.id(),
+            ));
+            chain = chain.child(render_return_drop_target_in_section(
                 view,
                 cx,
-                owner,
-                Some(device),
-                visible_devices.get(index + 1).copied(),
+                ReturnDropTargetSpec {
+                    owner,
+                    section: hex_project::DeviceChainSection::Main,
+                    device: Some(device),
+                    next: visible_devices.get(index + 1).copied(),
+                },
                 visible_bounds.clone(),
                 rendered,
+                after_slot,
             ));
         } else {
             let card = chain_window::spacer(
@@ -148,14 +158,18 @@ pub(super) fn render_chain(
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_1()
         .id("return-chain-tail");
-    chain.child(render_return_drop_target(
+    chain.child(render_return_drop_target_in_section(
         view,
         cx,
-        owner,
-        None,
-        None,
+        ReturnDropTargetSpec {
+            owner,
+            section: hex_project::DeviceChainSection::Main,
+            device: None,
+            next: None,
+        },
         visible_bounds,
         tail,
+        None,
     ))
 }
 
@@ -166,35 +180,13 @@ pub(super) struct ReturnDropTargetSpec<'a> {
     pub(super) next: Option<&'a hex_project::Device>,
 }
 
-fn render_return_drop_target(
-    view: &EditorView,
-    cx: &mut Context<EditorView>,
-    owner: EffectBusOwner,
-    device: Option<&hex_project::Device>,
-    next: Option<&hex_project::Device>,
-    visible_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    rendered: Stateful<Div>,
-) -> Stateful<Div> {
-    render_return_drop_target_in_section(
-        view,
-        cx,
-        ReturnDropTargetSpec {
-            owner,
-            section: hex_project::DeviceChainSection::Main,
-            device,
-            next,
-        },
-        visible_bounds,
-        rendered,
-    )
-}
-
 pub(super) fn render_return_drop_target_in_section(
     view: &EditorView,
     cx: &mut Context<EditorView>,
     spec: ReturnDropTargetSpec<'_>,
     visible_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     rendered: Stateful<Div>,
+    after_slot: Option<Stateful<Div>>,
 ) -> Stateful<Div> {
     let ReturnDropTargetSpec {
         owner,
@@ -244,9 +236,12 @@ pub(super) fn render_return_drop_target_in_section(
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .relative()
+        .flex()
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
-        .when(before.is_some(), |style| style.pr(px(DEVICE_CHAIN_PADDING)))
+        .when(before.is_some() && after_slot.is_none(), |style| {
+            style.pr(px(DEVICE_CHAIN_PADDING))
+        })
         .when(before.is_none(), |style| style.flex_1().min_w(px(40.0)))
         .when(before.is_none(), |style| {
             style.on_mouse_down(
@@ -293,6 +288,7 @@ pub(super) fn render_return_drop_target_in_section(
             }),
         )
         .child(rendered)
+        .children(after_slot)
         .when_some(before, |style, device| {
             style.child(insertion_gap_in_section(cx, section, device))
         });

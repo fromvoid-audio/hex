@@ -60,6 +60,8 @@ mod limiter_panel;
 pub(super) use eq_panel::after_scroll_worker_event as eq_scroll_after_worker_event;
 pub(super) use eq_panel::reconcile_spectrum as reconcile_eq_spectrum;
 mod device_add;
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) use device_add::reveal_and_click_after as reveal_and_click_add_after;
 mod device_picker;
 mod source_manager;
 mod source_picker;
