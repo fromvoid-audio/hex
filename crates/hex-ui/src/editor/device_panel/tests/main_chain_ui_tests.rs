@@ -261,21 +261,23 @@ fn click_bus_add(
     visual: &mut VisualTestContext,
     owner: EffectBusOwner,
 ) {
-    let selector = editor
-        .read_with(&*visual, |view, _| {
-            let project = &view.state.as_ref().unwrap().project;
-            owner
-                .devices(project)
-                .and_then(|devices| devices.last())
-                .map(|device| format!("device-{}-add-after", device.id().value()))
-        })
-        .unwrap_or_else(|| "device-chain-empty-add".to_owned());
-    let toggle = visual
-        .debug_bounds(Box::leak(selector.into_boxed_str()))
-        .unwrap()
-        .center();
-    visual.simulate_click(toggle, Modifiers::default());
-    visual.run_until_parked();
+    let last = editor.read_with(&*visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        owner
+            .devices(project)
+            .and_then(|devices| devices.last())
+            .map(hex_project::Device::id)
+    });
+    if let Some(id) = last {
+        device_add::reveal_and_click_after(editor, visual, id);
+    } else {
+        let toggle = visual
+            .debug_bounds("device-chain-empty-add")
+            .unwrap()
+            .center();
+        visual.simulate_click(toggle, Modifiers::default());
+        visual.run_until_parked();
+    }
     let selector = format!("add-{}-effect-hex.utility", owner.prefix());
     let item = visual
         .debug_bounds(Box::leak(selector.into_boxed_str()))
@@ -633,13 +635,7 @@ fn main_header_add_effect_uses_actual_main_chain_and_history(cx: &mut TestAppCon
             changed
         )
     });
-    let add = visual
-        .debug_bounds(Box::leak(
-            format!("device-{}-add-after", changed.value()).into_boxed_str(),
-        ))
-        .unwrap();
-    visual.simulate_click(add.center(), Modifiers::default());
-    visual.run_until_parked();
+    device_add::reveal_and_click_after(&editor, &mut visual, changed);
     let utility = visual.debug_bounds("add-main-effect-hex.utility").unwrap();
     visual.simulate_click(utility.center(), Modifiers::default());
     pump(&editor, &mut visual);

@@ -157,7 +157,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) add_menu_open: bool,
     pub(super) add_menu_target: Option<device_add::Target>,
     pub(super) add_search: Option<device_picker::Search>,
-    pub(super) leading_add: device_add::LeadingAddSlide,
+    pub(super) add_slides: device_add::AddBarSlides,
     pub(in crate::editor) message: Option<String>,
     pub(in crate::editor) active: bool,
     pub(in crate::editor) gesture: hex_session::device_gesture::GestureClient,
@@ -445,8 +445,7 @@ impl DevicePanelState {
         if let Some(search) = &mut self.add_search {
             search.clear_modal_scope();
         }
-        self.leading_add.reset();
-        self.out_section.leading_add.reset();
+        self.add_slides.reset();
     }
 
     pub(in crate::editor) fn clear_source_name(&mut self) {

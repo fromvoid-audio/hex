@@ -1,25 +1,92 @@
-//! View-only catalog insertion target and leading hover-reveal `+` slot;
+//! View-only catalog insertion target and unified hover-reveal `+` bar;
 //! canonical chain edits remain with Service.
 use super::*;
 use std::time::{Duration, Instant};
 
-pub(super) const LEADING_ADD_WIDTH: f32 = 24.0;
-pub(super) const LEADING_ADD_TRIGGER_WIDTH: f32 = 8.0;
-pub(super) const LEADING_ADD_HIGHLIGHT_WIDTH: f32 = 2.0;
-pub(super) const LEADING_ADD_HIGHLIGHT_INSET_Y: f32 = hex_widgets::DEVICE_CORNER_RADIUS;
-pub(super) const LEADING_ADD_HOVER_DELAY: Duration = Duration::from_millis(250);
-pub(super) const LEADING_ADD_SLIDE_DURATION: Duration = Duration::from_millis(140);
+pub(super) const ADD_BAR_WIDTH: f32 = 12.0;
+pub(super) const ADD_TRIGGER_WIDTH: f32 = 8.0;
+pub(super) const ADD_HIGHLIGHT_WIDTH: f32 = 2.0;
+pub(super) const ADD_HIGHLIGHT_INSET_Y: f32 = hex_widgets::DEVICE_CORNER_RADIUS;
+pub(super) const ADD_HOVER_DELAY: Duration = Duration::from_millis(250);
+pub(super) const ADD_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
-/// View-only hover-reveal slide transition for the leading `+` section on a
-/// populated device chain.
+/// Identifies any hover-reveal `+` insertion slot across the Main and Out rails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum AddSlot {
+    First,
+    OutFirst,
+    After(DeviceId),
+}
+
+impl AddSlot {
+    fn is_leading(self) -> bool {
+        matches!(self, Self::First | Self::OutFirst)
+    }
+
+    fn zone_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-leading-add-zone".into(),
+            Self::OutFirst => "device-out-leading-add-zone".into(),
+            Self::After(device) => format!("device-{}-add-after-zone", device.value()).into(),
+        }
+    }
+
+    fn trigger_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-leading-add-trigger".into(),
+            Self::OutFirst => "device-out-leading-add-trigger".into(),
+            Self::After(device) => format!("device-{}-add-after-trigger", device.value()).into(),
+        }
+    }
+
+    fn highlight_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-leading-add-highlight".into(),
+            Self::OutFirst => "device-out-leading-add-highlight".into(),
+            Self::After(device) => format!("device-{}-add-after-highlight", device.value()).into(),
+        }
+    }
+
+    fn slide_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-leading-add-slide".into(),
+            Self::OutFirst => "device-out-leading-add-slide".into(),
+            Self::After(device) => format!("device-{}-add-after-slide", device.value()).into(),
+        }
+    }
+
+    fn section_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-empty-section".into(),
+            Self::OutFirst => "device-out-empty-section".into(),
+            Self::After(device) => format!("device-{}-add-after-section", device.value()).into(),
+        }
+    }
+
+    fn button_id(self) -> gpui::SharedString {
+        match self {
+            Self::First => "device-chain-empty-add".into(),
+            Self::OutFirst => "device-out-empty-add".into(),
+            Self::After(device) => format!("device-{}-add-after", device.value()).into(),
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            Self::OutFirst => "insert out effect here",
+            Self::First | Self::After(_) => "insert device here",
+        }
+    }
+}
+
+/// View-only hover-reveal slide transition for one `+` insertion bar.
 ///
-/// Hovering from closed lights up a leading-edge highlight line immediately and
-/// waits `LEADING_ADD_HOVER_DELAY` before sliding the `+` section open so
-/// accidental pointer passes do not shift the chain. Leaving cancels any
-/// pending delay immediately, while re-hovering mid-close reverses smoothly
-/// without pausing.
+/// Hovering from closed lights up a slim highlight line immediately and waits
+/// `ADD_HOVER_DELAY` before sliding the `+` bar open so accidental pointer
+/// passes do not shift the chain. Leaving cancels any pending delay
+/// immediately, while re-hovering mid-close reverses smoothly without pausing.
 #[derive(Default)]
-pub(in crate::editor) struct LeadingAddSlide {
+struct AddBarSlide {
     hovered: bool,
     from: f32,
     target: f32,
@@ -27,27 +94,27 @@ pub(in crate::editor) struct LeadingAddSlide {
     delay_task: Option<gpui::Task<()>>,
 }
 
-impl LeadingAddSlide {
+impl AddBarSlide {
     fn active_duration(&self) -> Option<Duration> {
         let distance = (self.target - self.from).abs().clamp(0.0, 1.0);
         if distance <= f32::EPSILON || !distance.is_finite() {
             return None;
         }
-        let nanos = (LEADING_ADD_SLIDE_DURATION.as_nanos() as f64 * f64::from(distance)).round();
+        let nanos = (ADD_SLIDE_DURATION.as_nanos() as f64 * f64::from(distance)).round();
         (nanos >= 1.0 && nanos.is_finite()).then(|| Duration::from_nanos(nanos as u64))
     }
 
-    pub(super) fn is_hovered(&self) -> bool {
+    fn is_hovered(&self) -> bool {
         self.hovered
     }
 
-    pub(super) fn pending_delay(&self, now: Instant) -> Option<Duration> {
+    fn pending_delay(&self, now: Instant) -> Option<Duration> {
         let started_at = self.started_at?;
         (now < started_at && self.active_duration().is_some())
             .then(|| started_at.saturating_duration_since(now))
     }
 
-    pub(super) fn progress(&self, now: Instant) -> f32 {
+    fn progress(&self, now: Instant) -> f32 {
         let (Some(started_at), Some(duration)) = (self.started_at, self.active_duration()) else {
             return self.target.clamp(0.0, 1.0);
         };
@@ -64,14 +131,14 @@ impl LeadingAddSlide {
         (self.from + (self.target - self.from) * eased).clamp(0.0, 1.0)
     }
 
-    pub(super) fn is_animating(&self, now: Instant) -> bool {
+    fn is_animating(&self, now: Instant) -> bool {
         let (Some(started_at), Some(duration)) = (self.started_at, self.active_duration()) else {
             return false;
         };
         now >= started_at && now.saturating_duration_since(started_at) < duration
     }
 
-    pub(super) fn sample(&mut self, now: Instant) -> (f32, bool) {
+    fn sample(&mut self, now: Instant) -> (f32, bool) {
         let progress = self.progress(now);
         let animating = self.is_animating(now);
         if !animating && self.pending_delay(now).is_none() && self.started_at.is_some() {
@@ -82,7 +149,7 @@ impl LeadingAddSlide {
         (progress, animating)
     }
 
-    pub(super) fn set_hovered(&mut self, hovered: bool, now: Instant) -> bool {
+    fn set_hovered(&mut self, hovered: bool, now: Instant) -> bool {
         if self.hovered == hovered {
             return false;
         }
@@ -92,7 +159,7 @@ impl LeadingAddSlide {
         self.target = if hovered { 1.0 } else { 0.0 };
         self.delay_task = None;
         let delay = if hovered && current <= f32::EPSILON {
-            LEADING_ADD_HOVER_DELAY
+            ADD_HOVER_DELAY
         } else {
             Duration::ZERO
         };
@@ -101,24 +168,111 @@ impl LeadingAddSlide {
         true
     }
 
+    fn is_settled_closed(&self, now: Instant) -> bool {
+        !self.hovered
+            && !self.is_animating(now)
+            && self.pending_delay(now).is_none()
+            && self.target <= f32::EPSILON
+            && self.progress(now) <= f32::EPSILON
+    }
+}
+
+/// Sparse map of active hover-reveal `+` bar transitions; settled closed slots
+/// are pruned automatically so resting chains retain zero entries.
+#[derive(Default)]
+pub(in crate::editor) struct AddBarSlides {
+    slides: HashMap<AddSlot, AddBarSlide>,
+    hover_epoch: u64,
+}
+
+impl AddBarSlides {
+    fn sample(&mut self, slot: AddSlot, now: Instant) -> (f32, bool, bool, Option<Duration>) {
+        let Some(slide) = self.slides.get_mut(&slot) else {
+            return (0.0, false, false, None);
+        };
+        let (progress, animating) = slide.sample(now);
+        let hovered = slide.is_hovered();
+        let reschedule_delay = (!animating && slide.delay_task.is_none())
+            .then(|| slide.pending_delay(now))
+            .flatten();
+        if slide.is_settled_closed(now) {
+            self.slides.remove(&slot);
+        }
+        (progress, animating, hovered, reschedule_delay)
+    }
+
+    fn set_hovered(&mut self, slot: AddSlot, hovered: bool, now: Instant) -> bool {
+        let mut changed = false;
+        if hovered {
+            for (&other, slide) in &mut self.slides {
+                if other != slot && slide.is_hovered() {
+                    changed |= slide.set_hovered(false, now);
+                }
+            }
+            changed |= self.slides.entry(slot).or_default().set_hovered(true, now);
+        } else if let Some(slide) = self.slides.get_mut(&slot) {
+            changed |= slide.set_hovered(false, now);
+            if slide.is_settled_closed(now) {
+                self.slides.remove(&slot);
+            }
+        }
+        changed
+    }
+
+    fn set_all_unhovered(&mut self, now: Instant) {
+        self.slides.retain(|_, slide| {
+            slide.set_hovered(false, now);
+            !slide.is_settled_closed(now)
+        });
+    }
+
+    fn pending_delay(&self, slot: AddSlot, now: Instant) -> Option<Duration> {
+        self.slides
+            .get(&slot)
+            .and_then(|slide| slide.pending_delay(now))
+    }
+
+    fn is_hovered(&self, slot: AddSlot) -> bool {
+        self.slides.get(&slot).is_some_and(AddBarSlide::is_hovered)
+    }
+
+    fn set_delay_task(&mut self, slot: AddSlot, task: Option<gpui::Task<()>>) {
+        if let Some(slide) = self.slides.get_mut(&slot) {
+            slide.delay_task = task;
+        }
+    }
+
+    fn reset_slot(&mut self, slot: AddSlot) {
+        self.slides.remove(&slot);
+    }
+
+    pub(super) fn retain_devices(&mut self, alive: &HashSet<DeviceId>) {
+        self.slides.retain(|slot, _| match slot {
+            AddSlot::First | AddSlot::OutFirst => true,
+            AddSlot::After(id) => alive.contains(id),
+        });
+    }
+
     pub(super) fn reset(&mut self) {
-        *self = Self::default();
+        self.slides.clear();
+        self.hover_epoch = self.hover_epoch.wrapping_add(1);
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct LeadingAddLayout {
+struct AddBarLayout {
     revealed_width: f32,
     trailing_gap: f32,
     total_width: f32,
+    trigger_left: f32,
     hover_width: f32,
     opacity: f32,
     highlight_opacity: f32,
 }
 
-fn leading_add_layout(progress: f32, hovered: bool) -> LeadingAddLayout {
+fn add_bar_layout(progress: f32, hovered: bool, is_leading: bool) -> AddBarLayout {
     let progress = progress.clamp(0.0, 1.0);
-    let revealed_width = progress * LEADING_ADD_WIDTH;
+    let revealed_width = progress * ADD_BAR_WIDTH;
     let trailing_gap = progress * DEVICE_CHAIN_PADDING;
     let opacity = (progress * 1.5).min(1.0);
     let highlight_opacity = if hovered {
@@ -126,11 +280,19 @@ fn leading_add_layout(progress: f32, hovered: bool) -> LeadingAddLayout {
     } else {
         0.0
     };
-    LeadingAddLayout {
+    let trigger_left = if is_leading {
+        0.0
+    } else {
+        -(ADD_TRIGGER_WIDTH - DEVICE_CHAIN_PADDING) * 0.5
+    };
+    let trigger_right =
+        (DEVICE_CHAIN_PADDING + revealed_width).max(trigger_left + ADD_TRIGGER_WIDTH);
+    AddBarLayout {
         revealed_width,
         trailing_gap,
         total_width: DEVICE_CHAIN_PADDING + revealed_width + trailing_gap,
-        hover_width: (DEVICE_CHAIN_PADDING + revealed_width).max(LEADING_ADD_TRIGGER_WIDTH),
+        trigger_left,
+        hover_width: trigger_right - trigger_left,
         opacity,
         highlight_opacity,
     }
@@ -337,77 +499,19 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
     }
 }
 
-pub(super) fn button(
-    view: &EditorView,
-    device: DeviceId,
-    cx: &mut Context<EditorView>,
-) -> Stateful<Div> {
-    let owner = view.device_panel.owner;
-    let generation = view.project_generation;
-    let selector = format!("device-{}-add-after", device.value());
-    hex_widgets::action(theme::text("+"), theme::action_style(&*cx))
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
-        .size(px(10.0))
-        .flex_shrink_0()
-        .rounded_full()
-        .text_size(px(10.0))
-        .line_height(px(10.0))
-        .tooltip(|_, cx| {
-            cx.new(|_| super::super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text("insert device here"),
-            })
-            .into()
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |view, _, window, cx| {
-            cx.stop_propagation();
-            let Some(owner) = owner.filter(|owner| {
-                generation == view.project_generation
-                    && view.device_panel.owner == Some(*owner)
-                    && view.state.as_ref().is_some_and(|state| {
-                        chain_ids(&state.project, *owner).contains(&device)
-                            || state
-                                .project
-                                .device(device)
-                                .and_then(hex_project::Device::parent)
-                                .is_some_and(|parent| {
-                                    nested::can_accept_nested_child(&state.project, parent)
-                                })
-                    })
-            }) else {
-                return;
-            };
-            view.device_panel.add_menu_target = Some(Target::After {
-                generation,
-                owner,
-                after: device,
-            });
-            device_picker::open(view, window, cx);
-        }))
-}
-
 /// Leading `+` slot at the start of a device chain rail.
 ///
-/// Owns the left `DEVICE_CHAIN_PADDING` gutter. On an empty chain, the `24px`
-/// `+` section stays permanently visible. On a populated chain, hovering the
-/// left edge of the rail lights up a slim highlight line immediately and, after
-/// `LEADING_ADD_HOVER_DELAY`, smoothly slides the `+` section open so a new
-/// device can be inserted before the first device in the chain.
+/// Owns the left `DEVICE_CHAIN_PADDING` gutter. On an empty chain, the compact
+/// `12px` `+` bar stays permanently visible. On a populated chain, hovering the
+/// left edge lights up a slim highlight line immediately and, after
+/// `ADD_HOVER_DELAY`, smoothly slides the `+` bar open.
 pub(super) fn leading_chain_section(
     view: &mut EditorView,
     window: Option<&Window>,
     cx: &mut Context<EditorView>,
     is_empty: bool,
 ) -> Stateful<Div> {
-    leading_section_for(
-        view,
-        window,
-        cx,
-        is_empty,
-        hex_project::DeviceChainSection::Main,
-    )
+    render_slot(view, window, cx, AddSlot::First, is_empty)
 }
 
 /// Leading `+` slot at the start of the `out` effects rail, matching the main chain.
@@ -417,108 +521,90 @@ pub(super) fn leading_out_section(
     cx: &mut Context<EditorView>,
     is_empty: bool,
 ) -> Stateful<Div> {
-    leading_section_for(
-        view,
-        window,
-        cx,
-        is_empty,
-        hex_project::DeviceChainSection::Out,
-    )
+    render_slot(view, window, cx, AddSlot::OutFirst, is_empty)
 }
 
-fn leading_slide_mut(
+/// Post-meter `+` slot immediately to the right of `device`'s output meter.
+///
+/// Owns the trailing `DEVICE_CHAIN_PADDING` gutter and uses the exact same
+/// hover-highlight, delay, slide reveal, and `12px` `+` bar as the leading slot.
+pub(super) fn after_device_section(
     view: &mut EditorView,
-    section: hex_project::DeviceChainSection,
-) -> &mut LeadingAddSlide {
-    match section {
-        hex_project::DeviceChainSection::Main => &mut view.device_panel.leading_add,
-        hex_project::DeviceChainSection::Out => &mut view.device_panel.out_section.leading_add,
-    }
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+) -> Stateful<Div> {
+    render_slot(view, window, cx, AddSlot::After(device), false)
 }
 
-fn schedule_leading_open_wakeup(
+fn schedule_open_wakeup(
     view: &mut EditorView,
-    section: hex_project::DeviceChainSection,
+    slot: AddSlot,
     delay: Duration,
     cx: &mut Context<EditorView>,
 ) {
     let delay_task = cx.spawn(async move |view, cx| {
         cx.background_executor().timer(delay).await;
         let _ = view.update(cx, |view, cx| {
-            let slide = leading_slide_mut(view, section);
-            slide.delay_task = None;
-            if slide.is_hovered() {
+            view.device_panel.add_slides.set_delay_task(slot, None);
+            if view.device_panel.add_slides.is_hovered(slot) {
                 view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
             }
         });
     });
-    leading_slide_mut(view, section).delay_task = Some(delay_task);
+    view.device_panel
+        .add_slides
+        .set_delay_task(slot, Some(delay_task));
 }
 
-fn leading_section_for(
+fn render_slot(
     view: &mut EditorView,
     window: Option<&Window>,
     cx: &mut Context<EditorView>,
-    is_empty: bool,
-    section: hex_project::DeviceChainSection,
+    slot: AddSlot,
+    always_open: bool,
 ) -> Stateful<Div> {
-    let (zone_id, trigger_id, highlight_id, slide_id) = match section {
-        hex_project::DeviceChainSection::Main => (
-            "device-chain-leading-add-zone",
-            "device-chain-leading-add-trigger",
-            "device-chain-leading-add-highlight",
-            "device-chain-leading-add-slide",
-        ),
-        hex_project::DeviceChainSection::Out => (
-            "device-out-leading-add-zone",
-            "device-out-leading-add-trigger",
-            "device-out-leading-add-highlight",
-            "device-out-leading-add-slide",
-        ),
-    };
-    if is_empty {
-        leading_slide_mut(view, section).reset();
+    let zone_id = slot.zone_id();
+    if always_open {
+        view.device_panel.add_slides.reset_slot(slot);
+        let zone_selector = zone_id.clone();
         return div()
-            .id(zone_id)
-            .debug_selector(move || zone_id.into())
+            .id(ElementId::Name(zone_id))
+            .debug_selector(move || zone_selector.to_string())
             .h(px(DEVICE_FRAME_HEIGHT))
             .flex()
             .flex_shrink_0()
             .pl(px(DEVICE_CHAIN_PADDING))
             .pr(px(DEVICE_CHAIN_PADDING))
-            .child(empty_section_for(view, cx, section));
+            .child(add_bar(view, cx, slot));
     }
 
     let now = cx.background_executor().now();
     let drag_active =
         view.device_panel.active_native_drag.is_some() || view.browser.active_audio_drag.is_some();
-    let (progress, animating, hovered, reschedule_delay) = {
-        let slide = leading_slide_mut(view, section);
-        if drag_active {
-            slide.set_hovered(false, now);
-        }
-        let (progress, animating) = slide.sample(now);
-        let hovered = slide.is_hovered();
-        let reschedule_delay = (!animating && slide.delay_task.is_none())
-            .then(|| slide.pending_delay(now))
-            .flatten();
-        (progress, animating, hovered, reschedule_delay)
-    };
+    if drag_active {
+        view.device_panel.add_slides.set_all_unhovered(now);
+    }
+    let (progress, animating, hovered, reschedule_delay) =
+        view.device_panel.add_slides.sample(slot, now);
     if animating {
         if let Some(window) = window {
             window.request_animation_frame();
         }
     } else if let Some(remaining) = reschedule_delay {
-        schedule_leading_open_wakeup(view, section, remaining, cx);
+        schedule_open_wakeup(view, slot, remaining, cx);
     }
 
-    let layout = leading_add_layout(progress, hovered);
+    let layout = add_bar_layout(progress, hovered, slot.is_leading());
 
+    let hover_epoch = view.device_panel.add_slides.hover_epoch;
+    let trigger_id = slot.trigger_id();
+    let trigger_selector = trigger_id.clone();
     let trigger = div()
-        .id(trigger_id)
-        .debug_selector(move || trigger_id.into())
+        .id((trigger_id, hover_epoch as usize))
+        .debug_selector(move || trigger_selector.to_string())
         .absolute()
-        .left_0()
+        .left(px(layout.trigger_left))
         .top(px(-DEVICE_CHAIN_PADDING))
         .w(px(layout.hover_width))
         .h(px(DEVICE_FRAME_HEIGHT + DEVICE_CHAIN_PADDING * 2.0))
@@ -528,17 +614,22 @@ fn leading_section_for(
                 && view.device_panel.active_native_drag.is_none()
                 && view.browser.active_audio_drag.is_none();
             let now = cx.background_executor().now();
-            if leading_slide_mut(view, section).set_hovered(effective, now) {
-                if let Some(delay) = leading_slide_mut(view, section).pending_delay(now) {
-                    schedule_leading_open_wakeup(view, section, delay, cx);
+            if view
+                .device_panel
+                .add_slides
+                .set_hovered(slot, effective, now)
+            {
+                if let Some(delay) = view.device_panel.add_slides.pending_delay(slot, now) {
+                    schedule_open_wakeup(view, slot, delay, cx);
                 }
                 view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
             }
         }));
 
+    let zone_selector = zone_id.clone();
     let mut zone = div()
-        .id(zone_id)
-        .debug_selector(move || zone_id.into())
+        .id(ElementId::Name(zone_id))
+        .debug_selector(move || zone_selector.to_string())
         .relative()
         .h(px(DEVICE_FRAME_HEIGHT))
         .w(px(layout.total_width))
@@ -549,14 +640,15 @@ fn leading_section_for(
 
     if layout.highlight_opacity > 0.0 {
         let active_theme = theme::ActiveTheme::get(cx);
-        let highlight_left = (DEVICE_CHAIN_PADDING - LEADING_ADD_HIGHLIGHT_WIDTH) * 0.5;
+        let highlight_left = (DEVICE_CHAIN_PADDING - ADD_HIGHLIGHT_WIDTH) * 0.5;
+        let highlight_id = slot.highlight_id();
         let highlight = div()
-            .debug_selector(move || highlight_id.into())
+            .debug_selector(move || highlight_id.to_string())
             .absolute()
             .left(px(highlight_left))
-            .top(px(LEADING_ADD_HIGHLIGHT_INSET_Y))
-            .w(px(LEADING_ADD_HIGHLIGHT_WIDTH))
-            .h(px(DEVICE_FRAME_HEIGHT - LEADING_ADD_HIGHLIGHT_INSET_Y * 2.0))
+            .top(px(ADD_HIGHLIGHT_INSET_Y))
+            .w(px(ADD_HIGHLIGHT_WIDTH))
+            .h(px(DEVICE_FRAME_HEIGHT - ADD_HIGHLIGHT_INSET_Y * 2.0))
             .rounded_full()
             .bg(rgb(theme::color_in(
                 active_theme,
@@ -569,9 +661,11 @@ fn leading_section_for(
     zone = zone.child(trigger);
 
     if layout.revealed_width > 0.0 {
+        let slide_id = slot.slide_id();
+        let slide_selector = slide_id.clone();
         let slide = div()
-            .id(slide_id)
-            .debug_selector(move || slide_id.into())
+            .id(ElementId::Name(slide_id))
+            .debug_selector(move || slide_selector.to_string())
             .w(px(layout.revealed_width))
             .h(px(DEVICE_FRAME_HEIGHT))
             .flex()
@@ -579,46 +673,36 @@ fn leading_section_for(
             .justify_end()
             .overflow_hidden()
             .opacity(layout.opacity)
-            .child(empty_section_for(view, cx, section));
+            .child(add_bar(view, cx, slot));
         zone = zone.child(slide);
     }
 
     zone
 }
 
-/// Compact leading-chain section with a `+` button matching the post-meter insertion control.
-fn empty_section_for(
-    view: &EditorView,
-    cx: &mut Context<EditorView>,
-    section: hex_project::DeviceChainSection,
-) -> Stateful<Div> {
-    let (section_id, button_id, tooltip_text) = match section {
-        hex_project::DeviceChainSection::Main => (
-            "device-chain-empty-section",
-            "device-chain-empty-add",
-            "insert device here",
-        ),
-        hex_project::DeviceChainSection::Out => (
-            "device-out-empty-section",
-            "device-out-empty-add",
-            "insert out effect here",
-        ),
-    };
+/// Compact `12px` insertion bar with a centered `+` button, shared by leading
+/// and post-meter slots across every chain rail.
+fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let owner = view.device_panel.owner;
     let generation = view.project_generation;
+    let button_id = slot.button_id();
+    let button_selector = button_id.clone();
+    let section_id = slot.section_id();
+    let section_selector = section_id.clone();
+    let tooltip_text = slot.tooltip();
     let button = hex_widgets::action(theme::text("+"), theme::action_style(active_theme))
-        .id(button_id)
-        .debug_selector(move || button_id.into())
-        .size(px(14.0))
+        .id(ElementId::Name(button_id))
+        .debug_selector(move || button_selector.to_string())
+        .size(px(10.0))
         .flex_shrink_0()
         .rounded_full()
         .text_size(px(10.0))
-        .line_height(px(12.0));
+        .line_height(px(10.0));
     div()
-        .id(section_id)
-        .debug_selector(move || section_id.into())
-        .w(px(LEADING_ADD_WIDTH))
+        .id(ElementId::Name(section_id))
+        .debug_selector(move || section_selector.to_string())
+        .w(px(ADD_BAR_WIDTH))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex()
         .flex_shrink_0()
@@ -657,13 +741,76 @@ fn empty_section_for(
             }) else {
                 return;
             };
-            view.device_panel.add_menu_target = Some(match section {
-                hex_project::DeviceChainSection::Main => Target::First { generation, owner },
-                hex_project::DeviceChainSection::Out => Target::OutFirst { generation, owner },
-            });
+            let target = match slot {
+                AddSlot::First => Target::First { generation, owner },
+                AddSlot::OutFirst => Target::OutFirst { generation, owner },
+                AddSlot::After(device) => {
+                    let valid = view.state.as_ref().is_some_and(|state| {
+                        chain_ids(&state.project, owner).contains(&device)
+                            || state
+                                .project
+                                .device(device)
+                                .and_then(hex_project::Device::parent)
+                                .is_some_and(|parent| {
+                                    nested::can_accept_nested_child(&state.project, parent)
+                                })
+                    });
+                    if !valid {
+                        return;
+                    }
+                    Target::After {
+                        generation,
+                        owner,
+                        after: device,
+                    }
+                }
+            };
+            view.device_panel.add_menu_target = Some(target);
             device_picker::open(view, window, cx);
         }))
         .child(button)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn reveal_after(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut gpui::VisualTestContext,
+    device: DeviceId,
+) -> Bounds<Pixels> {
+    let trigger_sel: &'static str =
+        Box::leak(format!("device-{}-add-after-trigger", device.value()).into_boxed_str());
+    let button_sel: &'static str =
+        Box::leak(format!("device-{}-add-after", device.value()).into_boxed_str());
+    if let Some(button) = visual.debug_bounds(button_sel) {
+        return button;
+    }
+    let trigger = visual
+        .debug_bounds(trigger_sel)
+        .unwrap_or_else(|| panic!("missing {trigger_sel}"));
+    visual.simulate_mouse_move(trigger.center(), None, gpui::Modifiers::default());
+    visual.run_until_parked();
+    visual.executor().advance_clock(ADD_HOVER_DELAY);
+    visual.run_until_parked();
+    visual.executor().advance_clock(ADD_SLIDE_DURATION);
+    editor.update(&mut *visual, |view, cx| {
+        view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
+    });
+    visual.run_until_parked();
+    visual
+        .debug_bounds(button_sel)
+        .unwrap_or_else(|| panic!("missing {button_sel} after hover reveal"))
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn reveal_and_click_after(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut gpui::VisualTestContext,
+    device: DeviceId,
+) -> Bounds<Pixels> {
+    let button = reveal_after(editor, visual, device);
+    visual.simulate_click(button.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+    button
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -671,9 +818,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leading_add_slide_waits_for_hover_delay_cancels_early_and_reverses_mid_flight() {
+    fn add_bar_slide_waits_for_hover_delay_cancels_early_and_reverses_mid_flight() {
         let t0 = Instant::now();
-        let mut slide = LeadingAddSlide::default();
+        let mut slide = AddBarSlide::default();
         assert_eq!(slide.sample(t0), (0.0, false));
         assert!(!slide.is_hovered());
         assert_eq!(slide.pending_delay(t0), None);
@@ -683,13 +830,13 @@ mod tests {
         assert!(slide.set_hovered(true, t0));
         assert!(!slide.set_hovered(true, t0));
         assert!(slide.is_hovered());
-        assert_eq!(slide.pending_delay(t0), Some(LEADING_ADD_HOVER_DELAY));
+        assert_eq!(slide.pending_delay(t0), Some(ADD_HOVER_DELAY));
         assert_eq!(slide.sample(t0), (0.0, false));
 
-        let mid_delay = t0 + LEADING_ADD_HOVER_DELAY / 2;
+        let mid_delay = t0 + ADD_HOVER_DELAY / 2;
         assert_eq!(
             slide.pending_delay(mid_delay),
-            Some(LEADING_ADD_HOVER_DELAY - LEADING_ADD_HOVER_DELAY / 2)
+            Some(ADD_HOVER_DELAY - ADD_HOVER_DELAY / 2)
         );
         assert_eq!(slide.sample(mid_delay), (0.0, false));
 
@@ -699,7 +846,7 @@ mod tests {
         assert_eq!(slide.pending_delay(mid_delay), None);
         assert_eq!(slide.sample(mid_delay), (0.0, false));
         assert_eq!(
-            slide.sample(t0 + LEADING_ADD_HOVER_DELAY + LEADING_ADD_SLIDE_DURATION),
+            slide.sample(t0 + ADD_HOVER_DELAY + ADD_SLIDE_DURATION),
             (0.0, false)
         );
 
@@ -707,11 +854,11 @@ mod tests {
         let t1 = t0 + Duration::from_secs(1);
         assert!(slide.set_hovered(true, t1));
         assert_eq!(slide.sample(t1), (0.0, false));
-        let open_start = t1 + LEADING_ADD_HOVER_DELAY;
+        let open_start = t1 + ADD_HOVER_DELAY;
         assert_eq!(slide.pending_delay(open_start), None);
         assert_eq!(slide.sample(open_start), (0.0, true));
 
-        let mid = open_start + LEADING_ADD_SLIDE_DURATION / 2;
+        let mid = open_start + ADD_SLIDE_DURATION / 2;
         let (mid_progress, mid_animating) = slide.sample(mid);
         assert!(mid_animating);
         assert!(
@@ -719,14 +866,14 @@ mod tests {
             "cubic ease-out should be past halfway at midpoint, got {mid_progress}"
         );
 
-        let end = open_start + LEADING_ADD_SLIDE_DURATION;
+        let end = open_start + ADD_SLIDE_DURATION;
         assert_eq!(slide.sample(end), (1.0, false));
         assert_eq!(slide.sample(end + Duration::from_secs(1)), (1.0, false));
 
         // Reverse from fully open back to closed immediately (no close delay).
         assert!(slide.set_hovered(false, end));
         assert_eq!(slide.pending_delay(end), None);
-        let close_quarter = end + LEADING_ADD_SLIDE_DURATION / 4;
+        let close_quarter = end + ADD_SLIDE_DURATION / 4;
         let (closing, closing_animating) = slide.sample(close_quarter);
         assert!(closing_animating);
         assert!(closing > 0.0 && closing < 1.0);
@@ -740,66 +887,138 @@ mod tests {
 
         // Proportional remaining duration finishes before a full slide duration.
         let remaining_duration = Duration::from_nanos(
-            (LEADING_ADD_SLIDE_DURATION.as_nanos() as f64 * f64::from(1.0 - closing)).round()
-                as u64,
+            (ADD_SLIDE_DURATION.as_nanos() as f64 * f64::from(1.0 - closing)).round() as u64,
         );
         let (settled, still_animating) = slide.sample(close_quarter + remaining_duration);
         assert_eq!(settled, 1.0);
         assert!(!still_animating);
-
-        slide.reset();
-        assert!(!slide.is_hovered());
-        assert_eq!(slide.sample(end + Duration::from_secs(2)), (0.0, false));
     }
 
     #[test]
-    fn leading_add_layout_preserves_closed_gutter_highlight_crossfade_and_hover_hysteresis() {
-        let closed_idle = leading_add_layout(0.0, false);
-        assert_eq!(closed_idle.revealed_width, 0.0);
-        assert_eq!(closed_idle.trailing_gap, 0.0);
-        assert_eq!(closed_idle.total_width, DEVICE_CHAIN_PADDING);
-        assert_eq!(closed_idle.hover_width, LEADING_ADD_TRIGGER_WIDTH);
-        assert_eq!(closed_idle.opacity, 0.0);
-        assert_eq!(closed_idle.highlight_opacity, 0.0);
+    fn add_bar_slides_keeps_single_hovered_slot_and_prunes_settled_entries() {
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+        let hex_project::Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "chain".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let hex_project::Created::Device(device_id) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("device");
+        };
 
-        // Waiting in the hover delay lights up the highlight line without shifting layout.
-        let closed_hovered = leading_add_layout(0.0, true);
-        assert_eq!(closed_hovered.revealed_width, 0.0);
-        assert_eq!(closed_hovered.trailing_gap, 0.0);
-        assert_eq!(closed_hovered.total_width, DEVICE_CHAIN_PADDING);
-        assert_eq!(closed_hovered.hover_width, LEADING_ADD_TRIGGER_WIDTH);
-        assert_eq!(closed_hovered.opacity, 0.0);
-        assert_eq!(closed_hovered.highlight_opacity, 1.0);
+        let t0 = Instant::now();
+        let mut slides = AddBarSlides::default();
+        let first = AddSlot::First;
+        let after = AddSlot::After(device_id);
 
-        let mut previous = closed_hovered;
-        for step in 1..=20 {
-            let progress = step as f32 / 20.0;
-            let current = leading_add_layout(progress, true);
-            assert!(current.revealed_width > previous.revealed_width);
-            assert!(current.total_width > previous.total_width);
-            assert!(current.hover_width >= previous.hover_width);
-            assert!(current.hover_width >= LEADING_ADD_TRIGGER_WIDTH);
-            assert!(current.hover_width >= DEVICE_CHAIN_PADDING + current.revealed_width);
-            assert!(current.opacity >= previous.opacity && current.opacity <= 1.0);
-            assert!(
-                current.highlight_opacity <= previous.highlight_opacity
-                    && current.highlight_opacity >= 0.0
-            );
-            // Closing unhovered must never flash the highlight line back on.
-            assert_eq!(leading_add_layout(progress, false).highlight_opacity, 0.0);
-            previous = current;
-        }
+        assert!(slides.set_hovered(first, true, t0));
+        assert!(slides.is_hovered(first));
+        let open_at = t0 + ADD_HOVER_DELAY + ADD_SLIDE_DURATION;
+        assert_eq!(slides.sample(first, open_at).0, 1.0);
 
-        let open = leading_add_layout(1.0, true);
-        assert_eq!(open.revealed_width, LEADING_ADD_WIDTH);
-        assert_eq!(open.trailing_gap, DEVICE_CHAIN_PADDING);
+        // Hovering another slot immediately un-hovers the first without leaving two open.
+        assert!(slides.set_hovered(after, true, open_at));
+        assert!(!slides.is_hovered(first));
+        assert!(slides.is_hovered(after));
+
+        let closed_at = open_at + ADD_SLIDE_DURATION;
+        assert_eq!(slides.sample(first, closed_at).0, 0.0);
+        assert!(!slides.slides.contains_key(&first));
+
+        // Removing the device drops its slide state without affecting leading slots.
+        let after_open = open_at + ADD_HOVER_DELAY + ADD_SLIDE_DURATION;
+        assert_eq!(slides.sample(after, after_open).0, 1.0);
+        slides.retain_devices(&HashSet::new());
+        assert!(slides.slides.is_empty());
+
+        // Leaving an active slot and settling prunes its entry back to empty.
+        assert!(slides.set_hovered(AddSlot::OutFirst, true, after_open));
+        let out_open = after_open + ADD_HOVER_DELAY + ADD_SLIDE_DURATION;
+        assert_eq!(slides.sample(AddSlot::OutFirst, out_open).0, 1.0);
+        assert!(slides.set_hovered(AddSlot::OutFirst, false, out_open));
         assert_eq!(
-            open.total_width,
-            DEVICE_CHAIN_PADDING + LEADING_ADD_WIDTH + DEVICE_CHAIN_PADDING
+            slides
+                .sample(AddSlot::OutFirst, out_open + ADD_SLIDE_DURATION)
+                .0,
+            0.0
         );
-        assert_eq!(open.hover_width, DEVICE_CHAIN_PADDING + LEADING_ADD_WIDTH);
-        assert_eq!(open.opacity, 1.0);
-        assert_eq!(open.highlight_opacity, 0.0);
+        assert!(slides.slides.is_empty());
+    }
+
+    #[test]
+    fn add_bar_layout_preserves_closed_gutter_highlight_crossfade_and_hover_hysteresis() {
+        for is_leading in [true, false] {
+            let closed_idle = add_bar_layout(0.0, false, is_leading);
+            assert_eq!(closed_idle.revealed_width, 0.0);
+            assert_eq!(closed_idle.trailing_gap, 0.0);
+            assert_eq!(closed_idle.total_width, DEVICE_CHAIN_PADDING);
+            assert_eq!(closed_idle.hover_width, ADD_TRIGGER_WIDTH);
+            assert_eq!(closed_idle.opacity, 0.0);
+            assert_eq!(closed_idle.highlight_opacity, 0.0);
+
+            // Waiting in the hover delay lights up the highlight line without shifting layout.
+            let closed_hovered = add_bar_layout(0.0, true, is_leading);
+            assert_eq!(closed_hovered.revealed_width, 0.0);
+            assert_eq!(closed_hovered.trailing_gap, 0.0);
+            assert_eq!(closed_hovered.total_width, DEVICE_CHAIN_PADDING);
+            assert_eq!(closed_hovered.hover_width, ADD_TRIGGER_WIDTH);
+            assert_eq!(closed_hovered.opacity, 0.0);
+            assert_eq!(closed_hovered.highlight_opacity, 1.0);
+
+            let mut previous = closed_hovered;
+            for step in 1..=20 {
+                let progress = step as f32 / 20.0;
+                let current = add_bar_layout(progress, true, is_leading);
+                assert!(current.revealed_width > previous.revealed_width);
+                assert!(current.total_width > previous.total_width);
+                assert_eq!(current.trigger_left, previous.trigger_left);
+                assert!(current.hover_width >= previous.hover_width);
+                assert!(current.hover_width >= ADD_TRIGGER_WIDTH);
+                assert!(
+                    current.trigger_left + current.hover_width
+                        >= DEVICE_CHAIN_PADDING + current.revealed_width
+                );
+                assert!(current.opacity >= previous.opacity && current.opacity <= 1.0);
+                assert!(
+                    current.highlight_opacity <= previous.highlight_opacity
+                        && current.highlight_opacity >= 0.0
+                );
+                // Closing unhovered must never flash the highlight line back on.
+                assert_eq!(
+                    add_bar_layout(progress, false, is_leading).highlight_opacity,
+                    0.0
+                );
+                previous = current;
+            }
+
+            let open = add_bar_layout(1.0, true, is_leading);
+            assert_eq!(open.revealed_width, ADD_BAR_WIDTH);
+            assert_eq!(open.trailing_gap, DEVICE_CHAIN_PADDING);
+            assert_eq!(
+                open.total_width,
+                DEVICE_CHAIN_PADDING + ADD_BAR_WIDTH + DEVICE_CHAIN_PADDING
+            );
+            assert_eq!(
+                open.trigger_left + open.hover_width,
+                DEVICE_CHAIN_PADDING + ADD_BAR_WIDTH
+            );
+            assert_eq!(open.opacity, 1.0);
+            assert_eq!(open.highlight_opacity, 0.0);
+        }
     }
 
     #[test]

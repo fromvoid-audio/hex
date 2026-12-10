@@ -1,5 +1,5 @@
-//! Post-device output metering: stereo peaks and a separate insertion action,
-//! plus the dynamics readings that device panels draw themselves.
+//! Post-device output metering: stereo peaks and the dynamics readings that
+//! device panels draw themselves.
 mod logic;
 
 use super::*;
@@ -544,8 +544,8 @@ pub(super) fn meter_levels_for_test(
 /// automation; a non-neutral trim is disclosed in the tooltip rather than
 /// hidden. A click clears the held peaks (Pulse #3273) and decaying readout and
 /// also reaches the device frame's selection listener; it never edits the
-/// project. The separate + action below opens the catalog without clearing
-/// peaks or selecting the frame.
+/// project. Insertion after this device uses the sibling hover-reveal `+` bar
+/// placed immediately to the right of the meter strip.
 pub(super) fn render(
     view: &mut EditorView,
     device: &hex_project::Device,
@@ -647,5 +647,4 @@ pub(super) fn render(
                 .min_h_0()
                 .child(view.device_overlay_slot_or_inline(meter_entity)),
         )
-        .child(device_add::button(view, id, cx))
 }

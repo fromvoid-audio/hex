@@ -110,19 +110,86 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
             });
             let index = if at_end { ids.len() - 1 } else { 0 };
             let source = ids[index];
-            let selector = format!("device-{}-add-after", source.value());
-            let button = visual
-                .debug_bounds(Box::leak(selector.clone().into_boxed_str()))
-                .unwrap();
-            let meter = visual
-                .debug_bounds(Box::leak(
-                    format!("device-{}-output-meter", source.value()).into_boxed_str(),
-                ))
-                .unwrap();
+            let raw = source.value();
+            let trigger_sel: &'static str =
+                Box::leak(format!("device-{raw}-add-after-trigger").into_boxed_str());
+            let highlight_sel: &'static str =
+                Box::leak(format!("device-{raw}-add-after-highlight").into_boxed_str());
+            let slide_sel: &'static str =
+                Box::leak(format!("device-{raw}-add-after-slide").into_boxed_str());
+            let section_sel: &'static str =
+                Box::leak(format!("device-{raw}-add-after-section").into_boxed_str());
+            let button_sel: &'static str =
+                Box::leak(format!("device-{raw}-add-after").into_boxed_str());
+            let meter_sel: &'static str =
+                Box::leak(format!("device-{raw}-output-meter").into_boxed_str());
+
+            // Move clear of the device panel so each iteration begins closed at rest.
+            visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
+            step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
+
+            let meter = visual.debug_bounds(meter_sel).expect("device output meter");
+            let trigger = visual
+                .debug_bounds(trigger_sel)
+                .expect("post-meter hover trigger");
+            assert_eq!(trigger.size.width, px(device_add::ADD_TRIGGER_WIDTH));
+            assert!(
+                visual.debug_bounds(button_sel).is_none(),
+                "no separate + button should sit below the meter at rest"
+            );
+            assert!(visual.debug_bounds(highlight_sel).is_none());
+            assert!(visual.debug_bounds(slide_sel).is_none());
+
+            if !at_end {
+                // Hovering the meter center itself must neither highlight nor open the add bar.
+                visual.simulate_mouse_move(meter.center(), None, Modifiers::default());
+                step_leading_slide(
+                    &editor,
+                    &mut visual,
+                    device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
+                );
+                assert!(visual.debug_bounds(highlight_sel).is_none());
+                assert!(visual.debug_bounds(slide_sel).is_none());
+
+                // Brief pass over the post-meter edge lights up only the highlight line.
+                visual.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+                visual.run_until_parked();
+                let highlight = visual
+                    .debug_bounds(highlight_sel)
+                    .expect("hovering right of meter immediately lights up the highlight line");
+                assert_eq!(highlight.size.width, px(device_add::ADD_HIGHLIGHT_WIDTH));
+                assert!(
+                    highlight.left() >= meter.right(),
+                    "highlight must sit to the right of the meter"
+                );
+                assert!(visual.debug_bounds(slide_sel).is_none());
+
+                // Leaving before the hover delay clears the highlight without opening.
+                visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
+                visual.run_until_parked();
+                assert!(visual.debug_bounds(highlight_sel).is_none());
+                step_leading_slide(
+                    &editor,
+                    &mut visual,
+                    device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
+                );
+                assert!(visual.debug_bounds(slide_sel).is_none());
+            }
+
+            let button = device_add::reveal_after(&editor, &mut visual, source);
+            let section = visual
+                .debug_bounds(section_sel)
+                .expect("revealed post-meter add bar section");
+            assert_eq!(section.size.width, px(device_add::ADD_BAR_WIDTH));
+            assert_eq!(section.size.height, px(DEVICE_FRAME_HEIGHT));
+            assert!(
+                section.left() > meter.right(),
+                "unified add bar must open to the right of the meter"
+            );
             assert_eq!(button.size, size(px(10.0), px(10.0)));
-            assert!(meter.bottom() < button.top());
-            assert!((meter.center().x - button.center().x).abs() < px(0.1));
-            click(&mut visual, selector);
+            assert!(button.left() >= section.left() && button.right() <= section.right());
+
+            click(&mut visual, button_sel.to_owned());
             editor.update(&mut visual, |view, _| {
                 view.project_generation += 1;
                 assert_eq!(device_add::before(view, owner), None);
@@ -171,7 +238,7 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
             DevicePanelOwner::Track(track),
         )[0]
     });
-    click(&mut visual, format!("device-{}-add-after", source.value()));
+    device_add::reveal_and_click_after(&editor, &mut visual, source);
     focus_owner(&editor, &mut visual, DevicePanelOwner::Main);
     let before = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.snapshot()
@@ -194,7 +261,7 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
         .last()
         .unwrap()
     });
-    click(&mut visual, format!("device-{}-add-after", source.value()));
+    device_add::reveal_and_click_after(&editor, &mut visual, source);
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::RemoveDevice(source)
@@ -263,6 +330,7 @@ fn empty_chain_section_inserts_first_device_and_hides_once_populated_in_all_owne
         let button = visual
             .debug_bounds("device-chain-empty-add")
             .expect("empty chain section must contain the + button");
+        assert_eq!(section.size.width, px(device_add::ADD_BAR_WIDTH));
         assert_eq!(section.size.height, px(DEVICE_FRAME_HEIGHT));
         assert!(button.left() >= section.left() && button.right() <= section.right());
 
@@ -353,7 +421,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
 
         // Move mouse clear of the device panel first so each owner starts unhovered.
         visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
 
         let rail = visual
             .debug_bounds("device-chain-scroll")
@@ -361,10 +429,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         let trigger = visual
             .debug_bounds("device-chain-leading-add-trigger")
             .expect("populated chain keeps a leading hover trigger");
-        assert_eq!(
-            trigger.size.width,
-            px(device_add::LEADING_ADD_TRIGGER_WIDTH)
-        );
+        assert_eq!(trigger.size.width, px(device_add::ADD_TRIGGER_WIDTH));
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-highlight")
@@ -392,7 +457,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         step_leading_slide(
             &editor,
             &mut visual,
-            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+            device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
         );
         assert!(
             visual
@@ -414,13 +479,10 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         let highlight = visual
             .debug_bounds("device-chain-leading-add-highlight")
             .expect("hovering the leading edge immediately lights up the highlight line");
-        assert_eq!(
-            highlight.size.width,
-            px(device_add::LEADING_ADD_HIGHLIGHT_WIDTH)
-        );
+        assert_eq!(highlight.size.width, px(device_add::ADD_HIGHLIGHT_WIDTH));
         assert_eq!(
             highlight.size.height,
-            px(DEVICE_FRAME_HEIGHT - device_add::LEADING_ADD_HIGHLIGHT_INSET_Y * 2.0)
+            px(DEVICE_FRAME_HEIGHT - device_add::ADD_HIGHLIGHT_INSET_Y * 2.0)
         );
         assert!(
             highlight.left() >= rail.left() && highlight.right() <= first_card_closed.left(),
@@ -438,11 +500,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         assert!((first_card_during_delay.left() - first_card_closed.left()).abs() < px(0.5));
 
         // Halfway through the delay, still only the highlight line is visible.
-        step_leading_slide(
-            &editor,
-            &mut visual,
-            device_add::LEADING_ADD_HOVER_DELAY / 2,
-        );
+        step_leading_slide(&editor, &mut visual, device_add::ADD_HOVER_DELAY / 2);
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-highlight")
@@ -470,7 +528,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         step_leading_slide(
             &editor,
             &mut visual,
-            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+            device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
         );
         assert!(
             visual
@@ -497,32 +555,25 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
                 .is_none()
         );
 
-        // Scheduled timer wakes the device panel at LEADING_ADD_HOVER_DELAY without manual notify.
-        visual
-            .executor()
-            .advance_clock(device_add::LEADING_ADD_HOVER_DELAY);
+        // Scheduled timer wakes the device panel at ADD_HOVER_DELAY without manual notify.
+        visual.executor().advance_clock(device_add::ADD_HOVER_DELAY);
         visual.run_until_parked();
 
-        step_leading_slide(
-            &editor,
-            &mut visual,
-            device_add::LEADING_ADD_SLIDE_DURATION / 2,
-        );
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION / 2);
         let mid_slide = visual
             .debug_bounds("device-chain-leading-add-slide")
             .expect("leading add slide should appear mid-animation after hover delay");
         assert!(
-            mid_slide.size.width > px(0.0)
-                && mid_slide.size.width < px(device_add::LEADING_ADD_WIDTH),
+            mid_slide.size.width > px(0.0) && mid_slide.size.width < px(device_add::ADD_BAR_WIDTH),
             "mid-slide width should be strictly between 0 and full width, got {:?}",
             mid_slide.size.width
         );
 
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
         let full_slide = visual
             .debug_bounds("device-chain-leading-add-slide")
             .expect("leading add slide should settle open");
-        assert!((full_slide.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
+        assert!((full_slide.size.width - px(device_add::ADD_BAR_WIDTH)).abs() < px(0.5));
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-highlight")
@@ -535,13 +586,14 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         let button = visual
             .debug_bounds("device-chain-empty-add")
             .expect("leading add section must expose the + button");
+        assert_eq!(section.size.width, px(device_add::ADD_BAR_WIDTH));
         assert_eq!(section.size.height, px(DEVICE_FRAME_HEIGHT));
         assert!(button.left() >= section.left() && button.right() <= section.right());
 
         let first_card_open = visual
             .debug_bounds(first_card_selector)
             .expect("first card shifts right while leading add is open");
-        let expected_shift = px(device_add::LEADING_ADD_WIDTH + DEVICE_CHAIN_PADDING);
+        let expected_shift = px(device_add::ADD_BAR_WIDTH + DEVICE_CHAIN_PADDING);
         assert!(
             ((first_card_open.left() - first_card_closed.left()) - expected_shift).abs() < px(0.5),
             "first card must shift right by {expected_shift:?}, shifted by {:?}",
@@ -550,11 +602,11 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
 
         // Moving onto the revealed `+` button keeps it open.
         visual.simulate_mouse_move(button.center(), None, Modifiers::default());
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
         let kept_open = visual
             .debug_bounds("device-chain-leading-add-slide")
             .expect("moving onto revealed + button keeps it open");
-        assert!((kept_open.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
+        assert!((kept_open.size.width - px(device_add::ADD_BAR_WIDTH)).abs() < px(0.5));
 
         // Moving away onto the first device card smoothly closes it back to 0 without flashing the highlight.
         visual.simulate_mouse_move(
@@ -563,11 +615,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             Modifiers::default(),
         );
         visual.run_until_parked();
-        step_leading_slide(
-            &editor,
-            &mut visual,
-            device_add::LEADING_ADD_SLIDE_DURATION / 2,
-        );
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION / 2);
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-highlight")
@@ -578,11 +626,11 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
             .debug_bounds("device-chain-leading-add-slide")
             .expect("leading add slide should shrink smoothly while closing");
         assert!(
-            closing.size.width > px(0.0) && closing.size.width < px(device_add::LEADING_ADD_WIDTH),
+            closing.size.width > px(0.0) && closing.size.width < px(device_add::ADD_BAR_WIDTH),
             "closing width should be intermediate, got {:?}",
             closing.size.width
         );
-        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
         assert!(
             visual
                 .debug_bounds("device-chain-leading-add-highlight")
@@ -604,7 +652,7 @@ fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_al
         step_leading_slide(
             &editor,
             &mut visual,
-            device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+            device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
         );
         click(&mut visual, "device-chain-empty-add".into());
         editor.read_with(&visual, |view, _| {
@@ -719,7 +767,7 @@ fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
     step_leading_slide(
         &editor,
         &mut visual,
-        device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+        device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
     );
     assert!(visual.debug_bounds("device-chain-empty-add").is_some());
 
@@ -743,7 +791,7 @@ fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
     step_leading_slide(
         &editor,
         &mut visual,
-        device_add::LEADING_ADD_HOVER_DELAY + device_add::LEADING_ADD_SLIDE_DURATION,
+        device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
     );
     click(&mut visual, "device-chain-empty-add".into());
     editor.read_with(&visual, |view, _| {

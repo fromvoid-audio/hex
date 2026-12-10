@@ -111,8 +111,7 @@ pub(in crate::editor) fn open(
     let input = search.input.clone();
     input.update(cx, |input, cx| input.set_text("", cx));
     input.read(cx).focus(window);
-    view.device_panel.leading_add.reset();
-    view.device_panel.out_section.leading_add.reset();
+    view.device_panel.add_slides.reset();
     view.device_panel.add_menu_open = true;
     cx.notify();
 }

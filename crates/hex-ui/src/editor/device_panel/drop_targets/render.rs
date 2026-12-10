@@ -6,6 +6,7 @@ pub(in crate::editor) fn render_device_card_target(
     cx: &mut Context<EditorView>,
     geometry: DeviceCardDropGeometry,
     rendered: Stateful<Div>,
+    after_slot: Option<Stateful<Div>>,
 ) -> Stateful<Div> {
     let DeviceCardDropGeometry {
         track,
@@ -71,7 +72,9 @@ pub(in crate::editor) fn render_device_card_target(
         .relative()
         .flex()
         .min_w(px(width + DEVICE_CHAIN_PADDING))
-        .pr(px(DEVICE_CHAIN_PADDING))
+        .when(after_slot.is_none(), |style| {
+            style.pr(px(DEVICE_CHAIN_PADDING))
+        })
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
         .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
@@ -151,6 +154,7 @@ pub(in crate::editor) fn render_device_card_target(
             }),
         )
         .child(rendered)
+        .children(after_slot)
         .child(insertion_gap_in_section(cx, section, device));
     if is_sampler {
         wrapper = wrapper

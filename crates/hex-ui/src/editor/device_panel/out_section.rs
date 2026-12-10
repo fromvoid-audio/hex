@@ -42,7 +42,6 @@ pub(in crate::editor) struct State {
     pub(in crate::editor) scroll: ScrollHandle,
     scroll_identity: Option<(u64, DevicePanelOwner)>,
     pub(super) chain_window: chain_window::ChainWindow,
-    pub(super) leading_add: device_add::LeadingAddSlide,
 }
 
 impl Default for State {
@@ -59,7 +58,6 @@ impl Default for State {
             scroll,
             scroll_identity: None,
             chain_window,
-            leading_add: device_add::LeadingAddSlide::default(),
         }
     }
 }
@@ -85,7 +83,6 @@ impl State {
             self.scroll_identity = identity;
             self.scroll = ScrollHandle::new();
             self.chain_window.scroll = self.scroll.clone();
-            self.leading_add.reset();
         }
     }
 
@@ -116,7 +113,6 @@ impl State {
         self.scroll = ScrollHandle::new();
         self.chain_window = chain_window::ChainWindow::default();
         self.chain_window.scroll = self.scroll.clone();
-        self.leading_add.reset();
     }
 }
 
@@ -151,7 +147,7 @@ pub(super) fn collapse_out_section(
     view.device_panel.out_section.open = false;
     let _ = view.device_panel.out_section.cancel_resize();
     let _ = view.device_panel.navigation.cancel_out();
-    view.device_panel.out_section.leading_add.reset();
+    view.device_panel.add_slides.reset();
     view.device_panel
         .out_section
         .chain_window
