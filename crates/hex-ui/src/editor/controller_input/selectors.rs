@@ -575,6 +575,9 @@ impl EditorView {
                 return changed;
             }
             self.recording.controller_input.failed_expression_revision = None;
+            let had_active = self.recording.controller_input.target.is_some()
+                || self.recording.controller_input.input.is_some()
+                || self.recording.controller_input.held_notes.is_some();
             self.recording.controller_input.cancel();
             let Some((generation, track, instrument)) = target else {
                 return true;
@@ -582,6 +585,18 @@ impl EditorView {
             if self.recording.controller_input.activation == u64::MAX {
                 self.error = Some("controller activation identity exhausted".into());
                 return true;
+            }
+            if !self.controller_target_uses_vst3_notes() {
+                // Wait for any in-flight resident audio publication (including
+                // a PrepareComputerKeyboard just submitted in the same tick) so
+                // the single-slot publication handoff does not reject
+                // PrepareLiveExpression with "playback publication already pending".
+                let keyboard_publication_pending = self.worker_owns_keyboard_publication()
+                    && self.recording.computer_keyboard.input.is_some()
+                    && !self.recording.computer_keyboard.prepared;
+                if self.audio_publication_pending() || keyboard_publication_pending {
+                    return changed || had_active;
+                }
             }
             self.recording.controller_input.held_notes =
                 Some(Arc::new(hex_midi::HeldNoteInput::default()));
