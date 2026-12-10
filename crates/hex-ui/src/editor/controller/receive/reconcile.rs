@@ -186,6 +186,7 @@ impl EditorView {
             self.session_grid.selected_cell = None;
             self.session_grid.copy_source = None;
             self.session_grid.track_start = 0;
+            self.session_grid.scroll_sub_px = 0.0;
             self.tracks.layout.pending_reveal_track = None;
             self.midi_editor.selection.clear();
             self.timeline_nav.arrangement_focus.reset();

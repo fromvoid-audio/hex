@@ -52,11 +52,18 @@ impl EditorView {
                         if !view.track_reorder_active() && view.track_view_change_available(cx) {
                             view.session_grid.track_start =
                                 page_start.saturating_sub(page_size.max(1));
+                            view.session_grid.scroll_sub_px = 0.0;
                         }
                         cx.notify();
                     }),
                 )
-                .opacity(if page_start == 0 { 0.45 } else { 1.0 }),
+                .opacity(
+                    if page_start == 0 && self.session_grid.scroll_sub_px <= 0.0 {
+                        0.45
+                    } else {
+                        1.0
+                    },
+                ),
             )
             .child(self.session_icon(
                 active_theme,
@@ -260,6 +267,7 @@ impl EditorView {
                         view.session_grid.track_start = page_start
                             .saturating_add(page_size.max(1))
                             .min(track_count.saturating_sub(page_size));
+                        view.session_grid.scroll_sub_px = 0.0;
                     }
                     cx.notify();
                 }),

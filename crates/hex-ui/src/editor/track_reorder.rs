@@ -39,6 +39,7 @@ struct ConsoleLayout {
     bounds: gpui::Bounds<gpui::Pixels>,
     page: Arc<TrackPage>,
     column_width: f32,
+    scroll_sub_px: f32,
     scene_width: f32,
 }
 struct Gesture {
@@ -472,7 +473,7 @@ impl EditorView {
         if !x.is_finite() || !y.is_finite() || x < left || x > end || y < top || y > top + height {
             return None;
         }
-        let local = x - left;
+        let local = x - left + layout.scroll_sub_px;
         let display_index = (local / layout.column_width).floor() as usize;
         let index = layout.page.track_index(display_index)?;
         let within = local - display_index as f32 * layout.column_width;
@@ -524,6 +525,7 @@ impl EditorView {
         page: Arc<TrackPage>,
         frame: ColumnFrame,
         column_width: f32,
+        scroll_sub_px: f32,
         scene_width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -564,7 +566,7 @@ impl EditorView {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(px(index as f32 * column_width));
+                .left(px(index as f32 * column_width - scroll_sub_px));
             match destination {
                 Destination::Gap(_) => base
                     .debug_selector(|| "console-track-insertion-line".into())
@@ -636,6 +638,7 @@ impl EditorView {
                                 bounds,
                                 page: page.clone(),
                                 column_width,
+                                scroll_sub_px,
                                 scene_width,
                             };
                             let transition = view

@@ -11,15 +11,16 @@ impl EditorView {
         )
     }
 
-    pub(in crate::editor) fn track_volume_fader(
+    pub(in crate::editor) fn track_volume_fader_with_width(
         &mut self,
         track: &Track,
+        fader_width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         self.track_volume_with_presentation(
             track,
             NumericControlPresentation::MixerFader,
-            Some(hex_widgets::MIXER_FADER_WIDTH),
+            Some(fader_width),
             cx,
         )
     }

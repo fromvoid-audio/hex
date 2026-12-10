@@ -119,6 +119,8 @@ pub(super) struct ColumnFrame {
     window: WindowId,
     size: gpui::Size<gpui::Pixels>,
     page: usize,
+    scroll_sub_px_bits: u32,
+    column_width_bits: u32,
     fold_revision: u64,
 }
 impl ColumnFrame {
@@ -129,6 +131,8 @@ impl ColumnFrame {
             window: window.window_handle().window_id(),
             size: window.bounds().size,
             page: view.session_grid.track_start,
+            scroll_sub_px_bits: view.session_grid.scroll_sub_px.to_bits(),
+            column_width_bits: view.console_column_width().to_bits(),
             fold_revision: view
                 .timeline_nav
                 .arrangement_focus
@@ -142,7 +146,10 @@ impl ColumnFrame {
             && self.size == window.bounds().size
     }
     pub(super) fn current_view(self, view: &EditorView) -> bool {
-        self.current_view_without_page(view) && self.page == view.session_grid.track_start
+        self.current_view_without_page(view)
+            && self.page == view.session_grid.track_start
+            && self.scroll_sub_px_bits == view.session_grid.scroll_sub_px.to_bits()
+            && self.column_width_bits == view.console_column_width().to_bits()
     }
     fn current_view_without_page(self, view: &EditorView) -> bool {
         view.mode == EditorMode::Session

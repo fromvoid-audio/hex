@@ -187,7 +187,9 @@ impl EditorView {
                         .projection
                         .console_indices,
                     self.session_grid.track_start,
-                    self.session_grid.visible_columns,
+                    self.session_grid
+                        .rendered_columns
+                        .max(self.session_grid.visible_columns),
                     self.selected_track,
                     visible,
                 );

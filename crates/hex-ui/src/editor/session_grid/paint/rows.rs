@@ -19,12 +19,21 @@ impl EditorView {
             transport_playing,
             stroke,
             return_width,
+            column_width,
+            scroll_sub_px,
         } = context;
         let Some(state) = self.state.as_ref() else {
             return div().id(("session-scene-row-empty", index));
         };
         let Some(scene) = state.project.scenes().get(index) else {
-            return self.console_append_row(&page, frame, return_width, cx);
+            return self.console_append_row(
+                &page,
+                frame,
+                return_width,
+                column_width,
+                scroll_sub_px,
+                cx,
+            );
         };
         let scene_id = scene.id();
         let next_scene = state
@@ -39,6 +48,7 @@ impl EditorView {
             .h(px(SCENE_ROW_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
             .border_b_1()
             .border_color(rgb(theme::color_in(
                 active_theme,
@@ -46,7 +56,7 @@ impl EditorView {
             )));
         for column in page.displayed_columns() {
             let Some(column) = column else {
-                row = row.child(pending_device_column(active_theme, TRACK_COLUMN_WIDTH));
+                row = row.child(pending_device_column(active_theme, column_width));
                 continue;
             };
             let Some(track) = state
@@ -72,7 +82,7 @@ impl EditorView {
                     format!("console-cell-{}-{}", track_id.value(), scene_id.value())
                 })
                 .relative()
-                .w(px(TRACK_COLUMN_WIDTH))
+                .w(px(column_width))
                 .h(px(SCENE_ROW_HEIGHT))
                 .flex_shrink_0()
                 .flex()

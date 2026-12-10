@@ -591,11 +591,10 @@ fn console_track_drag_turns_right_and_refuses_unpainted_transition(cx: &mut Test
     visual.run_until_parked();
     assert!(visual.debug_bounds("console-track-page-next-cue").is_some());
     // A release before the new page paints cannot commit the old target.
-    editor.update(&mut visual, |v, cx| {
+    editor.update(&mut visual, |v, _| {
         assert!(
             v.tick_track_reorder(std::time::Instant::now() + std::time::Duration::from_secs(1))
         );
-        cx.notify();
     });
     visual.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();

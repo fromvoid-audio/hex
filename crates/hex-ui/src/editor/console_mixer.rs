@@ -11,12 +11,19 @@ use gpui::{Context, Div, Stateful, div, prelude::*, px, relative, rgb};
 use hex_project::TrackId;
 use hex_ui_model::{
     console_mixer_layout::{
-        BOTTOM_COLOR_BAR_HEIGHT, FADER_SECTION_BOTTOM_PAD, FADER_SECTION_TOP_PAD,
-        IO_SECTION_HEIGHT, RESIZE_HANDLE_HEIGHT, SENDS_SECTION_HEIGHT, meter_top_offset,
-        meter_travel_height, sections_above_fader_height,
+        BOTTOM_COLOR_BAR_HEIGHT, COMPACT_COLUMN_WIDTH_THRESHOLD, FADER_SECTION_BOTTOM_PAD,
+        FADER_SECTION_TOP_PAD, IO_SECTION_HEIGHT, RESIZE_HANDLE_HEIGHT, SENDS_SECTION_HEIGHT,
+        meter_top_offset, meter_travel_height, sections_above_fader_height,
     },
     track_meter_scale::{LABELED_TICKS, label_visible_for_height},
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct ConsoleMixerLayout {
+    pub(super) column_width: f32,
+    pub(super) scroll_sub_px: f32,
+    pub(super) scene_width: f32,
+}
 
 /// Adaptive decibel scale ruler aligned pixel-for-pixel with Console stereo
 /// meters and vertical `MixerFader` travel.
@@ -107,6 +114,7 @@ impl EditorView {
         routing_open: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let paged = returns.paged();
         div()
             .debug_selector(|| "session-scenes-header".into())
             .w(px(width))
@@ -122,16 +130,22 @@ impl EditorView {
                     ))
                     .debug_selector(|| "console-main-header".into())
                     .size_full()
-                    .px(px(6.0))
+                    .px(px(if paged { 3.0 } else { 6.0 }))
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
+                    .gap(px(if paged { 2.0 } else { 3.0 }))
                     .text_size(px(11.0))
                     .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Text)))
                     .on_click(cx.listener(|view, _, window, cx| {
                         super::device_panel::select_main(view, window, cx)
                     }))
-                    .child(div().flex_1().child(theme::text("main")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(theme::text("main")),
+                    )
                     .child(self.routing_toggle_button(routing_open, cx))
                     .children(self.console_return_paging(returns, frame, cx)),
             )
@@ -189,12 +203,17 @@ impl EditorView {
     pub(super) fn console_mixer_row(
         &mut self,
         page: &TrackPage,
-        column_width: f32,
-        scene_width: f32,
+        layout: ConsoleMixerLayout,
         returns: &super::console_returns::Page,
         timeline: &super::surface_views::TimelineSurfaceState,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ConsoleMixerLayout {
+            column_width,
+            scroll_sub_px,
+            scene_width,
+        } = layout;
+        let compact = column_width < COMPACT_COLUMN_WIDTH_THRESHOLD;
         super::track_gain::retire_stale(self, cx);
         let show_io = timeline.mixer_show_io;
         let show_sends =
@@ -229,7 +248,7 @@ impl EditorView {
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .overflow_hidden()
+                .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
                 .bg(rgb(surface));
             for column in page.displayed_columns() {
                 let Some(column) = column else {
@@ -304,7 +323,7 @@ impl EditorView {
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .overflow_hidden()
+                .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
                 .bg(rgb(surface));
             let visible_returns: Vec<_> = state
                 .project
@@ -431,7 +450,7 @@ impl EditorView {
             .flex_1()
             .min_w_0()
             .flex()
-            .overflow_hidden()
+            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
             .bg(rgb(surface));
 
         for column in page.displayed_columns() {
@@ -477,12 +496,12 @@ impl EditorView {
                 theme::action_style(active_theme).with_state_colors(act_bg, act_fg),
             )
             .debug_selector(move || format!("console-track-mute-{}", id.value()))
-            .w(px(30.0))
+            .w(px(if compact { 22.0 } else { 30.0 }))
             .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
             .border_color(rgb(border))
-            .text_size(px(9.5))
+            .text_size(px(if compact { 8.5 } else { 9.5 }))
             .child(theme::text(track_number))
             .on_click(cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
@@ -496,26 +515,37 @@ impl EditorView {
                 theme::action_style(active_theme).with_state_colors(solo_bg, solo_fg),
             )
             .debug_selector(move || format!("console-track-solo-{}", id.value()))
-            .w(px(22.0))
+            .w(px(if compact { 18.0 } else { 22.0 }))
             .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
             .border_color(rgb(border))
-            .text_size(px(9.5))
+            .text_size(px(if compact { 8.5 } else { 9.5 }))
             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 view.toggle_solo(id, !event.modifiers().platform);
                 cx.notify();
             }));
-            let fader = self.track_volume_fader(track, cx);
+            let fader = self.track_volume_fader_with_width(
+                track,
+                if compact {
+                    34.0
+                } else {
+                    hex_widgets::MIXER_FADER_WIDTH
+                },
+                cx,
+            );
             let pan = self.track_pan_dial(track, cx);
-            let peak_box =
-                self.peak_readout_slot_or_inline(PeakReadoutTarget::Track(id), 56.0, active_theme);
+            let peak_box = self.peak_readout_slot_or_inline(
+                PeakReadoutTarget::Track(id),
+                if compact { 38.0 } else { 56.0 },
+                active_theme,
+            );
             let arm_row = div()
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(3.0))
+                .gap(px(if compact { 2.0 } else { 3.0 }))
                 .children(
                     resident_layout
                         .then(|| self.console_audio_arm_button(id, !track.is_group(), cx)),
@@ -544,7 +574,7 @@ impl EditorView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(3.0))
+                                .gap(px(if compact { 2.0 } else { 3.0 }))
                                 .child(activator)
                                 .child(solo),
                         )
@@ -578,7 +608,9 @@ impl EditorView {
                             },
                             active_theme,
                         ))
-                        .child(db_scale_ruler(active_theme, meter_height, 15.0)),
+                        .children(
+                            (!compact).then(|| db_scale_ruler(active_theme, meter_height, 15.0)),
+                        ),
                 );
             let color_bar = div()
                 .w_full()
@@ -588,6 +620,7 @@ impl EditorView {
                     theme::element_colors(active_theme, track.color()).accent
                 ));
             let track_col = div()
+                .relative()
                 .debug_selector(move || format!("console-mixer-column-{}", id.value()))
                 .w(px(column_width))
                 .h_full()
@@ -601,15 +634,19 @@ impl EditorView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .px(px(4.0))
+                        .px(px(if compact { 2.0 } else { 4.0 }))
                         .pt(px(FADER_SECTION_TOP_PAD))
                         .pb(px(FADER_SECTION_BOTTOM_PAD))
                         .flex()
-                        .gap(px(4.0))
+                        .gap(px(if compact { 2.0 } else { 4.0 }))
                         .child(left_col)
                         .child(right_col),
                 )
-                .child(color_bar);
+                .child(color_bar)
+                .child(self.console_column_resize_handle(
+                    format!("console-mixer-column-resize-{}", id.value()),
+                    cx,
+                ));
             fader_tracks = fader_tracks.child(track_col);
         }
 
@@ -1066,5 +1103,235 @@ mod tests {
         let mon_in: &'static str =
             Box::leak(format!("console-io-mon-{}-in", first.value()).into_boxed_str());
         assert!(visual.debug_bounds(mon_in).is_some());
+    }
+
+    #[gpui::test]
+    fn console_columns_resize_with_minimum_width_and_double_click_reset(cx: &mut TestAppContext) {
+        use hex_ui_model::console_mixer_layout::{
+            DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH,
+        };
+        cx.update(super::super::bind_editor_keys);
+        let (project, first, second, _) = audio_project();
+        let (handle, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = super::super::EditorMode::Session;
+            cx.notify();
+        });
+        visual.simulate_resize(size(px(1200.0), px(800.0)));
+        visual.run_until_parked();
+
+        let sel = |prefix: &str, id: TrackId| -> &'static str {
+            Box::leak(format!("{prefix}-{}", id.value()).into_boxed_str())
+        };
+        let header_handle = sel("console-column-resize", first);
+        let mixer_handle = sel("console-mixer-column-resize", first);
+        assert_eq!(
+            visual
+                .debug_bounds(sel("session-track", first))
+                .unwrap()
+                .size
+                .width,
+            px(DEFAULT_COLUMN_WIDTH)
+        );
+
+        // Drag far left to clamp cleanly at MIN_COLUMN_WIDTH while keeping every control intact.
+        let start = visual.debug_bounds(header_handle).unwrap().center();
+        let shrunk = point(start.x - px(200.0), start.y);
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(shrunk, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(shrunk, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        for id in [first, second] {
+            let header = visual.debug_bounds(sel("session-track", id)).unwrap();
+            let column = visual
+                .debug_bounds(sel("console-mixer-column", id))
+                .unwrap();
+            assert_eq!(header.size.width, px(MIN_COLUMN_WIDTH));
+            assert_eq!(column.size.width, px(MIN_COLUMN_WIDTH));
+            assert_eq!(column.left(), header.left());
+            let gain = visual.debug_bounds(sel("console-track-gain", id)).unwrap();
+            let mute = visual.debug_bounds(sel("console-track-mute", id)).unwrap();
+            let solo = visual.debug_bounds(sel("console-track-solo", id)).unwrap();
+            let meter = visual.debug_bounds(sel("console-track-meter", id)).unwrap();
+            assert!(column.contains(&gain.center()));
+            assert!(column.contains(&mute.center()));
+            assert!(column.contains(&solo.center()));
+            assert!(column.contains(&meter.center()));
+            assert!(mute.right() <= gain.left());
+            assert!(gain.right() <= meter.left());
+            assert!(visual.debug_bounds(sel("track-pan", id)).is_some());
+            assert!(visual.debug_bounds(sel("console-track-peak", id)).is_some());
+        }
+
+        // Drag mixer column handle far right to clamp cleanly at MAX_COLUMN_WIDTH.
+        let start = visual.debug_bounds(mixer_handle).unwrap().center();
+        let widened = point(start.x + px(400.0), start.y);
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(widened, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(widened, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual
+                .debug_bounds(sel("session-track", first))
+                .unwrap()
+                .size
+                .width,
+            px(MAX_COLUMN_WIDTH)
+        );
+        assert_eq!(
+            visual
+                .debug_bounds(sel("console-mixer-column", first))
+                .unwrap()
+                .size
+                .width,
+            px(MAX_COLUMN_WIDTH)
+        );
+
+        // Double-click resets back to DEFAULT_COLUMN_WIDTH.
+        let reset = visual.debug_bounds(header_handle).unwrap().center();
+        visual.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: reset,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(reset, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual
+                .debug_bounds(sel("session-track", first))
+                .unwrap()
+                .size
+                .width,
+            px(DEFAULT_COLUMN_WIDTH)
+        );
+    }
+
+    #[gpui::test]
+    fn console_horizontal_scroll_middle_pan_and_scrollbar_scroll_clips_and_meters(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(super::super::bind_editor_keys);
+        let (project, first, _, _) = audio_project();
+        let mut model = hex_project::Editor::new(project, 32).unwrap();
+        let hex_project::Created::Scene(scene) = model
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene { name: "one".into() },
+            ))
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let mut last = first;
+        for index in 0..14 {
+            let hex_project::Created::Track(id) = model
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: format!("track {index}"),
+                    },
+                ))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            last = id;
+        }
+        let (handle, editor) = editor_window(cx, model.project().clone(), Default::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = super::super::EditorMode::Session;
+            cx.notify();
+        });
+        visual.simulate_resize(size(px(1000.0), px(700.0)));
+        visual.run_until_parked();
+
+        assert!(
+            visual
+                .debug_bounds("console-horizontal-scrollbar")
+                .is_some()
+        );
+        let initial_scroll = editor.read_with(&visual, |view, _| view.console_scroll_px());
+        assert_eq!(initial_scroll, 0.0);
+
+        // 1. Two-finger horizontal scroll wheel over clips scrolls smoothly.
+        let cell_sel: &'static str =
+            Box::leak(format!("console-cell-{}-{}", first.value(), scene.value()).into_boxed_str());
+        let clip_pos = visual.debug_bounds(cell_sel).unwrap().center();
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: clip_pos,
+            delta: gpui::ScrollDelta::Pixels(point(px(-90.0), px(0.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        let after_wheel = editor.read_with(&visual, |view, _| view.console_scroll_px());
+        assert!(
+            after_wheel > 50.0,
+            "horizontal wheel over clips should scroll smoothly (got {after_wheel})"
+        );
+        // Header, scene clip cell, and mixer column stay pixel-aligned while scrolled.
+        let first_header = visual
+            .debug_bounds(Box::leak(
+                format!("session-track-{}", first.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        let first_mixer = visual
+            .debug_bounds(Box::leak(
+                format!("console-mixer-column-{}", first.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        let first_cell = visual.debug_bounds(cell_sel).unwrap();
+        assert_eq!(first_header.left(), first_mixer.left());
+        assert_eq!(first_header.left(), first_cell.left());
+
+        // 2. Vertical wheel over mixer/meters also scrolls horizontally.
+        let mixer_row = visual.debug_bounds("console-mixer-row").unwrap();
+        let mixer_pos = point(mixer_row.left() + px(160.0), mixer_row.center().y);
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: mixer_pos,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        let after_mixer_wheel = editor.read_with(&visual, |view, _| view.console_scroll_px());
+        assert!(after_mixer_wheel > after_wheel + 80.0);
+
+        // 3. Middle-mouse drag pans horizontally across tracks.
+        let pan_start = visual.debug_bounds("console-mixer-row").unwrap().center();
+        let pan_end = point(pan_start.x - px(160.0), pan_start.y);
+        visual.simulate_mouse_down(pan_start, MouseButton::Middle, Modifiers::default());
+        visual.simulate_mouse_move(pan_end, MouseButton::Middle, Modifiers::default());
+        visual.simulate_mouse_up(pan_end, MouseButton::Middle, Modifiers::default());
+        visual.run_until_parked();
+        let after_pan = editor.read_with(&visual, |view, _| view.console_scroll_px());
+        assert!(after_pan > after_mixer_wheel + 100.0);
+
+        // 4. Dragging the horizontal scrollbar thumb to the far right reveals the last track
+        // while keeping the Main column pinned on the right.
+        let main_before = visual.debug_bounds("console-main-mixer-column").unwrap();
+        let bar = visual.debug_bounds("console-horizontal-scrollbar").unwrap();
+        let thumb = visual
+            .debug_bounds("console-horizontal-scrollbar-thumb")
+            .unwrap();
+        let drag_start = thumb.center();
+        let drag_end = point(bar.right() - px(2.0), drag_start.y);
+        visual.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(drag_end, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(drag_end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let last_mixer = visual.debug_bounds(Box::leak(
+            format!("console-mixer-column-{}", last.value()).into_boxed_str(),
+        ));
+        assert!(
+            last_mixer.is_some(),
+            "scrolling to far right should reveal the last track's mixer strip"
+        );
+        let main_after = visual.debug_bounds("console-main-mixer-column").unwrap();
+        assert_eq!(main_before.left(), main_after.left());
     }
 }

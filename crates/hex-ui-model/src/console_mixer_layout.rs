@@ -30,6 +30,110 @@ pub const FADER_READOUT_GAP: f32 = 2.0;
 pub const FADER_TRAVEL_INSET: f32 = 5.0;
 /// Minimum vertical space kept for Console scene rows above the mixer.
 pub const MIN_SCENE_GRID_HEIGHT: f32 = 62.0;
+/// Minimum width of a resizable Console track column in logical pixels.
+pub const MIN_COLUMN_WIDTH: f32 = 96.0;
+/// Default width of a Console track column when first opened or reset.
+pub const DEFAULT_COLUMN_WIDTH: f32 = 148.0;
+/// Maximum width of a resizable Console track column in logical pixels.
+pub const MAX_COLUMN_WIDTH: f32 = 260.0;
+/// Width below which Console mixer strips switch to compact internal spacing.
+pub const COMPACT_COLUMN_WIDTH_THRESHOLD: f32 = 124.0;
+/// Height of the Console horizontal track scrollbar strip.
+pub const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 10.0;
+/// Minimum visual width of the Console horizontal scrollbar thumb.
+pub const MIN_SCROLLBAR_THUMB_WIDTH: f32 = 28.0;
+
+/// Clamp a requested Console track column width against supported bounds.
+pub fn clamp_column_width(requested: f32) -> f32 {
+    if !requested.is_finite() {
+        return DEFAULT_COLUMN_WIDTH;
+    }
+    requested.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+}
+
+/// Maximum horizontal scroll offset in logical pixels for regular Console tracks.
+pub fn console_max_scroll_px(track_count: usize, column_width: f32, viewport_width: f32) -> f32 {
+    if track_count == 0
+        || !column_width.is_finite()
+        || column_width <= 0.0
+        || !viewport_width.is_finite()
+        || viewport_width <= 0.0
+    {
+        return 0.0;
+    }
+    (track_count as f32 * column_width - viewport_width).max(0.0)
+}
+
+/// Convert a clamped pixel scroll offset into `(track_start, sub_column_px)`.
+pub fn console_scroll_position(
+    scroll_px: f32,
+    column_width: f32,
+    max_scroll_px: f32,
+) -> (usize, f32) {
+    if !column_width.is_finite()
+        || column_width <= 0.0
+        || !max_scroll_px.is_finite()
+        || max_scroll_px <= 0.0
+        || !scroll_px.is_finite()
+    {
+        return (0, 0.0);
+    }
+    let clamped = scroll_px.clamp(0.0, max_scroll_px);
+    let track_start = (clamped / column_width).floor().max(0.0) as usize;
+    let sub_px = (clamped - track_start as f32 * column_width)
+        .max(0.0)
+        .min((column_width - 0.001).max(0.0));
+    let sub_px = if sub_px < 0.01 { 0.0 } else { sub_px };
+    (track_start, sub_px)
+}
+
+/// Horizontal scrollbar thumb `(left, width)` in logical pixels within `track_width`.
+pub fn console_scrollbar_thumb(
+    scroll_px: f32,
+    max_scroll_px: f32,
+    total_width: f32,
+    track_width: f32,
+) -> Option<(f32, f32)> {
+    if !scroll_px.is_finite()
+        || !max_scroll_px.is_finite()
+        || max_scroll_px <= 0.5
+        || !total_width.is_finite()
+        || total_width <= 0.0
+        || !track_width.is_finite()
+        || track_width <= 0.0
+    {
+        return None;
+    }
+    let visible_ratio = ((total_width - max_scroll_px) / total_width).clamp(0.0, 1.0);
+    let thumb_width = (track_width * visible_ratio)
+        .max(MIN_SCROLLBAR_THUMB_WIDTH)
+        .min(track_width);
+    let travel = (track_width - thumb_width).max(0.0);
+    let ratio = (scroll_px / max_scroll_px).clamp(0.0, 1.0);
+    Some((travel * ratio, thumb_width))
+}
+
+/// Convert a horizontal scrollbar thumb `left` offset back into a pixel scroll offset.
+pub fn console_scroll_from_thumb_left(
+    thumb_left: f32,
+    thumb_width: f32,
+    track_width: f32,
+    max_scroll_px: f32,
+) -> f32 {
+    if !thumb_left.is_finite()
+        || !thumb_width.is_finite()
+        || !track_width.is_finite()
+        || !max_scroll_px.is_finite()
+        || max_scroll_px <= 0.0
+    {
+        return 0.0;
+    }
+    let travel = (track_width - thumb_width).max(0.0);
+    if travel <= 0.0 {
+        return 0.0;
+    }
+    ((thumb_left / travel).clamp(0.0, 1.0)) * max_scroll_px
+}
 
 /// Combined height of optional sections mounted above the fader resize splitter.
 pub fn sections_above_fader_height(
@@ -178,5 +282,32 @@ mod tests {
             sections_above_fader_height(true, true, 1),
             IO_SECTION_HEIGHT + SENDS_SECTION_HEIGHT
         );
+    }
+
+    #[test]
+    fn clamp_column_width_respects_bounds_and_non_finite_inputs() {
+        assert_eq!(clamp_column_width(20.0), MIN_COLUMN_WIDTH);
+        assert_eq!(clamp_column_width(999.0), MAX_COLUMN_WIDTH);
+        assert_eq!(clamp_column_width(120.0), 120.0);
+        assert_eq!(clamp_column_width(f32::NAN), DEFAULT_COLUMN_WIDTH);
+        assert_eq!(clamp_column_width(f32::INFINITY), DEFAULT_COLUMN_WIDTH);
+    }
+
+    #[test]
+    fn horizontal_scroll_position_and_scrollbar_thumb_roundtrip() {
+        let max_scroll = console_max_scroll_px(20, 100.0, 550.0);
+        assert_eq!(max_scroll, 1450.0);
+        assert_eq!(console_max_scroll_px(4, 100.0, 550.0), 0.0);
+        assert_eq!(console_scroll_position(-50.0, 100.0, max_scroll), (0, 0.0));
+        assert_eq!(console_scroll_position(240.0, 100.0, max_scroll), (2, 40.0));
+        assert_eq!(
+            console_scroll_position(9999.0, 100.0, max_scroll),
+            (14, 50.0)
+        );
+        let (left, width) = console_scrollbar_thumb(725.0, max_scroll, 2000.0, 550.0).unwrap();
+        assert!((MIN_SCROLLBAR_THUMB_WIDTH..550.0).contains(&width));
+        let roundtrip = console_scroll_from_thumb_left(left, width, 550.0, max_scroll);
+        assert!((roundtrip - 725.0).abs() < 0.01);
+        assert!(console_scrollbar_thumb(0.0, 0.0, 400.0, 550.0).is_none());
     }
 }
