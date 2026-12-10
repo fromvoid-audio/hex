@@ -7,8 +7,8 @@ pub(super) const ADD_BAR_WIDTH: f32 = 12.0;
 pub(super) const ADD_TRIGGER_WIDTH: f32 = 8.0;
 pub(super) const ADD_HIGHLIGHT_WIDTH: f32 = 2.0;
 pub(super) const ADD_HIGHLIGHT_INSET_Y: f32 = hex_widgets::DEVICE_CORNER_RADIUS;
-pub(super) const ADD_HOVER_DELAY: Duration = Duration::from_millis(250);
-pub(super) const ADD_SLIDE_DURATION: Duration = Duration::from_millis(140);
+pub(super) const ADD_HOVER_DELAY: Duration = Duration::from_millis(130);
+pub(super) const ADD_SLIDE_DURATION: Duration = Duration::from_millis(90);
 
 /// Identifies any hover-reveal `+` insertion slot across the Main and Out rails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
