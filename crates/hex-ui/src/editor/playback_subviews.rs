@@ -28,7 +28,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-const CPU_METER_WIDTH: f32 = 68.0;
+const CPU_METER_WIDTH: f32 = 74.0;
+const CPU_METER_HEIGHT: f32 = super::header::CONTROL_SIZE;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ArrangementPlayheadSlot {

@@ -423,7 +423,7 @@ impl EditorView {
             return div()
                 .relative()
                 .w(px(CPU_METER_WIDTH))
-                .h_full()
+                .h(px(CPU_METER_HEIGHT))
                 .flex_shrink_0()
                 .child(
                     canvas(
