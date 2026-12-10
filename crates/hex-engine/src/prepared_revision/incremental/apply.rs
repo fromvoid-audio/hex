@@ -330,13 +330,14 @@ pub(super) fn prepare_single_effect_chain(
     match target {
         EffectChainTarget::Track(index) => {
             let track = &project.tracks()[index];
-            let plan = crate::compile::compile_device_effects(
+            let plan = crate::compile::compile_device_effects_reusing_foreign(
                 track,
                 project,
                 &effects,
                 &device_context,
                 None,
                 &[],
+                Some(&arrangement.tracks[index].device_chain),
             )?;
             let compiled = &mut arrangement.tracks[index];
             if !chains_preserve_latency(&compiled.device_chain, &plan.device_chain) {
@@ -383,7 +384,7 @@ pub(super) fn prepare_single_effect_chain(
         }
         EffectChainTarget::Return(index) => {
             let return_track = &project.return_tracks()[index];
-            let plan = crate::compile::compile_effect_devices(
+            let plan = crate::compile::compile_effect_devices_reusing_foreign(
                 EffectPower::new(return_track.devices())?,
                 hex_lattice::ProcessorChainOwner::Return(return_track.id().value()),
                 project,
@@ -391,6 +392,7 @@ pub(super) fn prepare_single_effect_chain(
                 &effects,
                 None,
                 &[],
+                Some(&arrangement.return_buses[index].device_chain),
             )?;
             let bus = &mut arrangement.return_buses[index];
             if !chains_preserve_latency(&bus.device_chain, &plan.device_chain) {
@@ -400,7 +402,7 @@ pub(super) fn prepare_single_effect_chain(
             bus.device_chain = Arc::from(plan.device_chain);
         }
         EffectChainTarget::Main => {
-            let plan = crate::compile::compile_effect_devices(
+            let plan = crate::compile::compile_effect_devices_reusing_foreign(
                 EffectPower::new(project.main_devices())?,
                 hex_lattice::ProcessorChainOwner::Main,
                 project,
@@ -408,6 +410,7 @@ pub(super) fn prepare_single_effect_chain(
                 &effects,
                 None,
                 &[],
+                Some(&arrangement.main_device_chain),
             )?;
             if !chains_preserve_latency(&arrangement.main_device_chain, &plan.device_chain) {
                 return Ok(None);

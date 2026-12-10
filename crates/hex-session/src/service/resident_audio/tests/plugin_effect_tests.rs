@@ -572,3 +572,170 @@ fn vst3_solo_and_mute_reuse_incremental_fast_path_and_respect_host_fallback_and_
         before_compiles + 2
     );
 }
+
+#[test]
+fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_with_vst3() {
+    use crate::device_gesture::{
+        EqNodeCreationSnapshot, GestureKey, GestureRequest, GestureTarget,
+    };
+    use hex_devices::eq::{Node, NodeId};
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+
+    let (service, observed, _) = service();
+    let submit = |request: Request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let added = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack { name: "mix".into() },
+    )));
+    assert!(added.error.is_none(), "{:?}", added.error);
+    let track = added.state.project.tracks()[0].id();
+
+    // Insert a VST3 effect, a native EQ, and a native Utility on the SAME track.
+    let vst3_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+        1,
+        vec![1, 2, 3, 4],
+    )
+    .unwrap();
+    let ins_vst3 = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: vst3_state,
+        },
+    )));
+    assert!(ins_vst3.error.is_none(), "{:?}", ins_vst3.error);
+    let ins_eq = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_devices::eq::EQ_DEFINITION.default_state().unwrap(),
+        },
+    )));
+    assert!(ins_eq.error.is_none(), "{:?}", ins_eq.error);
+    let eq_device = ins_eq.state.project.tracks()[0].devices()[1].id();
+    let ins_util = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_devices::utility::UTILITY_DEFINITION
+                .default_state()
+                .unwrap(),
+        },
+    )));
+    assert!(ins_util.error.is_none(), "{:?}", ins_util.error);
+    let util_device = ins_util.state.project.tracks()[0].devices()[2].id();
+    let generation = 0;
+
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(true));
+    let before_compiles = observed.effect_compilations.load(Ordering::Acquire);
+
+    // 1. EQ node creation drag (BeginEqCreation -> multiple ChangeEqCreation steps
+    //    where preview.is_some() -> CommitEqCreation) must skip full compilation.
+    let next_id = ins_util.state.project.next_identity();
+    let variant = ins_util
+        .state
+        .project
+        .device(eq_device)
+        .unwrap()
+        .active_variant();
+    let make_snap = |freq: f32, gain: f32| {
+        let node = Node::new(NodeId::new(next_id).unwrap(), freq, gain, 0).unwrap();
+        EqNodeCreationSnapshot::new(node, variant, next_id).unwrap()
+    };
+    let eq_key = GestureKey {
+        generation,
+        token: 1,
+    };
+    let begin_eq = submit(Request::device_gesture(GestureRequest::BeginEqCreation {
+        key: eq_key,
+        device: eq_device,
+        snapshot: make_snap(500.0, 0.0),
+    }));
+    assert!(begin_eq.gesture_ack.unwrap().accepted);
+    for (seq, (freq, gain)) in [(1, (650.0, 2.0)), (2, (820.0, 4.0)), (3, (1000.0, 3.0))] {
+        let step = submit(Request::device_gesture(GestureRequest::ChangeEqCreation {
+            key: eq_key,
+            sequence: seq,
+            snapshot: make_snap(freq, gain),
+        }));
+        assert!(step.error.is_none(), "{:?}", step.error);
+        assert!(step.gesture_ack.unwrap().accepted);
+    }
+    let commit_eq = submit(Request::device_gesture(GestureRequest::CommitEqCreation {
+        key: eq_key,
+        sequence: 4,
+        snapshot: make_snap(1000.0, 3.0),
+    }));
+    assert!(commit_eq.error.is_none(), "{:?}", commit_eq.error);
+    assert!(commit_eq.gesture_ack.unwrap().accepted);
+
+    // 2. Non-transient native parameter drag (Utility gain: Begin -> multiple
+    //    Change previews -> Commit) on the same track must also skip full compilation.
+    let util_key = GestureKey {
+        generation,
+        token: 2,
+    };
+    let begin_util = submit(Request::device_gesture(GestureRequest::Begin {
+        key: util_key,
+        target: GestureTarget::DeviceParameter {
+            device: util_device,
+            parameter: hex_devices::utility::parameter::GAIN,
+        },
+    }));
+    assert!(begin_util.gesture_ack.unwrap().accepted);
+    for (seq, gain) in [(1, 0.8_f32), (2, 0.6_f32), (3, 0.5_f32)] {
+        let step = submit(Request::device_gesture(GestureRequest::Change {
+            key: util_key,
+            sequence: seq,
+            value: ParameterValue::Float(gain),
+        }));
+        assert!(step.error.is_none(), "{:?}", step.error);
+        assert!(step.gesture_ack.unwrap().accepted);
+    }
+    let commit_util = submit(Request::device_gesture(GestureRequest::Commit {
+        key: util_key,
+        sequence: 4,
+        value: ParameterValue::Float(0.5),
+        manual_edit: true,
+    }));
+    assert!(commit_util.error.is_none(), "{:?}", commit_util.error);
+    assert!(commit_util.gesture_ack.unwrap().accepted);
+
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles,
+        "EQ creation and native device gesture previews/commits alongside healthy VST3 must skip full prepare_resident_effects"
+    );
+
+    // 3. When the host reports it cannot reuse (Ok(false)), a native gesture
+    //    commit falls back cleanly to full hosted effect compilation.
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(false));
+    let fallback_key = GestureKey {
+        generation,
+        token: 3,
+    };
+    let begin_fb = submit(Request::device_gesture(GestureRequest::Begin {
+        key: fallback_key,
+        target: GestureTarget::DeviceParameter {
+            device: util_device,
+            parameter: hex_devices::utility::parameter::GAIN,
+        },
+    }));
+    assert!(begin_fb.gesture_ack.unwrap().accepted);
+    let commit_fb = submit(Request::device_gesture(GestureRequest::Commit {
+        key: fallback_key,
+        sequence: 1,
+        value: ParameterValue::Float(0.25),
+        manual_edit: true,
+    }));
+    assert!(commit_fb.error.is_none(), "{:?}", commit_fb.error);
+    assert!(commit_fb.gesture_ack.unwrap().accepted);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 1,
+        "Ok(false) must fall back to full prepare_resident_effects"
+    );
+}
