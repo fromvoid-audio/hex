@@ -101,14 +101,13 @@ impl EditorView {
                         self.audio_pub.vst3_dsp_dirty = true;
                         self.audio_pub.vst3_pause_reset_attempted = false;
                     }
-                    if matches!(
-                        action,
-                        PlaybackAction::Transport(
-                            PlaybackCommand::PlayFrom(_)
-                                | PlaybackCommand::PlayFromWithNoteChase { .. }
-                        )
-                    ) {
+                    if let PlaybackAction::Transport(
+                        PlaybackCommand::PlayFrom(frame)
+                        | PlaybackCommand::PlayFromWithNoteChase { frame, .. },
+                    ) = action
+                    {
                         self.audio_pub.pending_seek_ticket = Some(ticket);
+                        self.record_play_start_retry(ticket, frame);
                     }
                     if matches!(
                         action,
@@ -339,6 +338,7 @@ impl EditorView {
         self.audio_pub.pending_audio_commands.clear();
         self.audio_pub.pending_metronome_ticket = None;
         self.audio_pub.pending_seek_ticket = None;
+        self.audio_pub.pending_play_start_retry = None;
         self.session_grid.pending_session_ticket = None;
         self.audio_pub.play_intent.priority_stop();
         self.audio_pub.deferred_play = None;

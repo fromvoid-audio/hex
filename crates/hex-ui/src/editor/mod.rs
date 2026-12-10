@@ -597,11 +597,22 @@ pub(super) struct EnqueuedNativeDeviceDrop {
     pub(super) replace: Option<hex_project::DeviceId>,
 }
 
+pub(super) const MAX_PLAY_START_BUSY_RETRIES: u8 = 4;
+
 #[derive(Clone, Copy)]
 struct DeferredTogglePlay {
     frame: u64,
     generation: u64,
     target: TogglePlayTarget,
+    busy_retries_remaining: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor) struct PendingPlayStartRetry {
+    pub(in crate::editor) ticket: u64,
+    pub(in crate::editor) generation: u64,
+    pub(in crate::editor) frame: u64,
+    pub(in crate::editor) retries_remaining: u8,
 }
 
 #[derive(Clone, Copy)]

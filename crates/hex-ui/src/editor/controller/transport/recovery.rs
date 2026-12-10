@@ -93,6 +93,11 @@ impl EditorView {
             && self.normal_start_source().is_some()
     }
 
+    pub(in crate::editor) fn audio_publication_pending(&self) -> bool {
+        self.audio_status()
+            .is_some_and(hex_audio::prepared::Status::publication_in_flight)
+    }
+
     pub(in crate::editor) fn can_defer_toggle_play_for_inflight_publication(&self) -> bool {
         if self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -113,7 +118,8 @@ impl EditorView {
         {
             return false;
         }
-        self.edit_pending()
+        status.publication_in_flight()
+            || self.edit_pending()
             || self.audio_pub.pending_playback.is_some()
             || self.audio_pub.pending_resident_publication.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
@@ -199,9 +205,11 @@ impl EditorView {
             TogglePlayTarget::Publication => {}
         }
         if let Some(source) = source
+            && !self.audio_publication_pending()
             && (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 || self.current_seek_requires_preroll().is_some())
         {
+            self.audio_pub.next_play_start_retries = Some(intent.busy_retries_remaining);
             if matches!(intent.target, TogglePlayTarget::Publication) {
                 self.queue_normal_play(intent.frame);
             } else {
@@ -211,6 +219,7 @@ impl EditorView {
                     allow_playing: false,
                 });
             }
+            self.audio_pub.next_play_start_retries = None;
             return true;
         }
         if self.can_defer_toggle_play_for_inflight_publication() {

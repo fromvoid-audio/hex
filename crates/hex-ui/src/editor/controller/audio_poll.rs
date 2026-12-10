@@ -214,6 +214,7 @@ impl EditorView {
         self.audio_pub.pending_resident_publication = None;
         self.audio_pub.pending_audio_commands.clear();
         self.audio_pub.pending_seek_ticket = None;
+        self.audio_pub.pending_play_start_retry = None;
         self.audio_pub.pending_metronome_ticket = None;
         self.session_grid.pending_session_ticket = None;
         self.audio_pub.playback_candidates.clear();

@@ -4469,6 +4469,111 @@ fn stream_action_cancelled_receipt_clears_seek_without_error_while_real_rejectio
 }
 
 #[gpui::test]
+fn toggle_play_defers_while_audio_publication_pending_and_retries_stream_action_busy_boundedly(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut guard, audio) = FixtureOutputGuard::open();
+    let project = hex_project::Project::new(48_000).unwrap();
+    let (_, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+    // Submit a real pending publication without rendering the callback yet.
+    let pending_playback = Playback::new(hex_engine::Project::new(48_000, Vec::new()).unwrap());
+    guard
+        .output
+        .as_mut()
+        .unwrap()
+        .publication
+        .control()
+        .unwrap()
+        .publish(pending_playback)
+        .unwrap();
+
+    editor.update(cx, |v, _| {
+        v.audio = Some(audio);
+        assert!(v.audio_publication_pending());
+
+        // 1. Pressing play while publication_in_flight() is true defers instead of firing into StreamActionBusy.
+        v.toggle_play();
+        assert!(
+            v.audio_pub.deferred_toggle_play.is_some(),
+            "play start must defer while publication_in_flight is set"
+        );
+        assert!(v.audio_pub.pending_seek_ticket.is_none());
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+        // Tick while publication_in_flight stays true keeps deferral intact.
+        assert!(!v.tick_deferred_toggle_play_and_metadata_seek());
+        assert!(v.audio_pub.deferred_toggle_play.is_some());
+    });
+
+    // Rendering one audio callback installs the publication and clears publication_in_flight.
+    guard
+        .backend
+        .as_mut()
+        .unwrap()
+        .render(&mut [[0.0; 2]; 64])
+        .unwrap();
+
+    editor.update(cx, |v, _| {
+        assert!(!v.audio_publication_pending());
+        v.audio_pub.deferred_toggle_play = None;
+
+        // 2. If a play-start ticket races a publication and returns StreamActionBusy,
+        //    it re-defers cleanly without surfacing "seek was not applied" or an error.
+        v.error = None;
+        v.audio_pub.pending_seek_ticket = Some(407);
+        v.audio_pub.pending_play_start_retry = Some(super::super::PendingPlayStartRetry {
+            ticket: 407,
+            generation: v.project_generation,
+            frame: 5_921_119,
+            retries_remaining: 2,
+        });
+        let mut busy_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
+        busy_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
+            ticket: 407,
+            outcome: hex_audio::prepared::ActionOutcome::Rejected(
+                hex_engine::PlaybackActionRejection::StreamActionBusy,
+            ),
+        });
+        v.reconcile_audio_outcomes_for_tick(false, None, true, busy_batch, None);
+        assert!(v.audio_pub.pending_seek_ticket.is_none());
+        assert!(
+            v.error.is_none(),
+            "retryable StreamActionBusy must not error: {:?}",
+            v.error
+        );
+        let deferred = v
+            .audio_pub
+            .deferred_toggle_play
+            .expect("StreamActionBusy on play start must defer a retry");
+        assert_eq!(deferred.frame, 5_921_119);
+        assert_eq!(deferred.busy_retries_remaining, 1);
+
+        // 3. Once the retry budget is exhausted (retries_remaining == 0), StreamActionBusy still reports.
+        v.audio_pub.deferred_toggle_play = None;
+        v.audio_pub.pending_seek_ticket = Some(408);
+        v.audio_pub.pending_play_start_retry = Some(super::super::PendingPlayStartRetry {
+            ticket: 408,
+            generation: v.project_generation,
+            frame: 5_921_119,
+            retries_remaining: 0,
+        });
+        let mut final_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
+        final_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
+            ticket: 408,
+            outcome: hex_audio::prepared::ActionOutcome::Rejected(
+                hex_engine::PlaybackActionRejection::StreamActionBusy,
+            ),
+        });
+        v.reconcile_audio_outcomes_for_tick(false, None, true, final_batch, None);
+        assert!(v.audio_pub.deferred_toggle_play.is_none());
+        assert_eq!(v.status, "seek was not applied");
+        assert!(v.error.is_some());
+        v.audio = None;
+    });
+    drop(guard);
+}
+
+#[gpui::test]
 fn native_latency_rebuild_waits_for_stopped_edit_fence_before_resuming_or_seeking(
     cx: &mut gpui::TestAppContext,
 ) {

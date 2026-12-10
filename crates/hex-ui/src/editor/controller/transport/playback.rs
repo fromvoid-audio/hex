@@ -377,6 +377,7 @@ impl EditorView {
             Some(ticket),
         );
         self.audio_pub.pending_seek_ticket = Some(ticket);
+        self.record_play_start_retry(ticket, frame);
         if self.has_live_vst3_for_restore() {
             self.audio_pub.vst3_dsp_dirty = true;
             self.audio_pub.vst3_pause_reset_attempted = false;
@@ -421,6 +422,7 @@ impl EditorView {
             return;
         };
         self.audio_pub.pending_seek_ticket = Some(ticket);
+        self.audio_pub.pending_play_start_retry = None;
         clear_stale_playback_unavailable_error(&mut self.error);
         #[cfg(test)]
         {
