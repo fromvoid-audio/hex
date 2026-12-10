@@ -362,15 +362,23 @@ impl EditorView {
                     .snapshot()
                     .map(|s| (s.key, s.sequence)),
             ) {
-                // Preview failures are transient, but remain visible even
-                // though they do not change the canonical admission footer.
+                // Preview failures are transient, but remain visible unless an
+                // active WaitingForPause state for this output already accounts
+                // for the same handoff condition.
                 if reason == hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged {
                     self.audio_pub.latency_rebuild = None;
                 }
-                visible_change |= replace_error(
-                    &mut self.error,
-                    &format!("preview rejected: {}", reason.message()),
-                );
+                if !super::super::transport::waiting_for_pause_covers_preview_rejection(
+                    self.audio_pub.paused_republish,
+                    self.project_generation,
+                    audio.control.output_identity(),
+                    reason,
+                ) {
+                    visible_change |= replace_error(
+                        &mut self.error,
+                        &format!("preview rejected: {}", reason.message()),
+                    );
+                }
             } else if is_paused_republish_rejection(reason)
                 && let Some(output) = audio.control.output_identity()
                 && !matches!(

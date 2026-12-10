@@ -585,6 +585,41 @@ pub(in crate::editor) struct PausedRepublishContext<'a> {
     pub(in crate::editor) reason: hex_engine::PlaybackHandoffRejection,
 }
 
+/// Whether an already-recorded `WaitingForPause` state for the same project
+/// generation and output already accounts for a transient preview rejection.
+pub(in crate::editor) fn waiting_for_pause_covers_preview_rejection(
+    paused_republish: Option<crate::editor::audio_admission::PausedRepublish>,
+    project_generation: u64,
+    output: Option<u64>,
+    reason: hex_engine::PlaybackHandoffRejection,
+) -> bool {
+    is_paused_republish_rejection(reason)
+        && output.is_some_and(|output| {
+            matches!(
+                paused_republish,
+                Some(crate::editor::audio_admission::PausedRepublish::WaitingForPause {
+                    project,
+                    output: waiting_output,
+                    ..
+                }) if project.generation == project_generation && waiting_output == output
+            )
+        })
+}
+
+fn clear_stale_preview_error(
+    error: &mut Option<crate::editor::display_error::DisplayError>,
+) -> bool {
+    if error
+        .as_deref()
+        .is_some_and(|message| message.starts_with("preview rejected: "))
+    {
+        *error = None;
+        true
+    } else {
+        false
+    }
+}
+
 pub(in crate::editor) fn record_paused_republish_rejection(
     targets: PausedRepublishTargets<'_>,
     context: PausedRepublishContext<'_>,
@@ -636,6 +671,7 @@ pub(in crate::editor) fn record_paused_republish_rejection(
         let next = Some(PausedRepublish::NeedsStoppedRestore { project, output });
         changed |= *paused_republish != next;
         *paused_republish = next;
+        changed |= clear_stale_preview_error(error);
         changed |= replace_status(status, "applying audio update at the paused cursor");
         return changed;
     }
@@ -665,6 +701,7 @@ pub(in crate::editor) fn record_paused_republish_rejection(
         output,
         audio_revision,
     });
+    changed |= clear_stale_preview_error(error);
     let submitted_status = super::super::submitted_audio_revision_status(audio_revision);
     if *status == submitted_status {
         changed |= replace_status(status, "audio update waiting for pause or stop");
