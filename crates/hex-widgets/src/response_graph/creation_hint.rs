@@ -31,6 +31,7 @@ impl ResponseGraphCreationHint {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Hover {
     pointer: Point<Pixels>,
+    modifiers: Modifiers,
     hint: ResponseGraphCreationHint,
 }
 
@@ -46,7 +47,7 @@ impl ResponseGraph {
     /// hover through owner redraws, including live analyzer model updates.
     pub fn set_creation_hint_resolver(
         &mut self,
-        resolver: Option<fn([f32; 2]) -> ResponseGraphCreationHint>,
+        resolver: Option<fn([f32; 2], ResponseGraphCreationTrigger) -> ResponseGraphCreationHint>,
         cx: &mut Context<Self>,
     ) {
         let same = match (self.creation_hint_resolver, resolver) {
@@ -92,7 +93,7 @@ impl ResponseGraph {
         ))
     }
 
-    fn resolve_creation_hint(&self, pointer: Point<Pixels>) -> Option<Hover> {
+    fn resolve_creation_hint(&self, pointer: Point<Pixels>, modifiers: Modifiers) -> Option<Hover> {
         if !self.editable
             || !self.creation_enabled
             || self.drag.is_some()
@@ -105,9 +106,24 @@ impl ResponseGraph {
         let (position, Hit::Blank { inside_plot: true }) = self.pointer_hit(pointer)? else {
             return None;
         };
-        let hint_position = self.resolve_curve_hover(pointer).unwrap_or(position);
-        let hint = resolver(hint_position);
-        hint.valid().then_some(Hover { pointer, hint })
+        let (hint_position, trigger) = if modifiers == Modifiers::default()
+            && let Some(curve_position) = self.resolve_curve_hover(pointer)
+        {
+            (curve_position, ResponseGraphCreationTrigger::Grab)
+        } else if self.marquee_start == MarqueeStart::Blank
+            && self.creation_drag_enabled
+            && modifiers == Modifiers::command()
+        {
+            (position, ResponseGraphCreationTrigger::Grab)
+        } else {
+            (position, ResponseGraphCreationTrigger::Click)
+        };
+        let hint = resolver(hint_position, trigger);
+        hint.valid().then_some(Hover {
+            pointer,
+            modifiers,
+            hint,
+        })
     }
 
     pub(super) fn clear_creation_hint(&mut self, cx: &mut Context<Self>) {
@@ -119,7 +135,7 @@ impl ResponseGraph {
     pub(super) fn refresh_creation_hint(&mut self, cx: &mut Context<Self>) {
         let next = self
             .creation_hover
-            .and_then(|hover| self.resolve_creation_hint(hover.pointer));
+            .and_then(|hover| self.resolve_creation_hint(hover.pointer, hover.modifiers));
         if next != self.creation_hover {
             self.creation_hover = next;
             cx.notify();
@@ -130,11 +146,34 @@ impl ResponseGraph {
         let next = event
             .pressed_button
             .is_none()
-            .then(|| self.resolve_creation_hint(event.position))
+            .then(|| self.resolve_creation_hint(event.position, event.modifiers))
             .flatten();
         if next != self.creation_hover {
             self.creation_hover = next;
             cx.notify();
+        }
+    }
+
+    /// Refresh active hover guidance and curve preview when window-level
+    /// modifiers change while the graph itself may not hold keyboard focus.
+    pub fn set_hover_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        self.hover_modifiers_changed(modifiers, cx);
+    }
+
+    pub(super) fn hover_modifiers_changed(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if let Some(hover) = self.creation_hover {
+            if modifiers == Modifiers::default() {
+                self.refresh_curve_hover_at(hover.pointer, cx);
+            } else {
+                self.clear_curve_hover(cx);
+            }
+            let next = self.resolve_creation_hint(hover.pointer, modifiers);
+            if next != self.creation_hover {
+                self.creation_hover = next;
+                cx.notify();
+            }
+        } else if modifiers != Modifiers::default() {
+            self.clear_curve_hover(cx);
         }
     }
 

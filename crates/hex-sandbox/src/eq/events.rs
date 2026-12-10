@@ -4,6 +4,7 @@ use super::{DragSnapshot, SAMPLE_RATE, current};
 use crate::gallery::{Fixture, Gallery};
 use gpui::Context;
 use hex_devices::eq::{self, Node, NodeId, NodeKind};
+use hex_ui_kit::eq_panel::node_geometry as ui_node_geometry;
 use hex_ui_model::eq_panel::{group_move, node_geometry, selection};
 use hex_widgets::{ResponseGraphEvent, ResponseGraphMarqueeEvent, ResponseGraphPhase};
 
@@ -54,13 +55,16 @@ pub(super) fn handle_graph_event(
     let mut state = current(fixture, cx).ok_or("eq fixture unavailable")?;
     let local = fixture.eq_local.as_mut().ok_or("eq fixture unavailable")?;
     match event.phase {
-        ResponseGraphPhase::Create => {
+        ResponseGraphPhase::Create(trigger) => {
             if state.nodes.len() >= eq::MAX_NODES {
                 return Err("eq band limit reached".into());
             }
             let id = NodeId::new(u64::from(state.next_node_id)).map_err(|e| e.to_string())?;
             let mut node = Node::new(id, 1_000.0, 0.0, local.bank).map_err(|e| e.to_string())?;
-            node.kind = node_geometry::creation_kind(event.position);
+            node.kind = node_geometry::creation_kind(
+                event.position,
+                ui_node_geometry::creation_gesture(trigger),
+            );
             group_move::apply_node_position(&mut node, event.position, SAMPLE_RATE);
             state.add(node).map_err(|e| e.to_string())?;
             local.state = state;

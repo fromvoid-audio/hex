@@ -301,6 +301,73 @@ fn eq_curve_hover_preview_and_plain_grab_creates_node_without_command(cx: &mut T
     pump_until(&editor, cx, |view| {
         settled(view) && read(view, device) == before
     });
+
+    // Grabbing the curve on the far left/right edges ALWAYS creates shelves (never cuts),
+    // while double-clicking the left/right side zones creates cuts.
+    for (x, expected_shelf, shelf_hint) in [
+        (0.02, hex_devices::eq::NodeKind::LowShelf, "low-shelf"),
+        (0.98, hex_devices::eq::NodeKind::HighShelf, "high-shelf"),
+    ] {
+        let edge_curve = plot(&mut visual, device, x, 0.5);
+        let dragged = plot(&mut visual, device, x, 0.625);
+        let hint_sel = Box::leak(
+            format!("eq-response-{}-creation-hint-{shelf_hint}", device.value()).into_boxed_str(),
+        );
+        visual.simulate_mouse_move(edge_curve, None, plain);
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(preview_selector).is_some(),
+            "hovering side curve at x={x} shows curve preview"
+        );
+        assert!(
+            visual.debug_bounds(hint_sel).is_some(),
+            "hovering side curve at x={x} shows {shelf_hint} hint"
+        );
+        visual.simulate_mouse_down(edge_curve, MouseButton::Left, plain);
+        visual.simulate_mouse_move(dragged, Some(MouseButton::Left), plain);
+        visual.simulate_mouse_up(dragged, MouseButton::Left, plain);
+        pump_until(&editor, cx, |view| {
+            settled(view) && read(view, device).nodes.len() == before.nodes.len() + 1
+        });
+        editor.read_with(cx, |view, _| {
+            let after = read(view, device);
+            assert_eq!(
+                after.nodes.last().unwrap().kind,
+                expected_shelf,
+                "grabbing side curve at x={x} must create {expected_shelf:?}"
+            );
+        });
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |view| {
+            settled(view) && read(view, device) == before
+        });
+    }
+
+    for (x, y, expected_cut) in [
+        (0.10, 0.35, hex_devices::eq::NodeKind::LowCut),
+        (0.10, 0.50, hex_devices::eq::NodeKind::LowCut),
+        (0.90, 0.35, hex_devices::eq::NodeKind::HighCut),
+    ] {
+        let at = plot(&mut visual, device, x, y);
+        visual.simulate_mouse_move(at, None, plain);
+        visual.run_until_parked();
+        eq_double_click(&mut visual, at);
+        pump_until(&editor, cx, |view| {
+            settled(view) && read(view, device).nodes.len() == before.nodes.len() + 1
+        });
+        editor.read_with(cx, |view, _| {
+            let after = read(view, device);
+            assert_eq!(
+                after.nodes.last().unwrap().kind,
+                expected_cut,
+                "double-clicking side at ({x}, {y}) must create {expected_cut:?}"
+            );
+        });
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |view| {
+            settled(view) && read(view, device) == before
+        });
+    }
 }
 
 #[gpui::test]

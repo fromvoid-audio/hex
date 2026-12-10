@@ -109,6 +109,15 @@ impl Panel {
         self.entity.update(cx, |graph, cx| graph.cancel(cx));
     }
 
+    pub(super) fn set_hover_modifiers(
+        &self,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<EditorView>,
+    ) {
+        self.entity
+            .update(cx, |graph, cx| graph.set_hover_modifiers(modifiers, cx));
+    }
+
     pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) -> bool {
         let had_active = self.pair_drag.take().is_some()
             | self.group_drag.take().is_some()

@@ -2,7 +2,7 @@
 use super::events::handle_graph_event;
 use crate::gallery::{EQ_KEY, Gallery};
 use gpui::{Modifiers, TestAppContext};
-use hex_widgets::{ResponseGraphEvent, ResponseGraphPhase};
+use hex_widgets::{ResponseGraphCreationTrigger, ResponseGraphEvent, ResponseGraphPhase};
 
 #[gpui::test]
 fn eq_fixture_exercises_shared_graph_create_drag_cancel_and_remove(cx: &mut TestAppContext) {
@@ -25,7 +25,7 @@ fn eq_fixture_exercises_shared_graph_create_drag_cancel_and_remove(cx: &mut Test
         handle_graph_event(
             fixture,
             event(
-                ResponseGraphPhase::Create,
+                ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
                 0,
                 [0.25, 0.75],
                 Modifiers::default(),

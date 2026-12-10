@@ -313,6 +313,8 @@ impl EditorView {
                     }
                 }
                 view.settings.tuning.shift = event.modifiers.shift;
+                view.device_panel
+                    .set_eq_hover_modifiers(event.modifiers, cx);
                 if view.interaction.option_held != event.modifiers.alt {
                     view.interaction.option_held = event.modifiers.alt;
                     let pos = window.mouse_position();

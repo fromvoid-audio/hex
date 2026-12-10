@@ -280,7 +280,10 @@ fn hovering_curve_shows_preview_and_plain_grab_creates_without_command(cx: &mut 
     assert_eq!(
         phases,
         vec![
-            (ResponseGraphPhase::Create, 0),
+            (
+                ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Grab),
+                0,
+            ),
             (ResponseGraphPhase::Begin, 0),
             (ResponseGraphPhase::Change, 0),
             (ResponseGraphPhase::Commit, 0),
@@ -291,7 +294,9 @@ fn hovering_curve_shows_preview_and_plain_grab_creates_without_command(cx: &mut 
         seen.iter().all(|item| !matches!(item, Seen::Marquee(..))),
         "curve grab never emits marquee events"
     );
-    let Seen::Node(ResponseGraphPhase::Create, 0, created_at) = seen[0] else {
+    let Seen::Node(ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Grab), 0, created_at) =
+        seen[0]
+    else {
         panic!("expected Create first");
     };
     assert!((created_at[0] - 0.4).abs() < 1e-3);
@@ -374,7 +379,16 @@ fn curve_grab_requires_active_preview_and_respects_nodes_modifiers_and_stationar
         f.seen
             .take()
             .iter()
-            .filter(|item| matches!(item, Seen::Node(ResponseGraphPhase::Create, 0, _)))
+            .filter(|item| {
+                matches!(
+                    item,
+                    Seen::Node(
+                        ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
+                        0,
+                        _
+                    )
+                )
+            })
             .count(),
         1
     );

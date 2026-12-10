@@ -30,14 +30,13 @@ impl ResponseGraph {
             {
                 return;
             }
+            let command_grab = self.marquee_start == MarqueeStart::Blank
+                && event.click_count == 1
+                && self.creation_drag_enabled
+                && event.modifiers == Modifiers::command();
             let create = self.creation_enabled
                 && match self.marquee_start {
-                    MarqueeStart::Blank => {
-                        event.click_count == 2
-                            || (event.click_count == 1
-                                && self.creation_drag_enabled
-                                && event.modifiers == Modifiers::command())
-                    }
+                    MarqueeStart::Blank => event.click_count == 2 || command_grab,
                     MarqueeStart::Disabled | MarqueeStart::Shift => event.click_count == 1,
                 };
             if !create
@@ -92,8 +91,13 @@ impl ResponseGraph {
                     });
                     self.focus.focus(window);
                 }
+                let trigger = if command_grab {
+                    ResponseGraphCreationTrigger::Grab
+                } else {
+                    ResponseGraphCreationTrigger::Click
+                };
                 cx.emit(ResponseGraphEvent {
-                    phase: ResponseGraphPhase::Create,
+                    phase: ResponseGraphPhase::Create(trigger),
                     node_id: 0,
                     position,
                     modifiers: event.modifiers,
@@ -265,7 +269,7 @@ impl ResponseGraph {
             && let Some(position) = press.create_on_click
         {
             cx.emit(ResponseGraphEvent {
-                phase: ResponseGraphPhase::Create,
+                phase: ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
                 node_id: 0,
                 position,
                 modifiers: press.modifiers,
@@ -414,7 +418,7 @@ impl ResponseGraph {
             });
             if press.deferred_curve_create {
                 cx.emit(ResponseGraphEvent {
-                    phase: ResponseGraphPhase::Create,
+                    phase: ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Grab),
                     node_id: 0,
                     position: press.node_origin,
                     modifiers: press.modifiers,

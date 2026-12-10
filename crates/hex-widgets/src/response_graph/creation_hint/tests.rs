@@ -30,10 +30,20 @@ const FALL: ResponseGraphCreationHint = ResponseGraphCreationHint {
     id: "fall",
     points: &[[0.0, 1.0], [0.5, 0.75], [1.0, 0.0]],
 };
-fn resolve(position: [f32; 2]) -> ResponseGraphCreationHint {
-    if position[0] < 0.5 { RISE } else { FALL }
+const GRAB: ResponseGraphCreationHint = ResponseGraphCreationHint {
+    id: "grab",
+    points: &[[0.0, 0.2], [0.5, 0.5], [1.0, 0.8]],
+};
+fn resolve(position: [f32; 2], trigger: ResponseGraphCreationTrigger) -> ResponseGraphCreationHint {
+    if trigger == ResponseGraphCreationTrigger::Grab {
+        GRAB
+    } else if position[0] < 0.5 {
+        RISE
+    } else {
+        FALL
+    }
 }
-fn invalid(_: [f32; 2]) -> ResponseGraphCreationHint {
+fn invalid(_: [f32; 2], _: ResponseGraphCreationTrigger) -> ResponseGraphCreationHint {
     ResponseGraphCreationHint {
         id: "invalid",
         points: &[[0.0, 0.0], [1.0, f32::NAN]],
@@ -167,6 +177,7 @@ fn assert_hidden(f: &mut Fixture) {
     for selector in [
         "hint-graph-creation-hint-rise",
         "hint-graph-creation-hint-fall",
+        "hint-graph-creation-hint-grab",
         "hint-graph-creation-hint-invalid",
     ] {
         assert!(
@@ -196,7 +207,7 @@ fn unset_hint_preserves_existing_blank_creation_and_pointer_cursor(cx: &mut Test
         f.events
             .borrow()
             .iter()
-            .filter(|event| event.phase == ResponseGraphPhase::Create)
+            .filter(|event| matches!(event.phase, ResponseGraphPhase::Create(_)))
             .count(),
         1
     );
@@ -242,7 +253,7 @@ fn hints_follow_blank_resolution_and_node_hits_own_both_hover_and_press(cx: &mut
     assert!(
         events
             .iter()
-            .all(|event| event.phase != ResponseGraphPhase::Create),
+            .all(|event| !matches!(event.phase, ResponseGraphPhase::Create(_))),
         "disabled visible nodes still own their full radius"
     );
 }
@@ -258,12 +269,9 @@ fn press_capture_leave_cancel_blur_and_disable_retire_hints_without_intercepting
         .simulate_mouse_down(blank, MouseButton::Left, Modifiers::default());
     f.visual.run_until_parked();
     assert_hidden(&mut f);
-    assert!(
-        f.events
-            .borrow()
-            .iter()
-            .any(|event| event.phase == ResponseGraphPhase::Create)
-    );
+    assert!(f.events.borrow().iter().any(
+        |event| event.phase == ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click)
+    ));
     let dragged = point(blank.x + px(20.0), blank.y);
     f.visual
         .simulate_mouse_move(dragged, MouseButton::Left, Modifiers::default());
@@ -342,7 +350,8 @@ fn model_redraws_preserve_hover_but_new_node_resolver_and_axis_changes_revalidat
         f.events
             .borrow()
             .iter()
-            .any(|event| event.phase == ResponseGraphPhase::Create),
+            .any(|event| event.phase
+                == ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click)),
         "hint opt-out preserves legacy creation"
     );
     f.graph.update(&mut f.visual, |graph, cx| {
@@ -408,8 +417,82 @@ fn hint_validation_bounds_static_paths_and_debug_identifiers() {
             id: "a",
             points: &[[0.0, 0.0], [1.0, 1.01]],
         },
-        invalid([0.0, 0.0]),
+        invalid([0.0, 0.0], ResponseGraphCreationTrigger::Click),
     ] {
         assert!(!hint.valid());
     }
+}
+
+#[gpui::test]
+fn creation_hint_distinguishes_curve_grab_command_grab_and_blank_click(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, true);
+    f.graph.update(&mut f.visual, |graph, cx| {
+        graph.set_blank_marquee_enabled(true, cx);
+        graph.set_curve_creation_enabled(true, cx);
+    });
+    f.visual.run_until_parked();
+
+    // Hovering on the primary curve offers Grab.
+    let on_curve = position(&f, 0.2, 0.5);
+    hover(&mut f, on_curve);
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-grab")
+            .is_some(),
+        "curve hover must resolve Grab hint"
+    );
+
+    // Hovering blank space off the curve offers Click.
+    let off_curve = position(&f, 0.2, 0.85);
+    hover(&mut f, off_curve);
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-rise")
+            .is_some(),
+        "blank hover off curve must resolve Click hint"
+    );
+
+    // Moving with Command held over blank space switches the hint to Grab even when unfocused.
+    f.visual
+        .simulate_mouse_move(off_curve, None, Modifiers::command());
+    f.visual.run_until_parked();
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-grab")
+            .is_some(),
+        "Command hover over blank space must resolve Grab hint"
+    );
+
+    // Focused stationary hover updates live on ModifiersChangedEvent.
+    hover(&mut f, off_curve);
+    f.visual
+        .update(|window, cx| f.graph.read(cx).focus.focus(window));
+    f.visual.run_until_parked();
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-rise")
+            .is_some()
+    );
+    f.visual.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers::command(),
+        capslock: gpui::Capslock::default(),
+    });
+    f.visual.run_until_parked();
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-grab")
+            .is_some(),
+        "Command modifier over blank space must switch hint to Grab"
+    );
+    f.visual.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers::default(),
+        capslock: gpui::Capslock::default(),
+    });
+    f.visual.run_until_parked();
+    assert!(
+        f.visual
+            .debug_bounds("hint-graph-creation-hint-rise")
+            .is_some(),
+        "releasing Command over blank space must restore Click hint"
+    );
 }

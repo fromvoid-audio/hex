@@ -192,6 +192,18 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) preset_dialog_open: bool,
 }
 
+impl DevicePanelState {
+    pub(in crate::editor) fn set_eq_hover_modifiers(
+        &self,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<EditorView>,
+    ) {
+        for panel in self.eq_panels.values() {
+            panel.set_hover_modifiers(modifiers, cx);
+        }
+    }
+}
+
 pub(in crate::editor) struct OperatorPreviewInventory {
     pub(in crate::editor) generation: u64,
     pub(in crate::editor) revision: u64,
