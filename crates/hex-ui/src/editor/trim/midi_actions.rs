@@ -97,7 +97,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn midi_trim_drag_current(&self, drag: &MidiTrimDrag) -> bool {
-        if !drag_admitted(self) {
+        if !drag_admitted(self) || self.is_clip_locked_by_bounce(drag.clip.id()) {
             return false;
         }
         let Some(state) = self.state.as_ref() else {
@@ -385,7 +385,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn trim_drag_current(&self, drag: &TrimDrag) -> bool {
-        if !drag_admitted(self) {
+        if !drag_admitted(self) || self.is_clip_locked_by_bounce(drag.clip.id()) {
             return false;
         }
         let Some(state) = self.state.as_ref() else {

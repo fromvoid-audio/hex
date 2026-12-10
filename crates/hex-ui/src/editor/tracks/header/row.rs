@@ -279,6 +279,9 @@ impl EditorView {
         {
             clip_area = clip_area.children([selection]);
         }
+        if let Some(overlay) = self.bounce_target_lane_overlay(track, viewport, active_theme) {
+            clip_area = clip_area.child(overlay);
+        }
         if let Some(preview) =
             self.time_range_move_preview_overlay(track_id, track_index, viewport, active_theme)
         {

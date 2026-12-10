@@ -174,7 +174,11 @@ impl EditorView {
     /// barriers or a full pending MIDI edit queue, not on unrelated in-flight worker work
     /// or an earlier released note move.
     pub(in crate::editor) fn midi_canvas_edit_blocked(&self) -> bool {
-        self.edit_blocked_outside_request_queue() || self.midi_editor.pending_drag.is_full()
+        self.edit_blocked_outside_request_queue()
+            || self.midi_editor.pending_drag.is_full()
+            || self
+                .detail_midi_clip_data()
+                .is_some_and(|clip| self.is_clip_locked_by_bounce(clip))
     }
 
     /// Scoped track-volume admission: blocks only on conflicting track/gain/modal custody

@@ -698,6 +698,25 @@ impl EditorView {
             }))
             .on_drag_from_press(move |_, _, window, cx| {
                 let payload = source.payload();
+                let locked = drag_entity.update(cx, |view, cx| {
+                    let locked = view.is_clip_locked_by_bounce(payload.clip)
+                        || payload
+                            .group
+                            .borrow()
+                            .ids
+                            .iter()
+                            .any(|&id| view.is_clip_locked_by_bounce(id));
+                    if locked {
+                        view.clear_pointer_down(payload.project_generation, payload.clip, None);
+                        view.error =
+                            Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+                        cx.notify();
+                    }
+                    locked
+                });
+                if locked {
+                    return None;
+                }
                 let capture = drag_entity.update(cx, |view, _| {
                     if view.drag_start_is_current(&payload) {
                         view.take_pointer_down(payload.project_generation, payload.clip, None)

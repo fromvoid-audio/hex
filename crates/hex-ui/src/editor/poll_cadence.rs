@@ -348,7 +348,6 @@ impl EditorView {
                 && self.has_live_vst3_for_restore())
             || self.edit_pending()
             || !self.browser.pending_insertions.is_empty()
-            || !self.persistence.queued_bounces.is_empty()
             || self.persistence.automation_close_preflight.waiting()
             || self.persistence.project_open.waiting()
             || self.recording.take_recovery.polling()

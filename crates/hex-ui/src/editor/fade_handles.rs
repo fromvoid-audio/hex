@@ -310,6 +310,7 @@ impl EditorView {
     fn fade_drag_current(&self, drag: &FadeDrag) -> bool {
         self.mode == super::EditorMode::Arrangement
             && self.drag_available()
+            && !self.is_clip_locked_by_bounce(drag.clip.id())
             && self.interaction.clip_paint_gesture.is_none()
             && self.interaction.active_clip_drag.is_none()
             && self.interaction.active_trim_drag.is_none()
