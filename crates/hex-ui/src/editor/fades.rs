@@ -1,6 +1,6 @@
 //! Selected-clip fade edit helpers and bounded control-side admission.
 use super::EditorView;
-use hex_project::{ClipFade, Command};
+use hex_project::{ClipEdit, ClipFade, ClipFadeEdit, Command};
 use hex_session::service::Request;
 
 pub(super) use super::fade_calculation::fade_step_frames;
@@ -44,11 +44,33 @@ impl EditorView {
         else {
             return;
         };
-        let (fade_in, fade_out) = if fade_in {
+        let targets = self.multi_fade_targets(clip_id);
+        let (next_fade_in, next_fade_out) = if fade_in {
             (next, opposite)
         } else {
             (opposite, next)
         };
+        if !targets.is_empty() {
+            let edit = if fade_in {
+                ClipFadeEdit::FadeIn {
+                    frames: next_fade_in.min(duration),
+                }
+            } else {
+                ClipFadeEdit::FadeOut {
+                    frames: next_fade_out.min(duration),
+                }
+            };
+            if self.multi_fade_changes_any(&targets, edit) {
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::EditClips {
+                        clips: targets,
+                        edit: ClipEdit::Fade(edit),
+                    },
+                )));
+            }
+            return;
+        }
+        let (fade_in, fade_out) = (next_fade_in, next_fade_out);
         if fade.offset() == 0
             && fade.span() == duration
             && fade.fade_in() == fade_in
@@ -100,6 +122,18 @@ impl EditorView {
         };
         if !self.displayed_clip_active(clip_id, clip.active()) {
             self.error = Some("fade edits are disabled for muted clips".into());
+            return;
+        }
+        let targets = self.multi_fade_targets(clip_id);
+        if !targets.is_empty() {
+            if self.multi_fade_changes_any(&targets, ClipFadeEdit::ResetBoth) {
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::EditClips {
+                        clips: targets,
+                        edit: ClipEdit::Fade(ClipFadeEdit::ResetBoth),
+                    },
+                )));
+            }
             return;
         }
         let fade = clip.retained_fade();

@@ -6,7 +6,10 @@ use gpui::{
     Context, Div, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Window,
     canvas, div, point, prelude::*, px, relative, rgba,
 };
-use hex_project::{Clip, ClipCommand, ClipFade, ClipId, Command, TrackId, TrimEdge};
+use hex_project::{
+    Clip, ClipCommand, ClipEdit, ClipFade, ClipFadeEdit, ClipId, Command, FadeCurveLaw, Track,
+    TrackId, TrimEdge,
+};
 use hex_session::service::Request;
 use std::rc::Rc;
 
@@ -139,6 +142,71 @@ pub(super) struct FadeDrag {
     preview_clip: Option<Clip>,
     trim_frame: Option<u64>,
     snap_grid: super::musical_time::SnapGrid,
+    targets: Vec<ClipId>,
+    fade_edit: Option<ClipFadeEdit>,
+}
+
+impl FadeDrag {
+    pub(super) fn affects_track(&self, track: &Track) -> bool {
+        self.track == track.id()
+            || (self.fade_edit.is_some()
+                && !self.targets.is_empty()
+                && track.clips().iter().any(|c| self.targets.contains(&c.id())))
+    }
+}
+
+pub(super) fn fade_edit_for_drag(
+    handle: Handle,
+    preview: ClipFade,
+    trim_frame: Option<u64>,
+    vertical_unlocked: bool,
+    double_click: bool,
+) -> Option<ClipFadeEdit> {
+    if trim_frame.is_some() {
+        return None;
+    }
+    if double_click {
+        return Some(match handle {
+            Handle::InTop => ClipFadeEdit::ResetIn,
+            Handle::OutTop => ClipFadeEdit::ResetOut,
+            Handle::InCurve => ClipFadeEdit::InCurve {
+                curve: 0,
+                position: 500,
+                law: FadeCurveLaw::Linear,
+            },
+            Handle::OutCurve => ClipFadeEdit::OutCurve {
+                curve: 0,
+                position: 500,
+                law: FadeCurveLaw::Linear,
+            },
+            Handle::InBottom => ClipFadeEdit::InFloor { floor: 0 },
+            Handle::OutBottom => ClipFadeEdit::OutFloor { floor: 0 },
+        });
+    }
+    match handle {
+        Handle::InTop => Some(ClipFadeEdit::FadeIn {
+            frames: preview.fade_in(),
+        }),
+        Handle::OutTop => Some(ClipFadeEdit::FadeOut {
+            frames: preview.fade_out(),
+        }),
+        Handle::InCurve => Some(ClipFadeEdit::InCurve {
+            curve: preview.in_curve(),
+            position: preview.in_position(),
+            law: preview.curve_laws()[0],
+        }),
+        Handle::OutCurve => Some(ClipFadeEdit::OutCurve {
+            curve: preview.out_curve(),
+            position: preview.out_position(),
+            law: preview.curve_laws()[1],
+        }),
+        Handle::InBottom => vertical_unlocked.then_some(ClipFadeEdit::InFloor {
+            floor: preview.in_floor(),
+        }),
+        Handle::OutBottom => vertical_unlocked.then_some(ClipFadeEdit::OutFloor {
+            floor: preview.out_floor(),
+        }),
+    }
 }
 
 impl EditorView {
@@ -403,6 +471,34 @@ impl EditorView {
             self.interaction.active_fade_drag = None;
         }
     }
+    /// Return the active, unlocked audio clip IDs in the current multi-clip
+    /// selection when `anchor` is part of a multi-clip selection; returns empty
+    /// for single-clip edits.
+    pub(super) fn multi_fade_targets(&self, anchor: ClipId) -> Vec<ClipId> {
+        if !self.clip_is_selected(anchor) || self.selected_clip_count() <= 1 {
+            return Vec::new();
+        }
+        let Some(state) = self.state.as_ref() else {
+            return Vec::new();
+        };
+        let targets: Vec<ClipId> = self
+            .selected_clip_ids()
+            .into_iter()
+            .filter(|id| {
+                !self.is_clip_locked_by_bounce(*id)
+                    && state
+                        .project
+                        .clip(*id)
+                        .is_some_and(|clip| self.displayed_clip_active(*id, clip.active()))
+            })
+            .collect();
+        if targets.len() > 1 && targets.contains(&anchor) {
+            targets
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn update_fade_gesture(
         &mut self,
         position: Point<Pixels>,
@@ -541,42 +637,73 @@ impl EditorView {
             drag.vertical_dy = next_vertical_dy;
             drag.moved |= raw_dx.abs() >= 1.0 || raw_dy.abs() >= 1.0;
             drag.trim_frame = trim_frame;
-            if drag.preview != next || drag.preview_clip != preview_clip {
+            let next_edit =
+                fade_edit_for_drag(drag.handle, next, trim_frame, drag.vertical_unlocked, false);
+            if drag.preview != next
+                || drag.preview_clip != preview_clip
+                || drag.fade_edit != next_edit
+            {
                 drag.preview = next;
                 drag.preview_clip = preview_clip;
+                drag.fade_edit = next_edit;
                 cx.notify();
             }
         }
+    }
+    pub(super) fn multi_fade_changes_any(&self, targets: &[ClipId], edit: ClipFadeEdit) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let tempo = state.project.tempo_map();
+        targets.iter().any(|id| {
+            state.project.clip(*id).is_some_and(|clip| {
+                edit.apply_to_clip(clip, tempo)
+                    .is_ok_and(|next| next != clip.retained_fade())
+            })
+        })
     }
     pub(super) fn finish_fade_gesture(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(drag) = self.interaction.active_fade_drag.take() else {
             return;
         };
+        let multi_edit = (!drag.targets.is_empty() && drag.trim_frame.is_none())
+            .then_some(drag.fade_edit)
+            .flatten();
+        let primary_changed = drag.preview != drag.original
+            || drag
+                .preview_clip
+                .as_ref()
+                .is_some_and(|clip| clip != drag.clip.as_ref());
+        let any_changed = primary_changed
+            || multi_edit.is_some_and(|edit| self.multi_fade_changes_any(&drag.targets, edit));
         if self.focus.is_focused(window)
             && self.fade_drag_current(&drag)
             && drag.moved
-            && (drag.preview != drag.original
-                || drag
-                    .preview_clip
-                    .as_ref()
-                    .is_some_and(|clip| clip != drag.clip.as_ref()))
+            && any_changed
         {
-            let command = match (drag.handle, drag.trim_frame) {
-                (Handle::InBottom | Handle::OutBottom, Some(frame)) => {
-                    Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+            let command = if let Some(edit) = multi_edit {
+                Command::from(hex_project::ClipCommand::EditClips {
+                    clips: drag.targets.clone(),
+                    edit: ClipEdit::Fade(edit),
+                })
+            } else {
+                match (drag.handle, drag.trim_frame) {
+                    (Handle::InBottom | Handle::OutBottom, Some(frame)) => {
+                        Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+                            clip: drag.clip.id(),
+                            edge: if drag.handle == Handle::InBottom {
+                                TrimEdge::Left
+                            } else {
+                                TrimEdge::Right
+                            },
+                            frame,
+                        })
+                    }
+                    _ => Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                         clip: drag.clip.id(),
-                        edge: if drag.handle == Handle::InBottom {
-                            TrimEdge::Left
-                        } else {
-                            TrimEdge::Right
-                        },
-                        frame,
-                    })
+                        fade: drag.preview,
+                    }),
                 }
-                _ => Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
-                    clip: drag.clip.id(),
-                    fade: drag.preview,
-                }),
             };
             self.interaction.pending_fade = Some(PendingFade {
                 receipt: super::pending_edit::Receipt::new(self.project_generation),
@@ -599,13 +726,18 @@ pub(super) struct PendingFade {
     drag: FadeDrag,
 }
 impl PendingFade {
-    pub(super) fn track(&self) -> TrackId {
-        self.drag.track
+    pub(super) fn affects_track(&self, track: &Track) -> bool {
+        self.drag.affects_track(track)
     }
     fn source_current(&self, view: &EditorView) -> bool {
         self.drag.generation == view.project_generation
             && view.state.as_ref().is_some_and(|s| {
                 s.project.clip(self.drag.clip.id()) == Some(self.drag.clip.as_ref())
+                    && self
+                        .drag
+                        .targets
+                        .iter()
+                        .all(|id| s.project.clip(*id).is_some())
             })
     }
     fn matches(&self, request: &Request) -> bool {
@@ -626,6 +758,10 @@ impl PendingFade {
                         frame: f,
                     },
                 ) => (clip, edge, frame) == (c, e, f),
+                (
+                    Some(ClipCommand::EditClips { clips, edit }),
+                    ClipCommand::EditClips { clips: c, edit: e },
+                ) => (clips, edit) == (c, e),
                 _ => false,
             }
     }

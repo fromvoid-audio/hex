@@ -117,7 +117,7 @@ pub use audio_edit::{
     audio_projection_frame_q32, default_audio_warp, preview_audio_clip_stretch,
     preview_audio_view_resize, preview_view_resize,
 };
-pub use clip_selection_edit::{ClipCommandScope, ClipEdit, WarpAdjustment};
+pub use clip_selection_edit::{ClipCommandScope, ClipEdit, ClipFadeEdit, WarpAdjustment};
 pub use content_window::{ContentWindow, RepeatBoundaryPlan, RepeatCycles};
 mod appearance;
 mod bounce;

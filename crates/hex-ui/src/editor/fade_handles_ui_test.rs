@@ -2745,3 +2745,273 @@ fn deleting_end_of_faded_edited_clip_clears_ghost_handles_and_preserves_survivin
         "section-trimmed clip with hidden fade-out must keep fade-out-top at the corner"
     );
 }
+
+#[gpui::test]
+fn multi_selected_fade_drag_and_double_click_instance_across_tracks_through_delayed_ack(
+    cx: &mut TestAppContext,
+) {
+    let files = super::super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("multi_fade.wav", 48_000, 96_000);
+    let (window, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(window, cx);
+    pump(&editor, &mut visual);
+    // Import one audio clip on track 1, then add track 2 and place a shorter audio clip there,
+    // plus a third unselected audio clip on track 1 to verify unselected clips stay untouched.
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Import(path)));
+    });
+    pump(&editor, &mut visual);
+    let (track_a, asset, clip_a) = editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let track = project.tracks()[0].id();
+        let clip = project.tracks()[0].clips()[0].id();
+        let asset = project.tracks()[0].clips()[0].asset();
+        (track, asset, clip)
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track 2".into(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let track_b = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track: track_b,
+                asset,
+                start: 0,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }
+        ))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track: track_a,
+                asset,
+                start: 96_000,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (clip_b, clip_unselected) = editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        (
+            project.tracks()[1].clips()[0].id(),
+            project.tracks()[0].clips()[1].id(),
+        )
+    });
+    // Pre-author an independent fade-out on clip_b so we verify fade-in instancing preserves it.
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip: clip_b,
+                fade_in: 0,
+                fade_out: 12_000,
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+
+    // Multi-select clip_a (track 1) and clip_b (track 2).
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| {
+            v.select_clip_header(track_a, clip_a, Modifiers::default(), window, cx);
+            v.select_clip_header(
+                track_b,
+                clip_b,
+                Modifiers {
+                    platform: true,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_clip_ids(), vec![clip_a, clip_b]);
+    });
+
+    // Hold `f` and drag clip_a's fade-in-top handle to the right.
+    key(&mut visual, true, "f");
+    let sel_a: &'static str = Box::leak(format!("fade-in-top-{}", clip_a.value()).into_boxed_str());
+    let sel_b: &'static str = Box::leak(format!("fade-in-top-{}", clip_b.value()).into_boxed_str());
+    let start_a = visual
+        .debug_bounds(sel_a)
+        .expect("clip_a fade-in-top")
+        .center();
+    let before_b_bounds = visual.debug_bounds(sel_b).expect("clip_b fade-in-top");
+    let drag_to = point(start_a.x + px(40.0), start_a.y);
+
+    visual.simulate_mouse_down(start_a, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(drag_to, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    // Multi-selection stays intact and BOTH clips show live fade previews across both tracks.
+    let (preview_a, preview_b) = editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.selected_clip_ids(),
+            vec![clip_a, clip_b],
+            "clicking a fade handle on a multi-selected clip must preserve selection"
+        );
+        assert!(v.fade_curve_active(clip_a));
+        assert!(v.fade_curve_active(clip_b));
+        assert!(!v.fade_curve_active(clip_unselected));
+        let pa = v.fade_preview(clip_a).expect("clip_a live preview");
+        let pb = v.fade_preview(clip_b).expect("clip_b live preview");
+        assert!(pa.fade_in() > 0);
+        assert_eq!(pb.fade_in(), pa.fade_in().min(48_000));
+        assert_eq!(pb.fade_out(), 12_000.min(48_000 - pb.fade_in()));
+        assert!(v.fade_preview(clip_unselected).is_none());
+        (pa, pb)
+    });
+    let held_b_bounds = visual.debug_bounds(sel_b).expect("clip_b moved handle");
+    assert!(
+        held_b_bounds.center().x > before_b_bounds.center().x,
+        "secondary selected clip handle should repaint at live preview position across tracks"
+    );
+
+    // Release pointer and wait for worker event WITHOUT delivering it yet (delayed-ACK check).
+    visual.simulate_mouse_up(drag_to, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual, |v, _| {
+        assert!(matches!(
+            v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()),
+            Some(hex_project::ClipCommand::EditClips {
+                clips,
+                edit: hex_project::ClipEdit::Fade(hex_project::ClipFadeEdit::FadeIn { frames }),
+            }) if clips == &[clip_a, clip_b] && *frames == preview_a.fade_in()
+        ));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let event = loop {
+        if let Ok(event) = editor.read_with(&visual, |v, _| v.service.try_event()) {
+            if event.request_complete {
+                break event;
+            }
+            editor.update(&mut visual, |v, _| {
+                v.receive(event);
+            });
+        }
+        assert!(std::time::Instant::now() < deadline, "multi fade terminal");
+        std::thread::yield_now();
+    };
+    assert!(event.error.is_none(), "{:?}", event.error);
+
+    // Completed repaints before ACK must retain frozen preview on BOTH clips with no flicker.
+    for _ in 0..3 {
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        assert_eq!(visual.debug_bounds(sel_b), Some(held_b_bounds));
+        editor.read_with(&visual, |v, _| {
+            assert!(v.interaction.pending_fade.is_some());
+            assert_eq!(v.fade_preview(clip_a), Some(preview_a));
+            assert_eq!(v.fade_preview(clip_b), Some(preview_b));
+        });
+    }
+
+    // Receive worker ACK: pending_fade retires and canonical state matches on both clips.
+    editor.update(&mut visual, |v, cx| {
+        v.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(v.interaction.pending_fade.is_none());
+        assert_eq!(project.clip(clip_a).unwrap().retained_fade(), preview_a);
+        assert_eq!(project.clip(clip_b).unwrap().retained_fade(), preview_b);
+        assert_eq!(
+            project
+                .clip(clip_unselected)
+                .unwrap()
+                .retained_fade()
+                .fade_in(),
+            0
+        );
+    });
+
+    // Double-clicking fade-in-top on clip_a resets fade-in on BOTH selected clips in one step,
+    // preserving clip_b's fade-out.
+    let reset_pos = visual
+        .debug_bounds(sel_a)
+        .expect("clip_a fade-in-top")
+        .center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: reset_pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(reset_pos, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_fade.is_some());
+        assert_eq!(v.fade_preview(clip_a).unwrap().fade_in(), 0);
+        assert_eq!(v.fade_preview(clip_b).unwrap().fade_in(), 0);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(v.interaction.pending_fade.is_none());
+        assert_eq!(project.clip(clip_a).unwrap().retained_fade().fade_in(), 0);
+        assert_eq!(project.clip(clip_b).unwrap().retained_fade().fade_in(), 0);
+        assert_eq!(
+            project.clip(clip_b).unwrap().retained_fade().fade_out(),
+            preview_b.fade_out()
+        );
+    });
+
+    // Helper fade controls (adjust & reset) also instance across the multi-clip selection.
+    editor.update(&mut visual, |v, _| {
+        v.adjust_selected_fade(true, true);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let step = super::super::fades::fade_step_frames(project.sample_rate());
+        assert_eq!(
+            project.clip(clip_a).unwrap().retained_fade().fade_in(),
+            step
+        );
+        assert_eq!(
+            project.clip(clip_b).unwrap().retained_fade().fade_in(),
+            step
+        );
+        assert_eq!(
+            project
+                .clip(clip_unselected)
+                .unwrap()
+                .retained_fade()
+                .fade_in(),
+            0
+        );
+    });
+    editor.update(&mut visual, |v, _| {
+        v.reset_selected_fades();
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert_eq!(project.clip(clip_a).unwrap().retained_fade().fade_in(), 0);
+        assert_eq!(project.clip(clip_b).unwrap().retained_fade().fade_in(), 0);
+        assert_eq!(project.clip(clip_b).unwrap().retained_fade().fade_out(), 0);
+    });
+}
