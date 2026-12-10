@@ -492,8 +492,18 @@ impl TrackLaneCanvas {
                                     f64::from(bounds.left()) + lane_frac * f64::from(lane_width),
                                     scale,
                                 ));
+                                let bar_stroke = if scale.max(1.0) >= 2.0 {
+                                    2.0 / scale.max(1.0)
+                                } else {
+                                    stroke
+                                };
+                                let line_width = if line.meter_marker || line.bar_start {
+                                    bar_stroke
+                                } else {
+                                    stroke
+                                };
                                 let rect =
-                                    Bounds::new(point(x, body_top), size(px(stroke), body_h));
+                                    Bounds::new(point(x, body_top), size(px(line_width), body_h));
                                 let alpha = if line.meter_marker || line.bar_start {
                                     0.42
                                 } else {
