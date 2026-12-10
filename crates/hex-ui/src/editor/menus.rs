@@ -1,11 +1,11 @@
 //! Native application menus dispatch the editor's existing guarded actions.
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ExportProject, ImportAudio,
-    InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
-    OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, Quit, RecoverKeptSession,
-    RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack,
-    SaveAndRestartForUpdate, SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn,
-    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ConvertToTimeSelection, ExportProject,
+    ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject,
+    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, Quit,
+    RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
+    RemoveTrack, SaveAndRestartForUpdate, SaveAsProject, SaveProject, SplitClip, Undo,
+    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -85,6 +85,10 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::action(theme::text("redo"), Redo),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("split clip"), SplitClip),
+                MenuItem::action(
+                    theme::text("convert to time selection"),
+                    ConvertToTimeSelection,
+                ),
             ],
         },
         Menu {
@@ -223,6 +227,9 @@ mod tests {
         assert!(has_action("edit", &|a| a.as_any().is::<Undo>()));
         assert!(has_action("edit", &|a| a.as_any().is::<Redo>()));
         assert!(has_action("edit", &|a| a.as_any().is::<SplitClip>()));
+        assert!(has_action("edit", &|a| {
+            a.as_any().is::<ConvertToTimeSelection>()
+        }));
         assert!(has_action("track", &|a| a.as_any().is::<AddTrack>()));
         assert!(has_action("track", &|a| a.as_any().is::<AddMidiTrack>()));
         assert!(has_action("track", &|a| a.as_any().is::<AddMidiClip>()));

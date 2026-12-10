@@ -163,6 +163,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-up", MoveSceneUp, Some("hex_editor")),
         KeyBinding::new("cmd-alt-down", MoveSceneDown, Some("hex_editor")),
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
+        KeyBinding::new(
+            "y",
+            ConvertToTimeSelection,
+            Some(EDITOR_PRINTABLE_KEY_CONTEXT),
+        ),
         KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
@@ -268,6 +273,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "secondary-g",
             "alt-g",
             "v",
+            "y",
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_arrangement_automation"))),
     );
@@ -286,6 +292,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "alt-g",
             "i",
             "v",
+            "y",
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_automation_track_header"))),
     );
@@ -556,6 +563,28 @@ mod tests {
                 "primary `s` solo shortcut must yield in context stack {disallowed:?}"
             );
         }
+    }
+
+    #[test]
+    fn convert_to_time_selection_key_parses_and_respects_text_contexts() {
+        let keystroke = gpui::Keystroke::parse("y").expect("y keystroke must parse");
+        assert_eq!(keystroke.key, "y");
+        assert_eq!(keystroke.modifiers, gpui::Modifiers::none());
+
+        let predicate =
+            gpui::KeyBindingContextPredicate::parse(EDITOR_PRINTABLE_KEY_CONTEXT).unwrap();
+        let matches = |stack: &[&str]| {
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            predicate.depth_of(&contexts).is_some()
+        };
+
+        assert!(matches(&["hex_editor"]));
+        assert!(matches(&["hex_editor", "hex_midi"]));
+        assert!(!matches(&["hex_editor hex_text_editing"]));
+        assert!(!matches(&["hex_editor", "hex_text_input"]));
     }
 }
 

@@ -1,6 +1,7 @@
 //! Arrangement time selection, range movement and worker clipboard routing.
 
 mod clipboard;
+mod convert;
 mod duplicate;
 mod gestures;
 mod hit_test;
@@ -148,6 +149,9 @@ pub(super) struct KeyboardTimeCopy {
     /// Cancellation drops future repeats while retaining the released copy.
     repeats: Option<u8>,
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod convert_tests;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod duplicate_tests;
