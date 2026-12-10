@@ -12,6 +12,20 @@ pub(super) struct Reopen {
     cleanup: bool,
 }
 
+#[cfg(test)]
+impl Reopen {
+    pub(super) fn pending_for_test(context: AudioSourceContext) -> Self {
+        Self {
+            context,
+            output: None,
+            next: 0,
+            current: None,
+            ready: false,
+            cleanup: false,
+        }
+    }
+}
+
 impl Source {
     fn is_reopening_for(&self, generation: u64) -> bool {
         self.project_generation == generation && self.operation.is_reopen()

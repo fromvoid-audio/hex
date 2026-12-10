@@ -6,7 +6,12 @@ impl NativeAudioSink {
             .output
             .as_mut()
             .and_then(|output| output.publication.control())
-            .and_then(|control| control.status.recording_source());
+            .and_then(|control| {
+                // Reclaim callback-retired graphs first so their observations
+                // can drop to strong_count == 1 before capacity checks run.
+                control.reclaim();
+                control.status.recording_source()
+            });
         self.resident.retain_applied_off(actual);
         self.resident.reap_control_owners();
     }
