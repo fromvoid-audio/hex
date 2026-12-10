@@ -44,7 +44,7 @@ impl Inputs<'_> {
             .preview
             .filter(|preview| preview.follows(current))
             .map_or(current, |preview| &preview.snapshot);
-        crate::device_comparison::validate_project(project)?;
+        crate::device_comparison::validate_project_target_delta(source, project)?;
         let Some(prepared) =
             PreparedRevision::try_prepare_incremental(source, project, &current.prepared)?
         else {

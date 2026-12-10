@@ -328,7 +328,7 @@ impl Session {
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
-            preparing_edit: false,
+            preparing_edit: true,
             power_on: None,
             running_power_off: None,
             hosted_move: None,
@@ -374,8 +374,10 @@ impl Session {
                             context
                         };
                         finish_context = context;
-                        let mut snapshot = inputs.prepare(
+                        let mut snapshot = inputs.prepare_transition(
+                            source,
                             target,
+                            false,
                             sink,
                             CompileResources {
                                 media: &media,
@@ -385,6 +387,7 @@ impl Session {
                             },
                             context,
                         )?;
+                        snapshot.source_origin = ResidentSourceOrigin::CanonicalCandidate;
                         inputs.publish(&mut snapshot, target, sink, context)?;
                         Ok((Arc::clone(&snapshot.prepared), snapshot))
                     },
