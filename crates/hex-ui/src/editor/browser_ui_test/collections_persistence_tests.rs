@@ -791,10 +791,20 @@ fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut 
         assert_eq!(view.browser.section, BrowserSection::Collection(0));
     });
 
-    // 1. Enter edit mode: 3 existing toggles + 5 preset slots = 8 total.
+    // 1. Edit toggle is hidden until hovering the collections heading, then enters edit mode:
+    // 3 existing toggles + 5 preset slots = 8 total.
+    assert!(
+        visual.debug_bounds("browser-collections-edit").is_none(),
+        "collections edit toggle should stay hidden until the heading is hovered"
+    );
+    let collections_heading = visual
+        .debug_bounds("browser-picker-heading-collections")
+        .expect("collections heading");
+    visual.simulate_mouse_move(collections_heading.center(), None, Modifiers::default());
+    visual.run_until_parked();
     let edit_btn = visual
         .debug_bounds("browser-collections-edit")
-        .expect("collections edit toggle");
+        .expect("collections edit toggle revealed on heading hover");
     visual.simulate_mouse_down(edit_btn.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
@@ -843,14 +853,23 @@ fn collections_edit_mode_caps_at_eight_toggles_visibility_and_persists(cx: &mut 
         assert_ne!(view.browser.section, BrowserSection::Collection(0));
     });
 
-    // 4. Exit edit mode: disabled collection 0 is hidden, enabled collections stay visible.
-    let done_btn = visual.debug_bounds("browser-collections-edit").unwrap();
+    // 4. Exit edit mode: disabled collection 0 is hidden, enabled collections stay visible,
+    // and leaving the heading hides the edit toggle again.
+    let done_btn = visual
+        .debug_bounds("browser-collections-edit")
+        .expect("done toggle stays visible while editing");
     visual.simulate_mouse_down(done_btn.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-collection-0").is_none());
-    assert!(visual.debug_bounds("browser-collection-1").is_some());
+    let col_1 = visual.debug_bounds("browser-collection-1").unwrap();
     assert!(visual.debug_bounds("browser-collection-2").is_some());
     assert!(visual.debug_bounds("browser-collection-3").is_some());
+    visual.simulate_mouse_move(col_1.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("browser-collections-edit").is_none(),
+        "collections edit toggle hides again once the pointer leaves the heading"
+    );
 
     // 5. Creating up to 8 collections succeeds, and the 9th is refused.
     editor.update(&mut visual, |view, cx| {

@@ -195,6 +195,7 @@ pub(in crate::editor::browser) struct BrowserLayout {
     pub(in crate::editor::browser) collection_rename_input:
         Option<(Arc<str>, gpui::Entity<TextInput>)>,
     pub(in crate::editor::browser) collections_editing: bool,
+    pub(super) collections_heading_hovered: bool,
     pub(super) visible: [bool; 5],
     pub(super) icons: [usize; 5],
     pub(super) section_icon_ids: [Option<String>; 5],
@@ -221,6 +222,7 @@ impl Default for BrowserLayout {
             collection_add_input: None,
             collection_rename_input: None,
             collections_editing: false,
+            collections_heading_hovered: false,
             visible: [true; 5],
             icons: DEFAULT_SECTION_ICONS,
             section_icon_ids: Default::default(),
