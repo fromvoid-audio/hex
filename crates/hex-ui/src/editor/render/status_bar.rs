@@ -186,20 +186,13 @@ impl EditorView {
                     .children(feedback_paint),
             );
         }
-        if self.persistence.bounce_control.is_some() || !self.persistence.queued_bounces.is_empty()
-        {
-            let phase = if let Some(control) = &self.persistence.bounce_control {
-                if control.is_cancelled() {
-                    "cancelling bounce".to_owned()
-                } else if !self.persistence.queued_bounces.is_empty() {
-                    self.active_bounce_status()
-                } else if self.persistence.bounce_fraction == 1.0 {
-                    "finishing bounce".to_owned()
-                } else {
-                    "bouncing audio · escape cancels".to_owned()
-                }
+        if let Some(control) = &self.persistence.bounce_control {
+            let phase = if control.is_cancelled() {
+                "cancelling bounce".to_owned()
+            } else if self.persistence.bounce_fraction == 1.0 {
+                "finishing bounce".to_owned()
             } else {
-                self.active_bounce_status()
+                "bouncing audio · escape cancels".to_owned()
             };
             bar = bar.child(
                 div()

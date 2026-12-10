@@ -66,6 +66,16 @@ impl EditorView {
             if self.persistence.opening_project || self.persistence.close_prompt_open {
                 return false;
             }
+            if self.is_clip_locked_by_bounce(drag.clip)
+                || drag
+                    .group
+                    .borrow()
+                    .ids
+                    .iter()
+                    .any(|&id| self.is_clip_locked_by_bounce(id))
+            {
+                return false;
+            }
             let Some(state) = self.state.as_ref() else {
                 return false;
             };

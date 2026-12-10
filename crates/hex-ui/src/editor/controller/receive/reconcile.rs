@@ -816,13 +816,7 @@ impl EditorView {
         }
         self.start_ahead_time_duplicate();
         self.continue_time_duplicate(time_duplicate_repeats);
-        if bounce_completed {
-            if bounce_had_error {
-                self.clear_queued_bounces();
-            } else {
-                self.drain_queued_bounce();
-            }
-        }
+        let _ = (bounce_completed, bounce_had_error);
         successfully_opened_path
     }
 }

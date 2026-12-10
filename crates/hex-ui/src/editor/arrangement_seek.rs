@@ -572,7 +572,6 @@ impl Drop for EditorView {
         // Request cancellation before Service shutdown; native custody remains
         // with its worker even when publication admission has already won.
         self.cancel_plugin_effect();
-        self.clear_queued_bounces();
         if let Some(control) = &self.persistence.bounce_control {
             control.cancel();
         }

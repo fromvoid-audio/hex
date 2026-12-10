@@ -88,6 +88,13 @@ impl EditorView {
         }
     }
     pub(super) fn begin_clip_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(clip) = self.clip_name_target()
+            && self.is_clip_locked_by_bounce(clip)
+        {
+            self.error = Some(super::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+            cx.notify();
+            return;
+        }
         if self.edit_pending()
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()

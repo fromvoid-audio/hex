@@ -277,7 +277,11 @@ impl EditorView {
             .hovered_arrangement_clip
             .filter(|h| h.generation == generation && h.track == track_id)
             .map_or(CursorStyle::Arrow, |h| {
-                h.resolved_cursor(self.interaction.option_held)
+                if self.is_clip_locked_by_bounce(h.clip) {
+                    CursorStyle::Arrow
+                } else {
+                    h.resolved_cursor(self.interaction.option_held)
+                }
             });
 
         let inner = div()
@@ -302,7 +306,9 @@ impl EditorView {
                     view.interaction.hovered_arrangement_clip = next_hover;
                     changed = true;
                 }
-                if let Some(h) = hit.filter(|h| !h.is_midi) {
+                if let Some(h) =
+                    hit.filter(|h| !h.is_midi && !view.is_clip_locked_by_bounce(h.clip_id))
+                {
                     if view.update_fade_hover(
                         track_id,
                         h.clip_id,
@@ -378,6 +384,9 @@ impl EditorView {
                     else {
                         return;
                     };
+                    if view.is_clip_locked_by_bounce(hit.clip_id) {
+                        return;
+                    }
                     match hit.zone {
                         LaneHitZone::GainHandle => {
                             if event.modifiers.alt
@@ -530,6 +539,12 @@ impl EditorView {
                     if hit.is_midi {
                         return None;
                     }
+                    if view.is_clip_locked_by_bounce(hit.clip_id) {
+                        view.error =
+                            Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+                        cx.notify();
+                        return None;
+                    }
                     let (edge, loop_kind) = match hit.zone {
                         LaneHitZone::TrimLeft => (TrimEdge::Left, None),
                         LaneHitZone::TrimRight => (TrimEdge::Right, None),
@@ -560,6 +575,12 @@ impl EditorView {
                     let hit =
                         view.hit_test_lane_clip(track_id, press.position, viewport, scale_factor)?;
                     if !hit.is_midi {
+                        return None;
+                    }
+                    if view.is_clip_locked_by_bounce(hit.clip_id) {
+                        view.error =
+                            Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+                        cx.notify();
                         return None;
                     }
                     let (edge, loop_kind) = match hit.zone {
@@ -598,6 +619,17 @@ impl EditorView {
                         hit.zone,
                         LaneHitZone::Header | LaneHitZone::MoveSurface | LaneHitZone::GainHandle
                     ) {
+                        return None;
+                    }
+                    let selection_locked = view.clip_is_selected(hit.clip_id)
+                        && view
+                            .selected_clip_ids()
+                            .into_iter()
+                            .any(|id| view.is_clip_locked_by_bounce(id));
+                    if view.is_clip_locked_by_bounce(hit.clip_id) || selection_locked {
+                        view.error =
+                            Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+                        cx.notify();
                         return None;
                     }
                     view.start_clip_move_drag_from_lane(track_id, hit, viewport, window, cx)

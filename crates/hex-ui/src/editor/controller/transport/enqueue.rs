@@ -245,11 +245,9 @@ impl EditorView {
                 | Request::OpenWith { .. }
                 | Request::NewWithAudioMode { .. }
                 | Request::OpenWithAudioMode { .. }
-        ) {
-            self.clear_queued_bounces();
-            if let Some(control) = &self.persistence.bounce_control {
-                control.cancel();
-            }
+        ) && let Some(control) = &self.persistence.bounce_control
+        {
+            control.cancel();
         }
         let open_save = self.persistence.project_open.permits_save()
             && matches!(
@@ -339,6 +337,10 @@ impl EditorView {
             return false;
         }
         if !self.admit_independent_edit_with_local_draft(&request) {
+            return false;
+        }
+        if let Some(reason) = self.bounce_lock_conflict(&request) {
+            self.error = Some(reason.into());
             return false;
         }
         // The exact sealed recording already owns its terminal. It shares

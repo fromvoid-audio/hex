@@ -10,7 +10,9 @@ use gpui::{
     Div, InteractiveElement, ParentElement, Styled, canvas, div, prelude::FluentBuilder, px,
     relative, rgb,
 };
-use hex_project::{BounceSource, BounceTarget, BounceTrack, ClipFlavor, Project, Track, TrackId};
+use hex_project::{
+    BounceSource, BounceTarget, BounceTrack, ClipFlavor, ClipId, Project, Track, TrackId,
+};
 use hex_session::service::{BOUNCE_PREVIEW_BINS, BounceItemProgress, BounceItemState};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -111,6 +113,123 @@ impl InPlaceBounceDisplay {
 }
 
 #[derive(Clone, Debug)]
+pub(in crate::editor) struct BouncingClipVisual {
+    pub(in crate::editor) clip_id: ClipId,
+    pub(in crate::editor) start: u64,
+    pub(in crate::editor) end: u64,
+    pub(in crate::editor) item_index: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::editor) struct BouncingRangeVisual {
+    pub(in crate::editor) tracks: Vec<TrackId>,
+    pub(in crate::editor) start: u64,
+    pub(in crate::editor) end: u64,
+    pub(in crate::editor) track_items: BTreeMap<TrackId, usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::editor) enum BounceTargetKind {
+    Clips(BTreeMap<TrackId, Vec<BouncingClipVisual>>),
+    TimeRange(BouncingRangeVisual),
+}
+
+/// Visual highlight metadata for active clip or time-selection bounces.
+///
+/// Captured from the validated bounce plan so the bouncing clip(s) or time
+/// range remain clearly marked even if the user changes selection while the
+/// bounce runs. Retires in the exact receive that installs the bounce terminal.
+#[derive(Clone, Debug)]
+pub(in crate::editor) struct BounceTargetDisplay {
+    pub(in crate::editor) project_generation: u64,
+    pub(in crate::editor) kind: BounceTargetKind,
+}
+
+impl BounceTargetDisplay {
+    pub(in crate::editor) fn from_plan(
+        project_generation: u64,
+        project: &Project,
+        target: &BounceTarget,
+        plan: &[BounceTrack],
+    ) -> Option<Self> {
+        let mut track_items = BTreeMap::new();
+        for (index, item) in plan.iter().enumerate() {
+            if item.source == BounceSource::Arrangement {
+                track_items.entry(item.track).or_insert(index);
+            }
+        }
+        match target {
+            BounceTarget::Clips(ids)
+            | BounceTarget::Consolidate {
+                clips: ids,
+                range: None,
+            }
+            | BounceTarget::AudioGroup {
+                clips: ids,
+                range: None,
+            } => {
+                let mut unique = BTreeSet::new();
+                unique.extend(ids.iter().copied());
+                for item in plan {
+                    if item.source == BounceSource::Arrangement {
+                        unique.extend(item.clips.iter().copied());
+                    }
+                }
+                let mut by_track: BTreeMap<TrackId, Vec<BouncingClipVisual>> = BTreeMap::new();
+                for clip_id in unique {
+                    let Some((track_id, start, end)) =
+                        super::bounce_lock::clip_track_and_span(project, clip_id)
+                    else {
+                        continue;
+                    };
+                    if end <= start {
+                        continue;
+                    }
+                    by_track
+                        .entry(track_id)
+                        .or_default()
+                        .push(BouncingClipVisual {
+                            clip_id,
+                            start,
+                            end,
+                            item_index: track_items.get(&track_id).copied(),
+                        });
+                }
+                for clips in by_track.values_mut() {
+                    clips.sort_by_key(|c| (c.start, c.clip_id.value()));
+                }
+                (!by_track.is_empty()).then_some(Self {
+                    project_generation,
+                    kind: BounceTargetKind::Clips(by_track),
+                })
+            }
+            BounceTarget::Range(range)
+            | BounceTarget::MergedRange { range, .. }
+            | BounceTarget::Consolidate {
+                range: Some(range), ..
+            }
+            | BounceTarget::AudioGroup {
+                range: Some(range), ..
+            } => {
+                if range.end() <= range.start() || range.tracks().is_empty() {
+                    return None;
+                }
+                Some(Self {
+                    project_generation,
+                    kind: BounceTargetKind::TimeRange(BouncingRangeVisual {
+                        tracks: range.tracks().to_vec(),
+                        start: range.start(),
+                        end: range.end(),
+                        track_items,
+                    }),
+                })
+            }
+            BounceTarget::Track(_) | BounceTarget::Tracks(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(in crate::editor) struct BounceTrackProgress {
     pub(in crate::editor) state: BounceItemState,
     pub(in crate::editor) fraction: f32,
@@ -157,47 +276,115 @@ impl EditorView {
 
     pub(in crate::editor) fn is_track_bouncing_in_place(&self, track_id: TrackId) -> bool {
         self.is_track_in_active_bounce(track_id)
-            || self.persistence.queued_bounces.iter().any(|queued| {
-                queued.in_place_display.as_ref().is_some_and(|display| {
-                    display.project_generation == self.project_generation
-                        && (display.tracks.contains_key(&track_id)
-                            || display.dimmed_descendants.contains(&track_id))
-                })
-            })
     }
 
     pub(in crate::editor) fn in_place_bounce_track(
         &self,
         track_id: TrackId,
     ) -> Option<BounceTrackProgress> {
-        if let Some(control) = self.persistence.bounce_control.as_ref()
-            && let Some(display) = self.persistence.in_place_bounce.as_ref()
-            && display.project_generation == self.project_generation
-            && let Some(visual) = display.tracks.get(&track_id)
-        {
-            return Some(Self::active_bounce_track_progress(control, visual));
+        let control = self.persistence.bounce_control.as_ref()?;
+        let display = self.persistence.in_place_bounce.as_ref()?;
+        if display.project_generation != self.project_generation {
+            return None;
         }
-        let visual = self.persistence.queued_bounces.iter().find_map(|queued| {
-            let display = queued.in_place_display.as_ref()?;
-            (display.project_generation == self.project_generation)
-                .then(|| display.tracks.get(&track_id))
-                .flatten()
-        })?;
-        let cancelling = self
-            .persistence
-            .bounce_control
-            .as_ref()
-            .is_some_and(hex_session::service::ExportControl::is_cancelled);
-        Some(BounceTrackProgress {
-            state: BounceItemState::Queued,
-            fraction: 0.0,
-            arrangement_span: visual.arrangement_span,
-            arrangement_fill_fraction: 0.0,
-            filled_bins: 0,
-            peaks: [0; BOUNCE_PREVIEW_BINS],
-            clear_only: visual.clear_only,
-            cancelling,
-        })
+        let visual = display.tracks.get(&track_id)?;
+        Some(Self::active_bounce_track_progress(control, visual))
+    }
+
+    /// Arrangement lane highlight overlay for active clip or time-selection bounces.
+    ///
+    /// Keeps the bouncing clip(s) or time range visibly marked with a live
+    /// progress wash, sweep line, bottom progress bar, and status badge until
+    /// the bounce completes or is cancelled, independent of later selection moves.
+    pub(in crate::editor) fn bounce_target_lane_overlay(
+        &self,
+        track: &Track,
+        viewport: Viewport,
+        theme: impl theme::ThemeSource,
+    ) -> Option<Div> {
+        let control = self.persistence.bounce_control.as_ref()?;
+        let display = self.persistence.bounce_target.as_ref()?;
+        if display.project_generation != self.project_generation || viewport.length == 0 {
+            return None;
+        }
+        let viewport_end = viewport.end()?;
+        let active_theme = theme.active_theme();
+        let track_id = track.id();
+        let body_height = self.track_body_height(track_id);
+        let cancelling = control.is_cancelled();
+        let fallback_fraction = self.persistence.bounce_fraction.clamp(0.0, 1.0);
+
+        let resolve_fraction = |item_index: Option<usize>| -> f32 {
+            if let Some(index) = item_index {
+                let progress = control.bounce_item_progress(index);
+                if progress.state != BounceItemState::Queued
+                    || progress.fill_fraction > 0.0
+                    || progress.fraction > 0.0
+                {
+                    return progress
+                        .fill_fraction
+                        .max(progress.fraction)
+                        .clamp(0.0, 1.0);
+                }
+            }
+            fallback_fraction
+        };
+
+        match &display.kind {
+            BounceTargetKind::Clips(by_track) => {
+                let clips = by_track.get(&track_id)?;
+                let mut layer = div().absolute().inset_0().debug_selector(move || {
+                    format!("bounce-target-clips-layer-{}", track_id.value())
+                });
+                let mut painted = false;
+                for clip in clips {
+                    let fraction = resolve_fraction(clip.item_index);
+                    if let Some(box_el) = render_bouncing_span_box(BouncingSpanBox {
+                        span_start: clip.start,
+                        span_end: clip.end,
+                        viewport,
+                        viewport_end,
+                        body_height,
+                        fill_fraction: fraction,
+                        cancelling,
+                        show_badge: true,
+                        selector_prefix: "bounce-clip",
+                        id_value: clip.clip_id.value(),
+                        active_theme,
+                    }) {
+                        layer = layer.child(box_el);
+                        painted = true;
+                    }
+                }
+                painted.then_some(layer)
+            }
+            BounceTargetKind::TimeRange(range) => {
+                if !range.tracks.contains(&track_id) {
+                    return None;
+                }
+                let item_index = range
+                    .track_items
+                    .get(&track_id)
+                    .copied()
+                    .or_else(|| (range.track_items.len() == 1).then_some(0));
+                let fraction = resolve_fraction(item_index);
+                let show_badge = range.tracks.first() == Some(&track_id);
+                let box_el = render_bouncing_span_box(BouncingSpanBox {
+                    span_start: range.start,
+                    span_end: range.end,
+                    viewport,
+                    viewport_end,
+                    body_height,
+                    fill_fraction: fraction,
+                    cancelling,
+                    show_badge,
+                    selector_prefix: "bounce-range",
+                    id_value: track_id.value(),
+                    active_theme,
+                })?;
+                Some(div().absolute().inset_0().child(box_el))
+            }
+        }
     }
 
     fn active_bounce_track_progress(
@@ -554,6 +741,152 @@ impl EditorView {
                 }),
         )
     }
+}
+
+struct BouncingSpanBox {
+    span_start: u64,
+    span_end: u64,
+    viewport: Viewport,
+    viewport_end: u64,
+    body_height: f32,
+    fill_fraction: f32,
+    cancelling: bool,
+    show_badge: bool,
+    selector_prefix: &'static str,
+    id_value: u64,
+    active_theme: theme::ActiveTheme,
+}
+
+fn render_bouncing_span_box(spec: BouncingSpanBox) -> Option<Div> {
+    let BouncingSpanBox {
+        span_start,
+        span_end,
+        viewport,
+        viewport_end,
+        body_height,
+        fill_fraction,
+        cancelling,
+        show_badge,
+        selector_prefix,
+        id_value,
+        active_theme,
+    } = spec;
+    if span_end <= span_start || viewport.length == 0 {
+        return None;
+    }
+    let vis_start = span_start.max(viewport.start);
+    let vis_end = span_end.min(viewport_end);
+    if vis_end <= vis_start {
+        return None;
+    }
+    let left_frac = (vis_start - viewport.start) as f32 / viewport.length as f32;
+    let width_frac = (vis_end - vis_start) as f32 / viewport.length as f32;
+    let primary = theme::color_in(active_theme, theme::PaletteRole::Primary);
+    let background = theme::color_in(active_theme, theme::PaletteRole::Background);
+    let border = theme::color_in(active_theme, theme::PaletteRole::Border);
+    let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
+    let span_len = span_end - span_start;
+    let fill_fraction = fill_fraction.clamp(0.0, 1.0);
+    let filled_end = span_start
+        .saturating_add(((span_len as f64) * f64::from(fill_fraction)).round() as u64)
+        .min(span_end);
+    let vis_len = (vis_end - vis_start).max(1);
+
+    let mut container = div()
+        .debug_selector(move || format!("{selector_prefix}-overlay-{id_value}"))
+        .absolute()
+        .top_0()
+        .bottom(px(1.0))
+        .left(relative(left_frac))
+        .w(relative(width_frac))
+        .overflow_hidden()
+        .bg(gpui::Hsla::from(rgb(primary)).alpha(0.14))
+        .border_1()
+        .border_color(gpui::Hsla::from(rgb(primary)).alpha(0.85));
+
+    // Left-to-right progress wash inside the visible slice of the bouncing span.
+    if filled_end > vis_start {
+        let filled_vis_end = filled_end.min(vis_end);
+        let fill_rel = (filled_vis_end - vis_start) as f32 / vis_len as f32;
+        container = container.child(
+            div()
+                .debug_selector(move || format!("{selector_prefix}-progress-{id_value}"))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(fill_rel))
+                .bg(gpui::Hsla::from(rgb(primary)).alpha(0.18)),
+        );
+    }
+
+    // Crisp leading-edge sweep line while actively rendering.
+    if !cancelling
+        && fill_fraction > 0.0
+        && filled_end < span_end
+        && filled_end >= vis_start
+        && filled_end <= vis_end
+    {
+        let sweep_rel = (filled_end - vis_start) as f32 / vis_len as f32;
+        container = container.child(
+            div()
+                .debug_selector(move || format!("{selector_prefix}-sweep-{id_value}"))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(sweep_rel))
+                .w(px(2.0))
+                .bg(rgb(primary)),
+        );
+    }
+
+    // Thin 2px bottom progress track across the bouncing span.
+    container = container.child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(2.0))
+            .bg(gpui::Hsla::from(rgb(border)).alpha(0.75))
+            .when(fill_fraction > 0.0, |bar| {
+                bar.child(div().w(relative(fill_fraction)).h_full().bg(rgb(primary)))
+            }),
+    );
+
+    // Compact lowercase bouncing badge anchored at top-right.
+    if show_badge && body_height >= 20.0 {
+        let label = if cancelling {
+            "cancelling".to_owned()
+        } else {
+            let pct = (fill_fraction * 100.0).round().clamp(0.0, 99.0) as u32;
+            if pct > 0 {
+                format!("bouncing {pct}%")
+            } else {
+                "bouncing".to_owned()
+            }
+        };
+        let badge_text = if cancelling { muted } else { primary };
+        container = container.child(
+            div()
+                .debug_selector(move || format!("{selector_prefix}-badge-{id_value}"))
+                .absolute()
+                .top(px(2.0))
+                .right(px(4.0))
+                .h(px(14.0))
+                .px(px(4.0))
+                .flex()
+                .items_center()
+                .bg(gpui::Hsla::from(rgb(background)).alpha(0.9))
+                .border_1()
+                .border_color(gpui::Hsla::from(rgb(primary)).alpha(0.7))
+                .text_size(px(10.0))
+                .text_color(rgb(badge_text))
+                .child(theme::text(label)),
+        );
+    }
+
+    Some(container)
 }
 
 struct LiveBouncePeaks<'a> {

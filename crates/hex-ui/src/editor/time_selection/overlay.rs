@@ -142,6 +142,9 @@ impl EditorView {
             (visible_start.saturating_sub(viewport.start)) as f64 / viewport.length.max(1) as f64;
         let width =
             visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        let range_locked = self
+            .normalized_time_selection()
+            .is_some_and(|range| self.is_time_range_locked_by_bounce(&range));
         Some(
             div()
                 .id(("edit-time-selection", track.value()))
@@ -167,39 +170,43 @@ impl EditorView {
                                 .top_0()
                                 .w_full()
                                 .h(px(header_hit_height(self.track_height(track))))
-                                .when(!self.interaction.option_held, |handle| {
+                                .when(!self.interaction.option_held && !range_locked, |handle| {
                                     handle.cursor(CursorStyle::OpenHand)
                                 })
-                                .children(self.interaction.option_held.then(|| {
-                                    let cursor_owner = cx.entity();
-                                    canvas(
-                                        |bounds, window, _| {
-                                            window
-                                                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
-                                        },
-                                        move |_, hitbox, window, cx| {
-                                            if hitbox.is_hovered(window) {
-                                                let position = window.mouse_position();
-                                                let repeat = cursor_owner
-                                                    .read(cx)
-                                                    .pointer_hits_option_repeat_edge(
-                                                        f32::from(position.x),
-                                                        f32::from(position.y),
+                                .children((self.interaction.option_held && !range_locked).then(
+                                    || {
+                                        let cursor_owner = cx.entity();
+                                        canvas(
+                                            |bounds, window, _| {
+                                                window.insert_hitbox(
+                                                    bounds,
+                                                    gpui::HitboxBehavior::Normal,
+                                                )
+                                            },
+                                            move |_, hitbox, window, cx| {
+                                                if hitbox.is_hovered(window) {
+                                                    let position = window.mouse_position();
+                                                    let repeat = cursor_owner
+                                                        .read(cx)
+                                                        .pointer_hits_option_repeat_edge(
+                                                            f32::from(position.x),
+                                                            f32::from(position.y),
+                                                        );
+                                                    window.set_cursor_style(
+                                                        if repeat {
+                                                            CursorStyle::Loop
+                                                        } else {
+                                                            CursorStyle::OpenHand
+                                                        },
+                                                        &hitbox,
                                                     );
-                                                window.set_cursor_style(
-                                                    if repeat {
-                                                        CursorStyle::Loop
-                                                    } else {
-                                                        CursorStyle::OpenHand
-                                                    },
-                                                    &hitbox,
-                                                );
-                                            }
-                                        },
-                                    )
-                                    .absolute()
-                                    .inset_0()
-                                }))
+                                                }
+                                            },
+                                        )
+                                        .absolute()
+                                        .inset_0()
+                                    },
+                                ))
                                 .hover(move |style| {
                                     style.bg(rgb(theme::color_in(
                                         active_theme,

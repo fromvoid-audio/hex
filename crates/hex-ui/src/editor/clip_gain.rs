@@ -363,6 +363,11 @@ impl EditorView {
         if !event.modifiers.alt {
             return false;
         }
+        if self.is_clip_locked_by_bounce(clip_id) {
+            self.error = Some(super::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+            cx.notify();
+            return false;
+        }
         let Some(state) = self.state.as_ref() else {
             return false;
         };
@@ -469,6 +474,7 @@ impl EditorView {
             .is_some_and(|d| d.clip.id() == clip_id && d.current(self));
         if !width.is_finite()
             || width < 28.0
+            || self.is_clip_locked_by_bounce(clip_id)
             || (!held
                 && (self.interaction.fade_key_held || self.interaction.time_selection_key_held))
             || self.track_height(track) <= super::track_layout::HEADER_ONLY_HEIGHT

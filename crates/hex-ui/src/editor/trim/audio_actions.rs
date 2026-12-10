@@ -353,6 +353,11 @@ impl EditorView {
             edge,
             loop_kind,
         } = target;
+        if self.is_clip_locked_by_bounce(clip_id) {
+            self.error = Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+            cx.notify();
+            return None;
+        }
         let project = self.state.as_ref()?.project.clone();
         let source = self.audio_trim_source_for(track, clip_id, edge, loop_kind, viewport)?;
         let lane = source.lane;
@@ -420,6 +425,11 @@ impl EditorView {
             edge,
             loop_kind,
         } = target;
+        if self.is_clip_locked_by_bounce(clip_id) {
+            self.error = Some(crate::editor::bounce_lock::BOUNCE_LOCKED_CLIP_ERROR.into());
+            cx.notify();
+            return None;
+        }
         let project = self.state.as_ref()?.project.clone();
         let payload = self.midi_trim_drag_for(track, clip_id, edge, loop_kind, viewport)?;
         let lane = payload.source_lane;

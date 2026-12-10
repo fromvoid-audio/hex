@@ -51,6 +51,12 @@ impl EditorView {
 
     pub(in super::super) fn begin_main_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
         self.interaction.suppress_cursor_click = false;
+        if let Some((range, _)) = self.main_time_range_grab(x, y)
+            && self.is_time_range_locked_by_bounce(&range)
+        {
+            self.error = Some(super::super::bounce_lock::BOUNCE_LOCKED_RANGE_ERROR.into());
+            return false;
+        }
         if !self.interaction.time_selection_project_scope
             || self.mode != EditorMode::Arrangement
             || self.edit_pending()
@@ -98,7 +104,6 @@ impl EditorView {
 
     pub(in super::super) fn begin_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
         if self.mode != EditorMode::Arrangement
-            || self.edit_pending()
             || self.has_blocking_overlay()
             || self.any_recording_blocks_edits()
             || self.interaction.clip_name_edit.is_some()
@@ -144,6 +149,13 @@ impl EditorView {
             return false;
         };
         if frame < range.start() || frame >= range.end() {
+            return false;
+        }
+        if self.is_time_range_locked_by_bounce(&range) {
+            self.error = Some(super::super::bounce_lock::BOUNCE_LOCKED_RANGE_ERROR.into());
+            return false;
+        }
+        if self.edit_pending() {
             return false;
         }
         let Some(grab_frame_offset) = frame.checked_sub(range.start()) else {
