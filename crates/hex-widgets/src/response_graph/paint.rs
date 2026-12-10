@@ -90,6 +90,11 @@ impl gpui::Render for ResponseGraph {
                     graph.refresh_node_hover(cx);
                 }
             }))
+            .on_modifiers_changed(cx.listener(
+                |graph, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    graph.hover_modifiers_changed(event.modifiers, cx);
+                },
+            ))
             .on_hover(cx.listener(|graph, hovered: &bool, _, cx| {
                 if !hovered {
                     graph.clear_creation_hint(cx);

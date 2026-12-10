@@ -162,7 +162,10 @@ fn plain_blank_press_adds_a_node_and_drags_it_without_a_marquee(cx: &mut TestApp
     v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     assert_eq!(
         fixture.seen.borrow().first(),
-        Some(&Seen::Node(ResponseGraphPhase::Create, 0)),
+        Some(&Seen::Node(
+            ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
+            0,
+        )),
         "a plain blank press creates at the press, as before marquee"
     );
     // Holding Shift only after the press must not turn the gesture into a band.
@@ -220,7 +223,10 @@ fn shift_blank_click_clears_or_creates_on_release_and_escape_restores(cx: &mut T
     assert_eq!(
         fixture.seen.take(),
         vec![
-            Seen::Node(ResponseGraphPhase::Create, 0),
+            Seen::Node(
+                ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
+                0,
+            ),
             Seen::Node(ResponseGraphPhase::Release, 0),
         ],
         "creation-drag owners receive a closed node-zero stream"
@@ -276,7 +282,10 @@ fn option_blank_press_keeps_the_creation_drag_stream(cx: &mut TestAppContext) {
     let seen = fixture.seen.take();
     assert_eq!(
         seen.first(),
-        Some(&Seen::Node(ResponseGraphPhase::Create, 0))
+        Some(&Seen::Node(
+            ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
+            0,
+        ))
     );
     assert!(seen.contains(&Seen::Node(ResponseGraphPhase::Begin, 0)));
     assert_eq!(
@@ -319,7 +328,10 @@ fn plain_marquee_mode_reserves_creation_for_the_second_blank_press(cx: &mut Test
     });
     assert_eq!(
         fixture.seen.take(),
-        vec![Seen::Node(ResponseGraphPhase::Create, 0)]
+        vec![Seen::Node(
+            ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Click),
+            0,
+        )]
     );
     let end = at(&mut fixture, [0.7, 0.4]);
     fixture
@@ -350,7 +362,10 @@ fn command_drag_creates_from_blank_but_targets_an_existing_node(cx: &mut TestApp
     assert_eq!(
         fixture.seen.take(),
         vec![
-            Seen::Node(ResponseGraphPhase::Create, 0),
+            Seen::Node(
+                ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Grab),
+                0,
+            ),
             Seen::Node(ResponseGraphPhase::Begin, 0),
             Seen::Node(ResponseGraphPhase::Change, 0),
             Seen::Node(ResponseGraphPhase::Commit, 0),

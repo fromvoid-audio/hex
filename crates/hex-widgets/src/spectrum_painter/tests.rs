@@ -332,7 +332,7 @@ fn production_eq_and_global_submit_the_same_clipped_fill_and_trace_system(cx: &m
         assert!(
             !view.events.iter().any(|e| matches!(
                 e.phase,
-                crate::ResponseGraphPhase::Create | crate::ResponseGraphPhase::Begin
+                crate::ResponseGraphPhase::Create(_) | crate::ResponseGraphPhase::Begin
             )),
             "click is not a project edit"
         );

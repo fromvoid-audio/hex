@@ -178,6 +178,7 @@ pub(super) fn begin_creation(
     device: DeviceId,
     graph: gpui::EntityId,
     position: [f32; 2],
+    trigger: hex_widgets::ResponseGraphCreationTrigger,
     bank: u8,
 ) {
     if view.device_panel.gesture.is_recovery_pending() && view.device_panel.gesture.snapshot().is_some_and(|snapshot| matches!(snapshot.target, GestureTarget::EqNodeCreation { device: target } if target == device)) {
@@ -209,7 +210,7 @@ pub(super) fn begin_creation(
             NodeId::new(next_id.max(u64::from(state.next_node_id))).map_err(|e| e.to_string())?;
         let mut node = Node::new(id, frequency_from_x(position[0], sample_rate), 0.0, bank)
             .map_err(|e| e.to_string())?;
-        node.kind = creation_kind(position);
+        node.kind = creation_kind(position, node_geometry::creation_gesture(trigger));
         update_creation_node(&mut node, position, sample_rate);
         state.add(node).map_err(|e| e.to_string())?;
         state.encode().map_err(|e| e.to_string())?;
@@ -383,8 +384,8 @@ pub(super) fn handle_event(
         return;
     }
     if event.node_id == 0 {
-        if event.phase == ResponseGraphPhase::Create {
-            begin_creation(view, cx, device, graph, event.position, bank);
+        if let ResponseGraphPhase::Create(trigger) = event.phase {
+            begin_creation(view, cx, device, graph, event.position, trigger, bank);
         } else {
             creation_event(view, cx, device, event);
         }

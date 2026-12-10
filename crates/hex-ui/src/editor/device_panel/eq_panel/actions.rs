@@ -247,68 +247,57 @@ mod tests {
 
     #[test]
     fn creation_zones_and_vertical_domains_have_explicit_boundaries() {
-        assert_eq!(creation_kind([0.0, 0.5]), eq::NodeKind::LowCut);
-        assert_eq!(
-            creation_kind([node_geometry::CUT_CREATION_EDGE, 0.5]),
-            eq::NodeKind::LowCut
-        );
-        assert_eq!(
-            creation_kind([node_geometry::CUT_CREATION_EDGE + 0.001, 0.5]),
-            eq::NodeKind::LowShelf
-        );
-        assert_eq!(
-            creation_kind([node_geometry::SHELF_CREATION_EDGE, 0.5]),
-            eq::NodeKind::LowShelf
-        );
-        assert_eq!(
-            creation_kind([node_geometry::SHELF_CREATION_EDGE + 0.001, 0.5]),
-            eq::NodeKind::Bell
-        );
-        assert_eq!(creation_kind([0.5, 0.5]), eq::NodeKind::Bell);
-        assert_eq!(
-            creation_kind([1.0 - node_geometry::SHELF_CREATION_EDGE - 0.001, 0.5]),
-            eq::NodeKind::Bell
-        );
-        assert_eq!(
-            creation_kind([1.0 - node_geometry::SHELF_CREATION_EDGE, 0.5]),
-            eq::NodeKind::HighShelf
-        );
-        assert_eq!(
-            creation_kind([1.0 - node_geometry::CUT_CREATION_EDGE - 0.001, 0.5]),
-            eq::NodeKind::HighShelf
-        );
-        assert_eq!(
-            creation_kind([1.0 - node_geometry::CUT_CREATION_EDGE, 0.5]),
-            eq::NodeKind::HighCut
-        );
-        assert_eq!(creation_kind([1.0, 0.5]), eq::NodeKind::HighCut);
-        for x in [0.0, node_geometry::CUT_CREATION_EDGE] {
-            assert_eq!(creation_kind([x, 0.0]), eq::NodeKind::LowCut);
-        }
-        for x in [1.0 - node_geometry::CUT_CREATION_EDGE, 1.0] {
-            assert_eq!(creation_kind([x, 0.0]), eq::NodeKind::HighCut);
-        }
-        for x in [node_geometry::SHELF_CREATION_EDGE, 0.5] {
-            for y in [0.0, node_geometry::CUT_CREATION_EDGE] {
-                assert_eq!(creation_kind([x, y]), eq::NodeKind::Notch);
-                assert_eq!(node_geometry::creation_hint([x, y]).id, "notch");
+        use hex_widgets::ResponseGraphCreationTrigger::{Click, Grab};
+        use node_geometry::{CreationGesture, NOTCH_CREATION_EDGE, SIDE_CREATION_EDGE};
+
+        for x in [0.0, 0.05, SIDE_CREATION_EDGE] {
+            for y in [0.0, NOTCH_CREATION_EDGE, 0.5] {
+                assert_eq!(
+                    creation_kind([x, y], CreationGesture::Grab),
+                    eq::NodeKind::LowShelf
+                );
+                assert_eq!(node_geometry::creation_hint([x, y], Grab).id, "low-shelf");
+                assert_eq!(
+                    creation_kind([x, y], CreationGesture::DoubleClick),
+                    eq::NodeKind::LowCut
+                );
+                assert_eq!(node_geometry::creation_hint([x, y], Click).id, "low-cut");
             }
         }
-        assert_eq!(
-            creation_kind([0.5, node_geometry::CUT_CREATION_EDGE + 0.001]),
-            eq::NodeKind::Bell
-        );
-        assert_eq!(node_geometry::creation_hint([0.0, 0.0]).id, "low-cut");
-        assert_eq!(
-            node_geometry::creation_hint([node_geometry::SHELF_CREATION_EDGE, 0.5]).id,
-            "low-shelf"
-        );
-        assert_eq!(
-            node_geometry::creation_hint([1.0 - node_geometry::SHELF_CREATION_EDGE, 0.5]).id,
-            "high-shelf"
-        );
-        assert_eq!(node_geometry::creation_hint([1.0, 0.0]).id, "high-cut");
-        assert_eq!(node_geometry::creation_hint([0.5, 0.5]).id, "bell");
+        for x in [1.0 - SIDE_CREATION_EDGE, 0.95, 1.0] {
+            for y in [0.0, NOTCH_CREATION_EDGE, 0.5] {
+                assert_eq!(
+                    creation_kind([x, y], CreationGesture::Grab),
+                    eq::NodeKind::HighShelf
+                );
+                assert_eq!(node_geometry::creation_hint([x, y], Grab).id, "high-shelf");
+                assert_eq!(
+                    creation_kind([x, y], CreationGesture::DoubleClick),
+                    eq::NodeKind::HighCut
+                );
+                assert_eq!(node_geometry::creation_hint([x, y], Click).id, "high-cut");
+            }
+        }
+        for (gesture, trigger) in [
+            (CreationGesture::Grab, Grab),
+            (CreationGesture::DoubleClick, Click),
+        ] {
+            for x in [
+                SIDE_CREATION_EDGE + 0.001,
+                0.5,
+                1.0 - SIDE_CREATION_EDGE - 0.001,
+            ] {
+                for y in [0.0, NOTCH_CREATION_EDGE] {
+                    assert_eq!(creation_kind([x, y], gesture), eq::NodeKind::Notch);
+                    assert_eq!(node_geometry::creation_hint([x, y], trigger).id, "notch");
+                }
+                assert_eq!(
+                    creation_kind([x, NOTCH_CREATION_EDGE + 0.001], gesture),
+                    eq::NodeKind::Bell
+                );
+                assert_eq!(node_geometry::creation_hint([x, 0.5], trigger).id, "bell");
+            }
+        }
         assert_eq!(q_from_y(-1.0), 0.1);
         assert!((q_from_y(2.0) - 18.0).abs() < 0.0001);
     }

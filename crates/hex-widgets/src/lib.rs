@@ -131,10 +131,10 @@ pub use numeric_control::{
 };
 pub use response_graph::{
     ResponseGraph, ResponseGraphAnalyzerStyle, ResponseGraphAxes, ResponseGraphAxisConstraint,
-    ResponseGraphCreationHint, ResponseGraphEvent, ResponseGraphMarqueeEvent,
-    ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode, ResponseGraphNodePolicy,
-    ResponseGraphPhase, ResponseGraphReference, ResponseGraphScrollEvent, ResponseGraphScrollPhase,
-    bind_response_graph_keys,
+    ResponseGraphCreationHint, ResponseGraphCreationTrigger, ResponseGraphEvent,
+    ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode,
+    ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference, ResponseGraphScrollEvent,
+    ResponseGraphScrollPhase, bind_response_graph_keys,
 };
 pub use style::{
     ActionStyle, CONTROL_CORNER_RADIUS, ControlAvailability, ControlStyle, DEVICE_CORNER_RADIUS,

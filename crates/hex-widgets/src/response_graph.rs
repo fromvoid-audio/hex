@@ -37,9 +37,9 @@ mod state;
 pub use axes::ResponseGraphAxes;
 pub use creation_hint::ResponseGraphCreationHint;
 pub use model::{
-    ResponseGraphAnalyzerStyle, ResponseGraphAxisConstraint, ResponseGraphEvent,
-    ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode,
-    ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
+    ResponseGraphAnalyzerStyle, ResponseGraphAxisConstraint, ResponseGraphCreationTrigger,
+    ResponseGraphEvent, ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel,
+    ResponseGraphNode, ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
 };
 pub use scroll::{ResponseGraphScrollEvent, ResponseGraphScrollPhase};
 
@@ -83,7 +83,8 @@ pub struct ResponseGraph {
     creation_drag_enabled: bool,
     marquee_start: MarqueeStart,
     marquee: Option<MarqueePress>,
-    creation_hint_resolver: Option<fn([f32; 2]) -> ResponseGraphCreationHint>,
+    creation_hint_resolver:
+        Option<fn([f32; 2], ResponseGraphCreationTrigger) -> ResponseGraphCreationHint>,
     creation_hover: Option<creation_hint::Hover>,
     curve_creation_enabled: bool,
     curve_hover_pointer: Option<Point<Pixels>>,

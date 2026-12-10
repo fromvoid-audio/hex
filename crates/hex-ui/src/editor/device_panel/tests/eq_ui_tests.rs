@@ -622,24 +622,48 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             && graph.right() <= shell.right(),
         "editable EQ graph must occupy the visible housing: graph={graph:?}, shell={shell:?}"
     );
-    for (index, (x, y, kind, hint)) in [
-        (0.02, 0.4, hex_devices::eq::NodeKind::LowCut, "low-cut"),
-        (0.10, 0.4, hex_devices::eq::NodeKind::LowShelf, "low-shelf"),
+    for (index, (x, y, kind, hint, use_command_grab)) in [
         (
-            0.90,
+            0.02,
+            0.4,
+            hex_devices::eq::NodeKind::LowCut,
+            "low-cut",
+            false,
+        ),
+        (
+            0.02,
+            0.4,
+            hex_devices::eq::NodeKind::LowShelf,
+            "low-shelf",
+            true,
+        ),
+        (
+            0.98,
             0.4,
             hex_devices::eq::NodeKind::HighShelf,
             "high-shelf",
+            true,
         ),
-        (0.98, 0.4, hex_devices::eq::NodeKind::HighCut, "high-cut"),
-        (0.5, 0.4, hex_devices::eq::NodeKind::Bell, "bell"),
-        (0.5, 0.02, hex_devices::eq::NodeKind::Notch, "notch"),
+        (
+            0.90,
+            0.4,
+            hex_devices::eq::NodeKind::HighCut,
+            "high-cut",
+            false,
+        ),
+        (0.5, 0.4, hex_devices::eq::NodeKind::Bell, "bell", false),
+        (0.5, 0.02, hex_devices::eq::NodeKind::Notch, "notch", false),
     ]
     .into_iter()
     .enumerate()
     {
+        let modifiers = if use_command_grab {
+            Modifiers::command()
+        } else {
+            Modifiers::default()
+        };
         let start = plot(&mut visual, device, x, y);
-        visual.simulate_mouse_move(start, None, Modifiers::default());
+        visual.simulate_mouse_move(start, None, modifiers);
         visual.run_until_parked();
         let hint_selector = Box::leak(
             format!("eq-response-{}-creation-hint-{hint}", device.value()).into_boxed_str(),
@@ -649,8 +673,12 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             "actual {hint} creation indicator before press"
         );
         let moved = plot(&mut visual, device, 0.6, 0.7);
-        eq_double_click_down(&mut visual, start);
-        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        if use_command_grab {
+            visual.simulate_mouse_down(start, MouseButton::Left, modifiers);
+        } else {
+            eq_double_click_down(&mut visual, start);
+        }
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), modifiers);
         visual.run_until_parked();
         assert!(
             visual.debug_bounds(hint_selector).is_none(),
@@ -671,7 +699,7 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             visual.debug_bounds(selector("eq-remove", device)).is_some(),
             "the provisional stable node is visibly selected"
         );
-        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(moved, MouseButton::Left, modifiers);
         // A move after release, including one reporting a held button, must not
         // attach itself to the new node when asynchronous publication arrives.
         let late = plot(&mut visual, device, 0.8, 0.2);
@@ -1287,18 +1315,37 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
     for (width, bank) in [(880.0, 1), (1500.0, 4)] {
         visual.simulate_resize(size(px(width), px(650.0)));
         visual.run_until_parked();
-        for (x, y, kind, hint) in [
-            (0.5, 0.025, hex_devices::eq::NodeKind::Notch, "notch"),
-            (0.5, 0.5, hex_devices::eq::NodeKind::Bell, "bell"),
-            (0.10, 0.5, hex_devices::eq::NodeKind::LowShelf, "low-shelf"),
+        for (x, y, kind, hint, curve_grab) in [
+            (0.5, 0.025, hex_devices::eq::NodeKind::Notch, "notch", false),
+            (0.5, 0.5, hex_devices::eq::NodeKind::Bell, "bell", false),
+            (
+                0.10,
+                0.5,
+                hex_devices::eq::NodeKind::LowShelf,
+                "low-shelf",
+                true,
+            ),
             (
                 0.90,
                 0.5,
                 hex_devices::eq::NodeKind::HighShelf,
                 "high-shelf",
+                true,
             ),
-            (0.02, 0.025, hex_devices::eq::NodeKind::LowCut, "low-cut"),
-            (0.98, 0.025, hex_devices::eq::NodeKind::HighCut, "high-cut"),
+            (
+                0.02,
+                0.025,
+                hex_devices::eq::NodeKind::LowCut,
+                "low-cut",
+                false,
+            ),
+            (
+                0.98,
+                0.025,
+                hex_devices::eq::NodeKind::HighCut,
+                "high-cut",
+                false,
+            ),
         ] {
             // Undo rebuilds detail selection under the existing owner. Select
             // the intended bank again before each independent creation.
@@ -1336,7 +1383,17 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
                 visual.rendered_cursor_style(),
                 Some(gpui::CursorStyle::Crosshair)
             );
-            eq_double_click(&mut visual, start);
+            let (end, expected_y) = if curve_grab {
+                let target_y = 0.625;
+                let end = plot(&mut visual, device, x, target_y);
+                visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+                visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+                visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+                (end, target_y)
+            } else {
+                eq_double_click(&mut visual, start);
+                (start, y)
+            };
             pump_until(&editor, cx, |v| {
                 settled(v) && read(v, device).nodes.len() == 1
             });
@@ -1357,11 +1414,11 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
                     | hex_devices::eq::NodeKind::Notch
             ) {
                 assert_eq!(authored.nodes[0].gain_db, 0.0);
-                assert!((authored.nodes[0].q - 0.1 * 180.0_f32.powf(y)).abs() < 0.001);
+                assert!((authored.nodes[0].q - 0.1 * 180.0_f32.powf(expected_y)).abs() < 0.001);
             } else {
-                assert!((authored.nodes[0].gain_db - (y * 48.0 - 24.0)).abs() < 0.001);
+                assert!((authored.nodes[0].gain_db - (expected_y * 48.0 - 24.0)).abs() < 0.001);
             }
-            visual.simulate_mouse_move(start, None, Modifiers::default());
+            visual.simulate_mouse_move(end, None, Modifiers::default());
             visual.run_until_parked();
             assert!(
                 visual.debug_bounds(hint_selector).is_none(),
@@ -1371,7 +1428,7 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
                 visual.rendered_cursor_style(),
                 Some(gpui::CursorStyle::Crosshair)
             );
-            visual.simulate_click(start, Modifiers::default());
+            visual.simulate_click(end, Modifiers::default());
             pump_until(&editor, cx, settled);
             editor.read_with(cx, |v, _| {
                 assert_eq!(

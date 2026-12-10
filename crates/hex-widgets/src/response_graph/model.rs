@@ -154,11 +154,22 @@ pub(super) fn validate_node_policies(
     Ok(())
 }
 
+/// Generic gesture source for blank-plot node creation and hover guidance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResponseGraphCreationTrigger {
+    /// Click creation on blank space (double-click when blank marquee is
+    /// enabled, or single-click otherwise).
+    Click,
+    /// Grab-drag creation from the hovered primary curve or Command-drag on
+    /// blank space.
+    Grab,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResponseGraphPhase {
-    /// Owner-opted-in blank plot press at the configured click count.
+    /// Owner-opted-in blank plot or primary-curve creation.
     /// With creation dragging enabled, its pointer stream keeps node_id zero.
-    Create,
+    Create(ResponseGraphCreationTrigger),
     Select,
     /// Owner-opted-in Backspace on an idle, focused selected node. It names the
     /// first selected node; owners holding a marquee multi-selection remove

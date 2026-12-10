@@ -45,7 +45,7 @@ impl ResponseDemo {
             event.node_id
         };
         match event.phase {
-            ResponseGraphPhase::Create => {
+            ResponseGraphPhase::Create(_) => {
                 if !self.can_create() {
                     return None;
                 }
@@ -182,14 +182,20 @@ mod tests {
     fn capacity_refuses_new_points_atomically_and_keeps_geometry_bounded() {
         let mut demo = ResponseDemo::new();
         for _ in 1..MAX_POINTS {
-            demo.event(&event(ResponseGraphPhase::Create, [0.25, 0.4]));
+            demo.event(&event(
+                ResponseGraphPhase::Create(hex_widgets::ResponseGraphCreationTrigger::Click),
+                [0.25, 0.4],
+            ));
             demo.event(&event(ResponseGraphPhase::Release, [0.25, 0.4]));
         }
         assert!(!demo.can_create());
         let nodes = demo.model.nodes.clone();
         assert!(
-            demo.event(&event(ResponseGraphPhase::Create, [0.9, 0.2]))
-                .is_none()
+            demo.event(&event(
+                ResponseGraphPhase::Create(hex_widgets::ResponseGraphCreationTrigger::Click),
+                [0.9, 0.2],
+            ))
+            .is_none()
         );
         assert_eq!(demo.model.nodes, nodes);
         assert!(demo.model.validate().is_ok());
