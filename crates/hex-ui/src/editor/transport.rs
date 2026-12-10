@@ -8,11 +8,14 @@ pub(super) enum TransportIcon {
     Play,
     Pause,
     Stop,
+    Record,
     RecordMidi,
     RecordAutomation,
     MidiOverdub,
     CaptureMidi,
     CaptureAutomation,
+    Loop,
+    SectionAutoplay,
 }
 
 impl TransportIcon {
@@ -21,6 +24,7 @@ impl TransportIcon {
             Self::Play => ("icons/transport/play.svg", "transport-play-icon"),
             Self::Pause => ("icons/transport/pause.svg", "transport-pause-icon"),
             Self::Stop => ("icons/transport/stop.svg", "transport-stop-icon"),
+            Self::Record => ("icons/transport/record.svg", "transport-record-icon"),
             Self::RecordMidi => (
                 "icons/transport/record-midi.svg",
                 "transport-record-midi-icon",
@@ -41,6 +45,27 @@ impl TransportIcon {
                 "icons/transport/capture-automation.svg",
                 "transport-capture-automation-icon",
             ),
+            Self::Loop => ("icons/transport/loop.svg", "transport-loop-icon"),
+            Self::SectionAutoplay => (
+                "icons/transport/section-autoplay.svg",
+                "transport-section-autoplay-icon",
+            ),
+        }
+    }
+
+    fn size(self) -> f32 {
+        match self {
+            Self::Play
+            | Self::Pause
+            | Self::Stop
+            | Self::Record
+            | Self::Loop
+            | Self::SectionAutoplay => 14.0,
+            Self::RecordMidi
+            | Self::RecordAutomation
+            | Self::MidiOverdub
+            | Self::CaptureMidi
+            | Self::CaptureAutomation => 13.0,
         }
     }
 }
@@ -114,7 +139,6 @@ impl EditorView {
         let control_palette = theme::control_style(active_theme);
         let recording_bg = active_theme.color(theme::PaletteRole::Recording);
         let recording_fg = active_theme.color(theme::PaletteRole::Background);
-        let flag_border = control_palette.border;
         let flag_style = |active: bool, active_bg: u32, active_fg: u32| {
             let mut style = theme::action_style(active_theme);
             if active {
@@ -134,6 +158,14 @@ impl EditorView {
             style.hover_text = Some(style.text);
             style
         };
+
+        let mut record_style = theme::action_style(active_theme);
+        record_style.text = active_theme.color(if self.normal_record_active() {
+            theme::PaletteRole::Recording
+        } else {
+            theme::PaletteRole::Muted
+        });
+        record_style.hover_text = Some(record_style.text);
 
         let playback_group = div()
             .id("transport-playback-group")
@@ -173,27 +205,14 @@ impl EditorView {
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS)),
             )
-            .child(
-                self.control_icon_description(
-                    "●",
-                    "record-toggle",
-                    self.normal_record_label().into(),
-                    theme::action_style(active_theme),
-                    |view, _, cx| {
-                        view.toggle_normal_record();
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(active_theme.color(
-                    if self.normal_record_active() {
-                        theme::PaletteRole::Recording
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            );
+            .child(self.vector_control(
+                TransportIcon::Record,
+                "record-toggle",
+                self.normal_record_label().into(),
+                record_style,
+                |view, _, _| view.toggle_normal_record(),
+                cx,
+            ));
 
         let flag_button = |icon: TransportIcon,
                            selector: &'static str,
@@ -211,8 +230,6 @@ impl EditorView {
                 move |view, _, _| handler(view),
                 cx,
             )
-            .border_1()
-            .border_color(rgb(if active { active_bg } else { flag_border }))
         };
 
         let record_flags_group = div()
@@ -283,6 +300,14 @@ impl EditorView {
                 )
             }));
 
+        let mut section_autoplay_style = theme::action_style(active_theme);
+        section_autoplay_style.text = active_theme.color(if self.timeline_nav.section_autoplay {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        });
+        section_autoplay_style.hover_text = Some(section_autoplay_style.text);
+
         let position_group = div()
             .id("transport-position-group")
             .debug_selector(|| "transport-position-group".into())
@@ -291,35 +316,22 @@ impl EditorView {
             .gap(px(2.0))
             .flex_shrink_0()
             .children([self.transport_position_element(cx)])
-            .child(
-                self.control_icon_description(
-                    "↻",
-                    loop_hint,
-                    loop_hint.into(),
-                    loop_style,
-                    |view, _, _| view.toggle_loop(),
-                    cx,
-                )
-                .debug_selector(|| "transport-loop-toggle".into())
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS)),
-            )
-            .child(
-                self.control_icon(
-                    "▶↻",
-                    "section autoplay and loop · click a section to launch",
-                    |view, _, _| view.toggle_section_autoplay(),
-                    cx,
-                )
-                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .debug_selector(|| "section-autoplay-toggle".into())
-                .text_color(rgb(active_theme.color(
-                    if self.timeline_nav.section_autoplay {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
-            );
+            .child(self.vector_control(
+                TransportIcon::Loop,
+                "transport-loop-toggle",
+                loop_hint.into(),
+                loop_style,
+                |view, _, _| view.toggle_loop(),
+                cx,
+            ))
+            .child(self.vector_control(
+                TransportIcon::SectionAutoplay,
+                "section-autoplay-toggle",
+                "section autoplay and loop · click a section to launch".into(),
+                section_autoplay_style,
+                |view, _, _| view.toggle_section_autoplay(),
+                cx,
+            ));
 
         let center_zone = div()
             .id("transport-center-zone")

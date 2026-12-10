@@ -983,6 +983,34 @@ mod tests {
             .expect("capture automation");
         assert!(visual.debug_bounds("audio-record-toggle").is_none());
 
+        // Record, loop, and section autoplay also render vector icons strictly inside their buttons.
+        for (button_selector, icon_selector) in [
+            ("record-toggle", "transport-record-icon"),
+            ("transport-loop-toggle", "transport-loop-icon"),
+            ("section-autoplay-toggle", "transport-section-autoplay-icon"),
+        ] {
+            let button = visual
+                .debug_bounds(button_selector)
+                .unwrap_or_else(|| panic!("missing button {button_selector}"));
+            let icon = visual
+                .debug_bounds(icon_selector)
+                .unwrap_or_else(|| panic!("missing icon {icon_selector}"));
+            assert!(
+                icon.left() >= button.left()
+                    && icon.right() <= button.right()
+                    && icon.top() >= button.top()
+                    && icon.bottom() <= button.bottom(),
+                "{icon_selector} ({icon:?}) must fit inside {button_selector} ({button:?})"
+            );
+        }
+        let loop_bounds = visual
+            .debug_bounds("transport-loop-toggle")
+            .expect("loop button");
+        let autoplay_bounds = visual
+            .debug_bounds("section-autoplay-toggle")
+            .expect("section autoplay button");
+        assert!(loop_bounds.right() < autoplay_bounds.left());
+
         // All five record/capture controls render vector icons inside the flags group.
         for icon_selector in [
             "transport-record-midi-icon",

@@ -11,6 +11,9 @@ fn transport_vectors_decode_and_render_at_one_and_two_times() {
         "play",
         "pause",
         "stop",
+        "record",
+        "loop",
+        "section-autoplay",
         "split",
         "undo",
         "redo",
@@ -39,5 +42,5 @@ fn transport_vectors_decode_and_render_at_one_and_two_times() {
             assert!(pixmap.data().chunks_exact(4).any(|pixel| pixel[3] == 0));
         }
     }
-    assert_eq!(assets.list("icons/transport/").unwrap().len(), 14);
+    assert_eq!(assets.list("icons/transport/").unwrap().len(), 17);
 }
