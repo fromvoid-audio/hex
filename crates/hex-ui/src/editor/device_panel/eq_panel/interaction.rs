@@ -93,6 +93,65 @@ pub(super) fn remove_nodes(
         ids.iter().try_for_each(|id| state.remove(*id))
     });
 }
+/// Toggles `enabled` uniformly on the EQ panel's selected node(s) in one atomic
+/// replacement, returning `true` when selected node(s) owned `/` and consumed it.
+pub(in crate::editor::device_panel) fn toggle_selected_nodes_enabled(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    apply: bool,
+) -> bool {
+    let Some((bank, selected_ids, creation_active, authored_state)) =
+        view.device_panel.eq_panels.get(&device).and_then(|panel| {
+            if panel.generation != view.project_generation {
+                return None;
+            }
+            let selected_ids = if panel.group.len() > 1 {
+                panel.group.clone()
+            } else if let Some(id) = panel.selected {
+                vec![id]
+            } else {
+                return None;
+            };
+            Some((
+                panel.bank,
+                selected_ids,
+                panel.creation.is_some(),
+                panel.authored_state.clone(),
+            ))
+        })
+    else {
+        return false;
+    };
+    let Some(expected) = current(view, device) else {
+        return false;
+    };
+    let Ok(decoded) = EqState::decode(&expected) else {
+        return false;
+    };
+    let active_ids: Vec<NodeId> = selected_ids
+        .into_iter()
+        .filter(|id| decoded.node(*id).is_ok_and(|node| node.bank == bank))
+        .collect();
+    if active_ids.is_empty() {
+        return false;
+    }
+    if !apply || creation_active || expected != authored_state {
+        return true;
+    }
+    edit(view, cx, device, 0, move |state, _| {
+        let enable = !active_ids
+            .iter()
+            .any(|id| state.node(*id).is_ok_and(|node| node.enabled));
+        for id in &active_ids {
+            if let Some(node) = state.nodes.iter_mut().find(|node| node.id == *id) {
+                node.enabled = enable;
+            }
+        }
+        Ok(())
+    });
+    true
+}
 pub(super) fn marquee_event(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,

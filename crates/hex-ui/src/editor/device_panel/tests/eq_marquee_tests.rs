@@ -513,3 +513,196 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
         );
     });
 }
+
+#[gpui::test]
+fn eq_slash_toggles_selected_single_and_multi_nodes_uniformly_and_preserves_device_bypass(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _root, device, before) = three_nodes(cx);
+    let ids: Vec<_> = before.nodes.iter().map(|node| node.id).collect();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+
+    let enabled_flags = |editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext| {
+        editor.read_with(cx, |view, _| {
+            let state = read(view, device);
+            ids.iter()
+                .map(|id| state.node(*id).unwrap().enabled)
+                .collect::<Vec<_>>()
+        })
+    };
+    let bypassed = |editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext| {
+        editor.read_with(cx, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .bypassed()
+        })
+    };
+
+    // Single selected node: `/` disables only that node, keeps selection, and leaves device active.
+    let first_pt = plot(&mut visual, device, NODE_X[0], 0.5);
+    visual.simulate_click(first_pt, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view) && !read(view, device).node(ids[0]).unwrap().enabled
+    });
+    assert_eq!(enabled_flags(&editor, cx), vec![false, true, true]);
+    assert!(!bypassed(&editor, cx));
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            eq_panel::selection_for_test(view, device),
+            (Some(ids[0]), vec![])
+        );
+    });
+
+    // Mixed multi-selection ([disabled, enabled]): `/` disables all selected uniformly.
+    marquee(
+        &mut visual,
+        device,
+        [0.25, 0.7],
+        [0.5, 0.3],
+        Modifiers::default(),
+    );
+    assert_eq!(group(&editor, cx, device).len(), 2);
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view) && !read(view, device).node(ids[1]).unwrap().enabled
+    });
+    assert_eq!(enabled_flags(&editor, cx), vec![false, false, true]);
+    assert!(!bypassed(&editor, cx));
+
+    // All selected disabled: `/` re-enables all selected uniformly in one atomic edit.
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && read(view, device).node(ids[0]).unwrap().enabled
+            && read(view, device).node(ids[1]).unwrap().enabled
+    });
+    assert_eq!(enabled_flags(&editor, cx), vec![true, true, true]);
+    assert!(!bypassed(&editor, cx));
+
+    // One Undo reverts both re-enabled nodes together.
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && !read(view, device).node(ids[0]).unwrap().enabled
+            && !read(view, device).node(ids[1]).unwrap().enabled
+    });
+    assert_eq!(enabled_flags(&editor, cx), vec![false, false, true]);
+
+    // Focusing the EQ device card header keeps `/` toggling device bypass.
+    let header = visual
+        .debug_bounds(Box::leak(
+            format!("device-drag-title-{}", device.value()).into_boxed_str(),
+        ))
+        .expect("eq card header bounds")
+        .center();
+    visual.simulate_click(header, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .bypassed()
+    });
+    assert!(bypassed(&editor, cx));
+    assert_eq!(enabled_flags(&editor, cx), vec![false, false, true]);
+}
+
+#[gpui::test]
+fn eq_slash_toggles_selected_node_in_sibling_device_overlays_view(cx: &mut TestAppContext) {
+    let directory = super::device_comparison_tests::Directory::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "eq".into() },
+        )))
+        .unwrap();
+    let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
+        panic!("track");
+    };
+    let node_id = hex_devices::eq::NodeId::new(1).unwrap();
+    let mut eq_state = EqState::default();
+    eq_state
+        .add(hex_devices::eq::Node::new(node_id, 1000.0, 0.0, 0).unwrap())
+        .unwrap();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: eq_state.encode().unwrap(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let device = state.project.track(track).unwrap().devices()[0].id();
+    let (handle, editor) = directory.hosted_window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.0), px(800.0)));
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()),
+        "EditorWindowRoot must host EQ ResponseGraph in sibling DeviceOverlaysView"
+    );
+
+    let graph = editor.read_with(&visual, |view, _| eq_panel::graph_for_test(view, device));
+    let plot_bounds = graph
+        .read_with(&visual, |graph, _| graph.plot_bounds())
+        .expect("mounted EQ plot bounds");
+    let pos = graph
+        .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
+        .expect("node position");
+    let screen = gpui::point(
+        plot_bounds.left() + plot_bounds.size.width * pos[0],
+        plot_bounds.top() + plot_bounds.size.height * (1.0 - pos[1]),
+    );
+    visual.simulate_click(screen, Modifiers::default());
+    visual.run_until_parked();
+
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view) && !read(view, device).node(node_id).unwrap().enabled
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .bypassed()
+        );
+    });
+
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).node(node_id).unwrap().enabled
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .bypassed()
+        );
+    });
+}

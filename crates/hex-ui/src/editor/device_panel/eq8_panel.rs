@@ -1,6 +1,7 @@
 //! Compact eight-band equalizer panel backed by registered descriptors and DSP response data.
 mod graph;
 pub(super) mod group;
+pub(super) use group::toggle_selected_bands_enabled;
 mod selection;
 
 use super::{

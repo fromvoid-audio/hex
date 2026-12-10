@@ -457,3 +457,76 @@ fn eq8_group_drag_survives_nested_begin_and_mismatched_node_events(cx: &mut Test
         );
     });
 }
+
+#[gpui::test]
+fn eq8_slash_toggles_selected_single_and_multi_bands_uniformly_and_undoes_in_one_step(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, track, device) = window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let band_enabled = |editor: &Entity<EditorView>, cx: &TestAppContext, parameter: u32| {
+        editor.read_with(cx, |v, _| {
+            let state = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .devices()[0]
+                .state();
+            hex_engine::native_device_parameter(
+                state,
+                hex_lattice_contract::ParameterId::from_static(parameter),
+            )
+            .unwrap()
+                == ParameterValue::Bool(true)
+        })
+    };
+
+    // Single band click (band index 1 -> parameter 6): `/` disables only that band.
+    let (_, points) = geometry(&editor, cx, device);
+    visual.simulate_click(points[0], Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("/");
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert!(!band_enabled(&editor, cx, 6));
+    assert!(band_enabled(&editor, cx, 11));
+    editor.read_with(cx, |v, _| {
+        assert!(
+            !v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .bypassed()
+        );
+    });
+
+    // Mixed marquee group (band 1 off, band 2 on): `/` disables both uniformly.
+    let (_, points) = geometry(&editor, cx, device);
+    marquee(&mut visual, points);
+    assert_eq!(editor.read_with(cx, |v, _| mask(v, device)), 6);
+    visual.simulate_keystrokes("/");
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert!(!band_enabled(&editor, cx, 6));
+    assert!(!band_enabled(&editor, cx, 11));
+
+    // All selected off: `/` enables both uniformly in one atomic Undo step.
+    visual.simulate_keystrokes("/");
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert!(band_enabled(&editor, cx, 6));
+    assert!(band_enabled(&editor, cx, 11));
+
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert!(!band_enabled(&editor, cx, 6));
+    assert!(!band_enabled(&editor, cx, 11));
+}
