@@ -487,8 +487,8 @@ select any track to inspect its device chain in the lower detail strip.
 
 every native device and hosted vst3 card supports instant two-slot a/b comparison:
 
-- press **`,`** to listen to **slot a** and **`.`** to listen to **slot b**.
-- press **`;`** to copy the active slot to the inactive slot (a → b when a is active, b → a when b is active), or **`option+,`** to copy a → b and **`option+.`** to copy b → a (keeps the current slot active and is undoable with `command+z`).
+- press **`'`** to toggle between **slot a** and **slot b**.
+- press **`;`** to copy the active slot to the inactive slot (a → b when a is active, b → a when b is active; keeps the current slot active and is undoable with `command+z`).
 - a/b shortcuts stay active even while focusing or dragging non-text controls and graph handles on the device card.
 
 ## user presets and `.hexdevice` packages

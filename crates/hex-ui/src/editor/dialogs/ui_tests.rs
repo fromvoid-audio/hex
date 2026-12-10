@@ -1501,7 +1501,7 @@ fn audio_recording_blocks_document_actions_overlay_blocks_ab_and_cancel_drains_q
             view.open_changelog(window, cx);
             assert!(view.active_overlay_kind().is_some());
             let key_event = gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse(",").unwrap(),
+                keystroke: gpui::Keystroke::parse("'").unwrap(),
                 is_held: false,
             };
             assert!(!view.handle_device_comparison_key_down(&key_event, window, cx));

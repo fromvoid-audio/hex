@@ -200,33 +200,26 @@ fn compressor_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         title(&mut visual, device);
-        let (select, copy_active, copy_inactive) = match active {
-            DeviceVariant::A => (".", "alt-,", "alt-."),
-            DeviceVariant::B => (",", "alt-.", "alt-,"),
-        };
-        for (shortcut, expected_mix) in [
-            (";", current),
-            (copy_active, current),
-            (copy_inactive, inactive),
-        ] {
-            visual.simulate_keystrokes(shortcut);
-            pump_until(&editor, cx, settled);
-            compressor_pair(&editor, cx, device, active, expected_mix, expected_mix);
-            visual.simulate_keystrokes("cmd-z");
-            pump_until(&editor, cx, settled);
-            compressor_pair(&editor, cx, device, active, current, inactive);
+        visual.simulate_keystrokes(";");
+        pump_until(&editor, cx, settled);
+        compressor_pair(&editor, cx, device, active, current, current);
+        visual.simulate_keystrokes("cmd-z");
+        pump_until(&editor, cx, settled);
+        compressor_pair(&editor, cx, device, active, current, inactive);
+        visual.run_until_parked();
+        // Former `,`/`.`/`alt-,`/`alt-.` shortcuts no longer alter A/B slots.
+        let revision = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().revision);
+        for removed in [",", ".", "alt-,", "alt-."] {
+            visual.simulate_keystrokes(removed);
             visual.run_until_parked();
         }
-        visual.simulate_keystrokes(select);
+        editor.read_with(cx, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        });
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         compressor_pair(&editor, cx, device, next, inactive, current);
-        let revision = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().revision);
-        visual.simulate_keystrokes(select);
-        pump_until(&editor, cx, settled);
-        editor.read_with(cx, |view, _| {
-            assert_eq!(view.state.as_ref().unwrap().revision, revision)
-        });
     }
     eprintln!(
         "compressor generic A/B: return={on_return}; actual ID7 25/75, both copy directions, project/preset reopen, load+copy one Undo/Redo, global trims preserved"
@@ -409,7 +402,7 @@ fn device_comparison_click_title_period_menu_copy_and_real_undo_are_one_shared_r
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
     // Focus comes from the real title click/menu restoration, never a fixture-set card focus.
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
@@ -492,9 +485,9 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
     visual.update(|window, cx| {
         editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
     });
-    visual.simulate_input("p,.; 🎹");
+    visual.simulate_input("p'; 🎹");
     editor.read_with(cx, |view, cx| {
-        assert_eq!(view.browser.search.read(cx).text(), "p,.; 🎹");
+        assert_eq!(view.browser.search.read(cx).text(), "p'; 🎹");
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
     visual.update(|window, cx| {
@@ -505,7 +498,7 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
             assert!(input.marked_text_range(window, cx).is_some());
         });
     });
-    for key in [".", ";"] {
+    for key in ["'", ";"] {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(key).unwrap(),
             is_held: false,
@@ -537,7 +530,7 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
         });
     }
     title(&mut visual, device);
-    for key in [".", ";"] {
+    for key in ["'", ";"] {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(key).unwrap(),
             is_held: true,
@@ -557,7 +550,7 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
         "held semicolon repeat must not capture or copy comparison slots"
     );
     visual.update(|window, cx| editor.update(cx, |view, cx| view.open_theme_settings(window, cx)));
-    visual.simulate_keystrokes(". ;");
+    visual.simulate_keystrokes("' ;");
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
@@ -686,7 +679,7 @@ fn device_comparison_every_available_catalog_header_and_return_selects_b(cx: &mu
                 visual.run_until_parked();
                 point_for(&mut visual, "device-comparison", device);
                 title(&mut visual, device);
-                visual.simulate_keystrokes(".");
+                visual.simulate_keystrokes("'");
                 pump_until(&editor, cx, settled);
                 assert_eq!(
                     slot(&editor, cx, device),
@@ -759,22 +752,22 @@ fn device_comparison_real_numeric_edits_keep_independent_slots_and_copy_is_one_u
     visual.simulate_resize(size(px(1600.0), px(700.0)));
     visual.run_until_parked();
     title(&mut visual, device);
-    for key in [".", ","] {
-        visual.simulate_keystrokes(key);
+    for _ in 0..2 {
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
     }
     enter_balance(&mut visual, &editor, cx, device, "25 r");
     assert_eq!(balance(&editor, cx, device), 0.25);
     title(&mut visual, device);
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(balance(&editor, cx, device), 0.0);
     enter_balance(&mut visual, &editor, cx, device, "50 l");
     assert_eq!(balance(&editor, cx, device), -0.5);
     title(&mut visual, device);
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(balance(&editor, cx, device), 0.25);
@@ -837,7 +830,7 @@ fn device_comparison_pending_press_does_not_apply_after_worker_completion(cx: &m
         });
         window.dispatch_input(
             gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse(".").unwrap(),
+                keystroke: gpui::Keystroke::parse("'").unwrap(),
                 is_held: false,
             }),
             cx,
@@ -847,14 +840,14 @@ fn device_comparison_pending_press_does_not_apply_after_worker_completion(cx: &m
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
     visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse(".").unwrap(),
+        keystroke: gpui::Keystroke::parse("'").unwrap(),
         is_held: true,
     });
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
     visual.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse(".").unwrap(),
+        keystroke: gpui::Keystroke::parse("'").unwrap(),
     });
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
 }
@@ -916,7 +909,7 @@ fn device_comparison_numeric_draft_owns_period_while_focused_parameter_and_eq_gr
     visual.simulate_click(field.center(), Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("invalid p");
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     editor.read_with(cx, |view, cx| {
         let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&ParameterKey {
             device,
@@ -927,14 +920,14 @@ fn device_comparison_numeric_draft_owns_period_while_focused_parameter_and_eq_gr
         assert!(entity.read(cx).is_editing());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
-    // Exiting the text draft leaves the parameter control focused; `.` and `,`
-    // immediately switch A/B without clicking the device header.
+    // Exiting the text draft leaves the parameter control focused; `'`
+    // immediately toggles A/B without clicking the device header.
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
 
@@ -955,10 +948,10 @@ fn device_comparison_numeric_draft_owns_period_while_focused_parameter_and_eq_gr
         .unwrap();
     eq_ui_tests::eq_double_click(&mut visual, graph.center());
     pump_until(&editor, cx, settled);
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
 }
@@ -983,8 +976,8 @@ fn device_comparison_works_mid_drag_on_parameter_knob_without_header_selection(
 
     // Initialize Slot B at 0.0 so Slot A and Slot B hold distinct values.
     title(&mut visual, device);
-    for key in [".", ","] {
-        visual.simulate_keystrokes(key);
+    for _ in 0..2 {
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
     }
@@ -1002,8 +995,8 @@ fn device_comparison_works_mid_drag_on_parameter_knob_without_header_selection(
     visual.simulate_mouse_move(dragged, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
-    // Press `.` while STILL actively dragging the knob (mouse button held down).
-    visual.simulate_keystrokes(".");
+    // Press `'` while STILL actively dragging the knob (mouse button held down).
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, |view| {
         settled(view)
             && view
@@ -1031,7 +1024,7 @@ fn device_comparison_works_mid_drag_on_parameter_knob_without_header_selection(
     assert_eq!(balance(&editor, cx, device), 0.0);
 
     // Switching back to A from the still-focused knob reveals the committed drag value.
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::A);
     let committed_a = balance(&editor, cx, device);
@@ -1040,10 +1033,10 @@ fn device_comparison_works_mid_drag_on_parameter_knob_without_header_selection(
         "dragged balance must be committed to Slot A before switching, got {committed_a}"
     );
 
-    // Option-, from the focused knob copies Slot A to Slot B.
-    visual.simulate_keystrokes("alt-,");
+    // `;` from the focused knob copies active Slot A to Slot B.
+    visual.simulate_keystrokes(";");
     pump_until(&editor, cx, settled);
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, device), DeviceVariant::B);
     assert_eq!(balance(&editor, cx, device), committed_a);
@@ -1089,14 +1082,14 @@ fn device_comparison_title_click_and_period_in_one_dispatch_frame_targets_clicke
         );
         window.dispatch_input(
             gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse(".").unwrap(),
+                keystroke: gpui::Keystroke::parse("'").unwrap(),
                 is_held: false,
             }),
             cx,
         );
         window.dispatch_input(
             gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                keystroke: gpui::Keystroke::parse(".").unwrap(),
+                keystroke: gpui::Keystroke::parse("'").unwrap(),
             }),
             cx,
         );
@@ -1153,7 +1146,7 @@ fn device_comparison_review_dismiss_nonselected_menu_keeps_comparison_on_target(
     menu(&mut visual, device);
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(
         slot(&editor, cx, device),
@@ -2276,10 +2269,7 @@ fn auto_pan_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         title(&mut visual, device);
-        visual.simulate_keystrokes(match next {
-            DeviceVariant::A => ",",
-            DeviceVariant::B => ".",
-        });
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         auto_pan_pair(&mut visual, &editor, cx, device, next, inactive, current);
@@ -2561,7 +2551,7 @@ fn compressor_rms_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
     title(&mut visual, device);
     let before_switch =
         editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_rms_banks(
         &mut visual,
@@ -2638,10 +2628,7 @@ fn compressor_rms_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         title(&mut visual, device);
-        visual.simulate_keystrokes(match next {
-            DeviceVariant::A => ",",
-            DeviceVariant::B => ".",
-        });
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
         assert_rms_banks(&mut visual, &editor, cx, device, next, [inactive, current]);
@@ -2735,8 +2722,8 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
 
     // Initialize Slot B at baseline 0 dB so Slot A and Slot B are distinct.
     title(&mut visual, eq_device);
-    for key in [".", ","] {
-        visual.simulate_keystrokes(key);
+    for _ in 0..2 {
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
     }
@@ -2755,7 +2742,7 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
     };
 
     // 1. Adjust an EQ node via drag + release in sibling DeviceOverlaysView, then
-    //    press `.` and `,` while focus remains on the sibling EQ ResponseGraph.
+    //    press `'` while focus remains on the sibling EQ ResponseGraph.
     let start_pos = graph
         .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
         .expect("node position");
@@ -2772,7 +2759,7 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
     let adjusted_a = eq_node_gain(&editor, cx);
     assert!(adjusted_a > 2.0, "dragged EQ node must raise Slot A gain");
 
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::B);
@@ -2781,14 +2768,14 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
         eq_node_gain(&editor, cx).abs() < 0.01,
         "Slot B must keep its baseline 0 dB node"
     );
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::A);
     assert!((eq_node_gain(&editor, cx) - adjusted_a).abs() < 0.01);
 
     // 2. Select Utility so EQ's header is NOT selected, then drag the EQ node
-    //    and press `.` MID-DRAG (mouse button still held).
+    //    and press `'` MID-DRAG (mouse button still held).
     title(&mut visual, utility);
     let mid_start = graph
         .read_with(&visual, |graph, _| graph.node_position(node_id.value()))
@@ -2803,7 +2790,7 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
     visual.run_until_parked();
     assert!(graph.read_with(&visual, |graph, _| graph.is_dragging()));
 
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, |view| {
         settled(view)
             && view
@@ -2829,8 +2816,8 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
     assert!(eq_node_gain(&editor, cx).abs() < 0.01);
 
     // Switching back to A from the still-focused EQ graph reveals the committed
-    // mid-drag gain, and Option-, copies Slot A to Slot B.
-    visual.simulate_keystrokes(",");
+    // mid-drag gain, and `;` copies active Slot A to Slot B.
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     let mid_committed_a = eq_node_gain(&editor, cx);
@@ -2838,16 +2825,16 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
         mid_committed_a > adjusted_a + 1.0,
         "mid-drag EQ adjustment must commit to Slot A before switching"
     );
-    visual.simulate_keystrokes("alt-,");
+    visual.simulate_keystrokes(";");
     pump_until(&editor, cx, settled);
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::B);
     assert!((eq_node_gain(&editor, cx) - mid_committed_a).abs() < 0.01);
 
     // 3. Text input blocking: entering text edit on an EQ node numeric field
-    //    must block `,` / `.`; exiting with Escape restores immediate switching.
+    //    must block `'`; exiting with Escape restores immediate switching.
     let gain_param = node_id.parameter(NodeParameter::Gain).unwrap();
     let gain_field = visual
         .debug_bounds(Box::leak(
@@ -2861,7 +2848,7 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
         .expect("EQ node gain numeric field");
     visual.simulate_click(gain_field.center(), Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     visual.run_until_parked();
     assert_eq!(
         slot(&editor, cx, eq_device),
@@ -2870,7 +2857,7 @@ fn device_comparison_eq_node_adjustments_in_production_editor_window_root_switch
     );
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     assert_eq!(slot(&editor, cx, eq_device), DeviceVariant::A);
 }
@@ -2893,8 +2880,8 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
 
     // Initialize Slot B distinct from Slot A on Operator.
     title(&mut visual, operator);
-    for key in [".", ","] {
-        visual.simulate_keystrokes(key);
+    for _ in 0..2 {
+        visual.simulate_keystrokes("'");
         pump_until(&editor, cx, settled);
         visual.run_until_parked();
     }
@@ -2919,9 +2906,9 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
 
-    // Press `.` while STILL dragging the BarEditor (whose bubble key handler
+    // Press `'` while STILL dragging the BarEditor (whose bubble key handler
     // consumes keys during an active drag). Capture-phase A/B must take precedence.
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, |view| {
         settled(view)
             && view
@@ -2967,7 +2954,7 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
         );
     });
 
-    // Open a discrete Selector dropdown inside Operator and verify `,` switches
+    // Open a discrete Selector dropdown inside Operator and verify `'` switches
     // back to Slot A and closes the open popup cleanly.
     let wave_param = hex_lattice_contract::ParameterId::from_static(57);
     let wave_bounds = visual
@@ -2986,7 +2973,7 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
         };
         assert!(entity.read(cx).is_open());
     });
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_eq!(slot(&editor, cx, operator), DeviceVariant::A);
@@ -3064,7 +3051,7 @@ fn device_comparison_semicolon_copies_active_slot_captures_first_bank_and_respec
     // Editing A afterwards leaves the captured B snapshot intact.
     enter_compressor_mix(&mut visual, &editor, cx, device, "75%");
     title(&mut visual, device);
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_slots(cx, DeviceVariant::B, 0.25, 0.75);
@@ -3079,7 +3066,7 @@ fn device_comparison_semicolon_copies_active_slot_captures_first_bank_and_respec
 
     // Switching back to A confirms A received B's 40% value; editing A and pressing `;`
     // copies A -> B while keeping Slot A active.
-    visual.simulate_keystrokes(",");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
     assert_slots(cx, DeviceVariant::A, 0.4, 0.4);
