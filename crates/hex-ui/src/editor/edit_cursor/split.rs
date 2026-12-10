@@ -2,8 +2,27 @@
 
 use crate::editor::{EditorMode, EditorView};
 use gpui::{Context, Window};
-use hex_project::{ClipId, Command};
+use hex_project::{BeatTime, ClipId, Command, Track, TrackId};
 use hex_session::service::Request;
+
+fn track_has_crossing_clip(track: &Track, frame: u64, beat: Option<BeatTime>) -> bool {
+    track.clips().iter().any(|clip| {
+        frame > clip.start()
+            && clip
+                .start()
+                .checked_add(clip.duration())
+                .is_some_and(|end| frame < end)
+    }) || beat.is_some_and(|beat| {
+        track.midi_clips().iter().any(|clip| {
+            beat > clip.start()
+                && clip
+                    .start()
+                    .raw()
+                    .checked_add(clip.length().raw())
+                    .is_some_and(|end| beat.raw() < end)
+        })
+    })
+}
 
 impl EditorView {
     pub(in crate::editor) fn split_arrangement_clips(
@@ -51,32 +70,37 @@ impl EditorView {
         let Some(state) = &self.state else {
             return;
         };
-        if self.interaction.time_selection_project_scope {
-            let tracks: Vec<_> = state
-                .project
-                .tracks()
+        let multi_tracks: Option<Vec<TrackId>> = if self.interaction.time_selection_project_scope {
+            Some(
+                state
+                    .project
+                    .tracks()
+                    .iter()
+                    .map(|track| track.id())
+                    .collect(),
+            )
+        } else if arranger_focused
+            && self
+                .interaction
+                .time_selection
+                .is_some_and(|s| s.anchor_frame == cursor.frame && s.end_frame == cursor.frame)
+            && let Some((first, last)) = self.time_selection_track_indices()
+        {
+            let tracks: Vec<TrackId> = state.project.tracks()[first..=last]
                 .iter()
                 .map(|track| track.id())
+                .filter(|id| self.arrangement_track_visible(*id))
                 .collect();
+            (tracks.len() > 1).then_some(tracks)
+        } else {
+            None
+        };
+        if let Some(tracks) = multi_tracks {
             let beat = state.project.tempo_map().frame_to_beat(cursor.frame).ok();
-            let has_crossing_clip = state.project.tracks().iter().any(|track| {
-                track.clips().iter().any(|clip| {
-                    cursor.frame > clip.start()
-                        && clip
-                            .start()
-                            .checked_add(clip.duration())
-                            .is_some_and(|end| cursor.frame < end)
-                }) || beat.is_some_and(|beat| {
-                    track.midi_clips().iter().any(|clip| {
-                        beat > clip.start()
-                            && clip
-                                .start()
-                                .raw()
-                                .checked_add(clip.length().raw())
-                                .is_some_and(|end| beat.raw() < end)
-                    })
-                })
-            });
+            let has_crossing_clip = tracks
+                .iter()
+                .filter_map(|id| state.project.track(*id))
+                .any(|track| track_has_crossing_clip(track, cursor.frame, beat));
             if !has_crossing_clip {
                 self.error = Some("edit cursor must be inside a clip to split".into());
                 return;
