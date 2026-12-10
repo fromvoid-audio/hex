@@ -30,7 +30,7 @@ impl Plugins {
             state,
         } = target;
         let owner = destination.owner();
-        let mut retain_instrument = retains_instrument_worker(
+        let mut retain_worker = retains_instrument_worker(
             destination.is_instrument(),
             self.restore.is_some(),
             control
@@ -59,18 +59,17 @@ impl Plugins {
                     && input.upstream_chain_topology_changed(&previous, destination, device);
             }
             if input.preparing_edit() {
+                let quantum_frames = control.plugin_callback_quantum_on_control();
                 let retimed_effect = !destination.is_instrument()
                     && control
                         .status
                         .playing
                         .load(std::sync::atomic::Ordering::Acquire)
                     && input.retimes_existing_authored_effect(&previous, device);
+                let preserves_timing =
+                    input.preserves_authored_plugin_timing(&previous, device, quantum_frames);
                 changed_state = !retimed_effect
-                    && !input.same_authored_plugin_program(
-                        &previous,
-                        device,
-                        control.plugin_callback_quantum_on_control(),
-                    );
+                    && !input.same_authored_plugin_program(&previous, device, quantum_frames);
                 reintroduced =
                     self.catalog.is_some() && previous.plugin_device_bypassed(device).is_none();
                 previous.visit_plugin_devices(|old_owner, old_device, old| {
@@ -79,11 +78,15 @@ impl Plugins {
                         matched_predecessor |= same_processor;
                         changed_state |= !same_processor;
                         // Play can reach the callback after preparation has begun.
-                        // A lane-only edit can keep the existing instrument in either
-                        // transport state because its processor configuration is equal.
-                        retain_instrument |= destination.is_instrument()
-                            && old_owner == destination
-                            && same_processor;
+                        // A lane-only edit can keep the existing instrument or
+                        // effect worker in either transport state when its
+                        // processor configuration and timing budget stay equal.
+                        retain_worker |= retains_lane_edit_worker(
+                            destination.is_instrument(),
+                            old_owner == destination,
+                            same_processor,
+                            preserves_timing,
+                        );
                     }
                     Ok(())
                 })?;
@@ -146,7 +149,7 @@ impl Plugins {
             {
                 return Ok(Some(source.binding));
             }
-            let retain_source = retain_instrument
+            let retain_source = retain_worker
                 || retains_instrument_worker(
                     destination.is_instrument(),
                     false,
@@ -212,7 +215,6 @@ impl Plugins {
         let context = input.context();
         let owner = destination.owner();
         let control = output.publication.control().ok_or("native output closed")?;
-        self.extend_edit_targets(control, target, cancellation)?;
         if !fresh_source
             && !powering_on
             && self.is_device_degraded_on_control(control, context.project_generation, device)
@@ -221,6 +223,7 @@ impl Plugins {
             // unrelated project edits without tearing down healthy plugins.
             return Ok(());
         }
+        self.extend_edit_targets(control, target, desired, cancellation, options)?;
         if !fresh_source
             && !powering_on
             && self

@@ -259,6 +259,49 @@ pub(in crate::native_audio::plugins) const fn retains_instrument_worker(
     is_instrument && (restoring || playing || live_override_commit)
 }
 
+/// Whether a lane-only automation edit can retain the existing hosted worker
+/// instead of spawning a fresh worker and detaching/reopening any open VST3
+/// editor window.
+///
+/// Instruments retain on equal destination and processor configuration across
+/// transport states; effects additionally require the tempo map and loop-wrap
+/// origin budget (`preserves_timing`) to remain compatible with the existing
+/// worker epoch.
+pub(in crate::native_audio::plugins) const fn retains_lane_edit_worker(
+    is_instrument: bool,
+    same_destination: bool,
+    same_processor: bool,
+    preserves_timing: bool,
+) -> bool {
+    same_destination && same_processor && (is_instrument || preserves_timing)
+}
+
+/// Inputs to [`should_extend_edit_targets`].
+#[derive(Clone, Copy)]
+pub(in crate::native_audio::plugins) struct ExtendEditTargetsCheck {
+    pub is_instrument: bool,
+    pub preparing_edit: bool,
+    pub fresh_source: bool,
+    pub powering_on: bool,
+    pub same_dense_parameter: bool,
+    pub upstream_topology_changed: bool,
+    pub preserves_timing: bool,
+}
+
+/// Whether `extend_edit_targets` should arm newly added sparse automation
+/// parameters in-place on an existing accepted worker instead of letting
+/// `prepare_edit_source` spawn a fresh worker.
+pub(in crate::native_audio::plugins) const fn should_extend_edit_targets(
+    check: ExtendEditTargetsCheck,
+) -> bool {
+    check.preparing_edit
+        && !check.fresh_source
+        && !check.powering_on
+        && check.same_dense_parameter
+        && !check.upstream_topology_changed
+        && (check.is_instrument || check.preserves_timing)
+}
+
 pub(in crate::native_audio::plugins) const fn allows_approved_captured_state_reuse(
     retain_instrument: bool,
     preparing_edit: bool,

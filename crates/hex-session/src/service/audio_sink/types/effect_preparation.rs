@@ -197,11 +197,10 @@ impl<'a> ResidentEffectPreparation<'a> {
         Ok(selected)
     }
 
-    /// Whether the authored program can stay on its original native worker.
-    /// Effect loop activation and deactivation use the prepared origin budget
-    /// for delayed audio and partial worker quanta. Instruments also need to
-    /// preserve their transport and MIDI gate continuity.
-    pub fn same_authored_plugin_program(
+    /// Whether the tempo map and loop-wrap origin budget keep the existing
+    /// native worker epoch eligible for authored automation lane edits on
+    /// `device` (without changing processor state or dense modulation).
+    pub fn preserves_authored_plugin_timing(
         &self,
         previous: &Self,
         device: u64,
@@ -236,9 +235,22 @@ impl<'a> ResidentEffectPreparation<'a> {
                 )
             }
         };
-        self.project.tempo_map() == previous.project.tempo_map()
-            && same_loop_budget
-            && current.eq(old)
+        self.project.tempo_map() == previous.project.tempo_map() && same_loop_budget
+    }
+
+    /// Whether the authored program can stay on its original native worker.
+    /// Effect loop activation and deactivation use the prepared origin budget
+    /// for delayed audio and partial worker quanta. Instruments also need to
+    /// preserve their transport and MIDI gate continuity.
+    pub fn same_authored_plugin_program(
+        &self,
+        previous: &Self,
+        device: u64,
+        quantum_frames: Option<u16>,
+    ) -> bool {
+        self.preserves_authored_plugin_timing(previous, device, quantum_frames)
+            && authored_plugin_lanes(self.project, device)
+                .eq(authored_plugin_lanes(previous.project, device))
     }
 
     /// A pure recompile of an authored effect's time coordinates can
