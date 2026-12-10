@@ -129,18 +129,29 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
             step_leading_slide(&editor, &mut visual, device_add::ADD_SLIDE_DURATION);
 
             let meter = visual.debug_bounds(meter_sel).expect("device output meter");
-            let trigger = visual
-                .debug_bounds(trigger_sel)
-                .expect("post-meter hover trigger");
-            assert_eq!(trigger.size.width, px(device_add::ADD_TRIGGER_WIDTH));
-            assert!(
-                visual.debug_bounds(button_sel).is_none(),
-                "no separate + button should sit below the meter at rest"
-            );
-            assert!(visual.debug_bounds(highlight_sel).is_none());
-            assert!(visual.debug_bounds(slide_sel).is_none());
+            let button = if at_end {
+                // The trailing `+` bar stays always visible at rest without a hover trigger.
+                assert!(
+                    visual.debug_bounds(trigger_sel).is_none(),
+                    "last + bar should stay permanently visible rather than hidden behind a trigger"
+                );
+                assert!(visual.debug_bounds(highlight_sel).is_none());
+                assert!(visual.debug_bounds(slide_sel).is_none());
+                visual
+                    .debug_bounds(button_sel)
+                    .expect("trailing + button must be visible at rest")
+            } else {
+                let trigger = visual
+                    .debug_bounds(trigger_sel)
+                    .expect("post-meter hover trigger");
+                assert_eq!(trigger.size.width, px(device_add::ADD_TRIGGER_WIDTH));
+                assert!(
+                    visual.debug_bounds(button_sel).is_none(),
+                    "intervening + bar ahead of another device stays hidden at rest"
+                );
+                assert!(visual.debug_bounds(highlight_sel).is_none());
+                assert!(visual.debug_bounds(slide_sel).is_none());
 
-            if !at_end {
                 // Hovering the meter center itself must neither highlight nor open the add bar.
                 visual.simulate_mouse_move(meter.center(), None, Modifiers::default());
                 step_leading_slide(
@@ -174,9 +185,9 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
                     device_add::ADD_HOVER_DELAY + device_add::ADD_SLIDE_DURATION,
                 );
                 assert!(visual.debug_bounds(slide_sel).is_none());
-            }
 
-            let button = device_add::reveal_after(&editor, &mut visual, source);
+                device_add::reveal_after(&editor, &mut visual, source)
+            };
             let section = visual
                 .debug_bounds(section_sel)
                 .expect("revealed post-meter add bar section");
@@ -219,6 +230,26 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
                 assert_eq!(&added[index + 2..], &ids[index + 1..]);
                 assert!(!ids.contains(&added[index + 1]));
             });
+            if at_end {
+                // Once a new device is appended at the end, the old last `+` bar sits in
+                // front of a device and hides behind a trigger while the new last `+` stays visible.
+                let new_last = editor.read_with(&visual, |view, _| {
+                    *chain_ids(&view.state.as_ref().unwrap().project, owner)
+                        .last()
+                        .unwrap()
+                });
+                let new_last_btn: &'static str =
+                    Box::leak(format!("device-{}-add-after", new_last.value()).into_boxed_str());
+                assert!(
+                    visual.debug_bounds(trigger_sel).is_some()
+                        && visual.debug_bounds(button_sel).is_none(),
+                    "previous last + bar must hide once another device is appended after it"
+                );
+                assert!(
+                    visual.debug_bounds(new_last_btn).is_some(),
+                    "newly appended last device's + bar must stay always visible"
+                );
+            }
             editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
             pump(&editor, &mut visual);
             editor.read_with(&visual, |view, _| {

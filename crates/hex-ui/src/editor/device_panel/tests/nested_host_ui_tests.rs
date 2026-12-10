@@ -108,14 +108,14 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
     );
     let delay_meter_sel: &'static str =
         Box::leak(format!("device-{}-output-meter", delay_id.value()).into_boxed_str());
-    let delay_add_trigger_sel: &'static str =
-        Box::leak(format!("device-{}-add-after-trigger", delay_id.value()).into_boxed_str());
+    let delay_add_sel: &'static str =
+        Box::leak(format!("device-{}-add-after", delay_id.value()).into_boxed_str());
     let delay_marker_sel: &'static str =
         Box::leak(format!("device-nested-marker-{}", delay_id.value()).into_boxed_str());
     let delay_parent_depth_sel: &'static str =
         Box::leak(format!("device-nested-parent-{}-depth-1", vector_id.value()).into_boxed_str());
     assert!(visual.debug_bounds(delay_meter_sel).is_some());
-    assert!(visual.debug_bounds(delay_add_trigger_sel).is_some());
+    assert!(visual.debug_bounds(delay_add_sel).is_some());
     assert!(visual.debug_bounds(delay_marker_sel).is_some());
     assert!(visual.debug_bounds(delay_parent_depth_sel).is_some());
     let housing = visual

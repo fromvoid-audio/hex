@@ -447,7 +447,9 @@ pub(in crate::editor) fn render_track(
     });
     let mut local_index = 0;
     let mut source_housing: Option<Vec<gpui::AnyElement>> = None;
+    let node_count = nodes.len();
     for (physical_index, node) in nodes.into_iter().enumerate() {
+        let is_last = physical_index + 1 == node_count && proposed != Some(node_count);
         if proposed == Some(physical_index) {
             if let Some(group) = source_housing.take() {
                 chain = chain.children([finish_source_housing(active_theme, group)]);
@@ -526,8 +528,13 @@ pub(in crate::editor) fn render_track(
                 chain_window::spacer(device.id(), width)
             };
             let card = if mounted {
-                let after =
-                    device_add::after_device_section(view, window.as_deref(), cx, device.id());
+                let after = device_add::after_device_section(
+                    view,
+                    window.as_deref(),
+                    cx,
+                    device.id(),
+                    is_last,
+                );
                 div()
                     .h(px(DEVICE_FRAME_HEIGHT))
                     .flex()
@@ -575,8 +582,9 @@ pub(in crate::editor) fn render_track(
                 render_effect(view, window.as_deref(), cx, track_id, device)
             }
         };
-        let after_slot = (class != NativeDeviceClass::MidiProcessor)
-            .then(|| device_add::after_device_section(view, window.as_deref(), cx, device.id()));
+        let after_slot = (class != NativeDeviceClass::MidiProcessor).then(|| {
+            device_add::after_device_section(view, window.as_deref(), cx, device.id(), is_last)
+        });
         let focus = view.device_panel.chain_window.focus(device.id(), cx);
         let card = render_device_card_target(
             view,
