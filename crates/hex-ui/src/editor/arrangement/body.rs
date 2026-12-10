@@ -595,97 +595,9 @@ impl EditorView {
                 );
             }
         }
-        if matches!(
-            self.audible_clip_move_position(),
-            Some((
-                hex_session::service::ClipMovePreviewDestination::NewTrack { .. },
-                _
-            ))
-        ) {
-            let entity = cx.entity();
-            body = body.child(
-                div()
-                    .debug_selector(|| "new-track-audition-audible-marker".into())
-                    .absolute()
-                    .inset_0()
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |_, _, window, cx| {
-                                let Some((x, y)) = entity.read(cx).new_track_audible_marker()
-                                else {
-                                    return;
-                                };
-                                let top = entity
-                                    .read(cx)
-                                    .timeline_caches
-                                    .arrangement_bounds
-                                    .map_or(y, |bounds| bounds.top);
-                                let marker_top = (y - 12.0).max(top);
-                                let paint_theme = theme::ActiveTheme::get(cx);
-                                let bg_color =
-                                    theme::color_in(paint_theme, theme::PaletteRole::Background);
-                                let shaped = cached_audible_badge(window, bg_color);
-                                window.paint_quad(gpui::fill(
-                                    gpui::Bounds::new(
-                                        point(px(x), px(marker_top)),
-                                        gpui::size(px(1.0), px(12.0)),
-                                    ),
-                                    rgb(theme::color_in(paint_theme, theme::PaletteRole::Primary)),
-                                ));
-                                window.paint_quad(gpui::fill(
-                                    gpui::Bounds::new(
-                                        point(px(x + 2.0), px(marker_top)),
-                                        gpui::size(shaped.width + px(4.0), px(12.0)),
-                                    ),
-                                    rgb(theme::color_in(paint_theme, theme::PaletteRole::Primary)),
-                                ));
-                                let _ = shaped.paint(
-                                    point(px(x + 4.0), px(marker_top)),
-                                    px(10.0),
-                                    window,
-                                    cx,
-                                );
-                            },
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
-            );
-        }
         body.children(
             self.time_selection_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),
         )
     }
-}
-
-fn cached_audible_badge(window: &mut Window, bg_color: u32) -> std::rc::Rc<gpui::ShapedLine> {
-    use std::{cell::RefCell, rc::Rc};
-    thread_local! {
-        static CACHE: RefCell<Option<(u32, Rc<gpui::ShapedLine>)>> = const { RefCell::new(None) };
-    }
-    CACHE.with(|cache| {
-        if let Some((cached_bg, shaped)) = cache.borrow().as_ref()
-            && *cached_bg == bg_color
-        {
-            return Rc::clone(shaped);
-        }
-        let text = theme::text("audible");
-        let text_run = gpui::TextRun {
-            len: text.len(),
-            font: gpui::font(theme::FONT_FAMILY),
-            color: rgb(bg_color).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let shaped = Rc::new(
-            window
-                .text_system()
-                .shape_line(text, px(10.0), &[text_run], None),
-        );
-        *cache.borrow_mut() = Some((bg_color, Rc::clone(&shaped)));
-        shaped
-    })
 }

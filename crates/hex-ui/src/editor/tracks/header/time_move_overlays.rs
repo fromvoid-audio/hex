@@ -148,45 +148,4 @@ impl EditorView {
         }
         out
     }
-
-    pub(super) fn audible_clip_move_marker(
-        &self,
-        theme: impl theme::ThemeSource,
-        track_id: hex_project::TrackId,
-        viewport: Viewport,
-        scale_factor: f32,
-    ) -> Option<Div> {
-        let theme = theme.active_theme();
-        if self
-            .interaction
-            .applied_clip_preview
-            .is_none_or(|(_, applied)| applied.destination.existing_track() != Some(track_id))
-        {
-            return None;
-        }
-        let (_, frame) = self.audible_clip_move_anchor()?;
-        let position = viewport.fraction(frame)?;
-        Some(
-            div()
-                .debug_selector(|| "clip-audition-audible-marker".into())
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(position))
-                .w(px(1.0 / scale_factor.max(1.0)))
-                .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
-                .child(
-                    div()
-                        .debug_selector(|| "clip-audition-audible-label".into())
-                        .absolute()
-                        .left(px(2.0))
-                        .top_0()
-                        .px_1()
-                        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
-                        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Background)))
-                        .text_xs()
-                        .child(theme::text("audible")),
-                ),
-        )
-    }
 }

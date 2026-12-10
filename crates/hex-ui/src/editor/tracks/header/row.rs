@@ -295,11 +295,6 @@ impl EditorView {
             move_display.as_ref(),
             overlay_timeline,
         ));
-        if let Some(marker) =
-            self.audible_clip_move_marker(active_theme, track_id, viewport, scale_factor)
-        {
-            clip_area = clip_area.child(marker);
-        }
         clip_area = clip_area
             .on_drop(cx.listener(move |view, drag: &ClipDrag, window, cx| {
                 view.drop_clip(drag, track_id, window, cx);
