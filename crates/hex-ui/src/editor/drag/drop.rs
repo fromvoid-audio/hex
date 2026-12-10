@@ -205,7 +205,8 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            if self.persistence.drag_bounce_held {
+            if self.any_drag_bounce_active() {
+                self.take_merge_bounce_drag();
                 self.error = Some("bounce drop needs an existing track".into());
                 clear(self);
                 cx.notify();
@@ -271,14 +272,21 @@ impl EditorView {
             cx.notify();
             return;
         }
+        let is_noop_drop = is_noop(drag, &drop_state);
+        let source = std::sync::Arc::clone(&state.project);
         drag.destination
             .set(Some(ClipDropDestination::ExistingTrack(target_track)));
+        if self.take_merge_bounce_drag() {
+            self.drop_clip_merge_bounce(drag, target_track, preview);
+            cx.notify();
+            return;
+        }
         if std::mem::take(&mut self.persistence.drag_bounce_held) {
             self.drop_clip_bounce(drag, target_track, preview);
             cx.notify();
             return;
         }
-        if is_noop(drag, &drop_state) {
+        if is_noop_drop {
             clear(self);
             return;
         }
@@ -306,7 +314,6 @@ impl EditorView {
         // Input capture ends here. Keep the frozen destination for moves AND
         // copies until the shared receipt observes this edit's real terminal.
         drag.preview.set(Some(preview));
-        let source = std::sync::Arc::clone(&state.project);
         self.sync_held_clip_move_audition();
         let defer = self.clip_move_must_defer();
         self.finish_held_clip_move_audition();

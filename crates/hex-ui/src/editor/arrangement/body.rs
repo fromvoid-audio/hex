@@ -303,7 +303,8 @@ impl EditorView {
                                 cx.notify();
                                 return true;
                             }
-                            let move_started = !event.modifiers.shift
+                            let move_started = (!event.modifiers.shift
+                                || view.merge_bounce_armed_before_drag())
                                 && (view.begin_main_time_range_move_gesture(x, y)
                                     || view.begin_time_range_move_gesture(x, y));
                             let started = if move_started {

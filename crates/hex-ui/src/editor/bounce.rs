@@ -2,15 +2,23 @@
 //! Plain `b` bounces the selection to new tracks and deactivates the bounced
 //! sources in the same adoption edit, matching contextual `c`/`0`; `cmd-b`
 //! bounces to new tracks while retaining the originals unmuted.
-//! Shift selects one mixed bounce for a time range with either shortcut.
+//! Shift selects one mixed bounce for a time range with either shortcut;
+//! holding `shift-b` before or during an Arrangement clip or time-selection
+//! drag merges the dragged sources into the drop target track (baking the
+//! target track in place and muting the dragged sources), while a quick tap
+//! without dragging still runs the ordinary mixed bounce on release.
 //! `b` held at the release of an Arrangement clip drag drops a bounce of the
 //! dragged clips at the drop position instead of moving them.
-use super::{EditorMode, EditorView, drag::ClipDrag, drag::DropPreview};
+use super::{EditorMode, EditorView, domains::MergeBounceHold, drag::ClipDrag, drag::DropPreview};
 use gpui::{KeyUpEvent, Window};
-use hex_project::{BounceAdoption, BounceDrop, BounceTarget, TrackId};
+use hex_project::{BounceAdoption, BounceDrop, BounceMergeSource, BounceTarget, TrackId};
 use hex_session::service::{Event, ExportControl, Request};
 
 const DRAG_BOUNCE_HINT: &str = "b held · drop bounces the dragged clips · release b to move";
+const SHIFT_B_HOLD_HINT: &str =
+    "shift+b held · drag clips or time selection into a track to merge · release to bounce";
+const DRAG_MERGE_BOUNCE_HINT: &str =
+    "shift+b held · drop merges into target track · release to move";
 
 struct PlannedBounceDisplay {
     revision: u64,
@@ -42,21 +50,30 @@ impl PendingBounceDrop {
 }
 
 impl EditorView {
+    fn active_bounce_busy_error(&self) -> Option<&'static str> {
+        self.persistence.bounce_control.as_ref().map(|control| {
+            if control.is_cancelled() {
+                "wait for bounce cancellation to finish"
+            } else {
+                super::bounce_lock::BOUNCE_ALREADY_ACTIVE_ERROR
+            }
+        })
+    }
+
+    fn clear_merge_bounce_hint(&mut self) {
+        if self.status == SHIFT_B_HOLD_HINT || self.status == DRAG_MERGE_BOUNCE_HINT {
+            self.status.clear();
+        }
+    }
+
     /// `b` during a held Arrangement clip drag arms a bounce drop instead of
     /// bouncing the selection. Returns false outside a drag.
     pub(super) fn arm_drag_bounce(&mut self) -> bool {
         if self.interaction.active_clip_drag.is_none() {
             return false;
         }
-        if let Some(control) = self.persistence.bounce_control.as_ref() {
-            self.error = Some(
-                if control.is_cancelled() {
-                    "wait for bounce cancellation to finish"
-                } else {
-                    super::bounce_lock::BOUNCE_ALREADY_ACTIVE_ERROR
-                }
-                .into(),
-            );
+        if let Some(error) = self.active_bounce_busy_error() {
+            self.error = Some(error.into());
             return true;
         }
         if !self.persistence.drag_bounce_held {
@@ -75,6 +92,217 @@ impl EditorView {
             self.status.clear();
         }
         true
+    }
+
+    pub(super) fn merge_bounce_armed_before_drag(&self) -> bool {
+        self.persistence.merge_bounce_hold == MergeBounceHold::ArmedBeforeDrag
+    }
+
+    pub(super) fn merge_bounce_drag_active(&self) -> bool {
+        self.persistence.merge_bounce_hold == MergeBounceHold::ActiveInDrag
+    }
+
+    pub(super) fn any_drag_bounce_active(&self) -> bool {
+        self.persistence.drag_bounce_held || self.merge_bounce_drag_active()
+    }
+
+    pub(super) fn activate_merge_bounce_for_drag(&mut self) {
+        if self.persistence.merge_bounce_hold == MergeBounceHold::ArmedBeforeDrag {
+            self.persistence.merge_bounce_hold = MergeBounceHold::ActiveInDrag;
+            self.status = DRAG_MERGE_BOUNCE_HINT.into();
+        }
+    }
+
+    pub(super) fn disarm_merge_bounce_in_drag(&mut self) {
+        let _ = self.take_merge_bounce_drag();
+    }
+
+    pub(super) fn take_merge_bounce_drag(&mut self) -> bool {
+        if self.persistence.merge_bounce_hold == MergeBounceHold::ActiveInDrag {
+            self.persistence.merge_bounce_hold = MergeBounceHold::Consumed;
+            self.clear_merge_bounce_hint();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn cancel_merge_bounce_hold(&mut self, clear_to_idle: bool) -> bool {
+        let active = matches!(
+            self.persistence.merge_bounce_hold,
+            MergeBounceHold::ArmedBeforeDrag | MergeBounceHold::ActiveInDrag
+        );
+        if clear_to_idle {
+            self.persistence.merge_bounce_hold = MergeBounceHold::Idle;
+        } else if active {
+            self.persistence.merge_bounce_hold = MergeBounceHold::Consumed;
+        }
+        if active {
+            self.clear_merge_bounce_hint();
+            self.refresh_time_range_move_preview();
+            self.sync_held_clip_move_audition();
+        }
+        active
+    }
+
+    /// `shift-b` key-down: arms merge-into immediately during an active clip or
+    /// time-range drag, or enters `ArmedBeforeDrag` outside a drag so holding
+    /// `shift-b` before dragging merges on drop while a quick tap still runs
+    /// normal merged bounce on release.
+    pub(super) fn handle_shift_b_down(&mut self, window: &Window) {
+        if self.mode != EditorMode::Arrangement
+            || !self.focus.is_focused(window)
+            || self.recording.computer_keyboard.enabled
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.has_blocking_overlay()
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            return;
+        }
+        if self.persistence.merge_bounce_hold != MergeBounceHold::Idle {
+            return;
+        }
+        if let Some(error) = self.active_bounce_busy_error() {
+            self.error = Some(error.into());
+            return;
+        }
+        if self.interaction.active_clip_drag.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+        {
+            self.persistence.drag_bounce_held = false;
+            self.persistence.merge_bounce_hold = MergeBounceHold::ActiveInDrag;
+            self.status = DRAG_MERGE_BOUNCE_HINT.into();
+            self.cancel_held_clip_move_audition();
+            self.refresh_time_range_move_preview();
+        } else {
+            self.persistence.merge_bounce_hold = MergeBounceHold::ArmedBeforeDrag;
+            self.status = SHIFT_B_HOLD_HINT.into();
+        }
+    }
+
+    pub(super) fn merge_bounce_key_up(&mut self, event: &KeyUpEvent, window: &Window) -> bool {
+        if event.keystroke.key != "b" {
+            return false;
+        }
+        match std::mem::take(&mut self.persistence.merge_bounce_hold) {
+            MergeBounceHold::Idle => false,
+            MergeBounceHold::ArmedBeforeDrag => {
+                self.clear_merge_bounce_hint();
+                self.bounce_arrangement_selection(window, true, true);
+                true
+            }
+            MergeBounceHold::ActiveInDrag => {
+                self.clear_merge_bounce_hint();
+                self.refresh_time_range_move_preview();
+                self.sync_held_clip_move_audition();
+                true
+            }
+            MergeBounceHold::Consumed => {
+                self.clear_merge_bounce_hint();
+                true
+            }
+        }
+    }
+
+    /// Validate and submit a held-`shift-b` clip drop merging dragged clips into
+    /// `target_track` (baking `target_track` in place and muting dragged clips).
+    pub(super) fn drop_clip_merge_bounce(
+        &mut self,
+        drag: &ClipDrag,
+        target_track: TrackId,
+        preview: DropPreview,
+    ) {
+        self.clear_merge_bounce_hint();
+        let Some(state) = &self.state else {
+            self.retire_active_clip_drag();
+            return;
+        };
+        let clips = {
+            let group = drag.group.borrow();
+            if group.ids.len() > 1 {
+                group.ids.clone()
+            } else {
+                vec![drag.clip]
+            }
+        };
+        let source = BounceMergeSource::Clips {
+            clips,
+            anchor: drag.clip,
+            position: super::drag::group_position(preview.position),
+        };
+        if let Err(reason) = state.project.plan_merge_into_bounce(&source, target_track) {
+            self.error = Some(reason.to_string().into());
+            self.retire_active_clip_drag();
+            return;
+        }
+        self.cancel_held_clip_move_audition();
+        // Input capture ends here; the bounce gate refuses while a drag is held.
+        let Some(active) = self.interaction.active_clip_drag.take() else {
+            return;
+        };
+        active.copy_modifier.set(true);
+        active.preview.set(Some(preview));
+        let target = BounceTarget::MergeInto {
+            source,
+            target: target_track,
+        };
+        match self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks) {
+            BounceStart::Started(control) => {
+                self.persistence.pending_bounce_drop = Some(PendingBounceDrop {
+                    drag: active,
+                    control,
+                    cursor_epoch: self.interaction.selection_intent_epoch,
+                });
+            }
+            BounceStart::Rejected => active.retire(),
+        }
+    }
+
+    /// Validate and submit a held-`shift-b` time-selection drop merging the
+    /// dragged time range into `target_track` at `start`.
+    pub(super) fn drop_time_range_merge_bounce(
+        &mut self,
+        range: hex_project::TimeRange,
+        target_track: TrackId,
+        start: u64,
+    ) {
+        self.clear_merge_bounce_hint();
+        self.reconcile_arrangement_focus();
+        let Some(state) = &self.state else {
+            return;
+        };
+        let (range, expand_groups) = match self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .filter_bounce_time_range(&state.project, range, true)
+        {
+            Ok(BounceTarget::MergedRange {
+                range,
+                expand_groups,
+            }) => (range, expand_groups),
+            Ok(_) => {
+                self.error = Some("select an arrangement time range to merge into a track".into());
+                return;
+            }
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return;
+            }
+        };
+        let source = BounceMergeSource::Range {
+            range,
+            expand_groups,
+            start,
+        };
+        let target = BounceTarget::MergeInto {
+            source,
+            target: target_track,
+        };
+        self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks);
     }
 
     pub(super) fn pending_bounce_drag(&self) -> Option<&ClipDrag> {
@@ -292,7 +520,7 @@ impl EditorView {
             .validate_bounce_adoption(target, in_place, adoption)
             .and_then(|()| state.project.plan_arrangement_bounce(target, in_place))
             .map_err(|reason| reason.to_string())?;
-        let in_place_display = (in_place && target.is_whole_track())
+        let in_place_display = (in_place && (target.is_whole_track() || target.is_merge_into()))
             .then(|| {
                 super::bounce_visual::InPlaceBounceDisplay::from_plan(
                     self.project_generation,
@@ -652,6 +880,9 @@ mod tests {
                 editor.read_with(&visual, |view, _| view.normalized_time_selection().unwrap());
             assert_eq!(range.tracks(), tracks);
             visual.simulate_keystrokes(if mute { "shift-b" } else { "cmd-shift-b" });
+            if mute {
+                b_up(&mut visual);
+            }
             pump(&editor, &mut visual);
             let after = editor.read_with(&visual, |view, _| {
                 assert!(view.error.is_none(), "{:?}", view.error);
@@ -1576,6 +1807,9 @@ mod tests {
             let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
             assert!(range.start() < 48_000 && range.end() > 48_000);
             visual.simulate_keystrokes(if mute { "shift-b" } else { "cmd-shift-b" });
+            if mute {
+                b_up(&mut visual);
+            }
             pump(&editor, &mut visual);
 
             let visible_range = TimeRange::new(vec![t0, t2], range.start(), range.end()).unwrap();
@@ -1775,6 +2009,7 @@ mod tests {
         let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
         assert!(range.start() < 48_000 && range.end() > 48_000);
         visual.simulate_keystrokes("shift-b");
+        b_up(&mut visual);
         pump(&editor, &mut visual);
 
         editor.read_with(&visual, |v, _| {
@@ -2506,5 +2741,312 @@ mod tests {
                 .debug_bounds(sel(format!("bounce-range-overlay-{}", track1.value())))
                 .is_none()
         );
+    }
+
+    #[gpui::test]
+    fn held_shift_b_clip_drag_merges_into_target_track_bakes_devices_and_mutes_source(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, audio, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let (source_track, target_track) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            (p.tracks()[0].id(), p.tracks()[1].id())
+        });
+
+        // Give target_track an effect device and non-unity gain so we verify
+        // in-place baking removes devices while keeping target_track's live mixer.
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::TrackCommand::Gain {
+                    track: target_track,
+                    gain: 0.5,
+                }),
+            )));
+            assert!(
+                v.enqueue(hex_session::service::Request::Edit(
+                    hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
+                        track: target_track,
+                        before: None,
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Effect,
+                            hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    }),
+                ))
+            );
+        });
+        pump(&editor, &mut visual);
+        let before = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.track(target_track).unwrap().devices().len(), 1);
+            assert_eq!(p.track(target_track).unwrap().gain(), 0.5);
+            p.snapshot()
+        });
+
+        // Test BOTH hold-before-drag (`hold_first = true`) and mid-drag (`hold_first = false`).
+        for hold_first in [true, false] {
+            if hold_first {
+                visual.simulate_keystrokes("shift-b");
+                visual.run_until_parked();
+                editor.read_with(&visual, |v, _| {
+                    assert!(v.merge_bounce_armed_before_drag());
+                    assert!(
+                        v.persistence.bounce_control.is_none(),
+                        "holding shift-b must wait for release or drag"
+                    );
+                });
+            }
+            let release = hover_drag(&mut visual, audio, target_track);
+            if !hold_first {
+                visual.simulate_keystrokes("shift-b");
+                visual.run_until_parked();
+            }
+            editor.read_with(&visual, |v, _| {
+                assert!(v.merge_bounce_drag_active());
+                assert_eq!(v.status, super::DRAG_MERGE_BOUNCE_HINT);
+            });
+
+            visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            // Simulate key-repeat and key-up after drop: must not error or double-bounce.
+            visual.simulate_keystrokes("shift-b");
+            b_up(&mut visual);
+            pump(&editor, &mut visual);
+
+            editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_none(), "hold_first={hold_first}: {:?}", v.error);
+                assert_eq!(
+                    v.persistence.merge_bounce_hold,
+                    crate::editor::domains::MergeBounceHold::Idle
+                );
+                let p = &v.state.as_ref().unwrap().project;
+                assert_eq!(p.tracks().len(), 2, "must merge into existing target track");
+                let baked = p.track(target_track).unwrap();
+                assert!(baked.devices().is_empty(), "target devices must be baked");
+                assert_eq!(baked.gain(), 0.5, "target live mixer gain must stay live");
+                assert_eq!(baked.clips().len(), 1);
+                assert!(
+                    !p.clip(audio).unwrap().active(),
+                    "dragged source clip must be muted"
+                );
+                assert_eq!(p.track(source_track).unwrap().clips().len(), 1);
+            });
+
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(
+                    v.state.as_ref().unwrap().project.snapshot().tracks,
+                    before.tracks
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn held_shift_b_time_selection_drag_merges_into_target_track_and_mutes_source_range(
+        cx: &mut TestAppContext,
+    ) {
+        for hold_first in [true, false] {
+            let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.run_until_parked();
+            let (source_track, target_track) = editor.update(&mut visual, |v, cx| {
+                v.viewport = Some(crate::editor::viewport::Viewport {
+                    start: 0,
+                    length: 96_000,
+                });
+                cx.notify();
+                let p = &v.state.as_ref().unwrap().project;
+                (p.tracks()[0].id(), p.tracks()[1].id())
+            });
+            visual.run_until_parked();
+
+            editor.update(&mut visual, |v, _| {
+                assert!(
+                    v.enqueue(hex_session::service::Request::Edit(
+                        hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
+                            track: target_track,
+                            before: None,
+                            state: hex_engine::default_native_device_state_for_class(
+                                hex_engine::NativeDeviceClass::Effect,
+                                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                            )
+                            .unwrap(),
+                        }),
+                    ))
+                );
+            });
+            pump(&editor, &mut visual);
+            let before =
+                editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+
+            // Select a time range covering the active audio clip on source_track.
+            let src_lane = visual
+                .debug_bounds(Box::leak(
+                    format!("arrangement-lane-{}", source_track.value()).into_boxed_str(),
+                ))
+                .expect("source lane");
+            let dst_lane = visual
+                .debug_bounds(Box::leak(
+                    format!("arrangement-lane-{}", target_track.value()).into_boxed_str(),
+                ))
+                .expect("target lane");
+            let sel_from = gpui::point(src_lane.origin.x + gpui::px(2.0), src_lane.center().y);
+            let sel_to = gpui::point(
+                src_lane.origin.x + src_lane.size.width * 0.5,
+                src_lane.center().y,
+            );
+            visual.simulate_mouse_down(sel_from, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(sel_to, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(sel_to, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            let range = editor.read_with(&visual, |v, _| {
+                let range = v.normalized_time_selection().unwrap();
+                assert_eq!(range.tracks(), &[source_track]);
+                assert_eq!(
+                    v.state
+                        .as_ref()
+                        .unwrap()
+                        .project
+                        .time_range_has_active_clips(&range)
+                        .unwrap(),
+                    Some(true),
+                    "source time selection must overlap active audio before merge"
+                );
+                range
+            });
+
+            let grab = gpui::point(
+                src_lane.origin.x + src_lane.size.width * 0.25,
+                src_lane.origin.y + gpui::px(6.0),
+            );
+            let drop_pt = gpui::point(
+                dst_lane.origin.x + dst_lane.size.width * 0.4,
+                dst_lane.center().y,
+            );
+            let mods = if hold_first {
+                visual.simulate_keystrokes("shift-b");
+                visual.run_until_parked();
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                }
+            } else {
+                Modifiers::default()
+            };
+            visual.simulate_mouse_down(grab, MouseButton::Left, mods);
+            visual.simulate_mouse_move(drop_pt, MouseButton::Left, mods);
+            visual.run_until_parked();
+            if !hold_first {
+                visual.simulate_keystrokes("shift-b");
+                visual.run_until_parked();
+            }
+            editor.read_with(&visual, |v, _| {
+                assert!(
+                    v.merge_bounce_drag_active(),
+                    "shift-b time-range drag must activate merge-into drag (hold_first={hold_first})"
+                );
+                let gesture = v.interaction.time_range_move_gesture.as_ref().unwrap();
+                assert_eq!(
+                    gesture.preview_existing_tracks(),
+                    Some((target_track, target_track)),
+                    "merge-into time-range drag must preview a single target track (hold_first={hold_first})"
+                );
+            });
+
+            visual.simulate_mouse_up(drop_pt, MouseButton::Left, mods);
+            b_up(&mut visual);
+            pump(&editor, &mut visual);
+
+            editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_none(), "{:?}", v.error);
+                let p = &v.state.as_ref().unwrap().project;
+                assert_eq!(p.tracks().len(), 2);
+                let baked = p.track(target_track).unwrap();
+                assert!(baked.devices().is_empty(), "target devices must be baked");
+                assert_eq!(baked.clips().len(), 1);
+                assert_eq!(
+                    p.time_range_has_active_clips(&range).unwrap(),
+                    Some(false),
+                    "dragged source time range must be muted (hold_first={hold_first})"
+                );
+            });
+
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(
+                    v.state.as_ref().unwrap().project.snapshot().tracks,
+                    before.tracks
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn shift_b_merge_drag_escape_cancels_hold_and_same_track_drop_refuses_cleanly(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, audio, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let source_track = editor.read_with(&visual, |v, _| {
+            v.state.as_ref().unwrap().project.tracks()[0].id()
+        });
+        let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+
+        // Escape cancels an armed shift-b hold so releasing `b` does not fire a bounce.
+        visual.simulate_keystrokes("shift-b");
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| assert!(v.merge_bounce_armed_before_drag()));
+        visual.simulate_keystrokes("escape");
+        b_up(&mut visual);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(!v.merge_bounce_armed_before_drag());
+            assert!(v.persistence.bounce_control.is_none());
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                before.tracks
+            );
+        });
+
+        // Dropping a shift-b clip drag back onto its own source track refuses cleanly.
+        let src_lane = visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-lane-{}", source_track.value()).into_boxed_str(),
+            ))
+            .expect("source lane");
+        let clip_rect = visual
+            .debug_bounds(Box::leak(
+                format!("clip-drag-surface-{}", audio.value()).into_boxed_str(),
+            ))
+            .expect("audio clip surface");
+        let grab = clip_rect.center();
+        let same_track_pt = gpui::point(src_lane.origin.x + src_lane.size.width * 0.5, grab.y);
+        visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(same_track_pt, MouseButton::Left, Modifiers::default());
+        visual.simulate_keystrokes("shift-b");
+        visual.run_until_parked();
+        visual.simulate_mouse_up(same_track_pt, MouseButton::Left, Modifiers::default());
+        b_up(&mut visual);
+        pump(&editor, &mut visual);
+
+        editor.read_with(&visual, |v, _| {
+            assert!(
+                v.error.is_some(),
+                "same-track merge-into drop must report a refusal"
+            );
+            assert!(v.interaction.active_clip_drag.is_none());
+            assert!(!v.merge_bounce_drag_active());
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                before.tracks
+            );
+        });
     }
 }

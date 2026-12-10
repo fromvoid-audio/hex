@@ -271,6 +271,7 @@ impl EditorView {
     pub(in crate::editor) fn retire_active_clip_drag(&mut self) -> bool {
         self.cancel_held_clip_move_audition();
         self.persistence.drag_bounce_held = false;
+        self.disarm_merge_bounce_in_drag();
         let Some(drag) = self.interaction.active_clip_drag.take() else {
             return false;
         };
@@ -334,6 +335,7 @@ impl EditorView {
             .as_ref()
             .map(|s| std::sync::Arc::clone(&s.project));
         self.interaction.active_clip_drag = Some(drag.clone());
+        self.activate_merge_bounce_for_drag();
         self.browser.active_audio_drag = None;
     }
 
@@ -344,7 +346,7 @@ impl EditorView {
             return false;
         };
         let eligible = self.mode == EditorMode::Arrangement
-            && !self.persistence.drag_bounce_held
+            && !self.any_drag_bounce_active()
             && self
                 .audio_status()
                 .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))

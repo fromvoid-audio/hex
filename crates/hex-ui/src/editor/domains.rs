@@ -225,6 +225,21 @@ pub(in crate::editor) struct SettingsState {
     pub(in crate::editor) tuning: tuning::TuningState,
 }
 
+/// State of a held `shift-b` gesture for merge-into bounce.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::editor) enum MergeBounceHold {
+    #[default]
+    Idle,
+    /// `shift-b` pressed outside a drag; releasing without dragging runs
+    /// ordinary merged bounce, while starting a drag promotes to `ActiveInDrag`.
+    ArmedBeforeDrag,
+    /// `shift-b` is active during an in-progress clip or time-range drag;
+    /// dropping onto an existing track runs `BounceTarget::MergeInto`.
+    ActiveInDrag,
+    /// A merge-into drop already consumed this `shift-b` hold; wait for key-up.
+    Consumed,
+}
+
 /// Project open/save, export, bounce, batch import, close, and update workflow state.
 #[derive(Default)]
 pub(in crate::editor) struct PersistenceState {
@@ -246,6 +261,7 @@ pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) bounce_lock: Option<super::bounce_lock::BounceLock>,
     /// `b` is held during the active Arrangement clip drag; release bounces.
     pub(in crate::editor) drag_bounce_held: bool,
+    pub(in crate::editor) merge_bounce_hold: MergeBounceHold,
     pub(in crate::editor) pending_bounce_drop: Option<super::bounce::PendingBounceDrop>,
     pub(in crate::editor) export_control: Option<hex_session::service::ExportControl>,
     pub(in crate::editor) export_progress: Option<hex_session::service::ExportProgress>,

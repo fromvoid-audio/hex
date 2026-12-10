@@ -548,6 +548,7 @@ impl EditorView {
             if view.cancel_loop_rail_gesture()
                 | view.cancel_locked_play_start_drag()
                 | view.cancel_focal_transient()
+                | view.cancel_merge_bounce_hold(true)
             {
                 cx.defer_in(window, |_, _, cx| cx.notify());
             }
