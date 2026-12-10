@@ -69,7 +69,7 @@ impl EditorView {
         self.interaction.locked_play_start_drag.is_some()
     }
 
-    pub(super) fn ruler_locked_play_start_drag_active(&self) -> bool {
+    pub(in crate::editor) fn ruler_locked_play_start_drag_active(&self) -> bool {
         self.interaction.locked_play_start_drag.is_some_and(|drag| {
             matches!(drag.kind, LockedPlayStartDragKind::RulerPlace { .. })
                 && self.locked_play_start_drag_valid(drag)
@@ -449,7 +449,7 @@ impl EditorView {
                 .is_some_and(|bounds| bounds.contains(&position))
     }
 
-    pub(super) fn lock_play_start(
+    pub(in crate::editor) fn lock_play_start(
         &mut self,
         clip_editor_start: Option<u64>,
         cx: &mut Context<Self>,

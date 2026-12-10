@@ -421,6 +421,78 @@ fn empty_arrangement_space_matches_a_scrolled_zoomed_lane_and_keeps_selection(
 }
 
 #[gpui::test]
+fn empty_arrangement_press_places_cursor_on_mouse_down_across_rapid_and_jittery_clicks(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::bind_editor_keys);
+    let (project, first, last, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let (lane, last_row) = editor.read_with(&visual, |view, _| {
+        (
+            view.timeline_caches.drag_lanes[&first],
+            view.painted_track_drop_lane(last).unwrap(),
+        )
+    });
+    let body = visual.debug_bounds("arrangement-content").unwrap();
+    let tail_y = (px(last_row.top + last_row.height) + body.bottom()) / 2.0;
+
+    // Mouse-down alone (before mouse-up) places the project cursor immediately.
+    let first_press = point(px(lane.left + lane.width * 0.25), tail_y);
+    visual.simulate_mouse_down(first_press, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let first_frame = editor.read_with(&visual, |view, _| {
+        view.project_point_cursor()
+            .expect("empty space press must place cursor on mouse-down")
+            .frame
+    });
+    assert!(visual.debug_bounds("project-edit-cursor-line").is_some());
+    assert!(visual.debug_bounds("time-marker-top-start").is_some());
+    assert!(visual.debug_bounds("time-marker-bottom-start").is_some());
+
+    // A slight pointer slip (> POINT_CLICK_SLOP_PX) that stays on the same
+    // snapped beat before release preserves the placed cursor instead of dropping it.
+    let jittered = point(first_press.x + px(3.0), first_press.y + px(2.0));
+    visual.simulate_mouse_move(jittered, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(jittered, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.project_point_cursor().map(|c| c.frame),
+            Some(first_frame)
+        );
+        assert!(view.interaction.time_selection.is_none());
+    });
+
+    // Rapid second press (click_count == 2) repositions immediately on mouse-down.
+    let second_press = point(px(lane.left + lane.width * 0.62), tail_y);
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: second_press,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.run_until_parked();
+    let second_frame = editor.read_with(&visual, |view, _| {
+        view.project_point_cursor()
+            .expect("rapid second press must place cursor immediately")
+            .frame
+    });
+    assert_ne!(second_frame, first_frame);
+    visual.simulate_mouse_up(second_press, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.project_point_cursor().map(|c| c.frame),
+            Some(second_frame)
+        );
+    });
+}
+
+#[gpui::test]
 fn dragging_below_the_last_track_selects_project_time(cx: &mut TestAppContext) {
     let (project, first, last, _) = audio_project();
     let (handle, editor) = editor_window(cx, project, Arc::default());

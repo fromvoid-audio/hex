@@ -784,6 +784,125 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
 }
 
 #[gpui::test]
+fn empty_arrangement_cursor_placement_replays_cached_editor_and_locks_from_overlay_markers(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (project, tracks, _first_clip) = three_track_audio_project();
+    let last = *tracks.last().unwrap();
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.audio_detail.clip_view_open = false;
+        view.mode = EditorMode::Arrangement;
+        view.interaction.play_start_at_beginning = false;
+        view.selected_clip = None;
+        view.focus.focus(window);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let (lane, last_row, viewport) = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        (
+            view.timeline_caches.drag_lanes[&tracks[0]],
+            view.painted_track_drop_lane(last).unwrap(),
+            view.visible_viewport(state.timeline_frames),
+        )
+    });
+    let body = visual.debug_bounds("arrangement-content").unwrap();
+    let tail_y = (px(last_row.top + last_row.height) + body.bottom()) / 2.0;
+    let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let baseline_track_builds = editor.read_with(&visual, |view, _| view.track_row_builds);
+    let baseline_cursor_renders = editor.read_with(&visual, |view, cx| {
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .arrangement_edit_cursor
+    });
+
+    // Repeated cursor presses in empty arranger space must place immediately on
+    // mouse-down and repaint only the isolated ArrangementEditCursorView overlay
+    // without re-executing EditorView::render or rebuilding track rows.
+    let mut placed_frames = Vec::new();
+    for fraction in [0.22_f32, 0.47, 0.73] {
+        let press = point(px(lane.left + lane.width * fraction), tail_y);
+        visual.simulate_mouse_down(
+            press,
+            MouseButton::Left,
+            Modifiers {
+                platform: true,
+                ..Modifiers::default()
+            },
+        );
+        visual.run_until_parked();
+        let frame = editor.read_with(&visual, |view, _| {
+            view.project_point_cursor()
+                .expect("project point cursor placed on mouse-down")
+                .frame
+        });
+        let expected_x = lane.left + lane.width * viewport.fraction(frame).unwrap();
+        let line = visual
+            .debug_bounds("project-edit-cursor-line")
+            .expect("dynamic cursor line in sibling overlay");
+        assert!((f32::from(line.left()) - expected_x).abs() <= 1.0);
+        let top = visual
+            .debug_bounds("time-marker-top-start")
+            .expect("dynamic top play-start triangle");
+        let bottom = visual
+            .debug_bounds("time-marker-bottom-start")
+            .expect("dynamic bottom play-start triangle");
+        assert!((f32::from(top.center().x) - expected_x).abs() <= 1.5);
+        assert!((f32::from(bottom.center().x) - expected_x).abs() <= 1.5);
+        visual.simulate_mouse_up(
+            press,
+            MouseButton::Left,
+            Modifiers {
+                platform: true,
+                ..Modifiers::default()
+            },
+        );
+        visual.run_until_parked();
+        placed_frames.push(frame);
+    }
+    assert_ne!(placed_frames[0], placed_frames[1]);
+    assert_ne!(placed_frames[1], placed_frames[2]);
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        baseline_editor_renders,
+        "empty-arranger cursor placement must keep EditorView cached"
+    );
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.track_row_builds),
+        baseline_track_builds,
+        "empty-arranger cursor placement must not rebuild track rows"
+    );
+    let after_cursor_renders = editor.read_with(&visual, |view, cx| {
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .arrangement_edit_cursor
+    });
+    assert!(
+        after_cursor_renders >= baseline_cursor_renders + 3,
+        "isolated ArrangementEditCursorView must repaint for each cursor placement"
+    );
+
+    // Clicking the overlay-rendered bottom triangle locks play start at that frame.
+    let bottom = visual.debug_bounds("time-marker-bottom-start").unwrap();
+    visual.simulate_click(bottom.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.valid_locked_play_start().map(|c| c.frame),
+            Some(*placed_frames.last().unwrap()),
+            "clicking overlay bottom marker must lock play start"
+        );
+    });
+}
+
+#[gpui::test]
 fn audio_detail_playhead_isolates_from_editor_view_during_playback(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (project, tracks, audio_clip) = three_track_audio_project();

@@ -1,6 +1,6 @@
 //! Edit cursor placement, drop cursor installation, loop-enable retirement, and pulse tick lifecycle.
 
-use super::{DropCursor, EditCursor, EditCursorTick, POINT_CLICK_SLOP_PX};
+use super::{DropCursor, EditCursor, EditCursorTick};
 use crate::editor::{EditorMode, EditorView, time_selection::TimeSelection};
 use gpui::{Context, Window};
 use hex_project::{ClipId, TrackId};
@@ -161,30 +161,43 @@ impl EditorView {
         self.interaction.loop_start_over_clip = None;
     }
 
-    pub(in crate::editor) fn place_empty_arrangement_cursor(
+    /// Place a project-level edit cursor immediately on mouse-down in the empty
+    /// Arrangement space below tracks and arm a tail-drag gesture that promotes
+    /// into a project-scope time selection if dragged past the click slop.
+    ///
+    /// When the sibling `ArrangementEditCursorView` overlay is active and no
+    /// structural `EditorView` state changes, only the isolated cursor overlay
+    /// is notified so `EditorView::render` stays cached.
+    pub(in crate::editor) fn press_empty_arrangement_cursor(
         &mut self,
-        event: &gpui::MouseClickEvent,
+        x: f32,
+        y: f32,
+        lane: crate::editor::drag::LaneBounds,
+        modifiers: gpui::Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let start = event.down.position;
-        let end = event.up.position;
-        let Some(lane) = self.painted_arrangement_tail(f32::from(end.x), f32::from(end.y)) else {
-            return;
-        };
-        let plain = |mut modifiers: gpui::Modifiers| {
-            modifiers.platform = false;
-            modifiers == gpui::Modifiers::default()
-        };
-        if event.down.click_count != 1
-            || !plain(event.down.modifiers)
-            || !plain(event.up.modifiers)
-            || (end - start).magnitude() > POINT_CLICK_SLOP_PX
-            || self
-                .painted_arrangement_tail(f32::from(start.x), f32::from(start.y))
-                .is_none()
-            || !self.cursor_click_available()
-            || self.interaction.time_selection_key_held
+    ) -> bool {
+        let mut plain = modifiers;
+        plain.platform = false;
+        if plain != gpui::Modifiers::default() {
+            return false;
+        }
+        if self.interaction.time_selection_key_held {
+            if !cx.has_active_drag()
+                && self.prepare_tail_time_selection(x, y, lane, modifiers.platform)
+            {
+                self.focus.focus(window);
+            }
+            return false;
+        }
+        if !self.cursor_click_available()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
+            || self.tracks.name.is_editing()
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.device_panel.preset_dialog_open
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.interaction.arrangement_pan.is_some()
@@ -204,19 +217,61 @@ impl EditorView {
             || cx.has_active_drag()
             || crate::editor::device_panel::picker_is_open(self)
         {
-            return;
+            return false;
         }
-        let Some(frame) = self.cursor_frame_at(f32::from(end.x), lane, event.up.modifiers.platform)
-        else {
-            return;
+        let Some(frame) = self.cursor_frame_at(x, lane, modifiers.platform) else {
+            return false;
         };
+        let overlay_fast_path = self.can_fast_update_empty_arrangement_cursor(window);
         self.clear_automation_range();
         self.set_point_cursor(None, frame);
         self.interaction.edit_cursor_in_selected_clip = None;
         self.interaction.time_selection = None;
         self.interaction.time_selection_project_scope = false;
-        self.focus.focus(window);
-        cx.notify();
+        let _ = self.prepare_tail_time_selection(x, y, lane, modifiers.platform);
+        if !self.focus.is_focused(window) {
+            self.focus.focus(window);
+        }
+        if overlay_fast_path {
+            self.sync_edit_cursor_subview(cx, true);
+        } else {
+            cx.notify();
+        }
+        true
+    }
+
+    fn can_fast_update_empty_arrangement_cursor(&self, window: &Window) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let slots_ready = self
+            .audio_pub
+            .playback_subviews
+            .slots
+            .try_borrow()
+            .is_ok_and(|slots| {
+                slots.arrangement_body.is_some()
+                    && slots.arrangement_viewport.is_some()
+                    && slots.arrangement_ruler_bounds.is_some()
+                    && !slots.clip_editor_start_active
+            });
+        slots_ready
+            && self.uses_sibling_playback_overlay()
+            && self.audio_pub.playback_subviews.cache_editor_view.get()
+            && self.focus.is_focused(window)
+            && state.project.arrangement_sections().is_empty()
+            && self.valid_locked_play_start().is_none()
+            && !self.interaction.play_start_at_beginning
+            && self.interaction.time_selection.is_none()
+            && !self.interaction.time_selection_project_scope
+            && self.interaction.edit_cursor.is_none_or(|cursor| {
+                cursor.track.is_none() && cursor.generation == self.project_generation
+            })
+            && self.interaction.edit_cursor_in_selected_clip.is_none()
+            && self.interaction.loop_start_over_clip.is_none()
+            && !self.has_automation_range()
+            && self.selected_arrangement_play_start().is_none()
+            && self.focused_clip_editor_play_start(window).is_none()
     }
 
     /// An acknowledged loop enable hands the next Play start to the loop start

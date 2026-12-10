@@ -230,6 +230,9 @@ impl EditorView {
         let viewport = self.visible_viewport(state.timeline_frames);
         let clip_move_guide = self.displayed_clip_move_guide_frame(viewport);
         let clip_editor_start = self.focused_clip_editor_play_start(window);
+        if let Ok(mut slots) = self.audio_pub.playback_subviews.slots.try_borrow_mut() {
+            slots.clip_editor_start_active = clip_editor_start.is_some();
+        }
         let guide_line = clip_move_guide
             .and_then(|frame| viewport.fraction(frame))
             .map(|position| {

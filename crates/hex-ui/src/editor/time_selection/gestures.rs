@@ -639,7 +639,13 @@ impl EditorView {
             return false;
         };
         if gesture.tail_press.is_some() && !gesture.moved {
-            return false; // Keep the ordinary tail click.
+            // The point cursor was already placed on press. Only trigger a
+            // release render when arrangement sections exist so section-cursor
+            // highlighting can reconcile once the gesture clears.
+            return self
+                .state
+                .as_ref()
+                .is_some_and(|state| !state.project.arrangement_sections().is_empty());
         }
         self.interaction.suppress_cursor_click = gesture.moved;
         if gesture.selection.anchor_track.is_none()

@@ -269,12 +269,17 @@ impl Render for AudioDetailPlayheadView {
     }
 }
 
-/// Isolated Arrangement edit-cursor pulse line and locked play-start marker
-/// overlay (`arrangement-edit-cursor-layer`). Pulsing updates only this sibling
-/// entity so `EditorView::render` stays cached and idle `PollCadence` sleeps.
+/// Isolated Arrangement edit-cursor pulse line, dynamic project-point cursor,
+/// and locked play-start marker overlay (`arrangement-edit-cursor-layer`).
+/// Pulsing and empty-arranger cursor placement update only this sibling entity
+/// so `EditorView::render` stays cached and idle `PollCadence` sleeps.
 pub(in crate::editor) struct ArrangementEditCursorView {
+    editor: WeakEntity<EditorView>,
     cursor_color: u32,
     locked_color: u32,
+    marker_color: u32,
+    project_point_frame: Option<u64>,
+    project_point_markers: bool,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) render_count: usize,
@@ -282,31 +287,136 @@ pub(in crate::editor) struct ArrangementEditCursorView {
 
 impl ArrangementEditCursorView {
     pub(super) fn new(
+        editor: WeakEntity<EditorView>,
         slots: Rc<RefCell<PlaybackOverlaySlots>>,
         theme: impl theme::ThemeSource,
     ) -> Self {
         let active_theme = theme.active_theme();
         Self {
+            editor,
             cursor_color: active_theme.color(theme::PaletteRole::Text),
             locked_color: theme::locked_time_position_marker_color(active_theme, 0.0),
+            marker_color: theme::time_position_marker_color(active_theme),
+            project_point_frame: None,
+            project_point_markers: false,
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
     }
 
-    pub(super) fn sync(&mut self, cursor_color: u32, locked_color: u32) -> bool {
-        if self.cursor_color == cursor_color && self.locked_color == locked_color {
+    pub(super) fn sync(
+        &mut self,
+        cursor_color: u32,
+        locked_color: u32,
+        marker_color: u32,
+        project_point_frame: Option<u64>,
+        project_point_markers: bool,
+    ) -> bool {
+        if self.cursor_color == cursor_color
+            && self.locked_color == locked_color
+            && self.marker_color == marker_color
+            && self.project_point_frame == project_point_frame
+            && self.project_point_markers == project_point_markers
+        {
             return false;
         }
         self.cursor_color = cursor_color;
         self.locked_color = locked_color;
+        self.marker_color = marker_color;
+        self.project_point_frame = project_point_frame;
+        self.project_point_markers = project_point_markers;
         true
     }
 }
 
+struct UnlockedPointMarker {
+    id: &'static str,
+    selector: &'static str,
+    edge: hex_widgets::TimeMarkerEdge,
+    bounds: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    color: u32,
+    track_bottom_bounds: bool,
+}
+
+fn marker_intersects_clip(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
+    bounds.bottom() > clip.top()
+        && bounds.top() < clip.bottom()
+        && bounds.right() > clip.left()
+        && bounds.left() < clip.right()
+}
+
+fn paint_marker_triangle(
+    paint_bounds: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    edge: hex_widgets::TimeMarkerEdge,
+    color: u32,
+    window: &mut Window,
+) {
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        let (base, apex) = match edge {
+            hex_widgets::TimeMarkerEdge::Top => (paint_bounds.top(), paint_bounds.bottom()),
+            hex_widgets::TimeMarkerEdge::Bottom => (paint_bounds.bottom(), paint_bounds.top()),
+        };
+        let tip = paint_bounds.left() + paint_bounds.size.width * 0.5;
+        let mut path = gpui::PathBuilder::fill();
+        path.move_to(point(paint_bounds.left(), base));
+        path.line_to(point(paint_bounds.right(), base));
+        path.line_to(point(tip, apex));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(color));
+        }
+    });
+}
+
+fn unlocked_point_marker(
+    spec: UnlockedPointMarker,
+    editor: WeakEntity<EditorView>,
+) -> gpui::Stateful<Div> {
+    let bounds_editor = spec.track_bottom_bounds.then(|| editor.clone());
+    div()
+        .id(spec.id)
+        .debug_selector(move || spec.selector.into())
+        .cursor_pointer()
+        .absolute()
+        .left(spec.bounds.origin.x)
+        .top(spec.bounds.origin.y)
+        .w(spec.bounds.size.width)
+        .h(spec.bounds.size.height)
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if event.modifiers != gpui::Modifiers::default() {
+                return;
+            }
+            let _ = editor.update(cx, |view, cx| {
+                if view.lock_play_start(None, cx) {
+                    view.focus.focus(window);
+                }
+            });
+            cx.stop_propagation();
+        })
+        .child(
+            canvas(
+                move |painted_bounds, _, cx| {
+                    if let Some(editor) = &bounds_editor {
+                        let _ = editor.update(cx, |view, _| {
+                            view.interaction
+                                .bottom_play_start_marker_bounds
+                                .set(Some(painted_bounds));
+                        });
+                    }
+                },
+                move |paint_bounds, _, window, _| {
+                    paint_marker_triangle(paint_bounds, spec.clip, spec.edge, spec.color, window);
+                },
+            )
+            .size_full(),
+        )
+}
+
 impl Render for ArrangementEditCursorView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "ui-test-support"))]
         {
             self.render_count = self.render_count.saturating_add(1);
@@ -341,15 +451,113 @@ impl Render for ArrangementEditCursorView {
                     .bg(rgb(cursor_color)),
             );
         }
+        let mut emitted_bottom_marker = false;
+        if let Some(frame) = self.project_point_frame
+            && let (Some(body), Some(viewport)) =
+                (slots.arrangement_body, slots.arrangement_viewport)
+            && let Some(fraction) = viewport.fraction(frame)
+            && fraction.is_finite()
+            && (0.0..=1.0).contains(&fraction)
+        {
+            let timeline_width = (body.width - slots.arrangement_header_width).max(0.0);
+            if timeline_width.is_finite()
+                && timeline_width > 0.0
+                && body.height.is_finite()
+                && body.height > 0.0
+            {
+                let line_x = body.left + timeline_width * fraction;
+                let line_bounds = Bounds::new(
+                    point(px(line_x), px(body.top)),
+                    size(px(1.0), px(body.height)),
+                );
+                let body_clip = slots.arrangement_body_clip.unwrap_or(line_bounds);
+                let clip_left = body_clip.left().max(line_bounds.left());
+                let clip_top = body_clip.top().max(line_bounds.top());
+                let clip_right = body_clip.right().min(line_bounds.right());
+                let clip_bottom = body_clip.bottom().min(line_bounds.bottom());
+                if clip_right > clip_left && clip_bottom > clip_top {
+                    container = container.child(
+                        div()
+                            .debug_selector(|| "project-edit-cursor-line".into())
+                            .absolute()
+                            .left(clip_left)
+                            .top(clip_top)
+                            .w(clip_right - clip_left)
+                            .h(clip_bottom - clip_top)
+                            .bg(rgb(cursor_color)),
+                    );
+                }
+
+                if self.project_point_markers && !slots.clip_editor_start_active {
+                    let marker_color = self.marker_color;
+                    if let Some(ruler) = slots.arrangement_ruler_bounds {
+                        let ruler_width = f32::from(ruler.size.width);
+                        if ruler_width.is_finite() && ruler_width > 0.0 {
+                            let top_bounds = Bounds::new(
+                                point(
+                                    ruler.origin.x + px(ruler_width * fraction - 5.0),
+                                    ruler.origin.y,
+                                ),
+                                size(px(10.0), px(hex_widgets::TIME_POSITION_MARKER_HEIGHT)),
+                            );
+                            let clip = slots.arrangement_ruler_clip.unwrap_or(ruler);
+                            if marker_intersects_clip(top_bounds, clip) {
+                                container = container.child(unlocked_point_marker(
+                                    UnlockedPointMarker {
+                                        id: "play-start-lock-top",
+                                        selector: "time-marker-top-start",
+                                        edge: hex_widgets::TimeMarkerEdge::Top,
+                                        bounds: top_bounds,
+                                        clip,
+                                        color: marker_color,
+                                        track_bottom_bounds: false,
+                                    },
+                                    self.editor.clone(),
+                                ));
+                            }
+                        }
+                    }
+
+                    let bottom_bounds = Bounds::new(
+                        point(
+                            px(line_x - 5.0),
+                            px(body.top + body.height - hex_widgets::TIME_POSITION_MARKER_HEIGHT),
+                        ),
+                        size(px(10.0), px(hex_widgets::TIME_POSITION_MARKER_HEIGHT)),
+                    );
+                    let timeline_bounds = Bounds::new(
+                        point(px(body.left), px(body.top)),
+                        size(px(timeline_width), px(body.height)),
+                    );
+                    let clip = slots.arrangement_body_clip.unwrap_or(timeline_bounds);
+                    if marker_intersects_clip(bottom_bounds, clip) {
+                        emitted_bottom_marker = true;
+                        container = container.child(unlocked_point_marker(
+                            UnlockedPointMarker {
+                                id: "play-start-lock-bottom",
+                                selector: "time-marker-bottom-start",
+                                edge: hex_widgets::TimeMarkerEdge::Bottom,
+                                bounds: bottom_bounds,
+                                clip,
+                                color: marker_color,
+                                track_bottom_bounds: true,
+                            },
+                            self.editor.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        if self.project_point_markers && !slots.clip_editor_start_active && !emitted_bottom_marker {
+            let _ = self.editor.update(cx, |view, _| {
+                view.interaction.bottom_play_start_marker_bounds.set(None);
+            });
+        }
         let locked_color = self.locked_color;
         for slot in &slots.locked_markers {
             let clip = slot.clip_mask;
             let bounds = slot.bounds;
-            if bounds.bottom() <= clip.top()
-                || bounds.top() >= clip.bottom()
-                || bounds.right() <= clip.left()
-                || bounds.left() >= clip.right()
-            {
+            if !marker_intersects_clip(bounds, clip) {
                 continue;
             }
             let edge = slot.edge;
@@ -369,28 +577,12 @@ impl Render for ArrangementEditCursorView {
                         canvas(
                             |_, _, _| (),
                             move |paint_bounds, _, window, _| {
-                                window.with_content_mask(
-                                    Some(ContentMask { bounds: clip }),
-                                    |window| {
-                                        let (base, apex) = match edge {
-                                            hex_widgets::TimeMarkerEdge::Top => {
-                                                (paint_bounds.top(), paint_bounds.bottom())
-                                            }
-                                            hex_widgets::TimeMarkerEdge::Bottom => {
-                                                (paint_bounds.bottom(), paint_bounds.top())
-                                            }
-                                        };
-                                        let tip =
-                                            paint_bounds.left() + paint_bounds.size.width * 0.5;
-                                        let mut path = gpui::PathBuilder::fill();
-                                        path.move_to(point(paint_bounds.left(), base));
-                                        path.line_to(point(paint_bounds.right(), base));
-                                        path.line_to(point(tip, apex));
-                                        path.close();
-                                        if let Ok(path) = path.build() {
-                                            window.paint_path(path, rgb(locked_color));
-                                        }
-                                    },
+                                paint_marker_triangle(
+                                    paint_bounds,
+                                    clip,
+                                    edge,
+                                    locked_color,
+                                    window,
                                 );
                             },
                         )

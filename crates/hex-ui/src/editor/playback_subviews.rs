@@ -122,9 +122,13 @@ pub(super) struct PlaybackOverlaySlots {
     pub(super) cpu_meter: Option<Bounds<Pixels>>,
     pub(super) output_meter: Option<Bounds<Pixels>>,
     pub(super) arrangement_body: Option<LaneBounds>,
+    pub(super) arrangement_body_clip: Option<Bounds<Pixels>>,
     pub(super) arrangement_main_top: Option<f32>,
     pub(super) arrangement_header_width: f32,
     pub(super) arrangement_viewport: Option<Viewport>,
+    pub(super) arrangement_ruler_bounds: Option<Bounds<Pixels>>,
+    pub(super) arrangement_ruler_clip: Option<Bounds<Pixels>>,
+    pub(super) clip_editor_start_active: bool,
     pub(super) piano_roll_playhead: Option<PianoRollPlayheadSlot>,
     pub(super) audio_detail_playhead: Option<AudioDetailPlayheadSlot>,
     pub(super) meters: Vec<MeterSlot>,
@@ -142,8 +146,12 @@ impl PlaybackOverlaySlots {
         self.cpu_meter = None;
         self.output_meter = None;
         self.arrangement_body = None;
+        self.arrangement_body_clip = None;
         self.arrangement_main_top = None;
         self.arrangement_viewport = None;
+        self.arrangement_ruler_bounds = None;
+        self.arrangement_ruler_clip = None;
+        self.clip_editor_start_active = false;
         self.piano_roll_playhead = None;
         self.audio_detail_playhead = None;
         self.meters.clear();
@@ -359,8 +367,9 @@ impl PlaybackSubviews {
                 active_theme,
             )
         });
-        let arrangement_edit_cursor =
-            cx.new(|_| ArrangementEditCursorView::new(Rc::clone(&slots), active_theme));
+        let arrangement_edit_cursor = cx.new(|_| {
+            ArrangementEditCursorView::new(editor.clone(), Rc::clone(&slots), active_theme)
+        });
         let arrangement_playhead =
             cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots), active_theme));
         let piano_roll_playhead =

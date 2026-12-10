@@ -114,7 +114,15 @@ impl EditorView {
             })
             .children([labels])
             .children([canvas(
-                |_, _, _| (),
+                {
+                    let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
+                    move |bounds, window, _| {
+                        if let Ok(mut slots) = slots.try_borrow_mut() {
+                            slots.arrangement_ruler_bounds = Some(bounds);
+                            slots.arrangement_ruler_clip = Some(window.content_mask().bounds);
+                        }
+                    }
+                },
                 move |bounds, _, window, cx| {
                     entity.update(cx, |view, cx| {
                         if view.cancel_locked_play_start_drag_on_ruler_change(bounds) {

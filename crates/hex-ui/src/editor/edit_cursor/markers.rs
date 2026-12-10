@@ -123,7 +123,10 @@ impl EditorView {
         {
             markers.push(marker.into_any_element());
         }
+        let (_, isolated_project_markers) =
+            self.isolated_project_point_cursor_display(guide, clip_editor_start);
         if !reset
+            && !isolated_project_markers
             && let Some(frame) = point_frame
             && let Some(position) = viewport.fraction(frame)
             && let Some(mut marker) = if locked.is_some() && self.uses_sibling_playback_overlay() {
@@ -314,6 +317,8 @@ impl EditorView {
             cx,
         );
         let active_theme = theme::ActiveTheme::get(cx);
+        let (isolated_project_line, _) =
+            self.isolated_project_point_cursor_display(guide, clip_editor_start);
         let line = if guide.is_some() {
             None
         } else if self.interaction.play_start_at_beginning
@@ -325,6 +330,8 @@ impl EditorView {
                 "transport-start-line",
                 false,
             ))
+        } else if isolated_project_line.is_some() {
+            None
         } else {
             self.project_point_cursor().map(|cursor| {
                 (
