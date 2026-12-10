@@ -601,6 +601,7 @@ pub(super) fn same_shell(
             balance,
             muted,
             soloed,
+            solo_locked,
             devices,
             out_device_count,
             midi_processor,
@@ -635,6 +636,7 @@ pub(super) fn same_shell(
             && balance == &b.balance
             && muted == &b.muted
             && soloed == &b.soloed
+            && solo_locked == &b.solo_locked
             && devices == &b.devices
             && out_device_count == &b.out_device_count
             && midi_processor == &b.midi_processor

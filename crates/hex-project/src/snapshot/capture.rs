@@ -300,6 +300,15 @@ impl Project {
                 entries.sort_by_key(|entry| entry.track);
                 entries
             },
+            solo_locked_tracks: {
+                let mut ids: Vec<_> = tracks
+                    .iter()
+                    .filter(|track| track.solo_locked())
+                    .map(|track| track.id.value())
+                    .collect();
+                ids.sort_unstable();
+                ids
+            },
             mark_types: self
                 .mark_types()
                 .iter()

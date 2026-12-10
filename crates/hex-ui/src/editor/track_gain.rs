@@ -314,6 +314,42 @@ pub(super) fn activator_colors(theme: impl theme::ThemeSource, active: bool) -> 
     (background, theme::readable_text(background, preferred))
 }
 
+/// Shared tooltip text for Arrangement and Console track solo buttons.
+pub(super) const SOLO_BUTTON_TOOLTIP: &str = "solo track · s isolate · shift+s toggle · alt+s clear · opt+click / shift+alt+s lock · cmd+click additive";
+
+/// Locked-solo palette: distinct violet fill with WCAG-checked foreground so
+/// locked group/track solos stand apart from both regular solo and activation.
+pub(super) fn solo_lock_colors(theme: impl theme::ThemeSource) -> (u32, u32) {
+    let theme = theme.active_theme();
+    let background = theme::element_colors(theme, hex_project::ElementColor::Violet).accent;
+    let preferred = theme::color_in(theme, theme::PaletteRole::Surface);
+    (background, theme::readable_text(background, preferred))
+}
+
+/// Resolve `(background, foreground, border)` for a track solo button across
+/// inactive, regular solo, locked solo, and combined regular+locked states.
+pub(super) fn solo_button_colors(
+    theme: impl theme::ThemeSource,
+    soloed: bool,
+    solo_locked: bool,
+    regular_role: theme::PaletteRole,
+) -> (u32, u32, u32) {
+    let theme = theme.active_theme();
+    let default_border = theme::control_style(theme).border;
+    let (lock_bg, lock_fg) = solo_lock_colors(theme);
+    if soloed {
+        let bg = theme::color_in(theme, regular_role);
+        let fg = theme::readable_text(bg, theme::color_in(theme, theme::PaletteRole::Surface));
+        let border = if solo_locked { lock_bg } else { default_border };
+        (bg, fg, border)
+    } else if solo_locked {
+        (lock_bg, lock_fg, default_border)
+    } else {
+        let (bg, fg) = activator_colors(theme, false);
+        (bg, fg, default_border)
+    }
+}
+
 fn automated(track: &Track) -> bool {
     !track.gain_envelope().is_empty() || !track.gain_lane().spans().is_empty()
 }

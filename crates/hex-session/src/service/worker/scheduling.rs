@@ -22,6 +22,8 @@ pub(super) fn is_track_switch(command: &Command) -> bool {
                 | TrackCommand::ToggleSoloTracks { .. }
                 | TrackCommand::IsolateSoloTracks { .. }
                 | TrackCommand::ClearAllSolos
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. }
         )
     )
 }

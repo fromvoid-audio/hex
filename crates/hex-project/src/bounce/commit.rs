@@ -240,6 +240,7 @@ pub(super) fn commit_planned(
             owner.output_destination = original.output_destination;
             owner.muted = original.muted;
             owner.soloed = original.soloed;
+            owner.solo_locked = original.solo_locked;
             let id = owner.id();
             project.tracks.insert(index, owner);
             (id, file.start)

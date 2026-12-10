@@ -209,6 +209,7 @@ impl WorkerLoop {
                     track: track.id(),
                     muted: track.muted(),
                     soloed: track.soloed(),
+                    solo_locked: track.solo_locked(),
                 }));
                 track_switch_views.send(TrackSwitchViewObservation {
                     project_generation,

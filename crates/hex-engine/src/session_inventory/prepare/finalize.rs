@@ -66,6 +66,7 @@ impl PreparedSessionInventory {
         tracks
             .try_reserve_exact(project.tracks().len())
             .map_err(|_| crate::Invalid("could not reserve Session track inventory"))?;
+        let any_regular_solo = project.tracks().iter().any(|track| track.soloed());
         for track in project.tracks() {
             tracks.push(PreparedSessionTrack {
                 id: track.id(),
@@ -73,7 +74,11 @@ impl PreparedSessionInventory {
                 gain: track.gain(),
                 balance: track.balance(),
                 muted: track.muted(),
-                soloed: track.soloed(),
+                soloed: if any_regular_solo {
+                    track.soloed()
+                } else {
+                    track.solo_locked()
+                },
                 work: SessionWorkEnvelope::default(),
             });
         }

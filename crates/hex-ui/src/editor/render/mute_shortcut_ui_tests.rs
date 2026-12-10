@@ -437,17 +437,15 @@ fn s_solos_during_knob_focus_and_mid_drag_and_yields_to_numeric_text_entry(
     visual.run_until_parked();
     visual.simulate_keystrokes("s");
     wait_for_soloed(&editor, &mut visual, track, true);
-    // Hardware key repeat (`is_held: true`) and unrelated modified combos (`ctrl-s`, `shift-alt-s`) must not toggle solo.
+    // Hardware key repeat (`is_held: true`) and unrelated modified combos (`ctrl-s`) must not toggle solo.
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("s").unwrap(),
         is_held: true,
     });
-    for modified in ["ctrl-s", "shift-alt-s"] {
-        visual.simulate_event(gpui::KeyDownEvent {
-            keystroke: gpui::Keystroke::parse(modified).unwrap(),
-            is_held: false,
-        });
-    }
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("ctrl-s").unwrap(),
+        is_held: false,
+    });
     flush(&editor, &mut visual);
     assert!(editor.read_with(&visual, |view, _| {
         view.state
@@ -725,5 +723,209 @@ fn s_isolates_shift_s_toggles_additively_and_alt_s_clears_all_solos(cx: &mut Tes
     assert_eq!(
         editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision),
         revision
+    );
+}
+
+#[gpui::test]
+fn locked_solo_uses_distinct_color_and_retains_group_lock_across_child_audits(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, sub, _device) =
+        open_hosted_device_window(cx, hex_devices::utility::UTILITY_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(760.0)));
+    visual.run_until_parked();
+
+    for name in ["kick", "pad"] {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(Request::Edit(Command::from(TrackCommand::AddTrack {
+                    name: name.into()
+                })))
+            );
+        });
+        flush(&editor, &mut visual);
+    }
+    let [_, kick, pad] = editor.read_with(&visual, |view, _| {
+        let tracks = view.state.as_ref().unwrap().project.tracks();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].id(), sub);
+        [tracks[0].id(), tracks[1].id(), tracks[2].id()]
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[sub, kick]).unwrap(),
+                name: "foundation".into(),
+            })))
+        );
+    });
+    flush(&editor, &mut visual);
+    let foundation = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group())
+            .expect("foundation group")
+            .id()
+    });
+    visual.run_until_parked();
+
+    let wait_for_switches = |visual: &mut VisualTestContext,
+                             expected: [(TrackId, bool, bool); 4]| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            flush(&editor, visual);
+            let current = editor.read_with(visual, |view, _| {
+                let project = &view.state.as_ref().unwrap().project;
+                expected.map(|(id, _, _)| {
+                    let t = project.track(id).unwrap();
+                    (id, t.soloed(), t.solo_locked())
+                })
+            });
+            if current == expected {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for solo switches {expected:?}, got {current:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+
+    let select_track = |visual: &mut VisualTestContext, id: TrackId| {
+        editor.update(visual, |view, cx| {
+            view.selected_track = Some(id);
+            view.tracks.selection.replace(&[id]);
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+
+    let solo_selector = |id: TrackId| -> &'static str {
+        Box::leak(format!("track-solo-{}", id.value()).into_boxed_str())
+    };
+    let inactive_bg = visual.rendered_background(solo_selector(foundation));
+
+    // Opt+click on foundation's solo button enables locked solo with the distinct violet color.
+    let foundation_btn = visual.debug_bounds(solo_selector(foundation)).unwrap();
+    visual.simulate_click(
+        foundation_btn.center(),
+        Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        },
+    );
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, true),
+            (sub, false, false),
+            (kick, false, false),
+            (pad, false, false),
+        ],
+    );
+    let locked_bg = visual.rendered_background(solo_selector(foundation));
+    assert_ne!(
+        locked_bg, inactive_bg,
+        "locked solo must paint distinct background"
+    );
+
+    // Select sub and press `s` -> regular solo on sub (regular solo color), while foundation retains violet lock.
+    select_track(&mut visual, sub);
+    visual.simulate_keystrokes("s");
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, true),
+            (sub, true, false),
+            (kick, false, false),
+            (pad, false, false),
+        ],
+    );
+    let regular_bg = visual.rendered_background(solo_selector(sub));
+    assert_ne!(
+        locked_bg, regular_bg,
+        "locked solo color must be distinct from regular solo color"
+    );
+    assert_eq!(
+        visual.rendered_background(solo_selector(foundation)),
+        locked_bg,
+        "group keeps its locked solo color while auditing a child track"
+    );
+
+    // Switch regular solo to kick via `s`, then clear regular solos via `alt-s`:
+    // foundation retains its locked solo!
+    select_track(&mut visual, kick);
+    visual.simulate_keystrokes("s");
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, true),
+            (sub, false, false),
+            (kick, true, false),
+            (pad, false, false),
+        ],
+    );
+    visual.simulate_keystrokes("alt-s");
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, true),
+            (sub, false, false),
+            (kick, false, false),
+            (pad, false, false),
+        ],
+    );
+
+    // Verify Console view also paints locked solo distinctly and supports Opt+click / Shift+Alt+S unlock.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = crate::editor::EditorMode::Session;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let console_foundation_sel: &'static str =
+        Box::leak(format!("console-track-solo-{}", foundation.value()).into_boxed_str());
+    let console_pad_sel: &'static str =
+        Box::leak(format!("console-track-solo-{}", pad.value()).into_boxed_str());
+    let console_locked_bg = visual.rendered_background(console_foundation_sel);
+    let console_inactive_bg = visual.rendered_background(console_pad_sel);
+    assert_ne!(
+        console_locked_bg, console_inactive_bg,
+        "console locked solo must paint distinct background"
+    );
+    // Regular solo pad in Console to verify locked color != console regular solo color.
+    let console_pad_btn = visual.debug_bounds(console_pad_sel).unwrap();
+    visual.simulate_click(console_pad_btn.center(), Modifiers::default());
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, true),
+            (sub, false, false),
+            (kick, false, false),
+            (pad, true, false),
+        ],
+    );
+    let console_regular_bg = visual.rendered_background(console_pad_sel);
+    assert_ne!(
+        console_locked_bg, console_regular_bg,
+        "console locked solo color must differ from console regular solo color"
+    );
+
+    // Shift+Alt+S on foundation unlocks it cleanly.
+    select_track(&mut visual, foundation);
+    visual.simulate_keystrokes("shift-alt-s");
+    wait_for_switches(
+        &mut visual,
+        [
+            (foundation, false, false),
+            (sub, false, false),
+            (kick, false, false),
+            (pad, true, false),
+        ],
     );
 }

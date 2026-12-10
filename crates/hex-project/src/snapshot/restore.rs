@@ -57,7 +57,19 @@ impl Project {
         let device_chain_out_section_entries =
             std::mem::take(&mut snapshot.device_chain_out_sections);
         let group_track_limit_entries = std::mem::take(&mut snapshot.group_track_limits);
+        let solo_locked_track_entries = std::mem::take(&mut snapshot.solo_locked_tracks);
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
+        if solo_locked_track_entries.len() > MAX_TRACKS
+            || solo_locked_track_entries
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(Invalid(
+                "solo locked tracks must have unique ascending track ids",
+            ));
+        }
+        let mut solo_locked_tracks_set: BTreeSet<u64> =
+            solo_locked_track_entries.into_iter().collect();
         if group_track_limit_entries.len() > MAX_TRACKS
             || group_track_limit_entries
                 .windows(2)
@@ -452,12 +464,18 @@ impl Project {
                 }
                 track.group_track_limit = Some(limit);
             }
+            if solo_locked_tracks_set.remove(&track.id.value()) {
+                track.solo_locked = true;
+            }
         }
         if !track_out_device_counts.is_empty() {
             return Err(Invalid("track out section owner is missing"));
         }
         if !group_track_limits_map.is_empty() {
             return Err(Invalid("group track limit owner is missing"));
+        }
+        if !solo_locked_tracks_set.is_empty() {
+            return Err(Invalid("solo locked track owner is missing"));
         }
         project.session = session.into();
         project.loop_region = snapshot.loop_region;

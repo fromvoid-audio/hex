@@ -250,8 +250,20 @@ pub enum TrackCommand {
     IsolateSoloTracks {
         tracks: crate::TrackSelectionIds,
     },
-    /// Disable solo on every soloed track atomically.
+    /// Disable solo on every soloed track atomically. Retains locked solos.
     ClearAllSolos,
+    /// Toggle locked solo on one track. Enabling clears regular solo on that
+    /// same track so child tracks can be audited cleanly inside a locked group.
+    ToggleSoloLock {
+        track: TrackId,
+    },
+    /// Toggle locked solo atomically across one frozen track selection. Mixed
+    /// states enable lock on every member (clearing regular solo on those
+    /// tracks); all-locked members unlock together. Stale membership refuses
+    /// before mutation.
+    ToggleSoloLockTracks {
+        tracks: crate::TrackSelectionIds,
+    },
     SetLoopRegion {
         start: u64,
         end: u64,

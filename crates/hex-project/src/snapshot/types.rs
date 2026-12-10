@@ -33,6 +33,8 @@ pub struct Snapshot {
     pub device_chain_out_sections: Vec<DeviceChainOutSectionSnapshot>,
     /// Strictly ascending group track IDs carrying a visual track-count warning limit (`1..=999`).
     pub group_track_limits: Vec<GroupTrackLimitSnapshot>,
+    /// Strictly ascending track IDs carrying locked solo state.
+    pub solo_locked_tracks: Vec<u64>,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.

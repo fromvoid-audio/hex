@@ -385,6 +385,8 @@ impl Command {
                 | TrackCommand::ToggleSoloTracks { .. }
                 | TrackCommand::IsolateSoloTracks { .. }
                 | TrackCommand::ClearAllSolos
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. }
                 | TrackCommand::SetLoopRegion { .. }
                 | TrackCommand::ToggleLoopRegion
                 | TrackCommand::ClearLoopRegion

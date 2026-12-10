@@ -491,8 +491,10 @@ impl EditorView {
                 && !super::render::solo_key_blocked_by_context(&event.context_stack)
             {
                 entity.update(cx, |view, cx| {
-                    if shortcut != super::render::SoloShortcut::ClearAll
-                        && view.enter_automation_snap_from_window(window)
+                    if matches!(
+                        shortcut,
+                        super::render::SoloShortcut::Isolate | super::render::SoloShortcut::Toggle
+                    ) && view.enter_automation_snap_from_window(window)
                     {
                         cx.notify();
                         return;

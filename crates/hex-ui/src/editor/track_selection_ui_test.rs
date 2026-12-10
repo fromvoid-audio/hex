@@ -29,6 +29,7 @@ fn track_switch_observation_paints_without_installing_project_and_rejects_stale_
                 track: first,
                 muted: false,
                 soloed: true,
+                solo_locked: false,
             }],
         }));
         assert!(
@@ -48,7 +49,7 @@ fn track_switch_observation_paints_without_installing_project_and_rejects_stale_
     assert_ne!(before, after);
     editor.update(&mut visual, |view, cx| {
         let track = view.state.as_ref().unwrap().project.track(first).unwrap();
-        assert_eq!(view.displayed_track_switches(track), (false, true));
+        assert_eq!(view.displayed_track_switches(track), (false, true, false));
         assert!(!view.observe_track_switch_view(TrackSwitchViewObservation {
             project_generation: generation + 1,
             first_previous_revision: revision,
@@ -58,12 +59,13 @@ fn track_switch_observation_paints_without_installing_project_and_rejects_stale_
                 track: first,
                 muted: false,
                 soloed: false,
+                solo_locked: false,
             }],
         }));
         let track = view.state.as_ref().unwrap().project.track(first).unwrap();
-        assert_eq!(view.displayed_track_switches(track), (false, true));
+        assert_eq!(view.displayed_track_switches(track), (false, true, false));
         view.project_generation += 1;
-        assert_eq!(view.displayed_track_switches(track), (false, false));
+        assert_eq!(view.displayed_track_switches(track), (false, false, false));
         cx.notify();
     });
     visual.run_until_parked();
@@ -87,6 +89,7 @@ fn coalesced_track_switch_view_requires_a_valid_contiguous_span(cx: &mut TestApp
                 track,
                 muted: true,
                 soloed: false,
+                solo_locked: false,
             }],
         };
         let generation = view.project_generation;
@@ -876,7 +879,7 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
         for id in [tracks[0], tracks[2]] {
             assert_eq!(
                 view.displayed_track_switches(state.project.track(id).unwrap()),
-                (false, true)
+                (false, true, false)
             );
         }
         assert_eq!(state.revision, revision);
@@ -950,7 +953,7 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
                 .track(tracks[0])
                 .unwrap();
             assert_eq!(track.muted(), !muted, "terminal has not been installed");
-            assert_eq!(view.displayed_track_switches(track), (muted, true));
+            assert_eq!(view.displayed_track_switches(track), (muted, true, false));
         });
         if mode == super::EditorMode::Arrangement {
             log.handle().record("before first mute terminal").unwrap();

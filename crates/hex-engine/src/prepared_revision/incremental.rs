@@ -182,6 +182,7 @@ fn classify_delta(
             || old_track.balance() != new_track.balance()
             || old_track.muted() != new_track.muted()
             || old_track.soloed() != new_track.soloed()
+            || old_track.solo_locked() != new_track.solo_locked()
             || old_track.gain_lane() != new_track.gain_lane()
             || old_track.balance_lane() != new_track.balance_lane()
             || old_track.mute_lane() != new_track.mute_lane()
@@ -352,7 +353,7 @@ fn prepare_mixer_only(
         let muted = if track.receives_source_audio()
             && let Some(source) = shared_source
         {
-            (track.muted() && !track.soloed())
+            (track.muted() && !solo.effectively_soloed(track))
                 || (any_soloed && !solo.source_selected(project, source)?)
         } else {
             input_muted

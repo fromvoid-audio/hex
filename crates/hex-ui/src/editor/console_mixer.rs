@@ -471,20 +471,14 @@ impl EditorView {
             };
             let id = track.id();
             let track_number = (column.index + 1).to_string();
-            let (muted, soloed) = self.displayed_track_switches(track);
+            let (muted, soloed, solo_locked) = self.displayed_track_switches(track);
             let (act_bg, act_fg) = super::track_gain::activator_colors(active_theme, !muted);
-            let (solo_bg, solo_fg) = if soloed {
-                let bg = theme::color_in(active_theme, theme::PaletteRole::Secondary);
-                (
-                    bg,
-                    theme::readable_text(
-                        bg,
-                        theme::color_in(active_theme, theme::PaletteRole::Surface),
-                    ),
-                )
-            } else {
-                super::track_gain::activator_colors(active_theme, false)
-            };
+            let (solo_bg, solo_fg, solo_border) = super::track_gain::solo_button_colors(
+                active_theme,
+                soloed,
+                solo_locked,
+                theme::PaletteRole::Secondary,
+            );
             let activator = toggle_button_with_style(
                 "",
                 if muted {
@@ -510,7 +504,7 @@ impl EditorView {
             }));
             let solo = toggle_button_with_style(
                 "s",
-                "solo track · s isolate · shift+s toggle · alt+s clear · cmd+click additive",
+                super::track_gain::SOLO_BUTTON_TOOLTIP,
                 ("console-track-solo", id.value()),
                 theme::action_style(active_theme).with_state_colors(solo_bg, solo_fg),
             )
@@ -519,11 +513,15 @@ impl EditorView {
             .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(rgb(border))
+            .border_color(rgb(solo_border))
             .text_size(px(if compact { 8.5 } else { 9.5 }))
             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
-                view.toggle_solo(id, !event.modifiers().platform);
+                if event.modifiers().alt {
+                    view.toggle_solo_lock(id);
+                } else {
+                    view.toggle_solo(id, !event.modifiers().platform);
+                }
                 cx.notify();
             }));
             let fader = self.track_volume_fader_with_width(
