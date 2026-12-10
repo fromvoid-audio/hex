@@ -22,8 +22,8 @@ pub use chrome::{
     WAVEFORM_STEREO_MIN_HEIGHT, action_press_style, action_style, control_style,
     locked_time_position_marker_color, meter_colors, meter_target_colors, meter_target_spec,
     modal_backdrop, multiband_waveform_palette, ruler_tick_color, scope_bar_fill,
-    time_grid_band_color, time_position_marker_color, time_selection_fill, track_meter_style,
-    track_selection_fill, workspace_gutter_fill, workspace_panel_style,
+    scrollbar_thumb_color, time_grid_band_color, time_position_marker_color, time_selection_fill,
+    track_meter_style, track_selection_fill, workspace_gutter_fill, workspace_panel_style,
 };
 pub use device::{
     DeviceActionRole, DeviceStyleRole, device_analyzer_style, device_enable_colors,

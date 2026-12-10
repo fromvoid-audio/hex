@@ -219,23 +219,29 @@ impl EditorView {
                     .iter()
                     .any(|entry| entry.kind == EntryKind::WaveAudio));
         let description = theme::text("random sample · r (folder) · cmd+r (all matching)");
-        // Draw the die, so its pips do not depend on font glyph coverage.
+        // Draw an outlined die in the theme's muted ink so it matches sibling
+        // browser icons instead of painting a solid bright block.
         let icon = canvas(
             |bounds, _, _| bounds,
             |_, bounds: Bounds<Pixels>, window: &mut Window, cx| {
                 let active_theme = theme::ActiveTheme::get(cx);
-                let background = active_theme.color(theme::PaletteRole::Surface);
-                let ink =
-                    theme::readable_text(background, active_theme.color(theme::PaletteRole::Muted));
+                let ink = active_theme.color(theme::PaletteRole::Muted);
                 let face = Bounds::new(
                     bounds.origin + point(px(1.0), px(1.0)),
                     size(px(12.0), px(12.0)),
                 );
-                window.paint_quad(fill(face, rgb(ink)).corner_radii(px(2.0)));
-                for (x, y) in [(3.0, 3.0), (9.0, 3.0), (6.0, 6.0), (3.0, 9.0), (9.0, 9.0)] {
+                window.paint_quad(gpui::quad(
+                    face,
+                    px(2.5),
+                    gpui::transparent_black(),
+                    px(1.2),
+                    rgb(ink),
+                    gpui::BorderStyle::Solid,
+                ));
+                for (x, y) in [(3.5, 3.5), (8.7, 3.5), (6.1, 6.1), (3.5, 8.7), (8.7, 8.7)] {
                     let pip =
-                        Bounds::new(bounds.origin + point(px(x), px(y)), size(px(2.0), px(2.0)));
-                    window.paint_quad(fill(pip, rgb(background)).corner_radii(px(1.0)));
+                        Bounds::new(bounds.origin + point(px(x), px(y)), size(px(1.8), px(1.8)));
+                    window.paint_quad(fill(pip, rgb(ink)).corner_radii(px(0.9)));
                 }
             },
         )

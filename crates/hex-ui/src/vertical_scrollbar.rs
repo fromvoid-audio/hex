@@ -124,12 +124,7 @@ pub(crate) fn element<V: 'static>(
                     if let Some(geometry) = visible {
                         let active =
                             drag.is_some_and(|drag| drag.is_active_for(generation, geometry.track));
-                        let preferred = active_theme.color(if active {
-                            theme::PaletteRole::Primary
-                        } else {
-                            theme::PaletteRole::Muted
-                        });
-                        let color = theme::readable_text(surface, preferred);
+                        let color = theme::scrollbar_thumb_color(active_theme, active);
                         window.paint_quad(fill(geometry.thumb, rgb(color)).corner_radii(px(3.0)));
                         if active {
                             window.renew_pointer_capture(owner, CursorStyle::Arrow);
