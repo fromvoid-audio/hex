@@ -300,6 +300,7 @@ pub(super) fn clip_drag_ghost(
         theme,
         &payload.ghost_label,
         fill,
+        active,
         has_border,
     ));
     let ghost = if payload.alias_copy() {

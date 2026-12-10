@@ -260,6 +260,7 @@ impl EditorView {
                     clip: clip.id(),
                     name: clip.name(),
                     fill: header_fill,
+                    active,
                     notched: notch.enabled(),
                 },
                 caption_rem_size.is_some_and(|rem| {
@@ -273,7 +274,7 @@ impl EditorView {
             )
             .into_any_element()
         } else {
-            self.clip_name_header(track, clip.id(), clip.name(), header_fill, cx)
+            self.clip_name_header(track, clip.id(), clip.name(), header_fill, active, cx)
                 .into_any_element()
         };
         let mut content = content

@@ -386,6 +386,40 @@ pub fn muted_surface_hatch_ink(theme: impl ThemeSource, inherited: bool) -> (u32
     (ink, alpha)
 }
 
+const INACTIVE_TEXT_CONTRAST_STEP: f32 = 0.45;
+
+/// Clip title and header icon ink. Active clips use full-contrast readable text
+/// against their header fill; muted clips recede to a subdued neutral gray that
+/// remains legible against the muted fill across dark and light themes.
+pub fn clip_activity_text(theme: impl ThemeSource, fill: u32, active: bool) -> u32 {
+    let text = readable_text(fill, theme.active_theme().color(PaletteRole::Text));
+    if active {
+        text
+    } else {
+        mix(
+            neutral_gray(fill),
+            neutral_gray(text),
+            INACTIVE_TEXT_CONTRAST_STEP,
+        )
+    }
+}
+
+/// MIDI clip note-preview ink `(rgb, opacity)` shared by Arrangement canvas quads,
+/// rasterized loop tiles, fallback lanes, and drag/trim/time-move previews.
+/// Active clips use `ClipText` at full opacity; muted clips use subdued neutral
+/// ink at `clip_detail_opacity(false)`.
+pub fn clip_note_preview_ink(theme: impl ThemeSource, body_fill: u32, active: bool) -> (u32, f32) {
+    let rgb = if active {
+        theme.active_theme().color(PaletteRole::ClipText)
+    } else {
+        neutral_gray(readable_text(
+            body_fill,
+            theme.active_theme().color(PaletteRole::Text),
+        ))
+    };
+    (rgb, clip_detail_opacity(active))
+}
+
 pub fn clip_detail_opacity(active: bool) -> f32 {
     if active { 1.0 } else { 0.28 }
 }

@@ -243,15 +243,9 @@ impl TrackLaneCanvas {
                     .map(Rc::new),
                 };
                 if let Some(visible_notes) = visible_notes {
-                    let note_color = Hsla::from(rgb(if clip.active {
-                        theme::color_in(active_theme, theme::PaletteRole::ClipText)
-                    } else {
-                        theme::readable_text(
-                            clip.body_fill,
-                            theme::color_in(active_theme, theme::PaletteRole::Text),
-                        )
-                    }))
-                    .opacity(theme::clip_detail_opacity(clip.active));
+                    let note_ink =
+                        theme::clip_note_preview_ink(active_theme, clip.body_fill, clip.active);
+                    let note_color = Hsla::from(rgb(note_ink.0)).opacity(note_ink.1);
                     let fit = visible_notes.fit;
                     let clipped_body = body_bounds.intersect(&window.content_mask().bounds);
                     if !clipped_body.is_empty() {
@@ -295,6 +289,7 @@ impl TrackLaneCanvas {
                                         &visible_notes,
                                         body_bounds,
                                         (clip.visible_start, clip.visible_end),
+                                        note_ink,
                                     );
                                 }
                             },
@@ -482,6 +477,8 @@ impl TrackLaneCanvas {
                             clip.id,
                             clip.bounds,
                             clip.header_fill,
+                            clip.active,
+                            active_theme,
                             clip.notched,
                             window,
                         );
@@ -523,10 +520,8 @@ impl TrackLaneCanvas {
                                 .min(clip.bounds.size.height),
                         ),
                     );
-                    let text_color = theme::readable_text(
-                        clip.header_fill,
-                        theme::color_in(active_theme, theme::PaletteRole::Text),
-                    );
+                    let text_color =
+                        theme::clip_activity_text(active_theme, clip.header_fill, clip.active);
                     if let Some(cache) = title_cache.as_mut() {
                         cache.paint_clipped(
                             name,

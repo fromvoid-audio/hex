@@ -159,8 +159,14 @@ pub(super) fn passive_audio_fragment(
         content = content.child(super::tracks::clip_waveform_body(body));
     }
     content = content.child(
-        super::clip_name::passive_name_header(active_theme, clip.name(), fill, has_border)
-            .debug_selector(move || header_selector.clone()),
+        super::clip_name::passive_name_header(
+            active_theme,
+            clip.name(),
+            fill,
+            clip.active(),
+            has_border,
+        )
+        .debug_selector(move || header_selector.clone()),
     );
     Some(if has_border {
         super::clip_boundary::backdrop_shell(
@@ -282,15 +288,18 @@ pub(super) fn passive_midi_fragment(
                 end,
                 super::midi_loop_notes::merge_frames(end - start, pixel_width, scale),
             );
-            let (notes, _) =
-                super::tracks::midi_note_canvas(move || notes_selector.clone(), shapes, fit);
-            content = content.child(super::tracks::clip_waveform_body(
-                notes.opacity(detail_opacity),
-            ));
+            let (note_rgb, note_opacity) = theme::clip_note_preview_ink(active_theme, fill, active);
+            let (notes, _) = super::tracks::midi_note_canvas(
+                move || notes_selector.clone(),
+                shapes,
+                fit,
+                gpui::Hsla::from(rgb(note_rgb)).opacity(note_opacity),
+            );
+            content = content.child(super::tracks::clip_waveform_body(notes));
         }
     }
     content = content.child(
-        super::clip_name::passive_name_header(active_theme, name, fill, has_border)
+        super::clip_name::passive_name_header(active_theme, name, fill, active, has_border)
             .debug_selector(move || header_selector.clone()),
     );
     Some(if has_border {

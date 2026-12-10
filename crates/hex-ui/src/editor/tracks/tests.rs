@@ -101,7 +101,10 @@ impl gpui::Render for ThumbnailOracle {
                 .w(px(193.25))
                 .h(px(73.25))
                 .overflow_hidden()
-                .children([legacy, midi_note_body(self.0, shapes, fit, false).0]),
+                .children([
+                    legacy,
+                    midi_note_body(self.0, shapes, fit, gpui::Hsla::from(rgb(0x000000)), false).0,
+                ]),
         )
     }
 }
