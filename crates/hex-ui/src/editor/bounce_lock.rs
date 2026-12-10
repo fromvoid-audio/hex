@@ -106,6 +106,23 @@ impl BounceLock {
                     lock.lock_whole_track(project, id, in_place);
                 }
             }
+            BounceTarget::MergeInto { source, target } => {
+                lock.lock_whole_track(project, *target, true);
+                match source {
+                    hex_project::BounceMergeSource::Clips { clips, .. } => {
+                        for &clip_id in clips {
+                            lock.lock_clip(project, clip_id);
+                        }
+                    }
+                    hex_project::BounceMergeSource::Range {
+                        range,
+                        expand_groups,
+                        ..
+                    } => {
+                        lock.lock_time_range(project, range, *expand_groups);
+                    }
+                }
+            }
         }
 
         lock

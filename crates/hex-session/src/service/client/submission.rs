@@ -252,7 +252,11 @@ impl Service {
             target:
                 hex_project::BounceTarget::Clips(ids)
                 | hex_project::BounceTarget::AudioGroup { clips: ids, .. }
-                | hex_project::BounceTarget::Consolidate { clips: ids, .. },
+                | hex_project::BounceTarget::Consolidate { clips: ids, .. }
+                | hex_project::BounceTarget::MergeInto {
+                    source: hex_project::BounceMergeSource::Clips { clips: ids, .. },
+                    ..
+                },
             ..
         } = &request
             && (ids.is_empty()

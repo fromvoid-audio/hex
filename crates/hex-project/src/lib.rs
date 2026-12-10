@@ -124,8 +124,8 @@ mod bounce;
 mod clip_conversion;
 pub use appearance::{ClipFlavor, ElementColor};
 pub use bounce::{
-    BounceAdoption, BounceDrop, BounceFile, BounceSource, BounceTarget, BounceTrack,
-    MAX_ARRANGEMENT_BOUNCE_FRAMES,
+    BounceAdoption, BounceDrop, BounceFile, BounceMergeSource, BounceSource, BounceTarget,
+    BounceTrack, MAX_ARRANGEMENT_BOUNCE_FRAMES, MergeIntoPlan,
 };
 pub use clip_conversion::AUDIO_TO_MIDI_UNSUPPORTED;
 mod track_clipboard;

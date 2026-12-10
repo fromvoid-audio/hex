@@ -78,9 +78,10 @@ pub(super) fn commit_planned(
                 BounceTarget::Range(_) | BounceTarget::MergedRange { .. } => {
                     file.frames != item.end - item.start
                 }
-                BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
-                    file.frames < item.end - item.start
-                }
+                BounceTarget::Clips(_)
+                | BounceTarget::Track(_)
+                | BounceTarget::Tracks(_)
+                | BounceTarget::MergeInto { .. } => file.frames < item.end - item.start,
                 BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
             }
         {
@@ -90,6 +91,7 @@ pub(super) fn commit_planned(
             let matches_target = match &target {
                 BounceTarget::Track(id) => *id == item.track,
                 BounceTarget::Tracks(ids) => ids.contains(&item.track),
+                BounceTarget::MergeInto { target: id, .. } => *id == item.track,
                 _ => false,
             };
             if !in_place || !matches_target {
@@ -106,7 +108,7 @@ pub(super) fn commit_planned(
             .track(item.track)
             .ok_or(Invalid("bounce track changed"))?
             .clone();
-        if in_place && target.includes_tails() {
+        if in_place && target.includes_tails() && !target.is_merge_into() {
             let output_end = file
                 .start
                 .checked_add(file.frames)
@@ -143,7 +145,10 @@ pub(super) fn commit_planned(
             (collapse_group_in_place(project, item.track)?, file.start)
         } else if in_place {
             match &target {
-                BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
+                BounceTarget::Clips(_)
+                | BounceTarget::Track(_)
+                | BounceTarget::Tracks(_)
+                | BounceTarget::MergeInto { .. } => {
                     for clip in &item.clips {
                         project.apply(if project.midi_clip(*clip).is_some() {
                             Command::from(crate::MidiCommand::RemoveMidiClip(*clip))
@@ -167,7 +172,7 @@ pub(super) fn commit_planned(
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
             }
-            if !target.is_whole_track() {
+            if !target.is_whole_track() && !target.is_merge_into() {
                 if project
                     .track(item.track)
                     .is_some_and(|owner| owner.instrument().is_some())
@@ -327,7 +332,8 @@ pub(super) fn commit_planned(
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
-            | BounceTarget::Consolidate { .. } => {
+            | BounceTarget::Consolidate { .. }
+            | BounceTarget::MergeInto { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
         };
@@ -344,39 +350,40 @@ pub(super) fn commit_planned(
                 if owner.is_group() || owner.receives_source_audio() != receivers_pass {
                     continue;
                 }
-                // The adopted Arrangement clip now owns the sound. Keeping the old
-                // freeze would hide subsequent edits to this flattened track.
-                project.track_mut(track)?.frozen = None;
-                let retain = project.track(track).is_some_and(|owner| {
-                    owner.retained_source_path()
-                        || owner.source_id().is_some_and(|source| {
-                            owner.receives_source_audio()
-                                && project.tracks().iter().any(|peer| {
-                                    peer.id() != track && peer.source_id() == Some(source)
-                                })
-                        })
-                });
-                if retain {
-                    project.track_mut(track)?.retained_source_path = true;
-                } else {
-                    if project
-                        .track(track)
-                        .is_some_and(|owner| owner.instrument().is_some())
-                    {
-                        project.apply(Command::from(crate::DeviceCommand::RemoveInstrument {
-                            track,
-                        }))?;
-                    }
-                    let owner = project
-                        .tracks
-                        .iter_mut()
-                        .find(|t| t.id == track)
-                        .ok_or(Invalid("bounce track changed"))?;
-                    owner.devices.clear();
-                    owner.out_device_count = 0;
-                    owner.instrument = None;
-                    owner.instrument_position = None;
-                    owner.midi_processor = None;
+                clear_baked_ordinary_track_devices(project, track)?;
+            }
+        }
+    }
+    if let BounceTarget::MergeInto {
+        source,
+        target: dest,
+    } = &target
+    {
+        clear_baked_ordinary_track_devices(project, *dest)?;
+        match source {
+            BounceMergeSource::Clips { clips, .. } => {
+                project.apply(Command::from(crate::ClipCommand::EditClips {
+                    clips: clips.clone(),
+                    edit: crate::ClipEdit::Active { active: false },
+                }))?;
+            }
+            BounceMergeSource::Range {
+                range,
+                expand_groups,
+                ..
+            } => {
+                let expanded = project.merged_bounce_tracks(range, *expand_groups)?;
+                let ordinary: Vec<TrackId> = expanded
+                    .tracks()
+                    .iter()
+                    .copied()
+                    .filter(|&id| project.track(id).is_some_and(|track| !track.is_group()))
+                    .collect();
+                if !ordinary.is_empty() {
+                    project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                        range: TimeRange::new(ordinary, expanded.start(), expanded.end())?,
+                        active: false,
+                    }))?;
                 }
             }
         }
@@ -441,6 +448,48 @@ fn whole_track_adoption_targets(
         }
     }
     (tracks, clear_only_clips)
+}
+
+fn clear_baked_ordinary_track_devices(
+    project: &mut Project,
+    track: TrackId,
+) -> Result<(), Invalid> {
+    // The adopted Arrangement clip now owns the sound. Keeping the old
+    // freeze would hide subsequent edits to this flattened track.
+    project.track_mut(track)?.frozen = None;
+    let retain = project.track(track).is_some_and(|owner| {
+        owner.retained_source_path()
+            || owner.source_id().is_some_and(|source| {
+                owner.receives_source_audio()
+                    && project
+                        .tracks()
+                        .iter()
+                        .any(|peer| peer.id() != track && peer.source_id() == Some(source))
+            })
+    });
+    if retain {
+        project.track_mut(track)?.retained_source_path = true;
+    } else {
+        if project
+            .track(track)
+            .is_some_and(|owner| owner.instrument().is_some())
+        {
+            project.apply(Command::from(crate::DeviceCommand::RemoveInstrument {
+                track,
+            }))?;
+        }
+        let owner = project
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track)
+            .ok_or(Invalid("bounce track changed"))?;
+        owner.devices.clear();
+        owner.out_device_count = 0;
+        owner.instrument = None;
+        owner.instrument_position = None;
+        owner.midi_processor = None;
+    }
+    Ok(())
 }
 
 fn bounce_track_name(source: &str) -> String {

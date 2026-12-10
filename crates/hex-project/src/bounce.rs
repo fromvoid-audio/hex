@@ -34,6 +34,24 @@ mod plan;
 mod tests;
 
 pub(crate) use commit::commit;
+pub use plan::MergeIntoPlan;
+/// Source material dragged into an existing ordinary target track for a
+/// merge-into bounce.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BounceMergeSource {
+    /// Selected Arrangement clips dragged with `anchor` dropped at `position`.
+    Clips {
+        clips: Vec<ClipId>,
+        anchor: ClipId,
+        position: crate::ClipGroupPosition,
+    },
+    /// Selected Arrangement time range dragged so its start lands at `start`.
+    Range {
+        range: TimeRange,
+        expand_groups: bool,
+        start: u64,
+    },
+}
 /// Stable output identity; Console cycles refer to the rendered file's frames,
 /// not to the original source clock. Outputs are adopted in captured plan order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +101,17 @@ pub enum BounceTarget {
         clips: Vec<ClipId>,
         range: Option<TimeRange>,
     },
+    /// Merge dragged Arrangement clips or a dragged time range into an existing
+    /// ordinary target track: renders dragged sources post-device (shifted to
+    /// their drop position) mixed with the target track's own post-device
+    /// Arrangement material, bakes the target track in place (removing its
+    /// devices, instrument, MIDI processor, and freeze, and baking any Console
+    /// cells), keeps the target track's live mixer, sends, automation, and
+    /// parent group, and mutes the dragged sources in one atomic history step.
+    MergeInto {
+        source: BounceMergeSource,
+        target: TrackId,
+    },
 }
 impl BounceTarget {
     pub fn is_audio_group(&self) -> bool {
@@ -95,9 +124,16 @@ impl BounceTarget {
     pub fn is_clip_render(&self) -> bool {
         self.is_audio_group() || self.is_consolidate()
     }
-    /// Clip and whole-track bakes include releases; ranges and grouping do not.
+    /// True for merge-into-existing-track bounces.
+    pub fn is_merge_into(&self) -> bool {
+        matches!(self, Self::MergeInto { .. })
+    }
+    /// Clip, whole-track, and merge-into bakes include releases; ranges and grouping do not.
     pub fn includes_tails(&self) -> bool {
-        matches!(self, Self::Clips(_) | Self::Track(_) | Self::Tracks(_))
+        matches!(
+            self,
+            Self::Clips(_) | Self::Track(_) | Self::Tracks(_) | Self::MergeInto { .. }
+        )
     }
     /// True for single- or multi-track whole-track in-place bakes.
     pub fn is_whole_track(&self) -> bool {

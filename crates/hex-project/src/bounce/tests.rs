@@ -3990,3 +3990,166 @@ fn commit_arrangement_bounce_respects_auto_group_color_and_preserves_staging_inv
     );
     assert!(!editor.project().has_clip_aliases());
 }
+
+#[test]
+fn merge_into_clips_and_range_plan_commit_bake_target_mute_sources_and_undo() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut tracks = Vec::new();
+    for (index, name) in ["src_a", "src_b", "dest"].into_iter().enumerate() {
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: format!("merge-into-{index}.wav").into(),
+                sample_rate: 48_000,
+                frames: 400,
+            }))
+            .unwrap();
+        tracks.push(editor.project().tracks().last().unwrap().id());
+    }
+    let [src_a, src_b, dest] = tracks.try_into().unwrap();
+    let clip_a = editor.project().track(src_a).unwrap().clips()[0].id();
+    let clip_dest = editor.project().track(dest).unwrap().clips()[0].id();
+
+    // Give dest a live gain, balance, and an effect device so we verify baking.
+    editor
+        .execute(Command::from(crate::TrackCommand::Gain {
+            track: dest,
+            gain: 0.5,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::Balance {
+            track: dest,
+            balance: -0.25,
+        }))
+        .unwrap();
+    let effect_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+        1,
+        vec![0],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: dest,
+            before: None,
+            state: effect_state,
+        }))
+        .unwrap();
+
+    // Validation refusals: target == source, in_place == false, before arrangement, group target.
+    let self_target = BounceTarget::MergeInto {
+        source: crate::BounceMergeSource::Clips {
+            clips: vec![clip_a],
+            anchor: clip_a,
+            position: crate::ClipGroupPosition::Audio(200),
+        },
+        target: src_a,
+    };
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&self_target, true)
+            .is_err()
+    );
+
+    let valid_clips = BounceTarget::MergeInto {
+        source: crate::BounceMergeSource::Clips {
+            clips: vec![clip_a],
+            anchor: clip_a,
+            position: crate::ClipGroupPosition::Audio(200),
+        },
+        target: dest,
+    };
+    assert!(
+        editor
+            .project()
+            .validate_bounce_adoption(&valid_clips, false, BounceAdoption::NewTracks)
+            .is_err()
+    );
+    assert!(
+        editor
+            .project()
+            .validate_bounce_adoption(&valid_clips, true, BounceAdoption::NewTracksMutingSources)
+            .is_err()
+    );
+
+    // 1. Clips MergeInto: src_a [0, 400) shifted to [200, 600) merged with dest [0, 400) -> [0, 600).
+    let before = editor.project().snapshot();
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&valid_clips, true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].track, dest);
+    assert_eq!((plan[0].start, plan[0].end), (0, 600));
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: valid_clips,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 640, // includes release tail
+                path: "merged-dest-1.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(editor.next_history_requires_stopped_bounce(false));
+    let baked = editor.project().track(dest).unwrap();
+    assert!(baked.devices().is_empty());
+    assert_eq!(baked.gain(), 0.5);
+    assert_eq!(baked.balance(), -0.25);
+    assert_eq!(baked.clips().len(), 1);
+    assert_ne!(baked.clips()[0].id(), clip_dest);
+    assert_eq!(
+        (baked.clips()[0].start(), baked.clips()[0].duration()),
+        (0, 640)
+    );
+    assert!(!editor.project().clip(clip_a).unwrap().active());
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+
+    // 2. Range MergeInto across [src_a, src_b] [100, 300) shifted to start=500 -> [0, 700).
+    let range = TimeRange::new(vec![src_a, src_b], 100, 300).unwrap();
+    let range_target = BounceTarget::MergeInto {
+        source: crate::BounceMergeSource::Range {
+            range: range.clone(),
+            expand_groups: true,
+            start: 500,
+        },
+        target: dest,
+    };
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&range_target, true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].start, plan[0].end), (0, 700));
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: range_target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 700,
+                path: "merged-dest-2.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(editor.project().track(dest).unwrap().devices().is_empty());
+    assert_eq!(
+        editor
+            .project()
+            .time_range_has_active_clips(&range)
+            .unwrap(),
+        Some(false)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+}
