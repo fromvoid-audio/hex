@@ -471,11 +471,24 @@ impl NativeRuntimeChain {
                     && candidate.automation == old.automation
                     && candidate.runtime.can_inherit_from(&old.runtime)
                     && candidate.runtime.can_retarget_from(&old.runtime);
+                let memoryless_stateful_retarget = candidate.bypassed == old.bypassed
+                    && candidate.powered_off == old.powered_off
+                    && !old.committed_bypass_ramp.is_active()
+                    && candidate.algorithmic_latency_frames == Some(0)
+                    && old.algorithmic_latency_frames == Some(0)
+                    && candidate.automation.is_empty()
+                    && old.automation.is_empty()
+                    && candidate.configuration.is_some()
+                    && old.configuration.is_some()
+                    && candidate
+                        .runtime
+                        .permits_memoryless_parameter_retarget_from(&old.runtime);
                 let stable_processing_identity = Self::can_preserve_aligned_dry(candidate, old)
                     && candidate.owner == old.owner
                     && candidate.device_id == old.device_id
                     && candidate.device_type == old.device_type
-                    && candidate.runtime_version == old.runtime_version
+                    && (candidate.runtime_version == old.runtime_version
+                        || memoryless_stateful_retarget)
                     && candidate.sample_rate == old.sample_rate
                     && candidate
                         .runtime
@@ -483,6 +496,7 @@ impl NativeRuntimeChain {
                     && (candidate.bypassed == old.bypassed || bypass_retarget)
                     && (candidate.matrix == old.matrix
                         || static_matrix_retarget
+                        || memoryless_stateful_retarget
                         || ((!candidate.automation.is_empty() || !old.automation.is_empty())
                             && candidate.runtime.can_retarget_from(&old.runtime)));
                 if !stable_processing_identity {
@@ -495,7 +509,7 @@ impl NativeRuntimeChain {
                     }
                     _ => false,
                 };
-                if configuration_matches || static_matrix_retarget {
+                if configuration_matches || static_matrix_retarget || memoryless_stateful_retarget {
                     return true;
                 }
                 candidate.runtime.can_retarget_from(&old.runtime)

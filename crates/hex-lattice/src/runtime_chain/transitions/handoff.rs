@@ -625,9 +625,22 @@ impl NativeRuntimeChain {
                 .iter()
                 .enumerate()
                 .find(|(_, old)| Self::same_runtime_identity(entry, old));
+            let output_gain_donor = old.or_else(|| {
+                previous.entries.iter().enumerate().find(|(_, old)| {
+                    entry.owner == old.owner
+                        && entry.powered_off == old.powered_off
+                        && entry.device_id == old.device_id
+                        && entry.device_type == old.device_type
+                        && entry.sample_rate == old.sample_rate
+                        && entry
+                            .runtime
+                            .permits_memoryless_parameter_retarget_from(&old.runtime)
+                })
+            });
             host_output_gain_ramp::inherit(
                 entry,
-                old.filter(|&(index, old)| !excluded.skips(index, old))
+                output_gain_donor
+                    .filter(|&(index, old)| !excluded.skips(index, old))
                     .map(|(_, old)| old),
             );
             let ramp = match old {

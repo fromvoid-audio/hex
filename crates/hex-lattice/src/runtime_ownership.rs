@@ -221,6 +221,20 @@ impl RuntimeOwnership {
         }
     }
 
+    pub(super) fn permits_memoryless_parameter_retarget_from(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Memoryless, Self::Legacy { primary, scratch })
+            | (Self::Legacy { primary, scratch }, Self::Memoryless) => {
+                primary.permits_memoryless_parameter_retarget()
+                    && scratch.permits_memoryless_parameter_retarget()
+            }
+            (Self::Memoryless, Self::Owned(runtime)) | (Self::Owned(runtime), Self::Memoryless) => {
+                runtime.permits_memoryless_parameter_retarget()
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn can_inherit_from(&self, old: &Self) -> bool {
         match (self, old) {
             (Self::Memoryless, Self::Memoryless) => true,
@@ -720,6 +734,9 @@ mod tail_notification_tests {
         fn permits_memoryless_modulation_handoff(&self) -> bool {
             self.memoryless_handoff
         }
+        fn permits_memoryless_parameter_retarget(&self) -> bool {
+            self.memoryless_handoff
+        }
         fn supports_detached_source_rejoin(&self) -> bool {
             self.detached_rejoin
         }
@@ -751,6 +768,11 @@ mod tail_notification_tests {
         assert!(enabled.permits_memoryless_modulation_handoff_from(&memoryless));
         assert!(memoryless.permits_memoryless_modulation_handoff_from(&enabled));
         assert!(!disabled.permits_memoryless_modulation_handoff_from(&memoryless));
+        assert!(enabled.permits_memoryless_parameter_retarget_from(&memoryless));
+        assert!(memoryless.permits_memoryless_parameter_retarget_from(&enabled));
+        assert!(!disabled.permits_memoryless_parameter_retarget_from(&memoryless));
+        assert!(!enabled.permits_memoryless_parameter_retarget_from(&enabled));
+        assert!(!memoryless.permits_memoryless_parameter_retarget_from(&memoryless));
         if let RuntimeOwnership::Owned(runtime) = &enabled {
             assert!(runtime.supports_detached_source_rejoin());
         }

@@ -484,6 +484,10 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         self.committed.permits_memoryless_modulation_handoff()
     }
 
+    fn permits_memoryless_parameter_retarget(&self) -> bool {
+        self.committed.permits_memoryless_parameter_retarget()
+    }
+
     fn supports_detached_source_rejoin(&self) -> bool {
         self.committed.supports_detached_source_rejoin()
     }

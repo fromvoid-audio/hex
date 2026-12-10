@@ -286,6 +286,10 @@ pub trait OwnedProcessorRuntime: Any + Send {
     fn permits_memoryless_modulation_handoff(&self) -> bool {
         false
     }
+    /// Owned counterpart of `NativeProcessorRuntime::permits_memoryless_parameter_retarget`.
+    fn permits_memoryless_parameter_retarget(&self) -> bool {
+        false
+    }
     /// Owned counterpart of `NativeProcessorRuntime::supports_detached_source_rejoin`.
     fn supports_detached_source_rejoin(&self) -> bool {
         false
@@ -807,5 +811,163 @@ mod tests {
         assert_eq!(probe.observed[5..], [[None; 4]; 5]);
         assert_eq!(probe.running[5..], [None; 5]);
         assert_eq!(frames, [[0.25, -0.5]; 5]);
+    }
+
+    struct MemorylessRetargetFactory {
+        allow: bool,
+        latency: u32,
+    }
+    struct MemorylessRetargetRuntime {
+        allow: bool,
+    }
+    impl PreparedOwnedProcessorRuntime for MemorylessRetargetFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_pair_bytes(&self) -> usize {
+            std::mem::size_of::<MemorylessRetargetRuntime>() * 2
+        }
+        fn algorithmic_latency_frames(&self) -> Option<u32> {
+            Some(self.latency)
+        }
+        fn output_tail(&self) -> OutputTail {
+            OutputTail::Unbounded
+        }
+        fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
+            Ok(Box::new(MemorylessRetargetRuntime { allow: self.allow }))
+        }
+    }
+    impl OwnedProcessorRuntime for MemorylessRetargetRuntime {
+        fn fixed_storage_pair_bytes(&self) -> Option<usize> {
+            Some(std::mem::size_of::<Self>() * 2)
+        }
+        fn begin_block(&mut self) {}
+        fn process_block(&mut self, _: &mut [StereoFrame], _: &dyn crate::DeviceResources) {}
+        fn commit_block(&mut self) {}
+        fn rollback_block(&mut self) {}
+        fn reset(&mut self) {}
+        fn committed_is_quiescent(&self) -> bool {
+            true
+        }
+        fn speculative_is_quiescent(&self) -> bool {
+            true
+        }
+        fn permits_memoryless_parameter_retarget(&self) -> bool {
+            self.allow
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    #[test]
+    fn memoryless_to_stateful_parameter_retarget_requires_opt_in_and_preserves_mute_silence() {
+        let kind = DeviceTypeId::from_static("test.memoryless.retarget");
+        let make = |definition: Option<PreparedProcessorFactory>,
+                    matrix: StereoMatrix,
+                    bypassed: bool,
+                    rate: u32,
+                    tag: u8| {
+            crate::NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+                modulation: None,
+                automation: Default::default(),
+                meter: Default::default(),
+                owner: ProcessorChainOwner::Track(1),
+                device_id: 7,
+                device_type: kind,
+                matrix,
+                bypassed,
+                sample_rate: rate,
+                configuration: Some(Arc::new(
+                    NativeDeviceState::new(kind, 1, vec![tag]).unwrap(),
+                )),
+                definition,
+            }])
+            .unwrap()
+        };
+        let zero = StereoMatrix::new([[0.0, 0.0], [0.0, 0.0]]).unwrap();
+        let mem_muted = make(None, zero, false, 48_000, 0);
+        let mem_unity = make(None, StereoMatrix::identity(), false, 48_000, 1);
+        let opted_in = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: true,
+                    latency: 0,
+                },
+            ))),
+            StereoMatrix::identity(),
+            false,
+            48_000,
+            2,
+        );
+        let opted_out = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: false,
+                    latency: 0,
+                },
+            ))),
+            StereoMatrix::identity(),
+            false,
+            48_000,
+            3,
+        );
+        let latent = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: true,
+                    latency: 4,
+                },
+            ))),
+            StereoMatrix::identity(),
+            false,
+            48_000,
+            4,
+        );
+        let bypassed = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: true,
+                    latency: 0,
+                },
+            ))),
+            StereoMatrix::identity(),
+            true,
+            48_000,
+            5,
+        );
+        let wrong_rate = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: true,
+                    latency: 0,
+                },
+            ))),
+            StereoMatrix::identity(),
+            false,
+            44_100,
+            6,
+        );
+
+        assert!(opted_in.can_retarget_parameters_from_range(&mem_unity, 0..1));
+        assert!(mem_unity.can_retarget_parameters_from_range(&opted_in, 0..1));
+        assert!(opted_in.can_retarget_parameters_from_range(&mem_muted, 0..1));
+        assert!(mem_muted.can_retarget_parameters_from_range(&opted_in, 0..1));
+        assert!(!opted_out.can_retarget_parameters_from_range(&mem_unity, 0..1));
+        assert!(!mem_unity.can_retarget_parameters_from_range(&opted_out, 0..1));
+        assert!(!latent.can_retarget_parameters_from_range(&mem_unity, 0..1));
+        assert!(!bypassed.can_retarget_parameters_from_range(&mem_unity, 0..1));
+        assert!(!wrong_rate.can_retarget_parameters_from_range(&mem_unity, 0..1));
+
+        // Transitioning from stateful (identity host matrix) back to muted
+        // memoryless (zero host matrix) must not falsely ramp out of silence.
+        let mut old = opted_in;
+        let mut next = mem_muted;
+        next.transfer_history_from(&mut old);
+        let mut frames = [[0.5, -0.5]; 16];
+        next.begin_block();
+        next.process_block(&mut frames).unwrap();
+        next.commit_block();
+        assert_eq!(frames, [[0.0, 0.0]; 16]);
     }
 }
