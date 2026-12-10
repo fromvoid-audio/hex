@@ -26,16 +26,18 @@ fn interval(
         x_at(start, span, bounds, u64::try_from(last).ok()?)?,
     ))
 }
-fn hit(context: Context, x: f32) -> Option<Handle> {
-    if !x.is_finite() {
+fn hit_range(
+    start: i128,
+    span: u64,
+    bounds: CanvasBounds,
+    values: SourceValues,
+    x: f32,
+) -> Option<Handle> {
+    if !x.is_finite() || !bounds.is_valid() || span == 0 {
         return None;
     }
-    let first = context
-        .x(context.values.loop_start)
-        .filter(|at| (x - at).abs() <= 6.0);
-    let last = context
-        .x(context.values.loop_end)
-        .filter(|at| (x - at).abs() <= 6.0);
+    let first = x_at(start, span, bounds, values.loop_start).filter(|at| (x - at).abs() <= 6.0);
+    let last = x_at(start, span, bounds, values.loop_end).filter(|at| (x - at).abs() <= 6.0);
     match (first, last) {
         (Some(a), Some(b)) => Some(if x <= a / 2.0 + b / 2.0 {
             Handle::LoopStart
@@ -44,10 +46,19 @@ fn hit(context: Context, x: f32) -> Option<Handle> {
         }),
         (Some(_), None) => Some(Handle::LoopStart),
         (None, Some(_)) => Some(Handle::LoopEnd),
-        _ => interval(context.start, context.span, context.bounds, context.values)
+        _ => interval(start, span, bounds, values)
             .filter(|(first, last)| x >= *first && x <= *last)
             .map(|_| Handle::LoopBody),
     }
+}
+fn hit(context: Context, x: f32) -> Option<Handle> {
+    hit_range(
+        context.start,
+        context.span,
+        context.bounds,
+        context.values,
+        x,
+    )
 }
 fn beat_text(raw: u64) -> String {
     let beats = raw as f64 / hex_project::BeatTime::ONE.raw() as f64;
@@ -65,16 +76,8 @@ fn beat_text(raw: u64) -> String {
     text
 }
 impl EditorView {
-    pub(super) fn midi_loop_ruler(&mut self, cx: &mut ViewContext<Self>) -> Div {
-        let placeholder = CanvasBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1.0,
-            height: 1.0,
-        };
-        let rendered = self.midi_ruler_context(placeholder);
-        let values = self
-            .midi_editor
+    fn midi_displayed_loop_values(&self) -> Option<SourceValues> {
+        self.midi_editor
             .ruler
             .gesture
             .map(|gesture| gesture.preview)
@@ -86,8 +89,38 @@ impl EditorView {
                 let state = self.state.as_ref()?;
                 let id = self.detail_clip_id()?;
                 SourceValues::for_clip(&state.project, id)
-            });
-        let Some(values) = values else {
+            })
+    }
+    fn midi_loop_bar_hit_at(&self, position: gpui::Point<gpui::Pixels>) -> bool {
+        let Some(values) = self.midi_displayed_loop_values() else {
+            return false;
+        };
+        let Some(bounds) = self.midi_editor.ruler.loop_bounds else {
+            return false;
+        };
+        bounds.contains(&position)
+            && hit_range(
+                self.midi_editor.piano_beat_start,
+                self.midi_editor.piano_beat_span.raw(),
+                bounds_of(bounds),
+                values,
+                f32::from(position.x),
+            )
+            .is_some()
+    }
+    pub(super) fn midi_loop_ruler(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut ViewContext<Self>,
+    ) -> Div {
+        let placeholder = CanvasBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        };
+        let rendered = self.midi_ruler_context(placeholder);
+        let Some(values) = self.midi_displayed_loop_values() else {
             return div();
         };
         let start = self.midi_editor.piano_beat_start;
@@ -127,6 +160,14 @@ impl EditorView {
         } else {
             theme::PaletteRole::Muted
         });
+        let bar_hovered = active.is_some()
+            || (self.midi_editor.ruler.loop_hovered
+                && !self.has_blocking_overlay()
+                && !window.is_pointer_dragging()
+                && self.midi_loop_bar_hit_at(window.mouse_position()));
+        if active.is_none() && !bar_hovered {
+            self.midi_editor.ruler.loop_hovered = false;
+        }
         let entity = cx.entity();
         let brace = super::super::timeline_strip::loop_surface(active_theme)
             .id("midi-loop-ruler")
@@ -134,11 +175,22 @@ impl EditorView {
             .h_full()
             .flex_1()
             .min_w_0()
+            .on_hover(cx.listener(|view, is_hovered: &bool, window, cx| {
+                let hovered = *is_hovered
+                    && !view.has_blocking_overlay()
+                    && !window.is_pointer_dragging()
+                    && view.midi_loop_bar_hit_at(window.mouse_position());
+                if view.midi_editor.ruler.loop_hovered != hovered {
+                    view.midi_editor.ruler.loop_hovered = hovered;
+                    cx.notify();
+                }
+            }))
             .children(super::super::timeline_strip::loop_range(
                 active_theme,
                 ((i128::from(values.loop_start) - start) as f64) / span.max(1) as f64,
                 ((i128::from(values.loop_end) - start) as f64) / span.max(1) as f64,
                 values.looping,
+                bar_hovered,
                 ["midi-loop-start-marker", "midi-loop-end-marker"],
             ))
             .track_focus(&self.midi_editor.focus)
@@ -197,6 +249,29 @@ impl EditorView {
                                 &hitbox,
                             );
                         }
+                        let hover_entity = entity.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if !phase.capture() {
+                                return;
+                            }
+                            let over_bar = event.pressed_button.is_none()
+                                && !window.is_pointer_dragging()
+                                && hitbox.is_hovered(window)
+                                && hit_range(start, span, b, values, f32::from(event.position.x))
+                                    .is_some();
+                            hover_entity.update(cx, |view, cx| {
+                                if event.pressed_button == Some(MouseButton::Left)
+                                    && view.midi_editor.ruler.held()
+                                {
+                                    return;
+                                }
+                                let hovered = over_bar && !view.has_blocking_overlay();
+                                if view.midi_editor.ruler.loop_hovered != hovered {
+                                    view.midi_editor.ruler.loop_hovered = hovered;
+                                    cx.notify();
+                                }
+                            });
+                        });
                         entity
                             .read(cx)
                             .renew_midi_ruler_capture(b, entity.entity_id(), window);

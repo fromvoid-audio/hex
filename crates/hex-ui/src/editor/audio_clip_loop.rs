@@ -14,6 +14,13 @@ enum Handle {
 }
 
 impl Handle {
+    fn index(self) -> usize {
+        match self {
+            Self::Start => 0,
+            Self::End => 1,
+            Self::Body => 2,
+        }
+    }
     fn cursor(self, held: bool) -> gpui::CursorStyle {
         match self {
             Self::Start => gpui::CursorStyle::ResizeLeft,
@@ -372,6 +379,7 @@ impl EditorView {
     }
     pub(in crate::editor) fn audio_loop_ruler(
         &mut self,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let state = self.state.as_ref()?;
@@ -441,7 +449,12 @@ impl EditorView {
             .id("audio-loop-ruler")
             .debug_selector(|| "audio-loop-ruler".into())
             .w_full()
-            .track_focus(&self.audio_detail.focus);
+            .track_focus(&self.audio_detail.focus)
+            .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+                if !hovered && view.audio_detail.clip_loop.clear_audio_hover() {
+                    cx.notify();
+                }
+            }));
         let description=refusal.unwrap_or_else(||format!("clip scope · looping {} · drag scope bar or its ends · [/] sets start/end · w/l uses time selection · hold cmd/control to invert snap",if looping {"on"} else {"off"}));
         ruler = ruler.tooltip(move |_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
@@ -451,13 +464,6 @@ impl EditorView {
             .into()
         });
         if let (Some(a), Some(b)) = (a, b) {
-            ruler = ruler.children(crate::editor::timeline_strip::loop_range(
-                active_theme,
-                a,
-                b,
-                looping,
-                ["audio-loop-start-marker", "audio-loop-end-marker"],
-            ));
             let body_start = a.clamp(0.0, 1.0);
             let body_end = b.clamp(0.0, 1.0);
             let layout = scope_hit_layout(
@@ -470,6 +476,37 @@ impl EditorView {
                 (0.0..=1.0).contains(&a),
                 (0.0..=1.0).contains(&b),
             );
+            let bar_hovered = self.audio_detail.clip_loop.audio_gesture.is_some()
+                || (editable
+                    && !self.has_blocking_overlay()
+                    && !window.is_pointer_dragging()
+                    && self.audio_detail.clip_loop.audio_hovered()
+                    && self
+                        .audio_detail
+                        .clip_loop
+                        .audio_bounds
+                        .is_some_and(|bounds| {
+                            audio_scope_hit(
+                                bounds,
+                                body_start,
+                                body_end,
+                                a,
+                                b,
+                                layout,
+                                window.mouse_position(),
+                            )
+                        }));
+            if self.audio_detail.clip_loop.audio_gesture.is_none() && !bar_hovered {
+                self.audio_detail.clip_loop.clear_audio_hover();
+            }
+            ruler = ruler.children(crate::editor::timeline_strip::loop_range(
+                active_theme,
+                a,
+                b,
+                looping,
+                bar_hovered,
+                ["audio-loop-start-marker", "audio-loop-end-marker"],
+            ));
             let order = if layout.prioritize_body {
                 // Too narrow to distinguish edges from a body drag: give the body hit priority.
                 [
@@ -510,6 +547,15 @@ impl EditorView {
                             target.ml(px(-layout.edge_width))
                         })
                         .cursor(handle.cursor(false))
+                        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                            if view
+                                .audio_detail
+                                .clip_loop
+                                .set_audio_hover(handle.index(), *hovered)
+                            {
+                                cx.notify();
+                            }
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -669,6 +715,48 @@ fn scope_hit_layout(
             prioritize_body: false,
         }
     }
+}
+
+fn audio_scope_hit(
+    bounds: Bounds<Pixels>,
+    body_start: f64,
+    body_end: f64,
+    a: f64,
+    b: f64,
+    layout: ScopeHitLayout,
+    position: gpui::Point<Pixels>,
+) -> bool {
+    if !bounds.contains(&position) {
+        return false;
+    }
+    let left = f32::from(bounds.origin.x);
+    let width = f32::from(bounds.size.width);
+    let x = f32::from(position.x);
+    if !left.is_finite() || !width.is_finite() || width <= 0.0 || !x.is_finite() {
+        return false;
+    }
+    let contains_x = |min_x: f32, max_x: f32| x >= min_x - 0.5 && x <= max_x + 0.5;
+    if body_start < body_end
+        && contains_x(
+            left + width * body_start as f32,
+            left + width * body_end as f32,
+        )
+    {
+        return true;
+    }
+    if (0.0..=1.0).contains(&a) {
+        let edge_left = left + width * a as f32;
+        if contains_x(edge_left, edge_left + layout.edge_width) {
+            return true;
+        }
+    }
+    if (0.0..=1.0).contains(&b) {
+        let edge_right = left + width * b as f32;
+        if contains_x(edge_right - layout.edge_width, edge_right) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

@@ -603,7 +603,10 @@ impl EditorView {
                 view.audio_detail.event.fade_key_held = false;
                 let midi_cancelled = view.cancel_midi_note_gesture();
                 let scrub_cancelled = view.cancel_scrub();
-                let hover_cleared = view.clear_timeline_cursor_hover(None);
+                let hover_cleared = view.clear_timeline_cursor_hover(None)
+                    | view.clear_loop_rail_hover()
+                    | view.midi_editor.ruler.clear_loop_hover()
+                    | view.audio_detail.clip_loop.clear_audio_hover();
                 let paint_cancelled = view.cancel_audio_loop_gesture()
                     | view.cancel_clip_paint()
                     | view.cancel_section_pointer()
@@ -648,6 +651,9 @@ impl EditorView {
                 | view.cancel_track_reorder()
                 | view.cancel_scrub()
                 | view.clear_timeline_cursor_hover(None)
+                | view.clear_loop_rail_hover()
+                | view.midi_editor.ruler.clear_loop_hover()
+                | view.audio_detail.clip_loop.clear_audio_hover()
                 | view.cancel_locked_play_start_drag()
                 | view.cancel_clip_paint()
                 | view.cancel_section_pointer()

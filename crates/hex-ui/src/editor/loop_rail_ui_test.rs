@@ -364,12 +364,20 @@ fn loop_rail_command_click_activates_resizable_ends_preserve_enable_and_toolbar_
     assert_eq!(
         visual.rendered_background("loop-rail-range"),
         Some(
-            gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
-                &visual,
-                crate::theme::PaletteRole::Primary
-            )))
-            .alpha(0.94)
-            .into()
+            crate::theme::scope_bar_fill(&visual, true, true)
+                .hsla()
+                .into()
+        )
+    );
+    let empty_rail = rail_point(&mut visual, 0.75);
+    visual.simulate_mouse_move(empty_rail, None, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_background("loop-rail-range"),
+        Some(
+            crate::theme::scope_bar_fill(&visual, true, false)
+                .hsla()
+                .into()
         )
     );
     let start = rail_point(&mut visual, 0.125);

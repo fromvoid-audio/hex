@@ -26,6 +26,7 @@ pub(super) use time_selection::State as TimeSelection;
 pub(super) struct State {
     gesture: Option<Gesture>,
     marker_hovered: bool,
+    loop_hovered: bool,
     pub(in crate::editor) loop_bounds: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl State {
@@ -34,6 +35,9 @@ impl State {
     }
     pub(super) fn cancel(&mut self) -> bool {
         self.gesture.take().is_some()
+    }
+    pub(super) fn clear_loop_hover(&mut self) -> bool {
+        std::mem::take(&mut self.loop_hovered)
     }
 }
 mod geometry;
@@ -374,7 +378,11 @@ impl EditorView {
         let editable = !values.looping && arrangement.content_view().is_none();
         Some((values.clip_end, editable))
     }
-    pub(super) fn midi_source_ruler(&mut self, cx: &mut ViewContext<Self>) -> Div {
+    pub(super) fn midi_source_ruler(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut ViewContext<Self>,
+    ) -> Div {
         let start = self.midi_editor.piano_beat_start;
         let span = self.midi_editor.piano_beat_span.raw().max(1);
         let marker = self.midi_display_play_start();
@@ -657,7 +665,7 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .children([self.midi_loop_ruler(cx), source_row])
+            .children([self.midi_loop_ruler(window, cx), source_row])
     }
 }
 

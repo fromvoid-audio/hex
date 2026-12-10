@@ -342,6 +342,10 @@ impl EditorView {
         self.interaction.loop_rail_gesture.take().is_some()
     }
 
+    pub(super) fn clear_loop_rail_hover(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.loop_rail_hovered)
+    }
+
     pub(super) fn refresh_loop_rail_modifiers(
         &mut self,
         modifiers: Modifiers,
@@ -359,7 +363,7 @@ impl EditorView {
         let Some(region) = self
             .state
             .as_ref()
-            .and_then(|state| state.project.loop_region())
+            .and_then(|state| displayed_region(self, state))
         else {
             return Hover::Paint;
         };
@@ -368,6 +372,40 @@ impl EditorView {
             Some(EditMode::ResizeStart { .. } | EditMode::ResizeEnd { .. }) => Hover::Resize,
             Some(EditMode::Paint { .. }) | None => Hover::Paint,
         }
+    }
+
+    fn loop_rail_hover_allowed(&self) -> bool {
+        !self.has_blocking_overlay()
+            && !self.persistence.opening_project
+            && !self.persistence.close_prompt_open
+            && !self.persistence.save_dialog_open
+            && !self.persistence.export_dialog_open
+    }
+
+    fn update_loop_rail_hover_at(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        viewport: Viewport,
+        bounds: Bounds<gpui::Pixels>,
+        pointer_free: bool,
+    ) -> bool {
+        let (cursor, hovered) = if pointer_free
+            && self.loop_rail_hover_allowed()
+            && super::arrangement::bounds_or_leading_buffer_contains(bounds, position)
+        {
+            match self.loop_rail_hover(f32::from(position.x), viewport, bounds) {
+                Hover::Paint => (CursorStyle::Crosshair, false),
+                Hover::Move => (CursorStyle::OpenHand, true),
+                Hover::Resize => (CursorStyle::ResizeLeftRight, true),
+            }
+        } else {
+            (CursorStyle::Crosshair, false)
+        };
+        let changed = self.interaction.loop_rail_cursor != cursor
+            || self.interaction.loop_rail_hovered != hovered;
+        self.interaction.loop_rail_cursor = cursor;
+        self.interaction.loop_rail_hovered = hovered;
+        changed
     }
 }
 
@@ -390,11 +428,24 @@ pub(super) fn view(
     state: &ViewState,
     viewport: Viewport,
     grid: &[GridLine],
+    window: &gpui::Window,
     cx: &mut Context<EditorView>,
 ) -> Div {
     let active_theme = theme::ActiveTheme::get(cx);
     let current_region = state.project.loop_region();
     let shown_region = displayed_region(view, state);
+    let bar_hovered = view.interaction.loop_rail_gesture.is_some()
+        || (view.interaction.loop_rail_hovered
+            && view.loop_rail_hover_allowed()
+            && !window.is_pointer_dragging()
+            && shown_region.is_some_and(|region| {
+                view.interaction.loop_rail_bounds.is_some_and(|bounds| {
+                    let pointer = window.mouse_position();
+                    super::arrangement::bounds_or_leading_buffer_contains(bounds, pointer)
+                        && region_edit_mode(region, viewport, bounds, f32::from(pointer.x))
+                            .is_some()
+                })
+            }));
     let entity = cx.entity();
     let rail = super::timeline_strip::loop_surface(active_theme)
         .flex()
@@ -407,6 +458,31 @@ pub(super) fn view(
                 .flex_1()
                 .min_w_0()
                 .cursor(view.interaction.loop_rail_cursor)
+                .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
+                    if *hovered {
+                        if let Some(bounds) = view.interaction.loop_rail_bounds
+                            && view.update_loop_rail_hover_at(
+                                window.mouse_position(),
+                                viewport,
+                                bounds,
+                                !window.is_pointer_dragging(),
+                            )
+                        {
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    let in_leading_buffer = view.interaction.loop_rail_bounds.is_some_and(|bounds| {
+                        !bounds.contains(&window.mouse_position())
+                            && super::arrangement::bounds_or_leading_buffer_contains(
+                                bounds,
+                                window.mouse_position(),
+                            )
+                    });
+                    if !in_leading_buffer && view.clear_loop_rail_hover() {
+                        cx.notify();
+                    }
+                }))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
                         description: "drag empty rail to set scope · drag scope bar to move · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · cmd-click toggles · cmd-drag is free".into(),
@@ -415,7 +491,7 @@ pub(super) fn view(
                 })
                 .child(loop_grid_layer(active_theme, grid, viewport))
                 .children(shown_region.and_then(|region| {
-                    loop_region_bar(active_theme, region, viewport, &state.project)
+                    loop_region_bar(active_theme, region, viewport, &state.project, bar_hovered)
                 }))
                 .child(
                     canvas(
@@ -423,6 +499,9 @@ pub(super) fn view(
                         move |bounds, _, window, cx| {
                             entity.update(cx, |view, _| {
                                 view.interaction.loop_rail_bounds = Some(bounds);
+                                if view.interaction.loop_rail_gesture.is_none() && !bar_hovered {
+                                    view.interaction.loop_rail_hovered = false;
+                                }
                             });
                             let down_entity = entity.clone();
                             let current_region = current_region;
@@ -467,27 +546,14 @@ pub(super) fn view(
                                     if event.pressed_button != Some(MouseButton::Left) {
                                         let hover = move_entity.update(cx, |view, _| {
                                             let cancelled = view.cancel_loop_rail_gesture();
-                                            let hover = if super::arrangement::bounds_or_leading_buffer_contains(
-                                                move_bounds,
+                                            let hover_changed = view.update_loop_rail_hover_at(
                                                 event.position,
-                                            ) {
-                                                match view.loop_rail_hover(
-                                                    f32::from(event.position.x),
-                                                    viewport,
-                                                    move_bounds,
-                                                ) {
-                                                    Hover::Paint => CursorStyle::Crosshair,
-                                                    Hover::Move => CursorStyle::OpenHand,
-                                                    Hover::Resize => CursorStyle::ResizeLeftRight,
-                                                }
-                                            } else {
-                                                CursorStyle::Crosshair
-                                            };
-                                            if view.interaction.loop_rail_cursor == hover {
-                                                return cancelled;
-                                            }
-                                            view.interaction.loop_rail_cursor = hover;
-                                            true
+                                                viewport,
+                                                move_bounds,
+                                                event.pressed_button.is_none()
+                                                    && !window.is_pointer_dragging(),
+                                            );
+                                            cancelled || hover_changed
                                         });
                                         if hover {
                                             window.refresh();
@@ -518,11 +584,23 @@ pub(super) fn view(
                                         return;
                                     }
                                     let finished = up_entity.update(cx, |view, _| {
-                                        if !view.focus.is_focused(window) { return view.cancel_loop_rail_gesture(); }
-                                        view.finish_loop_rail_gesture(
-                                            event.position,
-                                            event.modifiers,
-                                        )
+                                        let finished = if !view.focus.is_focused(window) {
+                                            view.cancel_loop_rail_gesture()
+                                        } else {
+                                            view.finish_loop_rail_gesture(
+                                                event.position,
+                                                event.modifiers,
+                                            )
+                                        };
+                                        if finished {
+                                            view.update_loop_rail_hover_at(
+                                                event.position,
+                                                viewport,
+                                                bounds,
+                                                true,
+                                            );
+                                        }
+                                        finished
                                     });
                                     if finished {
                                         cx.stop_propagation();
@@ -601,6 +679,7 @@ fn loop_region_bar(
     region: LoopRegion,
     viewport: Viewport,
     project: &hex_project::Project,
+    hovered: bool,
 ) -> Option<Div> {
     let viewport_end = viewport.end()?;
     if viewport.length == 0 {
@@ -621,6 +700,7 @@ fn loop_region_bar(
             raw_start,
             raw_end,
             region.enabled(),
+            hovered,
             [
                 "arrangement-loop-start-marker",
                 "arrangement-loop-end-marker",

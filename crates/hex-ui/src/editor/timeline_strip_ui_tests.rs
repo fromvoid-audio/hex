@@ -207,3 +207,233 @@ fn loop_endpoints_exactly_at_viewport_edges_remain_painted(cx: &mut TestAppConte
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
     });
 }
+
+fn scope_fill(visual: &VisualTestContext, enabled: bool, hovered: bool) -> gpui::Background {
+    theme::scope_bar_fill(visual, enabled, hovered)
+        .hsla()
+        .into()
+}
+
+#[gpui::test]
+fn scope_bars_light_up_on_hover_in_arrangement_midi_and_audio_editors(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+
+    // 1. Arrangement + MIDI clip editor scope bars (disabled and enabled).
+    {
+        let cx = &mut cx.new_app();
+        let (mut visual, editor, _environment, clip) = midi_canvas::creation_tests::fixture(cx);
+        visual.simulate_resize(size(px(1280.0), px(800.0)));
+        visual.run_until_parked();
+
+        for enabled in [false, true] {
+            editor.update(&mut visual, |v, cx| {
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetLoopRegion {
+                        start: 48_000,
+                        end: 144_000,
+                        enabled,
+                    },
+                ))));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::SetMidiClipSource {
+                        clip,
+                        source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                        source_start: hex_project::BeatTime::ZERO,
+                        loop_start: hex_project::BeatTime::from_quarters(1).unwrap(),
+                        loop_end: hex_project::BeatTime::from_quarters(3).unwrap(),
+                        looping: enabled,
+                        length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                    },
+                ))));
+                v.viewport = Some(viewport::Viewport::fit(384_000));
+                v.midi_editor.piano_beat_start = 0;
+                v.midi_editor.piano_beat_span = hex_project::BeatTime::from_quarters(4).unwrap();
+                cx.notify();
+            });
+            midi_canvas::creation_tests::pump(&editor, &mut visual);
+
+            let before =
+                editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+            let idle = Some(scope_fill(&visual, enabled, false));
+            let lit = Some(scope_fill(&visual, enabled, true));
+            assert_ne!(idle, lit);
+
+            // Arrangement scope bar: empty rail stays idle; bar body & edges light up.
+            let arr_rail = visual.debug_bounds("arrangement-loop-rail").unwrap();
+            let arr_bar = visual.debug_bounds("loop-rail-range").unwrap();
+            let arr_empty = point(arr_rail.right() - px(12.0), arr_rail.center().y);
+            visual.simulate_mouse_move(arr_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), idle);
+
+            for target in [
+                arr_bar.center(),
+                point(arr_bar.left(), arr_rail.center().y),
+                point(arr_bar.right(), arr_rail.center().y),
+            ] {
+                visual.simulate_mouse_move(target, None, Modifiers::default());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.rendered_background("loop-rail-range"),
+                    lit,
+                    "arrangement scope bar must light up on hover (enabled={enabled})"
+                );
+            }
+
+            // Panning the scope bar away from a stationary pointer immediately clears hover.
+            visual.simulate_mouse_move(arr_bar.center(), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), lit);
+            editor.update(&mut visual, |v, cx| {
+                v.viewport = Some(viewport::Viewport {
+                    start: 192_000,
+                    length: 192_000,
+                });
+                cx.notify();
+            });
+            visual.run_until_parked();
+            editor.update(&mut visual, |v, cx| {
+                v.viewport = Some(viewport::Viewport::fit(384_000));
+                cx.notify();
+            });
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), idle);
+            // Moving onto empty rail and then back onto the bar re-engages hover cleanly.
+            visual.simulate_mouse_move(arr_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), idle);
+            visual.simulate_mouse_move(arr_bar.center(), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), lit);
+            visual.simulate_mouse_move(point(px(2.0), px(2.0)), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("loop-rail-range"), idle);
+
+            // MIDI clip editor scope bar: body & edges light up; empty rail stays idle.
+            let midi_rail = visual.debug_bounds("midi-loop-ruler").unwrap();
+            let midi_bar = visual.debug_bounds("scope-range-fill").unwrap();
+            let midi_empty = point(midi_rail.right() - px(12.0), midi_rail.center().y);
+            visual.simulate_mouse_move(midi_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), idle);
+
+            for target in [
+                midi_bar.center(),
+                point(midi_bar.left(), midi_rail.center().y),
+                point(midi_bar.right(), midi_rail.center().y),
+            ] {
+                visual.simulate_mouse_move(target, None, Modifiers::default());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.rendered_background("scope-range-fill"),
+                    lit,
+                    "midi scope bar must light up on hover (enabled={enabled})"
+                );
+            }
+            visual.simulate_mouse_move(midi_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), idle);
+
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(
+                    v.state.as_ref().unwrap().project.snapshot(),
+                    before,
+                    "hovering scope bars must never mutate project state"
+                );
+            });
+        }
+    }
+
+    // 2. Audio clip editor scope bar (disabled and enabled, including edge-to-body transitions).
+    {
+        let cx = &mut cx.new_app();
+        let (_files, handle, editor) = clip_drag_ui_test::upper_rail_owned_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.0), px(800.0)));
+        let clip_id = editor.update(&mut visual, |v, cx| {
+            let track = &v.state.as_ref().unwrap().project.tracks()[0];
+            let clip = track.clips()[0].id();
+            v.selected_track = Some(track.id());
+            v.selected_clip = Some(clip);
+            v.audio_detail.clip_view_open = true;
+            v.device_panel.active = false;
+            cx.notify();
+            clip
+        });
+        visual.run_until_parked();
+
+        for enabled in [false, true] {
+            let clock_len = editor.read_with(&visual, |v, _| {
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(clip_id)
+                    .unwrap()
+                    .audio_event_root()
+                    .domain
+                    .clock
+                    .length()
+            });
+            editor.update(&mut visual, |v, _| {
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: clip_id,
+                        operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                            start: clock_len / 4,
+                            end: (clock_len * 3) / 4,
+                            looping: enabled,
+                        },
+                    },
+                ))));
+            });
+            clip_drag_ui_test::pump_move(&editor, &mut visual);
+
+            let before =
+                editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+            let idle = Some(scope_fill(&visual, enabled, false));
+            let lit = Some(scope_fill(&visual, enabled, true));
+
+            let audio_rail = visual.debug_bounds("audio-loop-ruler").unwrap();
+            let audio_bar = visual.debug_bounds("scope-range-fill").unwrap();
+            let audio_start = visual.debug_bounds("audio-loop-start").unwrap();
+            let audio_end = visual.debug_bounds("audio-loop-end").unwrap();
+            let audio_empty = point(audio_rail.right() - px(8.0), audio_rail.center().y);
+
+            visual.simulate_mouse_move(audio_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), idle);
+
+            // Moving start edge -> body -> end edge keeps the bar continuously lit.
+            for target in [audio_start.center(), audio_bar.center(), audio_end.center()] {
+                visual.simulate_mouse_move(target, None, Modifiers::default());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.rendered_background("scope-range-fill"),
+                    lit,
+                    "audio scope bar must light up on hover (enabled={enabled})"
+                );
+            }
+
+            visual.simulate_mouse_move(audio_empty, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), idle);
+
+            visual.simulate_mouse_move(audio_bar.center(), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), lit);
+
+            visual.simulate_mouse_move(point(px(2.0), px(2.0)), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.rendered_background("scope-range-fill"), idle);
+
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(
+                    v.state.as_ref().unwrap().project.snapshot(),
+                    before,
+                    "hovering audio scope bar must never mutate project state"
+                );
+            });
+        }
+    }
+}

@@ -14,20 +14,11 @@ fn at(v: &mut VisualTestContext, fraction: f32) -> gpui::Point<gpui::Pixels> {
         b.origin.y + px(11.0),
     )
 }
-fn assert_scope(v: &mut VisualTestContext, first: f32, last: f32, on: bool) {
+fn assert_scope(v: &mut VisualTestContext, first: f32, last: f32, on: bool, hovered: bool) {
     let b = content_bounds(v, "midi-loop-ruler");
     let scale_factor = v.update(|window, _| window.scale_factor());
     let scale = gpui::ScaledPixels::from(scale_factor);
-    let color: gpui::Background = gpui::Hsla::from(rgb(theme::color_in(
-        &*v,
-        if on {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Muted
-        },
-    )))
-    .opacity(if on { 0.94 } else { 0.62 })
-    .into();
+    let color: gpui::Background = theme::scope_bar_fill(&*v, on, hovered).hsla().into();
     let bars: Vec<_> = v
         .rendered_filled_quads("midi-loop-ruler")
         .into_iter()
@@ -101,7 +92,13 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
             );
             assert!(p.looping);
         });
-        assert_scope(&mut visual, first as f32 / 4.0, last as f32 / 4.0, true);
+        assert_scope(
+            &mut visual,
+            first as f32 / 4.0,
+            last as f32 / 4.0,
+            true,
+            true,
+        );
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
         let terminal = crate::editor::clip_editor_loop_ui_tests::hold(&editor, &mut visual);
         assert!(
@@ -112,7 +109,13 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
         for _ in 0..3 {
             editor.update(&mut visual, |_, cx| cx.notify());
             visual.run_until_parked();
-            assert_scope(&mut visual, first as f32 / 4.0, last as f32 / 4.0, true);
+            assert_scope(
+                &mut visual,
+                first as f32 / 4.0,
+                last as f32 / 4.0,
+                true,
+                true,
+            );
         }
         editor.update(&mut visual, |v, cx| {
             v.receive(terminal);
@@ -140,7 +143,13 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
             editor.update(&mut visual, |_, cx| cx.notify());
             visual.run_until_parked();
         }
-        assert_scope(&mut visual, first as f32 / 4.0, last as f32 / 4.0, true);
+        assert_scope(
+            &mut visual,
+            first as f32 / 4.0,
+            last as f32 / 4.0,
+            true,
+            true,
+        );
         visual.simulate_keystrokes("cmd-z");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
@@ -227,7 +236,7 @@ fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independen
     pump(&editor, &mut visual);
     visual.run_until_parked();
     // Dimmed scope bar stays at the retained 0..0.5b loop brace, independent of clip length (4b).
-    assert_scope(&mut visual, 0.0, 0.125, false);
+    assert_scope(&mut visual, 0.0, 0.125, false, false);
 
     // Dragging the dimmed scope bar right edge edits only the retained loop brace;
     // Arrangement length, play_start, and clip grid stay fixed.
@@ -236,7 +245,7 @@ fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independen
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
-    assert_scope(&mut visual, 0.0, 0.5, false);
+    assert_scope(&mut visual, 0.0, 0.5, false, true);
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -300,7 +309,7 @@ fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independen
         assert_eq!(c.clip_end(), Some(beat(3)));
         assert_eq!(c.scope_range(), Some((beat(0), beat(2))));
     });
-    assert_scope(&mut visual, 0.0, 0.5, false);
+    assert_scope(&mut visual, 0.0, 0.5, false, false);
 
     // Undo restores the 4b Arrangement clip while keeping the dimmed 0..2b scope bar.
     visual.simulate_keystrokes("cmd-z");
@@ -308,7 +317,7 @@ fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independen
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
-    assert_scope(&mut visual, 0.0, 0.5, false);
+    assert_scope(&mut visual, 0.0, 0.5, false, false);
 }
 
 #[gpui::test]
@@ -375,7 +384,7 @@ fn disabled_loop_keeps_markers_and_refuses_invalid_enable_without_history(cx: &m
             v.state.as_ref().unwrap().revision,
         )
     });
-    assert_scope(&mut visual, 0.25, 0.5, false);
+    assert_scope(&mut visual, 0.25, 0.5, false, false);
     let toggle = visual.debug_bounds("midi-loop-ruler-toggle").unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     pump(&editor, &mut visual);
@@ -408,7 +417,7 @@ fn disabled_loop_keeps_markers_and_refuses_invalid_enable_without_history(cx: &m
     });
     visual.simulate_click(toggle.center(), Modifiers::default());
     pump(&editor, &mut visual);
-    assert_scope(&mut visual, 0.25, 1.0, true);
+    assert_scope(&mut visual, 0.25, 1.0, true, false);
 }
 #[gpui::test]
 fn loop_capture_cancel_and_stale_frame_preserve_source_and_transport(cx: &mut TestAppContext) {
@@ -436,7 +445,9 @@ fn loop_capture_cancel_and_stale_frame_preserve_source_and_transport(cx: &mut Te
             }
         };
         visual.run_until_parked();
-        assert_scope(&mut visual, 0.0, 1.0, false);
+        // Escape ends GPUI's pointer drag so hover re-engages over the bar at 0.5;
+        // focus/grid cancellations leave the mouse button dragging so hover stays off.
+        assert_scope(&mut visual, 0.0, 1.0, false, cancel == 0);
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {

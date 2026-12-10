@@ -248,7 +248,7 @@ pub(in crate::editor) fn view(
         .flex()
         .flex_col()
         .child(toolbar)
-        .children(view.audio_loop_ruler(cx))
+        .children(view.audio_loop_ruler(render_window, cx))
         .child(body);
     Some(gestures::attach_actions(root, cx))
 }

@@ -99,6 +99,7 @@ pub(super) fn loop_range(
     start: f64,
     end: f64,
     enabled: bool,
+    hovered: bool,
     endpoints: [&'static str; 2],
 ) -> Option<Div> {
     if !start.is_finite() || !end.is_finite() || start >= end || end < 0.0 || start > 1.0 {
@@ -106,14 +107,7 @@ pub(super) fn loop_range(
     }
     let first = start.clamp(0.0, 1.0);
     let last = end.clamp(0.0, 1.0);
-    let color = theme::color_in(
-        theme,
-        if enabled {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Muted
-        },
-    );
+    let fill = theme::scope_bar_fill(theme, enabled, hovered);
     let mut rail = div()
         .debug_selector(|| "scope-range-fill".into())
         .absolute()
@@ -121,8 +115,8 @@ pub(super) fn loop_range(
         .h(px(9.0))
         .left(relative(first as f32))
         .w(relative((last - first) as f32))
-        .bg(rgb(color))
-        .opacity(if enabled { 0.94 } else { 0.62 });
+        .bg(rgb(fill.color))
+        .opacity(fill.opacity);
     for (is_start, position) in [(true, start), (false, end)] {
         if (0.0..=1.0).contains(&position) {
             // A zero-width intersection can still have a visible endpoint.
@@ -141,7 +135,7 @@ pub(super) fn loop_range(
                     .w(px(3.0))
                     .when(align_left, |d| d.left_0())
                     .when(!align_left, |d| d.right_0())
-                    .when(first == last, |d| d.bg(rgb(color))),
+                    .when(first == last, |d| d.bg(rgb(fill.color))),
             );
         }
     }
@@ -162,7 +156,11 @@ mod tests {
             (-2.0, -0.1),
             (1.1, 2.0),
         ] {
-            assert!(loop_range(active_theme, start, end, true, ["start", "end"]).is_none());
+            for hovered in [false, true] {
+                assert!(
+                    loop_range(active_theme, start, end, true, hovered, ["start", "end"]).is_none()
+                );
+            }
         }
         for position in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
             assert!(ruler_tick(active_theme, position, "authored", false, false, false).is_none());

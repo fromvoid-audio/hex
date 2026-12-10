@@ -488,6 +488,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) section_launch_after_loop:
         Option<super::section_launch::SectionLaunchAfterLoop>,
     pub(in crate::editor) loop_rail_cursor: gpui::CursorStyle,
+    pub(in crate::editor) loop_rail_hovered: bool,
     pub(in crate::editor) arrangement_pan: Option<super::ArrangementPan>,
     pub(in crate::editor) scrub: super::scrub::ScrubState,
     pub(in crate::editor) zoom_wheel_accum: f32,
@@ -568,6 +569,7 @@ impl ArrangementInteractionState {
             pending_loop: None,
             section_launch_after_loop: None,
             loop_rail_cursor: gpui::CursorStyle::Crosshair,
+            loop_rail_hovered: false,
             arrangement_pan: None,
             scrub: super::scrub::ScrubState::default(),
             zoom_wheel_accum: 0.0,
