@@ -114,6 +114,26 @@ impl EditorView {
     pub(in crate::editor) fn clear_midi_time_selection(&mut self) -> bool {
         self.midi_editor.time_selection.clear()
     }
+
+    pub(in crate::editor) fn select_midi_time_range(
+        &mut self,
+        clip: ClipId,
+        start: u64,
+        end: u64,
+    ) -> Result<(), &'static str> {
+        if start >= end {
+            return Err("selected notes have an empty time range");
+        }
+        self.midi_editor.time_selection.set(Selection {
+            generation: self.project_generation,
+            clip,
+            start,
+            end,
+        })?;
+        self.midi_editor.selection.clear();
+        self.midi_editor.marker = Some(start);
+        Ok(())
+    }
     pub(in crate::editor) fn midi_time_selection_epoch_matches(&self, epoch: u64) -> bool {
         self.midi_editor.time_selection.epoch == epoch
             && self.midi_editor.time_selection.selection.is_some_and(|s| {

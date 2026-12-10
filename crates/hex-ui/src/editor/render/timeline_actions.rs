@@ -467,6 +467,13 @@ impl EditorView {
             view.loop_selection_key(window, cx);
             cx.notify();
         }))
+        .on_action(cx.trace(
+            |view, _: &super::super::ConvertToTimeSelection, window, cx| {
+                if view.convert_selection_to_time_selection_key(window) {
+                    cx.notify();
+                }
+            },
+        ))
         .on_action(cx.trace(|view, _: &SetScopeStart, window, cx| {
             view.set_scope_boundary_key(
                 super::super::scope_bounds::ScopeBoundaryEdge::Start,
