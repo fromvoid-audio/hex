@@ -239,8 +239,16 @@ impl EditorView {
     ) -> gpui::Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
         let editing = self.browser.layout.collections_editing;
-        let heading =
-            picker_group_heading(active_theme, "collections", compact).when(!compact, |row| {
+        let show_edit_button =
+            !compact && (editing || self.browser.layout.collections_heading_hovered);
+        let heading = picker_group_heading(active_theme, "collections", compact)
+            .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+                if view.browser.layout.collections_heading_hovered != *hovered {
+                    view.browser.layout.collections_heading_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .when(show_edit_button, |row| {
                 row.child(
                     div()
                         .id("browser-collections-edit")
@@ -253,7 +261,7 @@ impl EditorView {
                         .items_center()
                         .px_1()
                         .cursor_pointer()
-                        .text_size(px(10.0))
+                        .text_size(px(widgets::BROWSER_HEADING_TEXT_SIZE))
                         .text_color(rgb(active_theme.color(if editing {
                             theme::PaletteRole::Primary
                         } else {

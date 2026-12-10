@@ -264,10 +264,18 @@ pub(super) fn picker_group_heading(
         .tooltip(move |_, cx| browser_label_tooltip(value, cx))
 }
 
+pub(super) const BROWSER_HEADING_TEXT_SIZE: f32 = 9.0;
+const BROWSER_HEADING_MUTED_OPACITY: f32 = 0.55;
+
 pub(super) fn browser_heading(active_theme: theme::ActiveTheme, value: &str) -> Div {
-    browser_caption(value)
+    div()
+        .text_size(px(BROWSER_HEADING_TEXT_SIZE))
         .overflow_hidden()
         .px_2()
         .py_1()
-        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+        .text_color(
+            gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                .opacity(BROWSER_HEADING_MUTED_OPACITY),
+        )
+        .child(theme::text(value))
 }
