@@ -24,22 +24,6 @@ pub fn creation_hint(position: [f32; 2]) -> hex_widgets::ResponseGraphCreationHi
         CreationZone::LowShelf => (
             "low-shelf",
             &[
-                [0.00, 0.88],
-                [0.22, 0.88],
-                [0.32, 0.85],
-                [0.40, 0.76],
-                [0.46, 0.63],
-                [0.50, 0.54],
-                [0.54, 0.45],
-                [0.60, 0.32],
-                [0.68, 0.23],
-                [0.78, 0.20],
-                [1.00, 0.20],
-            ],
-        ),
-        CreationZone::HighShelf => (
-            "high-shelf",
-            &[
                 [0.00, 0.20],
                 [0.22, 0.20],
                 [0.32, 0.23],
@@ -51,6 +35,22 @@ pub fn creation_hint(position: [f32; 2]) -> hex_widgets::ResponseGraphCreationHi
                 [0.68, 0.85],
                 [0.78, 0.88],
                 [1.00, 0.88],
+            ],
+        ),
+        CreationZone::HighShelf => (
+            "high-shelf",
+            &[
+                [0.00, 0.88],
+                [0.22, 0.88],
+                [0.32, 0.85],
+                [0.40, 0.76],
+                [0.46, 0.63],
+                [0.50, 0.54],
+                [0.54, 0.45],
+                [0.60, 0.32],
+                [0.68, 0.23],
+                [0.78, 0.20],
+                [1.00, 0.20],
             ],
         ),
         CreationZone::HighCut => (
@@ -165,14 +165,17 @@ mod tests {
         assert_eq!(low_cut[low_cut.len() - 2][1], low_cut[low_cut.len() - 1][1]);
         assert!(low_cut.windows(2).all(|w| w[0][1] <= w[1][1]));
 
-        // Low-shelf has flat upper & lower plateaus and a monotonic S-transition.
+        // Low-shelf sits on a flat lower-left shelf plateau above the floor and
+        // rises monotonically via an S-transition to the upper-right passband
+        // plateau, matching low-cut's left-attenuation orientation.
         assert_eq!(low_shelf[0][1], low_shelf[1][1]);
+        assert!(low_shelf[0][1] > 0.1);
         assert_eq!(
             low_shelf[low_shelf.len() - 2][1],
             low_shelf[low_shelf.len() - 1][1]
         );
-        assert!(low_shelf[low_shelf.len() - 1][1] > 0.1);
-        assert!(low_shelf.windows(2).all(|w| w[0][1] >= w[1][1]));
+        assert!(low_shelf[0][1] < low_shelf[low_shelf.len() - 1][1]);
+        assert!(low_shelf.windows(2).all(|w| w[0][1] <= w[1][1]));
 
         // Bell has rounded dome shoulders around its center peak (not a sharp 3-point triangle).
         let mid = bell.len() / 2;
