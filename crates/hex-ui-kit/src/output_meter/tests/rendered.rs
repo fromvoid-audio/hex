@@ -151,7 +151,7 @@ fn fixed_meter_slot_at_minimum_window_preserves_neighbors_and_actual_fill_geomet
     assert_eq!(slot.size, size(px(WIDTH), px(HEIGHT)));
     assert_eq!(
         message.size.width,
-        px(154.0),
+        px(960.0 - 16.0 - 176.0 - 104.0 - 54.0 - WIDTH - 168.0 - 5.0 * 8.0),
         "six source status children and five gaps"
     );
     assert_eq!(diagnostic.size.width, px(168.0));
@@ -306,7 +306,7 @@ fn fixed_meter_slot_at_minimum_window_preserves_neighbors_and_actual_fill_geomet
             .unwrap()
             .size
             .width,
-        px(374.0)
+        px(1180.0 - 16.0 - 176.0 - 104.0 - 54.0 - WIDTH - 168.0 - 5.0 * 8.0)
     );
     // TestPlatformNoopText checks element geometry, not Ioskeley glyph fitting.
 }

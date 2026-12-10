@@ -95,11 +95,12 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         .debug_bounds("output-meter")
         .expect("actual editor meter");
     assert_eq!(slot.size, size(px(WIDTH), px(HEIGHT)));
-    let revision = visual.debug_bounds("editor-revision-status").unwrap();
-    let diagnostics = visual.debug_bounds("editor-audio-diagnostics").unwrap();
-    assert!(revision.right() <= slot.left());
-    assert!(slot.right() <= diagnostics.left());
-    assert!(slot.left() >= px(0.0) && diagnostics.right() <= px(960.0));
+    let midi = visual.debug_bounds("controller-input-menu").unwrap();
+    let overview = visual.debug_bounds("device-chain-overview").unwrap();
+    assert!(midi.right() <= slot.left());
+    assert!(slot.right() <= overview.left());
+    assert!(slot.left() >= px(0.0) && overview.right() <= px(960.0));
+    assert!(visual.debug_bounds("editor-audio-diagnostics").is_none());
     let bar = visual.debug_bounds("editor-status-bar").unwrap();
     assert!(slot.top() >= bar.top() - px(1.0) && slot.bottom() <= bar.bottom() + px(1.0));
     editor.read_with(cx, |view, _| {
@@ -167,8 +168,8 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         });
         assert_eq!(visual.debug_bounds("output-meter").unwrap(), slot);
         assert_eq!(
-            visual.debug_bounds("editor-audio-diagnostics").unwrap(),
-            diagnostics
+            visual.debug_bounds("device-chain-overview").unwrap(),
+            overview
         );
         let fill = visual.debug_bounds("output-meter-left-fill").unwrap();
         assert!((f32::from(fill.size.height) - height).abs() < 1.0);
@@ -259,11 +260,9 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(960.0), px(600.0)));
     visual.run_until_parked();
-    let slot = visual.debug_bounds("editor-disk-overload").unwrap();
     let meter = visual.debug_bounds("output-meter").unwrap();
-    let diagnostics = visual.debug_bounds("editor-audio-diagnostics").unwrap();
-    assert_eq!(slot.size.width, px(super::render::DISK_OVERLOAD_WIDTH));
-    assert!(meter.right() <= slot.left() && slot.right() <= diagnostics.left());
+    let midi = visual.debug_bounds("controller-input-menu").unwrap();
+    assert!(visual.debug_bounds("editor-disk-overload").is_none());
     assert!(visual.debug_bounds("editor-disk-overload-lit").is_none());
 
     // Actual Status-boundary fixture: the callback counter, not simulated delivery.
@@ -279,30 +278,32 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
             redraw
         });
         visual.run_until_parked();
+        let slot = visual.debug_bounds("editor-disk-overload");
         let lit = visual.debug_bounds("editor-disk-overload-lit");
-        assert_eq!(visual.debug_bounds("editor-disk-overload").unwrap(), slot);
-        assert_eq!(
-            visual.debug_bounds("editor-audio-diagnostics").unwrap(),
-            diagnostics
-        );
-        (redraw, lit)
+        assert_eq!(visual.debug_bounds("output-meter").unwrap(), meter);
+        assert_eq!(visual.debug_bounds("controller-input-menu").unwrap(), midi);
+        (redraw, slot, lit)
     };
-    assert!(observe(&status, 1, start).1.is_none());
+    let (_, slot, lit) = observe(&status, 1, start);
+    assert!(slot.is_none() && lit.is_none());
     status.stream_starved_callbacks.fetch_add(4, Relaxed);
-    let (redraw, lit) = observe(&status, 1, start);
+    let (redraw, slot, lit) = observe(&status, 1, start);
     assert!(redraw);
+    let slot = slot.expect("starvation mounts the disk indicator slot");
     let lit = lit.expect("starvation lights the indicator");
+    assert_eq!(slot.size.width, px(super::render::DISK_OVERLOAD_WIDTH));
+    assert!(slot.right() <= midi.left());
     assert!(lit.left() >= slot.left() && lit.right() <= slot.right());
     // Still lit just before the hold expires; expiry is its own redraw.
     let hold = super::disk_overload::HOLD;
-    let (redraw, lit) = observe(
+    let (redraw, slot, lit) = observe(
         &status,
         1,
         start + hold - std::time::Duration::from_millis(1),
     );
-    assert!(!redraw && lit.is_some());
-    let (redraw, lit) = observe(&status, 1, start + hold);
-    assert!(redraw && lit.is_none());
+    assert!(!redraw && slot.is_some() && lit.is_some());
+    let (redraw, slot, lit) = observe(&status, 1, start + hold);
+    assert!(redraw && slot.is_none() && lit.is_none());
 
     // The next output can already have a larger count at its first poll.
     let replacement = Status::default();
@@ -310,11 +311,11 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
     replacement.stream_starved_callbacks.store(9, Relaxed);
     let later = start + hold;
     status.stream_starved_callbacks.fetch_add(1, Relaxed);
-    assert!(observe(&status, 1, later).1.is_some());
-    let (redraw, lit) = observe(&replacement, 2, later);
-    assert!(redraw && lit.is_none());
+    assert!(observe(&status, 1, later).2.is_some());
+    let (redraw, slot, lit) = observe(&replacement, 2, later);
+    assert!(redraw && slot.is_none() && lit.is_none());
     replacement.stream_starved_callbacks.fetch_add(1, Relaxed);
-    assert!(observe(&replacement, 2, later).1.is_some());
+    assert!(observe(&replacement, 2, later).2.is_some());
     editor.read_with(cx, |view, cx| {
         assert_eq!(
             view.surfaces.transport.read(cx).state.disk_overload.count(),

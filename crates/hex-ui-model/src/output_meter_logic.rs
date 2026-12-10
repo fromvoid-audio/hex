@@ -108,6 +108,23 @@ pub fn readout(input: MeterInput) -> String {
     }
 }
 
+/// Compact visible text for the bottom status bar meter.
+pub fn compact_readout(input: MeterInput) -> String {
+    match input {
+        MeterInput::Offline => "offline".into(),
+        MeterInput::Stopped => "-inf db".into(),
+        MeterInput::Fault => "fault".into(),
+        MeterInput::Last { left, right } => {
+            let mut out = String::with_capacity(20);
+            peak(left).write_to(&mut out);
+            out.push_str(" / ");
+            peak(right).write_to(&mut out);
+            out.push_str(" db");
+            out
+        }
+    }
+}
+
 /// Descriptive textual state for a consumer; this does not register OS AX roles.
 pub fn description(input: MeterInput) -> String {
     match input {

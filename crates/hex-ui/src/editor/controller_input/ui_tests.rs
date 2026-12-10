@@ -135,9 +135,8 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
     assert_eq!(status.size.height, px(22.0));
     let message = visual.debug_bounds("editor-status-message").unwrap();
     assert!(message.size.width >= px(50.0), "message={message:?}");
-    let revision = visual.debug_bounds("editor-revision-status").unwrap();
-    assert!(revision.size.width >= px(64.0) && revision.size.width <= px(176.0));
-    assert!(revision.origin.x + revision.size.width <= status.origin.x + status.size.width);
+    let meter = visual.debug_bounds("output-meter").unwrap();
+    assert!(meter.origin.x + meter.size.width <= status.origin.x + status.size.width);
     assert!(visual.debug_bounds("controller-input-panel").is_none());
     let previous_focus = visual.update(|window, cx| window.focused(cx));
     let open = |visual: &mut VisualTestContext| {
@@ -153,10 +152,7 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
         visual.debug_bounds("editor-status-message").unwrap(),
         message
     );
-    assert_eq!(
-        visual.debug_bounds("editor-revision-status").unwrap(),
-        revision
-    );
+    assert_eq!(visual.debug_bounds("output-meter").unwrap(), meter);
     assert!(panel.origin.y + panel.size.height <= status.origin.y);
     for id in [
         "controller-input-refresh",

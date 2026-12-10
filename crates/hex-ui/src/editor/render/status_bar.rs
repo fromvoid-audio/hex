@@ -18,8 +18,9 @@ impl EditorView {
         div()
             .id("project-title-label")
             .debug_selector(|| "project-title-label".into())
-            .w(px(120.0))
-            .min_w(px(32.0))
+            .max_w(px(120.0))
+            .min_w_0()
+            .flex_shrink_0()
             .line_clamp(1)
             .text_ellipsis()
             .tooltip(move |_, cx| {
@@ -56,6 +57,25 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
+        let unsaved = self.state.as_ref().is_some_and(|state| state.unsaved);
+        let mut unsaved_slot = div()
+            .id("editor-unsaved-status")
+            .debug_selector(|| "editor-unsaved-status".into())
+            .w(px(10.0))
+            .flex_shrink_0()
+            .text_center();
+        if unsaved {
+            unsaved_slot = unsaved_slot
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                .tooltip(|_, cx| {
+                    cx.new(|_| super::super::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text("unsaved changes"),
+                    })
+                    .into()
+                })
+                .child(theme::text("*"));
+        }
         let mut bar = div()
             .id("editor-status-bar")
             .debug_selector(|| "editor-status-bar".into())
@@ -63,14 +83,23 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(6.0))
             .px_2()
             .border_t_1()
             .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .text_xs()
             .child(self.browser_toggle_button(cx))
-            .child(self.project_title_label());
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .flex_shrink_0()
+                    .child(self.project_title_label())
+                    .child(unsaved_slot),
+            )
+            .child(status_divider(active_theme));
         let scan_status = self.plugin_scan_status();
         let plugin_status = self
             .device_panel
@@ -312,89 +341,48 @@ impl EditorView {
                     .child(theme::text(label)),
             );
         }
-        bar = bar.child(self.controller_input_row(cx));
-        let unsaved = self.state.as_ref().is_some_and(|state| state.unsaved);
-        let revision_label = self.audio_pub.audio_admission.label();
         let pending_commands = self
             .worker_requests_pending
             .saturating_add(self.pending_requests.len());
         let hide_live_preview_pending = self.active_preview_gesture()
             && self.pending_requests.is_empty()
             && pending_commands <= 1;
-        let revision_label = if pending_commands == 0 || hide_live_preview_pending {
-            revision_label
-        } else {
-            format!("{revision_label} · ctl {pending_commands} pending")
-        };
-        bar = bar.child(
-            div()
-                .id("editor-revision-status")
-                .debug_selector(|| "editor-revision-status".into())
-                .w(px(176.0))
-                .min_w(px(64.0))
-                .truncate()
-                .text_right()
-                .tooltip({
-                    let description = self.audio_pub.audio_admission.description();
-                    move |_, cx| {
-                        cx.new(|_| super::super::transport::MiniTooltip {
-                            kind: crate::tooltips::Kind::Identification,
-                            description: description.clone().into(),
-                        })
-                        .into()
-                    }
-                })
-                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                .child(theme::text(revision_label)),
-        );
+        let show_pending = pending_commands > 0 && !hide_live_preview_pending;
         let recovery_pending = self.audio_pub.recovery.generation().is_some();
         let activity = [
-            recovery_pending.then_some("audio recovery pending"),
+            recovery_pending.then_some(("recovery", "audio recovery pending")),
             (self.persistence.export_pending && !showing_export_progress)
-                .then_some("export pending"),
-            self.persistence.saving_project.then_some("save pending"),
+                .then_some(("export", "export pending")),
+            self.persistence
+                .saving_project
+                .then_some(("save", "save pending")),
+            show_pending.then_some(("syncing", "commands pending")),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-        let activity_label = activity
-            .iter()
-            .map(|label| match *label {
-                "audio recovery pending" => "recovery",
-                "export pending" => "export",
-                "save pending" => "save",
-                _ => "",
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        bar = bar
-            .child(status_slot(
+        if !activity.is_empty() {
+            let activity_label = activity
+                .iter()
+                .map(|(short, _)| *short)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let full_status = activity
+                .iter()
+                .map(|(_, full)| *full)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            bar = bar.child(status_badge(
                 "editor-activity-status",
-                104.0,
                 if recovery_pending {
                     active_theme.color(theme::PaletteRole::Secondary)
                 } else {
                     active_theme.color(theme::PaletteRole::Muted)
                 },
                 activity_label,
-                activity.join(" · "),
-            ))
-            .child(status_slot(
-                "editor-unsaved-status",
-                54.0,
-                active_theme.color(theme::PaletteRole::Primary),
-                if unsaved { "unsaved *" } else { "" }.to_owned(),
-                if unsaved {
-                    "unsaved changes".to_owned()
-                } else {
-                    String::new()
-                },
+                full_status,
             ));
-        bar = bar.children([self.status_output_meter_element(cx)]);
-        bar = bar.child(disk_overload_slot(
-            active_theme,
-            &self.surfaces.transport.read(cx).state.disk_overload,
-        ));
+        }
         if let Some(status) = self.audio_status() {
             let applied_audio = status.applied_revision.load(Relaxed);
             let source = self
@@ -407,140 +395,132 @@ impl EditorView {
                 .misses_since_reset(source, status.deadline_misses.load(Relaxed));
             let callback_us = status.callback_max_ns.load(Relaxed) / 1_000;
             let render_fault = status.render_fault.load(Relaxed);
-            let (diagnostic_label, diagnostic, alert) =
-                format_audio_diagnostics(applied_audio, misses, callback_us, render_fault);
-            bar = bar.child(
-                div()
-                    .id("editor-audio-diagnostics")
-                    .debug_selector(|| "editor-audio-diagnostics".into())
-                    .w(px(168.0))
-                    .min_w(px(64.0))
-                    .truncate()
-                    .text_right()
-                    .tooltip({
-                        let description = diagnostic.clone();
-                        move |_, cx| {
-                            cx.new(|_| super::super::transport::MiniTooltip {
-                                kind: crate::tooltips::Kind::Identification,
-                                description: description.clone().into(),
-                            })
-                            .into()
-                        }
-                    })
-                    .text_color(rgb(if alert {
-                        active_theme.color(theme::PaletteRole::Primary)
-                    } else {
-                        active_theme.color(theme::PaletteRole::Muted)
-                    }))
-                    .child(theme::text(diagnostic_label)),
-            );
-        } else {
-            bar = bar.child(
-                div()
-                    .id("editor-audio-diagnostics")
-                    .debug_selector(|| "editor-audio-diagnostics".into())
-                    .w(px(168.0))
-                    .min_w(px(64.0))
-                    .truncate()
-                    .text_right()
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                    .child(theme::text("offline")),
-            );
+            if let Some((alert_label, diagnostic)) =
+                format_audio_alert(applied_audio, misses, callback_us, render_fault)
+            {
+                bar = bar.child(status_badge(
+                    "editor-audio-diagnostics",
+                    active_theme.color(theme::PaletteRole::Primary),
+                    alert_label,
+                    diagnostic,
+                ));
+            }
         }
+        if let Some(disk_alert) = disk_overload_slot(
+            active_theme,
+            &self.surfaces.transport.read(cx).state.disk_overload,
+        ) {
+            bar = bar.child(disk_alert);
+        }
+        bar = bar
+            .child(status_divider(active_theme))
+            .child(self.controller_input_row(cx))
+            .child(status_divider(active_theme))
+            .child(self.status_output_meter_element(cx))
+            .child(status_divider(active_theme));
         bar.child(super::super::device_panel::bottom_bar(self, window, cx))
     }
 }
 
-/// Fixed-width disk-overload slot, so lighting it never shifts the bar. Its
-/// label and tooltip are lowercase app text through `theme::text`.
+fn status_divider(theme: impl theme::ThemeSource) -> gpui::Div {
+    div()
+        .w(px(1.0))
+        .h(px(11.0))
+        .flex_shrink_0()
+        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Border)))
+}
+
+/// Compact disk-overload alert shown only while starvation is active. Its label
+/// and tooltip are lowercase app text through `theme::text`.
 fn disk_overload_slot(
     theme: impl theme::ThemeSource,
     state: &super::super::disk_overload::DiskOverload,
-) -> gpui::Stateful<gpui::Div> {
-    let slot = div()
-        .id("editor-disk-overload")
-        .debug_selector(|| "editor-disk-overload".into())
-        .w(px(DISK_OVERLOAD_WIDTH))
-        .h_full()
-        .flex_none()
-        .truncate()
-        .text_center();
+) -> Option<gpui::Stateful<gpui::Div>> {
     if !state.shown() {
-        return slot;
+        return None;
     }
     let description = super::super::disk_overload::description(state.count());
-    slot.tooltip(move |_, cx| {
-        cx.new(|_| super::super::transport::MiniTooltip {
-            kind: crate::tooltips::Kind::Identification,
-            description: description.clone().into(),
-        })
-        .into()
-    })
-    .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
-    .child(
+    Some(
         div()
-            .debug_selector(|| "editor-disk-overload-lit".into())
-            .child(theme::text("disk")),
+            .id("editor-disk-overload")
+            .debug_selector(|| "editor-disk-overload".into())
+            .w(px(DISK_OVERLOAD_WIDTH))
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .truncate()
+            .tooltip(move |_, cx| {
+                cx.new(|_| super::super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text(&description),
+                })
+                .into()
+            })
+            .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
+            .child(
+                div()
+                    .debug_selector(|| "editor-disk-overload-lit".into())
+                    .child(theme::text("disk")),
+            ),
     )
 }
 
-fn status_slot(
+fn status_badge(
     id: &'static str,
-    width: f32,
     color: u32,
     label: String,
     full_status: String,
 ) -> gpui::Stateful<gpui::Div> {
-    let mut slot = div()
+    div()
         .id(id)
         .debug_selector(move || id.into())
-        .w(px(width))
-        .h_full()
-        .min_w(px(32.0))
-        .truncate()
-        .text_right();
-    if !label.is_empty() {
-        slot = slot
-            .tooltip(move |_, cx| {
-                cx.new(|_| super::super::transport::MiniTooltip {
-                    kind: crate::tooltips::Kind::Identification,
-                    description: full_status.clone().into(),
-                })
-                .into()
+        .flex_shrink_0()
+        .px(px(4.0))
+        .text_color(rgb(color))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(&full_status),
             })
-            .text_color(rgb(color))
-            .child(theme::text(label));
-    }
-    slot
+            .into()
+        })
+        .child(theme::text(label))
 }
 
-/// Pure formatting for the status-bar audio diagnostics slot. Distinguishes the
-/// monotonic applied audio revision (`rev`) from resettable deadline misses
-/// (`miss`) and render faults, returning `(label, tooltip, alert)`.
-fn format_audio_diagnostics(
+/// Pure formatting for the status-bar audio alert badge. Returns `None` during
+/// healthy operation so internal revision/callback counters stay out of the bar,
+/// and surfaces concise alerts for deadline misses or render faults.
+fn format_audio_alert(
     applied_audio: u64,
     misses: u64,
     callback_us: u64,
     render_fault: bool,
-) -> (String, String, bool) {
+) -> Option<(String, String)> {
+    if !render_fault && misses == 0 {
+        return None;
+    }
     let tooltip = format!(
         "rev {applied_audio} · cb {callback_us}µs · miss {misses}{}",
         if render_fault { " · render fault" } else { "" }
     );
     let label = if render_fault {
-        format!("render fault · miss {misses}")
-    } else if misses > 0 {
-        format!("miss {misses} · rev {applied_audio}")
+        if misses > 0 {
+            format!("render fault · miss {misses}")
+        } else {
+            "render fault".to_owned()
+        }
     } else {
-        format!("rev {applied_audio} · {callback_us}µs")
+        format!("miss {misses}")
     };
-    (label, tooltip, render_fault || misses > 0)
+    Some((label, tooltip))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::super::gain_lane::format_gain_db;
-    use super::format_audio_diagnostics;
+    use super::format_audio_alert;
 
     #[test]
     fn gain_db_formatting_covers_silence_unity_boost_and_non_finite() {
@@ -555,38 +535,28 @@ mod tests {
     }
 
     #[test]
-    fn audio_diagnostics_label_distinguishes_rev_misses_and_render_fault() {
+    fn audio_alert_is_hidden_when_healthy_and_surfaces_misses_and_render_faults() {
+        assert_eq!(format_audio_alert(560, 0, 142, false), None);
         assert_eq!(
-            format_audio_diagnostics(560, 0, 142, false),
-            (
-                "rev 560 · 142µs".to_owned(),
-                "rev 560 · cb 142µs · miss 0".to_owned(),
-                false,
-            )
-        );
-        assert_eq!(
-            format_audio_diagnostics(560, 12, 6400, false),
-            (
-                "miss 12 · rev 560".to_owned(),
+            format_audio_alert(560, 12, 6400, false),
+            Some((
+                "miss 12".to_owned(),
                 "rev 560 · cb 6400µs · miss 12".to_owned(),
-                true,
-            )
+            ))
         );
         assert_eq!(
-            format_audio_diagnostics(560, 0, 0, true),
-            (
-                "render fault · miss 0".to_owned(),
+            format_audio_alert(560, 0, 0, true),
+            Some((
+                "render fault".to_owned(),
                 "rev 560 · cb 0µs · miss 0 · render fault".to_owned(),
-                true,
-            )
+            ))
         );
         assert_eq!(
-            format_audio_diagnostics(560, 3, 7200, true),
-            (
+            format_audio_alert(560, 3, 7200, true),
+            Some((
                 "render fault · miss 3".to_owned(),
                 "rev 560 · cb 7200µs · miss 3 · render fault".to_owned(),
-                true,
-            )
+            ))
         );
     }
 }

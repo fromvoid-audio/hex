@@ -7,7 +7,7 @@ use crate::theme;
 use gpui::{Div, SharedString, Stateful, div, prelude::*, px, relative, rgb};
 use std::time::Duration;
 
-pub const WIDTH: f32 = 248.0;
+pub const WIDTH: f32 = 136.0;
 pub const HEIGHT: f32 = 22.0;
 const BAR_HEIGHT: f32 = 16.0;
 /// Shared peak-hold retention window before the peak marker decays at -12 dB/s.
@@ -80,15 +80,14 @@ pub fn render_meter_bar_with_target(
 }
 
 use hex_ui_model::output_meter_logic as logic;
-pub use logic::{MeterInput, description, readout};
+pub use logic::{MeterInput, compact_readout, description, readout};
 use logic::{Peak, peak};
 
 fn field(theme: theme::ActiveTheme, input: MeterInput, latched_clip: bool) -> Div {
-    let surface = theme.color(theme::PaletteRole::Surface);
     let warning = latched_clip
         || matches!(input, MeterInput::Fault)
         || matches!(input, MeterInput::Last { left, right } if peak(left).above() || peak(right).above() || matches!(peak(left), Peak::Invalid) || matches!(peak(right), Peak::Invalid));
-    let preferred = theme.color(if warning {
+    let color = theme.color(if warning {
         theme::PaletteRole::Primary
     } else {
         theme::PaletteRole::Muted
@@ -99,8 +98,8 @@ fn field(theme: theme::ActiveTheme, input: MeterInput, latched_clip: bool) -> Di
         .min_w_0()
         .truncate()
         .text_xs()
-        .text_color(rgb(theme::readable_text(surface, preferred)))
-        .child(theme::text(readout(input)))
+        .text_color(rgb(color))
+        .child(theme::text(compact_readout(input)))
 }
 
 fn control(
