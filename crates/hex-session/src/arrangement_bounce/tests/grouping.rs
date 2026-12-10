@@ -639,3 +639,48 @@ fn consolidate_bakes_processed_audio_and_mixed_mutes_into_one_flat_clip_keeping_
         assert_eq!(fs::read(p).unwrap(), raw);
     }
 }
+
+#[test]
+fn consolidate_clip_on_non_last_track_inside_group_preserves_hierarchy() {
+    let (folder, mut s, child_a, clip_a, clip_b, _paths) = audio_fixture(48_000);
+    let Created::Track(child_b) = s
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("child b");
+    };
+    let Created::Track(_group) = s
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            name: "bus".into(),
+            tracks: hex_project::TrackSelectionIds::new(&[child_a, child_b]).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+
+    let previous = s.compile_prepared_revision(None).unwrap();
+    let expected = pcm(previous.clone(), 440);
+
+    let (Created::Clip(consolidated), prepared) = s
+        .bounce_arrangement(
+            BounceTarget::Consolidate {
+                clips: vec![clip_a, clip_b],
+                range: None,
+            },
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&previous),
+        )
+        .expect("consolidating clips on a non-last grouped track must succeed")
+    else {
+        panic!("consolidated clip");
+    };
+    let clip = s.project().clip(consolidated).unwrap();
+    assert_eq!((clip.start(), clip.duration()), (0, 392));
+    assert_eq!(s.project().track(child_a).unwrap().clips().len(), 1);
+    close(&pcm(prepared, 440), &expected);
+}
