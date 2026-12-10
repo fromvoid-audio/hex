@@ -140,6 +140,17 @@ impl Plugins {
         _: Option<&CanonicalAudioSourceSnapshot>,
     ) {
     }
+    pub fn can_reuse_for_incremental(
+        &mut self,
+        _: Option<&mut WorkerPreparedOutput>,
+        _: ResidentEffectPreparation<'_>,
+        _: Option<&CanonicalAudioSourceSnapshot>,
+        _: Option<hex_audio::prepared::NativeProcessorIdentity>,
+        _: &PreparedRevision,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+
     pub fn compile(
         &mut self,
         _: Option<&mut WorkerPreparedOutput>,

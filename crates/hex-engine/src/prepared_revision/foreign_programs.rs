@@ -25,7 +25,102 @@ pub enum ForeignProgramFrontier {
     },
 }
 
+/// Read-only compiled status of one hosted VST3 device inside a
+/// [`PreparedRevision`]'s Arrangement graph. Exposes only scalar identity
+/// facts on control and grants no DSP, worker, endpoint, or publication custody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompiledVst3DeviceState {
+    /// Compiled with a live hosted foreign processor binding.
+    Foreign(Binding),
+    /// Compiled as an explicitly powered-off hosted effect placeholder.
+    PoweredOff,
+    /// Compiled as an unavailable or degraded pass-through placeholder.
+    Unavailable,
+}
+
 impl PreparedRevision {
+    /// Look up the compiled state of one hosted VST3 device in the prepared
+    /// Arrangement by chain owner, instrument slot flag, and device ID.
+    pub fn compiled_vst3_device_state(
+        &self,
+        owner: crate::ProcessorChainOwner,
+        is_instrument: bool,
+        device_id: u64,
+    ) -> Option<CompiledVst3DeviceState> {
+        let node = match owner {
+            crate::ProcessorChainOwner::Track(track_id) => {
+                let track = self.arrangement.tracks().iter().find(|track| {
+                    track.canonical_track_id().map(TrackId::value) == Some(track_id)
+                })?;
+                if is_instrument {
+                    track
+                        .foreign_instrument
+                        .as_ref()
+                        .filter(|node| node.device_id == device_id)
+                } else {
+                    track
+                        .device_chain
+                        .iter()
+                        .find(|node| node.device_id == device_id)
+                }
+            }
+            crate::ProcessorChainOwner::Return(return_id) => {
+                if is_instrument {
+                    return None;
+                }
+                self.arrangement
+                    .return_buses
+                    .iter()
+                    .find(|bus| bus.id.value() == return_id)?
+                    .device_chain
+                    .iter()
+                    .find(|node| node.device_id == device_id)
+            }
+            crate::ProcessorChainOwner::Main => {
+                if is_instrument {
+                    return None;
+                }
+                self.arrangement
+                    .main_device_chain
+                    .iter()
+                    .find(|node| node.device_id == device_id)
+            }
+            crate::ProcessorChainOwner::Source(_) => return None,
+        }?;
+        if node.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+            return None;
+        }
+        match &node.definition {
+            Some(PreparedProcessorFactory::Foreign(facts)) => {
+                facts.binding().map(CompiledVst3DeviceState::Foreign)
+            }
+            Some(PreparedProcessorFactory::PoweredOff) => Some(CompiledVst3DeviceState::PoweredOff),
+            None => Some(CompiledVst3DeviceState::Unavailable),
+            Some(PreparedProcessorFactory::Legacy(_) | PreparedProcessorFactory::Owned(_)) => None,
+        }
+    }
+
+    /// Count live VST3 `Foreign` processor bindings across the prepared
+    /// Arrangement (track instruments and effect chains, return buses, main
+    /// chain, and source effects).
+    pub fn arrangement_vst3_binding_count(&self) -> usize {
+        nodes(&self.arrangement)
+            .chain(
+                self.arrangement
+                    .source_effects
+                    .iter()
+                    .flat_map(|stage| stage.instances.iter()),
+            )
+            .filter(|node| {
+                node.device_type == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                    && matches!(
+                        &node.definition,
+                        Some(PreparedProcessorFactory::Foreign(facts)) if facts.binding().is_some()
+                    )
+            })
+            .count()
+    }
+
     /// Whether the Arrangement can advance a retained worker's program key.
     pub fn has_arrangement_foreign_programs(&self) -> bool {
         nodes(&self.arrangement).any(|node| node.automation.foreign().is_some())
@@ -157,12 +252,64 @@ fn nodes(project: &PlaybackProject) -> impl Iterator<Item = &PreparedRuntimeInst
         .chain(project.main_device_chain.iter())
 }
 
+fn node_shares_unchanged_foreign_program(
+    node: &PreparedRuntimeInstance,
+    previous: &PlaybackProject,
+    clocks: [NonZeroU64; 2],
+) -> Result<bool, Invalid> {
+    if clocks[0] != clocks[1] {
+        return Ok(false);
+    }
+    let Some(program) = node.automation.foreign() else {
+        return Ok(false);
+    };
+    let binding = program.borrow().binding;
+    let Some(PreparedProcessorFactory::Foreign(facts)) = &node.definition else {
+        return Err(Invalid("foreign program candidate source differs"));
+    };
+    if facts.binding() != Some(binding) {
+        return Err(Invalid("foreign program candidate source differs"));
+    }
+    let mut old = nodes(previous).filter(|old| {
+        matches!(old.definition,
+            Some(PreparedProcessorFactory::Foreign(old_facts)) if old_facts.binding() == Some(binding)
+        )
+    });
+    let Some(old_node) = old.next() else {
+        return Ok(false);
+    };
+    if old.next().is_some()
+        || node.owner != old_node.owner
+        || node.device_id != old_node.device_id
+        || node.device_type != old_node.device_type
+        || node.sample_rate != old_node.sample_rate
+        || !matches!((&node.definition, &old_node.definition),
+            (Some(PreparedProcessorFactory::Foreign(a)), Some(PreparedProcessorFactory::Foreign(b)))
+                if a == b && a.binding() == Some(binding))
+    {
+        return Err(Invalid("foreign program predecessor source differs"));
+    }
+    let Some(old_program) = old_node.automation.foreign() else {
+        return Ok(false);
+    };
+    if !program.shares_storage_with(old_program) {
+        return Ok(false);
+    }
+    if !facts.is_instrument_profile() && !program.covers_effect_clock_range(clocks[1], clocks[1]) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 fn retain_node(
     node: &mut PreparedRuntimeInstance,
     previous: &PlaybackProject,
     clocks: [NonZeroU64; 2],
     received: &mut dyn FnMut(Binding) -> ForeignProgramFrontier,
 ) -> Result<(), Invalid> {
+    if node_shares_unchanged_foreign_program(node, previous, clocks)? {
+        return Ok(());
+    }
     let Some(program) = node.automation.foreign() else {
         return Ok(());
     };
@@ -282,6 +429,18 @@ pub(crate) fn retain_project(
         .chain(std::iter::once(&mut project.main_device_chain))
     {
         if !chain.iter().any(|node| node.automation.foreign().is_some()) {
+            continue;
+        }
+        let mut all_shared_unchanged = true;
+        for node in chain.iter() {
+            if node.automation.foreign().is_some()
+                && !node_shares_unchanged_foreign_program(node, previous, clocks)?
+            {
+                all_shared_unchanged = false;
+                break;
+            }
+        }
+        if all_shared_unchanged {
             continue;
         }
         let nodes =

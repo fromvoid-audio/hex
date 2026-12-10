@@ -346,6 +346,12 @@ impl<'a> ResidentEffectPreparation<'a> {
         }
         Ok(())
     }
+
+    pub fn is_track_frozen(&self, track: hex_project::TrackId) -> bool {
+        self.project
+            .track(track)
+            .is_some_and(hex_project::Track::is_frozen)
+    }
 }
 
 fn upstream_effect_ids(

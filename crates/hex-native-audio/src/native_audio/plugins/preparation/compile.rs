@@ -2,6 +2,135 @@
 use super::*;
 
 impl Plugins {
+    /// Fast control-side check verifying whether every hosted VST3 node already
+    /// compiled in `current` remains valid, healthy, and directly reusable for
+    /// an incremental edit whose VST3 devices, topology, states, and timing did
+    /// not change. Returns `Ok(false)` whenever any lifecycle transition,
+    /// degradation, pending operation, or source mismatch requires full
+    /// `Plugins::compile`; returns `Err(_)` only for active reopen refusal.
+    pub fn can_reuse_for_incremental(
+        &mut self,
+        output: Option<&mut WorkerPreparedOutput>,
+        input: ResidentEffectPreparation<'_>,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        powered_off: Option<NativeProcessorIdentity>,
+        current: &PreparedRevision,
+    ) -> Result<bool, String> {
+        let context = input.context();
+        if self.reopen.as_ref().is_some_and(|restore| {
+            restore.context.project_generation == context.project_generation
+                && (!restore.ready || restore.context != context || !input.restoring_plugin_state())
+        }) {
+            return Err("vst3 state restoration is pending".into());
+        }
+        if self.pending.is_some()
+            || self.restore.is_some()
+            || self.edit.is_some()
+            || self.power_off.is_some()
+            || self.hosted_move.is_some()
+            || self.parameter_gesture.is_some()
+            || self.retiring_replay_capture.is_some()
+            || self.device_insert_control(context).is_some()
+            || input.running_power_off().is_some()
+            || input.power_on().is_some()
+            || input.reload_plugin_device().is_some()
+            || input.restoring_plugin_state()
+        {
+            return Ok(false);
+        }
+        if desired
+            .is_none_or(|source| source.context().project_generation != context.project_generation)
+        {
+            return Ok(false);
+        }
+        let Some(control) = output.and_then(|output| output.publication.control()) else {
+            return Ok(false);
+        };
+        let saved_off = |owner, device| {
+            self.saved_off_document
+                .is_some_and(|(generation, identity)| {
+                    generation == context.project_generation
+                        && identity.owner() == owner
+                        && identity.device_id() == device
+                })
+        };
+        let mut reusable = true;
+        let mut matched_foreign = 0usize;
+        input.visit_plugin_devices(|destination, device, _state| {
+            if !reusable {
+                return Ok(());
+            }
+            let frozen = match destination {
+                PluginEffectDestination::Instrument(track)
+                | PluginEffectDestination::Track(track) => input.is_track_frozen(track),
+                _ => false,
+            };
+            let owner = destination.owner();
+            let compiled =
+                current.compiled_vst3_device_state(owner, destination.is_instrument(), device);
+            if frozen {
+                if compiled.is_some() {
+                    reusable = false;
+                }
+                return Ok(());
+            }
+            match compiled {
+                Some(hex_engine::CompiledVst3DeviceState::Foreign(binding)) => {
+                    let latest_matches = self
+                        .sources
+                        .iter()
+                        .rev()
+                        .find(|source| {
+                            source.project_generation == context.project_generation
+                                && source.owner == owner
+                                && source.device == device
+                                && source.accepted
+                                && !source.retiring
+                        })
+                        .is_some_and(|source| source.binding == binding);
+                    if !latest_matches
+                        || self.is_binding_degraded_on_control(control, binding)
+                        || self.is_device_degraded_on_control(
+                            control,
+                            context.project_generation,
+                            device,
+                        )
+                        || control.native_source_endpoint_status(binding) != Some((true, true))
+                        || control.native_source_endpoint_installed(binding) != Some(true)
+                    {
+                        reusable = false;
+                        return Ok(());
+                    }
+                    matched_foreign += 1;
+                }
+                Some(hex_engine::CompiledVst3DeviceState::PoweredOff) => {
+                    let matches_off = powered_off.is_some_and(|identity| {
+                        identity.owner() == owner && identity.device_id() == device
+                    }) || saved_off(owner, device);
+                    if !matches_off
+                        || input.plugin_device_bypassed(device) != Some(true)
+                        || self.has_accepted_effect_source(context, owner, device)
+                    {
+                        reusable = false;
+                    }
+                }
+                Some(hex_engine::CompiledVst3DeviceState::Unavailable) | None => {
+                    if !(compiled.is_some() || destination.is_instrument())
+                        || (!self.is_device_degraded_on_control(
+                            control,
+                            context.project_generation,
+                            device,
+                        ) && self.has_accepted_effect_source(context, owner, device))
+                    {
+                        reusable = false;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(reusable && matched_foreign == current.arrangement_vst3_binding_count())
+    }
+
     pub fn compile(
         &mut self,
         output: Option<&mut WorkerPreparedOutput>,

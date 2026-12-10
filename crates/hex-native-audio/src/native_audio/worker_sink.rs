@@ -393,6 +393,14 @@ impl WorkerAudioSink for NativeAudioSink {
         self.sink_prepare_resident_effects(input, prepare)
     }
 
+    fn can_reuse_resident_effects_for_incremental(
+        &mut self,
+        input: hex_session::service::ResidentEffectPreparation<'_>,
+        current: &hex_engine::PreparedRevision,
+    ) -> Result<bool, String> {
+        self.sink_can_reuse_resident_effects_for_incremental(input, current)
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn prepare_saved_verified_effects(
         &mut self,

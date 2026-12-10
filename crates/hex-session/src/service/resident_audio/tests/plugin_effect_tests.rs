@@ -460,3 +460,115 @@ fn ready_vst3_preparation_waits_for_the_independent_eq_gesture_terminal() {
         assert_eq!(plugin_terminal.state.project, terminal.state.project);
     }
 }
+
+#[test]
+fn vst3_solo_and_mute_reuse_incremental_fast_path_and_respect_host_fallback_and_reopen_gate() {
+    let (service, observed, _) = service();
+    let submit = |request: Request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let added_a = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "vst3".into(),
+        },
+    )));
+    assert!(added_a.error.is_none(), "{:?}", added_a.error);
+    let track_a = added_a.state.project.tracks()[0].id();
+    let added_b = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "other".into(),
+        },
+    )));
+    assert!(added_b.error.is_none(), "{:?}", added_b.error);
+    let track_b = added_b.state.project.tracks()[1].id();
+    let vst3_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+        1,
+        vec![1, 2, 3, 4],
+    )
+    .unwrap();
+    let inserted = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: vst3_state,
+        },
+    )));
+    assert!(inserted.error.is_none(), "{:?}", inserted.error);
+    let vst3_device = inserted.state.project.tracks()[0].devices()[0].id();
+
+    // When the host confirms its VST3 bindings remain healthy and live, solo
+    // and mute edits take the incremental fast-path without invoking
+    // `prepare_resident_effects` (full hosted effect compilation).
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(true));
+    let before_compiles = observed.effect_compilations.load(Ordering::Acquire);
+    for command in [
+        Command::from(hex_project::TrackCommand::IsolateSoloTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track_b]).unwrap(),
+        }),
+        Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: track_b,
+            exclusive: false,
+        }),
+        Command::from(hex_project::TrackCommand::ToggleMute(track_a)),
+    ] {
+        let event = submit(Request::Edit(command));
+        assert!(event.error.is_none(), "{:?}", event.error);
+    }
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles,
+        "solo/mute with healthy VST3 devices must skip full prepare_resident_effects"
+    );
+
+    // When the host reports it cannot reuse (e.g. degraded/unmatched VST3),
+    // solo falls back cleanly to full hosted effect compilation.
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(false));
+    let fallback = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleSolo {
+            track: track_a,
+            exclusive: true,
+        },
+    )));
+    assert!(fallback.error.is_none(), "{:?}", fallback.error);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 1,
+        "Ok(false) must fall back to full prepare_resident_effects"
+    );
+
+    // When the host refuses due to a pending VST3 reopen, the edit must fail
+    // immediately without falling back to full compilation.
+    *observed.incremental_vst3_reuse.lock().unwrap() =
+        Some(Err("vst3 state restoration is pending".into()));
+    let refused = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleMute(track_a),
+    )));
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("vst3 state restoration is pending")),
+        "expected reopen refusal, got {:?}",
+        refused.error
+    );
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 1
+    );
+
+    // Editing the VST3 device itself still runs full compilation even when
+    // incremental reuse is enabled.
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(true));
+    let bypassed = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass {
+            device: vst3_device,
+        },
+    )));
+    assert!(bypassed.error.is_none(), "{:?}", bypassed.error);
+    assert_eq!(
+        observed.effect_compilations.load(Ordering::Acquire),
+        before_compiles + 2
+    );
+}

@@ -497,3 +497,50 @@ fn stopped_fence_refuses_missing_key_and_requires_real_empty_receipt_for_first_p
         .unwrap();
     keys(&first, &[2], &[1]);
 }
+
+#[test]
+fn shared_incremental_chain_preserves_foreign_program_history_at_same_clock_and_refuses_clock_change()
+ {
+    let empty = empty_revision();
+    let previous = revision(1, 1)
+        .with_foreign_program_history_from(&empty, |_| ForeignProgramFrontier::Empty)
+        .unwrap();
+    // Simulate an incremental revision cloning `previous.arrangement()` so
+    // `device_chain` Arcs remain shared with `previous` at the same clock.
+    let mut incremental = wrap(previous.arrangement().as_ref().clone());
+    incremental.authored_clock_epoch = NonZeroU64::MIN;
+    let retained = incremental
+        .with_foreign_program_history_from(&previous, |_| ForeignProgramFrontier::Unknown)
+        .expect("unchanged shared incremental chain must preserve foreign program history");
+    assert_eq!(retained.authored_clock_epoch, previous.authored_clock_epoch);
+    keys(&retained, &[1], &[2]);
+    assert!(Arc::ptr_eq(
+        &retained.arrangement().tracks[0].device_chain,
+        &previous.arrangement().tracks[0].device_chain
+    ));
+
+    // If the tempo/clock map changed, a shared chain must still refuse rather
+    // than silently reusing stale effect clock epochs.
+    let mut retimed_editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    retimed_editor
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: hex_project::BeatTime::ZERO,
+                tempo: hex_project::Tempo::new(140_000_000).unwrap(),
+            },
+        ))
+        .unwrap();
+    let mut retimed = PreparedRevision::prepare(
+        retimed_editor.project(),
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )
+    .unwrap();
+    retimed.arrangement = OwnedShared::new_owned(previous.arrangement().as_ref().clone());
+    assert!(
+        retimed
+            .with_foreign_program_history_from(&previous, |_| ForeignProgramFrontier::Unknown)
+            .is_err()
+    );
+}
