@@ -707,3 +707,43 @@ fn scope_bar_fill_lights_up_on_hover_and_preserves_enabled_disabled_distinction(
         assert_ne!(enabled_hover.color, disabled_hover.color);
     }
 }
+
+#[test]
+fn scrollbar_thumb_color_stays_toned_to_theme_surface_instead_of_bright_white() {
+    let palettes = [
+        hex_preferences::ThemePreferences::default(),
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(225, 229, 238),
+            text: hex_preferences::RgbColor::new(24, 27, 34),
+            primary: hex_preferences::RgbColor::new(145, 25, 45),
+            secondary: hex_preferences::RgbColor::new(16, 70, 145),
+            ..hex_preferences::ThemePreferences::default()
+        },
+    ];
+    for palette in palettes {
+        let theme = ActiveTheme::from_preferences(palette);
+        let surface = theme.color(PaletteRole::Surface);
+        let idle = scrollbar_thumb_color(theme, false);
+        let active = scrollbar_thumb_color(theme, true);
+
+        assert_ne!(
+            idle, 0xffffff,
+            "idle scrollbar thumb must not snap to white"
+        );
+        assert_ne!(
+            idle, 0x000000,
+            "idle scrollbar thumb must not snap to black"
+        );
+        assert_ne!(
+            idle, surface,
+            "idle scrollbar thumb remains visible over surface"
+        );
+        assert!(
+            contrast_ratio(surface, idle)
+                < contrast_ratio(surface, theme.color(PaletteRole::Muted)),
+            "idle scrollbar thumb stays quieter than muted text"
+        );
+        assert_ne!(active, idle);
+        assert_ne!(active, 0xffffff);
+    }
+}

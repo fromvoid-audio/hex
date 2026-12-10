@@ -259,3 +259,17 @@ pub fn scope_bar_fill(theme: impl ThemeSource, enabled: bool, hovered: bool) -> 
         }
     }
 }
+
+/// Quiet theme-adapted scrollbar thumb color over `PaletteRole::Surface`.
+/// Idle stays subdued inside the workspace surface hierarchy instead of
+/// snapping to a high-contrast white text fallback; active drag lifts into the
+/// theme's primary accent while staying harmonized with the surface.
+pub fn scrollbar_thumb_color(theme: impl ThemeSource, active: bool) -> u32 {
+    let theme = theme.active_theme();
+    let surface = theme.color(PaletteRole::Surface);
+    if active {
+        mix(surface, theme.color(PaletteRole::Primary), 0.78)
+    } else {
+        mix(surface, theme.color(PaletteRole::Text), 0.24)
+    }
+}
