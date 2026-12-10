@@ -12,18 +12,36 @@ use crate::{Frame, Invalid};
 /// mute or solo flags are changed.
 pub(crate) struct TrackSoloSelection {
     pub(crate) any: bool,
+    any_regular: bool,
     pub(crate) selected: [bool; hex_project::MAX_TRACKS],
     pub(crate) sidechain_key_only: [bool; hex_project::MAX_TRACKS],
 }
 impl TrackSoloSelection {
+    pub(crate) fn effectively_soloed(&self, track: &hex_project::Track) -> bool {
+        if self.any_regular {
+            track.soloed()
+        } else {
+            track.solo_locked()
+        }
+    }
+
     pub(crate) fn prepare(project: &hex_project::Project) -> Self {
         let tracks = project.tracks();
-        let any = tracks.iter().any(|track| track.soloed());
+        let any_regular = tracks.iter().any(|track| track.soloed());
+        let any = any_regular || tracks.iter().any(|track| track.solo_locked());
+        let is_soloed = |track: &hex_project::Track| {
+            if any_regular {
+                track.soloed()
+            } else {
+                track.solo_locked()
+            }
+        };
         let mut selected = [false; hex_project::MAX_TRACKS];
         let mut sidechain_key_only = [false; hex_project::MAX_TRACKS];
         if !any {
             return Self {
                 any,
+                any_regular,
                 selected,
                 sidechain_key_only,
             };
@@ -42,10 +60,10 @@ impl TrackSoloSelection {
                 let Some(current) = cursor else {
                     break;
                 };
-                if tracks[current].soloed() {
+                if is_soloed(&tracks[current]) {
                     selected[index] = true;
                 }
-                if track.soloed() {
+                if is_soloed(track) {
                     selected[current] = true;
                 }
                 cursor = parents[current];
@@ -106,7 +124,7 @@ impl TrackSoloSelection {
                     selected[index]
                 };
                 audible_selected[index] = is_selected;
-                let explicitly_muted = !track.soloed() && track.muted();
+                let explicitly_muted = !is_soloed(track) && track.muted();
                 key_eligible[index] = !is_selected && !explicitly_muted;
             }
             // Seed from every active sidechain whose destination is audible.
@@ -200,6 +218,7 @@ impl TrackSoloSelection {
         }
         Self {
             any,
+            any_regular,
             selected,
             sidechain_key_only,
         }
@@ -218,7 +237,7 @@ impl TrackSoloSelection {
     }
     pub(crate) fn muted(&self, index: usize, track: &hex_project::Track) -> Result<bool, Invalid> {
         let selected = self.selected(index)?;
-        Ok(!track.soloed() && (track.muted() || (self.any && !selected)))
+        Ok(!self.effectively_soloed(track) && (track.muted() || (self.any && !selected)))
     }
     pub(crate) fn source_selected(
         &self,
@@ -582,5 +601,117 @@ mod tests {
                 .sidechain_key_only(idx(&editor, drums))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn locked_solo_on_group_allows_auditing_children_and_retains_group_on_unsolo() {
+        use hex_project::{Command, Created, Editor, Project, TrackCommand, TrackSelectionIds};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut add = |name: &str| {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+                .unwrap()
+            else {
+                panic!("expected track");
+            };
+            id
+        };
+        let sub = add("sub");
+        let kick = add("kick");
+        let bass = add("bass");
+        let hats = add("hats");
+        let pad = add("pad");
+        let Created::Track(foundation) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[sub, kick, bass]).unwrap(),
+                name: "foundation".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("expected group");
+        };
+        let Created::Track(drums) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[hats]).unwrap(),
+                name: "drums".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("expected group");
+        };
+        let is_audible = |ed: &Editor, id: hex_project::TrackId| {
+            let solo = TrackSoloSelection::prepare(ed.project());
+            let idx = ed
+                .project()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == id)
+                .unwrap();
+            !solo.muted(idx, &ed.project().tracks()[idx]).unwrap()
+        };
+
+        // Lock-solo foundation: all foundation members audible; drums/hats/pad muted.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLock {
+                track: foundation,
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(is_audible(&editor, bass));
+        assert!(!is_audible(&editor, drums));
+        assert!(!is_audible(&editor, hats));
+        assert!(!is_audible(&editor, pad));
+
+        // Regular solo sub inside locked foundation: only sub + ancestor bus foundation audible.
+        editor
+            .execute(Command::from(TrackCommand::IsolateSoloTracks {
+                tracks: TrackSelectionIds::new(&[sub]).unwrap(),
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(!is_audible(&editor, kick));
+        assert!(!is_audible(&editor, bass));
+        assert!(!is_audible(&editor, drums));
+        assert!(!is_audible(&editor, hats));
+        assert!(!is_audible(&editor, pad));
+
+        // Switch regular solo to kick: only kick + ancestor bus foundation audible.
+        editor
+            .execute(Command::from(TrackCommand::IsolateSoloTracks {
+                tracks: TrackSelectionIds::new(&[kick]).unwrap(),
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(!is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(!is_audible(&editor, bass));
+        assert!(!is_audible(&editor, hats));
+        assert!(!is_audible(&editor, pad));
+
+        // Clear all regular solos: falls back to locked foundation (not full mix!).
+        editor
+            .execute(Command::from(TrackCommand::ClearAllSolos))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(is_audible(&editor, bass));
+        assert!(!is_audible(&editor, drums));
+        assert!(!is_audible(&editor, hats));
+        assert!(!is_audible(&editor, pad));
+
+        // Unlock foundation: returns to full mix.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLock {
+                track: foundation,
+            }))
+            .unwrap();
+        for id in [foundation, sub, kick, bass, drums, hats, pad] {
+            assert!(is_audible(&editor, id));
+        }
     }
 }

@@ -92,6 +92,7 @@ pub(crate) fn new_track(
         balance: 0.0,
         muted: false,
         soloed: false,
+        solo_locked: false,
         devices: Vec::new(),
         out_device_count: 0,
         midi_processor: None,
@@ -447,6 +448,38 @@ impl Project {
             TrackCommand::ClearAllSolos => {
                 for track in &mut self.tracks {
                     track.soloed = false;
+                }
+                Ok(Created::None)
+            }
+            TrackCommand::ToggleSoloLock { track } => {
+                let locked = self
+                    .track(track)
+                    .ok_or(Invalid("track no longer exists"))?
+                    .solo_locked;
+                let target = self.track_mut(track)?;
+                target.solo_locked = !locked;
+                if target.solo_locked {
+                    target.soloed = false;
+                }
+                Ok(Created::None)
+            }
+            TrackCommand::ToggleSoloLockTracks { tracks } => {
+                let ids = tracks.ids();
+                if ids.iter().any(|id| self.track(*id).is_none()) {
+                    return Err(Invalid("solo lock selection no longer exists"));
+                }
+                let enable = !self
+                    .tracks
+                    .iter()
+                    .filter(|track| ids.contains(&track.id()))
+                    .all(|track| track.solo_locked);
+                for track in &mut self.tracks {
+                    if ids.contains(&track.id()) {
+                        track.solo_locked = enable;
+                        if enable {
+                            track.soloed = false;
+                        }
+                    }
                 }
                 Ok(Created::None)
             }
@@ -892,5 +925,120 @@ mod tests {
             editor.project().track(group).unwrap().group_track_limit(),
             None
         );
+    }
+
+    #[test]
+    fn toggle_solo_lock_persists_across_regular_solo_and_snapshot_roundtrip() {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(sub) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "sub".into() }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Track(kick) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "kick".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Track(pad) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "pad".into() }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Track(foundation) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[sub, kick]).unwrap(),
+                name: "foundation".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group");
+        };
+        assert!(!editor.project().has_solo_locked_tracks());
+
+        // Regular solo on foundation, then switching to locked solo clears regular solo on it.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: foundation,
+                exclusive: true,
+            }))
+            .unwrap();
+        assert!(editor.project().track(foundation).unwrap().soloed());
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLock {
+                track: foundation,
+            }))
+            .unwrap();
+        assert!(editor.project().has_solo_locked_tracks());
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+        assert!(!editor.project().track(foundation).unwrap().soloed());
+
+        // Regular soloing sub, switching to kick, and clearing all regular solos retain lock.
+        editor
+            .execute(Command::from(TrackCommand::IsolateSoloTracks {
+                tracks: crate::TrackSelectionIds::new(&[sub]).unwrap(),
+            }))
+            .unwrap();
+        assert!(editor.project().track(sub).unwrap().soloed());
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+
+        editor
+            .execute(Command::from(TrackCommand::IsolateSoloTracks {
+                tracks: crate::TrackSelectionIds::new(&[kick]).unwrap(),
+            }))
+            .unwrap();
+        assert!(!editor.project().track(sub).unwrap().soloed());
+        assert!(editor.project().track(kick).unwrap().soloed());
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+
+        editor
+            .execute(Command::from(TrackCommand::ClearAllSolos))
+            .unwrap();
+        assert!(!editor.project().track(kick).unwrap().soloed());
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+
+        // Snapshot round-trip preserves solo_locked_tracks and rejects malformed lists.
+        let snapshot = editor.project().snapshot();
+        assert_eq!(snapshot.solo_locked_tracks, vec![foundation.value()]);
+        let restored = Project::from_snapshot(snapshot.clone()).unwrap();
+        assert!(restored.track(foundation).unwrap().solo_locked());
+        assert!(!restored.track(pad).unwrap().solo_locked());
+
+        let mut duplicate = snapshot.clone();
+        duplicate.solo_locked_tracks.push(foundation.value());
+        assert!(Project::from_snapshot(duplicate).is_err());
+
+        let mut missing = snapshot;
+        missing.solo_locked_tracks = vec![999_999];
+        assert!(Project::from_snapshot(missing).is_err());
+
+        // Multi-track ToggleSoloLockTracks enables mixed selections and disables when all locked.
+        let selection = crate::TrackSelectionIds::new(&[foundation, pad]).unwrap();
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLockTracks {
+                tracks: selection.clone(),
+            }))
+            .unwrap();
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+        assert!(editor.project().track(pad).unwrap().solo_locked());
+
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLockTracks {
+                tracks: selection,
+            }))
+            .unwrap();
+        assert!(!editor.project().has_solo_locked_tracks());
+
+        // Undo/Redo restores locked solo state cleanly.
+        assert!(editor.undo());
+        assert!(editor.project().track(foundation).unwrap().solo_locked());
+        assert!(editor.project().track(pad).unwrap().solo_locked());
+        assert!(editor.redo());
+        assert!(!editor.project().has_solo_locked_tracks());
     }
 }

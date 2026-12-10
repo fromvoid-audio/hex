@@ -44,6 +44,7 @@ pub(in crate::editor) enum SoloShortcut {
     Toggle,
     Isolate,
     ClearAll,
+    ToggleLock,
 }
 
 impl SoloShortcut {
@@ -52,6 +53,7 @@ impl SoloShortcut {
             Self::Toggle => "hex_editor::ToggleSolo",
             Self::Isolate => "hex_editor::IsolateSolo",
             Self::ClearAll => "hex_editor::ClearSolo",
+            Self::ToggleLock => "hex_editor::ToggleSoloLock",
         }
     }
 }
@@ -71,7 +73,7 @@ pub(in crate::editor) fn classify_solo_keystroke(
         (false, false) => Some(SoloShortcut::Isolate),
         (true, false) => Some(SoloShortcut::Toggle),
         (false, true) => Some(SoloShortcut::ClearAll),
-        (true, true) => None,
+        (true, true) => Some(SoloShortcut::ToggleLock),
     }
 }
 
@@ -182,7 +184,9 @@ impl EditorView {
         {
             return false;
         }
-        if shortcut != SoloShortcut::ClearAll && self.automation_snap_key_down(event, window) {
+        if matches!(shortcut, SoloShortcut::Isolate | SoloShortcut::Toggle)
+            && self.automation_snap_key_down(event, window)
+        {
             cx.notify();
             return true;
         }
@@ -618,7 +622,11 @@ mod solo_keystroke_tests {
             classify_solo_keystroke(&gpui::Keystroke::parse("alt-s").unwrap()),
             Some(SoloShortcut::ClearAll)
         );
-        for ignored in ["cmd-s", "cmd-shift-s", "ctrl-s", "shift-alt-s", "a"] {
+        assert_eq!(
+            classify_solo_keystroke(&gpui::Keystroke::parse("shift-alt-s").unwrap()),
+            Some(SoloShortcut::ToggleLock)
+        );
+        for ignored in ["cmd-s", "cmd-shift-s", "ctrl-s", "a"] {
             assert_eq!(
                 classify_solo_keystroke(&gpui::Keystroke::parse(ignored).unwrap()),
                 None,

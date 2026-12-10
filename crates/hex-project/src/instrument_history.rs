@@ -152,6 +152,7 @@ impl Project {
                 balance,
                 muted,
                 soloed,
+                solo_locked,
                 devices,
                 out_device_count,
                 midi_processor,
@@ -182,6 +183,7 @@ impl Project {
                 || balance != &next.balance
                 || muted != &next.muted
                 || soloed != &next.soloed
+                || solo_locked != &next.solo_locked
                 || devices != &next.devices
                 || out_device_count != &next.out_device_count
                 || midi_processor != &next.midi_processor

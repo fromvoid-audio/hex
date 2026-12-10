@@ -144,6 +144,7 @@ pub struct TrackSwitchState {
     pub track: hex_project::TrackId,
     pub muted: bool,
     pub soloed: bool,
+    pub solo_locked: bool,
 }
 
 #[derive(Clone, Copy)]

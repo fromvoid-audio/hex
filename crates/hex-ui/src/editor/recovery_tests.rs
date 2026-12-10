@@ -3812,7 +3812,7 @@ fn stranded_released_pair_drag_recovers_solo_and_mute_while_playing_and_paused(
             let state = v.state.as_ref().unwrap();
             let track_ref = state.project.track(track).unwrap();
             assert!(track_ref.soloed(), "solo must be applied once");
-            assert_eq!(v.displayed_track_switches(track_ref), (false, true));
+            assert_eq!(v.displayed_track_switches(track_ref), (false, true, false));
             let decoded = EqState::decode(state.project.device(device).unwrap().state()).unwrap();
             let node = decoded.nodes.iter().find(|n| n.id == node_id).unwrap();
             assert!((node.frequency_hz - 540.0).abs() < 1e-2);
@@ -3917,7 +3917,7 @@ fn stranded_released_pair_drag_recovers_solo_and_mute_while_playing_and_paused(
             let state = v.state.as_ref().unwrap();
             let track_ref = state.project.track(track).unwrap();
             assert!(track_ref.muted(), "mute must be applied once");
-            assert_eq!(v.displayed_track_switches(track_ref), (true, false));
+            assert_eq!(v.displayed_track_switches(track_ref), (true, false, false));
             let decoded = EqState::decode(state.project.device(device).unwrap().state()).unwrap();
             let node = decoded.nodes.iter().find(|n| n.id == node_id).unwrap();
             assert!((node.frequency_hz - 780.0).abs() < 1e-2);

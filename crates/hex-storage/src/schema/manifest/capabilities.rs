@@ -158,6 +158,12 @@ pub(crate) fn contains_group_track_limit(project: &Project) -> bool {
     project.has_group_track_limits()
 }
 
+/// True when any track or group carries a locked solo flag, requiring schema
+/// 145 (`solo_lock`).
+pub(crate) fn contains_solo_lock(project: &Project) -> bool {
+    project.has_solo_locked_tracks()
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

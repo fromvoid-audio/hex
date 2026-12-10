@@ -135,7 +135,10 @@ impl Project {
             .ok_or(Invalid("bounce group is missing"))?;
         // Solo changes project-wide audibility. Refuse before render instead
         // of silently dropping non-soloed children or changing global solo.
-        if children.iter().any(crate::Track::soloed) {
+        if children
+            .iter()
+            .any(|track| track.soloed() || track.solo_locked())
+        {
             return Err(Invalid(
                 "unsolo the group children before bouncing in place",
             ));

@@ -184,6 +184,16 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries.sort_by_key(|entry| entry.track);
             entries
         },
+        solo_locked_tracks: {
+            let mut ids: Vec<_> = project
+                .tracks()
+                .iter()
+                .filter(|track| track.solo_locked())
+                .map(|track| track.id().value())
+                .collect();
+            ids.sort_unstable();
+            ids
+        },
         device_output_routes: project
             .device_output_routes()
             .iter()
@@ -420,6 +430,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .into_iter()
             .map(Into::into)
             .collect(),
+        solo_locked_tracks: body.solo_locked_tracks,
         mark_types,
         track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),

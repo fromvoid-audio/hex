@@ -245,15 +245,22 @@ impl EditorView {
         );
         let resident_layout =
             self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident;
-        let (switch_revision, (muted, soloed)) = self
-            .observed_track_switches(track_id)
-            .unwrap_or((state.revision, (track.muted(), track.soloed())));
+        let (switch_revision, (muted, soloed, solo_locked)) =
+            self.observed_track_switches(track_id).unwrap_or((
+                state.revision,
+                (track.muted(), track.soloed(), track.solo_locked()),
+            ));
         let trace_paint = crate::diagnostics::actions_enabled(cx);
         let generation = self.project_generation;
         let (active_background, active_text) =
             crate::editor::track_gain::activator_colors(active_theme, !muted);
-        let (solo_background, solo_text) =
-            crate::editor::track_gain::activator_colors(active_theme, soloed);
+        let (solo_background, solo_text, solo_border) =
+            crate::editor::track_gain::solo_button_colors(
+                active_theme,
+                soloed,
+                solo_locked,
+                theme::PaletteRole::Primary,
+            );
         let activator = toggle_button_with_style(
             "",
             if muted {
@@ -289,7 +296,7 @@ impl EditorView {
         }));
         let solo = toggle_button_with_style(
             "s",
-            "solo track · s isolate · shift+s toggle · alt+s clear · cmd+click additive",
+            crate::editor::track_gain::SOLO_BUTTON_TOOLTIP,
             ("track-solo", track_id.value()),
             theme::action_style(active_theme).with_state_colors(solo_background, solo_text),
         )
@@ -300,7 +307,7 @@ impl EditorView {
                 switch_revision,
                 track_id,
                 "solo",
-                soloed,
+                soloed || solo_locked,
             )
         }))
         .debug_selector(move || format!("track-solo-{}", track_id.value()))
@@ -308,10 +315,14 @@ impl EditorView {
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style(active_theme).border))
+        .border_color(rgb(solo_border))
         .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
-            view.toggle_solo(track_id, !event.modifiers().platform);
+            if event.modifiers().alt {
+                view.toggle_solo_lock(track_id);
+            } else {
+                view.toggle_solo(track_id, !event.modifiers().platform);
+            }
             cx.notify();
         }));
         let gain_lane = button(

@@ -94,6 +94,8 @@ pub struct TrackData {
     pub(crate) balance: f32,
     pub(crate) muted: bool,
     pub(crate) soloed: bool,
+    /// Locked solo state that persists across regular solo/unsolo toggles.
+    pub(crate) solo_locked: bool,
     pub(crate) devices: Vec<Device>,
     /// Number of trailing devices in `devices` that belong to the collapsible
     /// far-right `out` section. Always `<= devices.len()`, never splits a
@@ -225,6 +227,12 @@ impl Track {
     }
     pub fn soloed(&self) -> bool {
         self.soloed
+    }
+    /// True when this track carries a locked solo that persists across regular
+    /// solo/unsolo toggles and serves as the fallback solo set when no regular
+    /// solos are active.
+    pub fn solo_locked(&self) -> bool {
+        self.solo_locked
     }
     pub fn devices(&self) -> &[Device] {
         &self.devices

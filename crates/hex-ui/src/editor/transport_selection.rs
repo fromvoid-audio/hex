@@ -333,7 +333,10 @@ impl EditorView {
         true
     }
 
-    pub(super) fn observed_track_switches(&self, track: TrackId) -> Option<(u64, (bool, bool))> {
+    pub(super) fn observed_track_switches(
+        &self,
+        track: TrackId,
+    ) -> Option<(u64, (bool, bool, bool))> {
         self.diagnostics
             .track_switch_observation
             .as_ref()
@@ -348,13 +351,23 @@ impl EditorView {
                 view.tracks
                     .iter()
                     .find(|switches| switches.track == track)
-                    .map(|switches| (view.revision, (switches.muted, switches.soloed)))
+                    .map(|switches| {
+                        (
+                            view.revision,
+                            (switches.muted, switches.soloed, switches.solo_locked),
+                        )
+                    })
             })
     }
 
-    pub(super) fn displayed_track_switches(&self, track: &hex_project::Track) -> (bool, bool) {
-        self.observed_track_switches(track.id())
-            .map_or_else(|| (track.muted(), track.soloed()), |(_, switches)| switches)
+    pub(super) fn displayed_track_switches(
+        &self,
+        track: &hex_project::Track,
+    ) -> (bool, bool, bool) {
+        self.observed_track_switches(track.id()).map_or_else(
+            || (track.muted(), track.soloed(), track.solo_locked()),
+            |(_, switches)| switches,
+        )
     }
 
     pub(super) fn toggle_solo(&mut self, track: TrackId, exclusive: bool) {
@@ -375,6 +388,24 @@ impl EditorView {
         self.enqueue(Request::Edit(command));
     }
 
+    pub(super) fn toggle_solo_lock(&mut self, track: TrackId) {
+        let selected = self.selected_track_ids();
+        let command = if selected.len() > 1 && selected.contains(&track) {
+            match hex_project::TrackSelectionIds::new(&selected) {
+                Ok(tracks) => {
+                    Command::from(hex_project::TrackCommand::ToggleSoloLockTracks { tracks })
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                    return;
+                }
+            }
+        } else {
+            Command::from(hex_project::TrackCommand::ToggleSoloLock { track })
+        };
+        self.enqueue(Request::Edit(command));
+    }
+
     fn solo_shortcut_blocked_by_dialog(&self) -> bool {
         self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -388,6 +419,28 @@ impl EditorView {
             super::render::SoloShortcut::Toggle => self.toggle_selected_tracks_solo(false),
             super::render::SoloShortcut::Isolate => self.isolate_selected_tracks_solo(),
             super::render::SoloShortcut::ClearAll => self.clear_all_solos(),
+            super::render::SoloShortcut::ToggleLock => self.toggle_selected_tracks_solo_lock(),
+        }
+    }
+
+    pub(super) fn toggle_selected_tracks_solo_lock(&mut self) {
+        if self.solo_shortcut_blocked_by_dialog() {
+            return;
+        }
+        let selected = self.selected_track_ids();
+        if selected.len() > 1 {
+            match hex_project::TrackSelectionIds::new(&selected) {
+                Ok(tracks) => {
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::ToggleSoloLockTracks { tracks },
+                    )));
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                }
+            }
+        } else if let Some(track) = selected.first().copied().or(self.selected_track) {
+            self.toggle_solo_lock(track);
         }
     }
 

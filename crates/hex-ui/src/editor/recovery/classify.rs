@@ -41,6 +41,8 @@ pub(super) fn is_track_switch_edit(request: &Request) -> bool {
                 | TrackCommand::ToggleSoloTracks { .. }
                 | TrackCommand::IsolateSoloTracks { .. }
                 | TrackCommand::ClearAllSolos
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. }
                 | TrackCommand::ToggleMute(_)
                 | TrackCommand::ToggleTracksMute(_)
                 | TrackCommand::Mute { .. }
@@ -204,7 +206,9 @@ pub(super) fn deferred_graph_edit_waiting_status(request: &Request) -> &'static 
                 TrackCommand::ToggleSolo { .. }
                 | TrackCommand::ToggleSoloTracks { .. }
                 | TrackCommand::IsolateSoloTracks { .. }
-                | TrackCommand::ClearAllSolos,
+                | TrackCommand::ClearAllSolos
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. },
             ) => "restarting audio · solo will update when ready",
             Some(
                 TrackCommand::ToggleMute(_)
@@ -226,7 +230,9 @@ pub(super) fn deferred_graph_edit_applying_status(request: &Request) -> &'static
                 TrackCommand::ToggleSolo { .. }
                 | TrackCommand::ToggleSoloTracks { .. }
                 | TrackCommand::IsolateSoloTracks { .. }
-                | TrackCommand::ClearAllSolos,
+                | TrackCommand::ClearAllSolos
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. },
             ) => "updating solo",
             Some(
                 TrackCommand::ToggleMute(_)
@@ -501,9 +507,11 @@ pub(super) fn request_is_current_for_recovery(
                 TrackCommand::Gain { track, .. }
                 | TrackCommand::Balance { track, .. }
                 | TrackCommand::ToggleSolo { track, .. }
+                | TrackCommand::ToggleSoloLock { track }
                 | TrackCommand::ToggleMute(track)
                 | TrackCommand::Mute { track, .. } => state.project.track(*track).is_some(),
                 TrackCommand::ToggleSoloTracks { tracks, .. }
+                | TrackCommand::ToggleSoloLockTracks { tracks }
                 | TrackCommand::IsolateSoloTracks { tracks }
                 | TrackCommand::ToggleTracksMute(tracks) => tracks
                     .ids()

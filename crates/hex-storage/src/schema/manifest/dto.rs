@@ -89,6 +89,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) group_track_limits: Vec<GroupTrackLimitDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) solo_locked_tracks: Vec<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
@@ -179,6 +181,13 @@ impl From<GroupTrackLimitDto> for hex_project::GroupTrackLimitSnapshot {
 }
 
 fn read_group_track_limits<'de, D>(deserializer: D) -> Result<Vec<GroupTrackLimitDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, MAX_TRACKS)
+}
+
+fn read_solo_locked_tracks<'de, D>(deserializer: D) -> Result<Vec<u64>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -358,6 +367,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
     #[serde(default, deserialize_with = "read_group_track_limits")]
     pub(super) group_track_limits: Vec<GroupTrackLimitDto>,
+    #[serde(default, deserialize_with = "read_solo_locked_tracks")]
+    pub(super) solo_locked_tracks: Vec<u64>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]

@@ -277,6 +277,7 @@ fn isolated_source(
     snapshot.mark_types.clear();
     snapshot.track_focal_ranges.clear();
     snapshot.group_track_limits.clear();
+    snapshot.solo_locked_tracks.clear();
     snapshot.retained_source_paths.clear();
     snapshot.frozen_tracks.clear();
     snapshot.mixer_automation.clear();

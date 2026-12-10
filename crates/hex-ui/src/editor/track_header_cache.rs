@@ -34,7 +34,7 @@ struct HeaderKey {
     ancestors_selected_mask: u64,
     branch_ends_mask: u64,
     own_branch_ends: bool,
-    muted_soloed: (bool, bool),
+    muted_soloed: (bool, bool, bool),
     audio_armed: bool,
     sample_armed: bool,
     resident_layout: bool,
