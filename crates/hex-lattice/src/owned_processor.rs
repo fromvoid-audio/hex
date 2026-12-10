@@ -813,6 +813,20 @@ mod tests {
         assert_eq!(frames, [[0.25, -0.5]; 5]);
     }
 
+    fn memoryless_retarget_gain_descriptor() -> hex_lattice_contract::ParameterDescriptor {
+        hex_lattice_contract::ParameterDescriptor {
+            id: hex_lattice_contract::ParameterId::from_static(1),
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
+            kind: hex_lattice_contract::ParameterKind::Float {
+                min: 0.0,
+                max: 2.0,
+                unit: None,
+            },
+            default: hex_lattice_contract::ParameterValue::Float(1.0),
+            presentation: hex_lattice_contract::ParameterPresentation::Linear,
+        }
+    }
+
     struct MemorylessRetargetFactory {
         allow: bool,
         latency: u32,
@@ -833,11 +847,39 @@ mod tests {
         fn output_tail(&self) -> OutputTail {
             OutputTail::Unbounded
         }
+        fn parameter_automation_descriptor(
+            &self,
+            parameter: hex_lattice_contract::ParameterId,
+        ) -> Option<hex_lattice_contract::ParameterDescriptor> {
+            (parameter == hex_lattice_contract::ParameterId::from_static(1))
+                .then(memoryless_retarget_gain_descriptor)
+        }
+        fn supports_parameter_automation(
+            &self,
+            parameter: hex_lattice_contract::ParameterId,
+        ) -> bool {
+            parameter == hex_lattice_contract::ParameterId::from_static(1)
+        }
         fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
             Ok(Box::new(MemorylessRetargetRuntime { allow: self.allow }))
         }
     }
     impl OwnedProcessorRuntime for MemorylessRetargetRuntime {
+        fn supports_parameter_automation(
+            &self,
+            parameter: hex_lattice_contract::ParameterId,
+        ) -> bool {
+            parameter == hex_lattice_contract::ParameterId::from_static(1)
+        }
+        fn process_block_with_automation(
+            &mut self,
+            _: &mut [StereoFrame],
+            _: Option<&dyn NativeInstrumentClock>,
+            _: &dyn crate::NativeParameterAutomation,
+            _: &dyn crate::DeviceResources,
+        ) -> Result<(), DeviceContractError> {
+            Ok(())
+        }
         fn fixed_storage_pair_bytes(&self) -> Option<usize> {
             Some(std::mem::size_of::<Self>() * 2)
         }
@@ -969,5 +1011,87 @@ mod tests {
         next.process_block(&mut frames).unwrap();
         next.commit_block();
         assert_eq!(frames, [[0.0, 0.0]; 16]);
+    }
+
+    #[test]
+    fn memoryless_to_stateful_parameter_retarget_allows_automated_opt_in_providers() {
+        use hex_lattice_contract::{
+            ParameterAutomation, ParameterChangeImpact, ParameterModulation,
+            ParameterNormalization, ParameterSemantics, ParameterSmoothing, ParameterStepping,
+        };
+
+        let kind = DeviceTypeId::from_static("test.memoryless.retarget.auto");
+        let descriptor = memoryless_retarget_gain_descriptor();
+        let semantics = ParameterSemantics {
+            access: hex_lattice_contract::ParameterAccess::ReadWrite,
+            normalization: ParameterNormalization::Linear,
+            stepping: ParameterStepping::Continuous,
+            automation: ParameterAutomation::DeviceArrangementEnvelope,
+            modulation: ParameterModulation::Unsupported,
+            smoothing: ParameterSmoothing::None,
+            change_impact: ParameterChangeImpact::ValueOnly,
+        };
+        let automated = crate::PreparedParameterAutomation::new(
+            vec![crate::ParameterAutomationLane {
+                descriptor,
+                semantics,
+                points: 0..1,
+            }],
+            vec![crate::ParameterAutomationPoint {
+                beat_raw: 0,
+                normalized: 0.5,
+                step: false,
+                curve_tension_millis: 0,
+            }],
+        )
+        .unwrap();
+
+        let make = |definition: Option<PreparedProcessorFactory>,
+                    automation: crate::PreparedParameterAutomation,
+                    tag: u8| {
+            crate::NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+                modulation: None,
+                automation,
+                meter: Default::default(),
+                owner: ProcessorChainOwner::Track(1),
+                device_id: 9,
+                device_type: kind,
+                matrix: StereoMatrix::identity(),
+                bypassed: false,
+                sample_rate: 48_000,
+                configuration: Some(Arc::new(
+                    NativeDeviceState::new(kind, 1, vec![tag]).unwrap(),
+                )),
+                definition,
+            }])
+            .unwrap()
+        };
+
+        let mem = make(None, Default::default(), 0);
+        let opted_in_auto = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: true,
+                    latency: 0,
+                },
+            ))),
+            automated.clone(),
+            1,
+        );
+        let opted_out_auto = make(
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                MemorylessRetargetFactory {
+                    allow: false,
+                    latency: 0,
+                },
+            ))),
+            automated,
+            2,
+        );
+
+        assert!(opted_in_auto.can_retarget_parameters_from_range(&mem, 0..1));
+        assert!(mem.can_retarget_parameters_from_range(&opted_in_auto, 0..1));
+        assert!(!opted_out_auto.can_retarget_parameters_from_range(&mem, 0..1));
+        assert!(!mem.can_retarget_parameters_from_range(&opted_out_auto, 0..1));
     }
 }

@@ -148,7 +148,12 @@ impl ShifterRuntime {
         Ok(())
     }
 
-    pub(super) fn inherit_scalars(&mut self, old: ShifterScalar, old_settings: ShifterSettings) {
+    pub(super) fn inherit_scalars(
+        &mut self,
+        old: ShifterScalar,
+        old_settings: ShifterSettings,
+        delay_ring_matched: bool,
+    ) {
         self.pristine = false;
         let ramp_frames = self.ramp_frames();
         let self_automated = BINDINGS
@@ -158,6 +163,21 @@ impl ShifterRuntime {
             .iter()
             .any(|b| old.controls.supports(&BINDINGS, b.descriptor.id));
         let mut inherited = old;
+        if !delay_ring_matched {
+            inherited.delay_next = 0;
+            inherited.delay_valid = 0;
+            inherited.delay_frames_smooth = delay_target_frames(
+                self.settings,
+                self.rate,
+                inherited.tempo_micro_bpm,
+                self.delay_ring.len().saturating_sub(4) as f64,
+            );
+        }
+        inherited.silent_frames = if inherited.is_quiescent() {
+            self.tail_limit
+        } else {
+            inherited.silent_frames.min(self.tail_limit)
+        };
         let mut controls = self.primary.controls;
         if self_automated && old_automated {
             controls.inherit(&old.controls);
@@ -343,7 +363,6 @@ impl OwnedProcessorRuntime for ShifterRuntime {
                 && !old.open
                 && self.rate == old.rate
                 && self.pitch_ring.len() == old.pitch_ring.len()
-                && self.delay_ring.len() == old.delay_ring.len()
         })
     }
     fn inherit_from(&mut self, old: &dyn OwnedProcessorRuntime) {
@@ -358,14 +377,17 @@ impl OwnedProcessorRuntime for ShifterRuntime {
                 p_start,
                 old.primary.pitch_valid,
             );
-            let d_len = old.delay_ring.len();
-            let d_start = (old.primary.delay_next + d_len - old.primary.delay_valid) % d_len;
-            self.delay_ring.copy_committed_range_from(
-                &old.delay_ring,
-                d_start,
-                old.primary.delay_valid,
-            );
-            self.inherit_scalars(old.primary, old.settings);
+            let delay_ring_matched = self.delay_ring.len() == old.delay_ring.len();
+            if delay_ring_matched {
+                let d_len = old.delay_ring.len();
+                let d_start = (old.primary.delay_next + d_len - old.primary.delay_valid) % d_len;
+                self.delay_ring.copy_committed_range_from(
+                    &old.delay_ring,
+                    d_start,
+                    old.primary.delay_valid,
+                );
+            }
+            self.inherit_scalars(old.primary, old.settings, delay_ring_matched);
         }
     }
     fn transfer_history_from(&mut self, old: &mut dyn OwnedProcessorRuntime) {
@@ -374,8 +396,11 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         }
         if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
             self.pitch_ring.swap_buffers(&mut old.pitch_ring);
-            self.delay_ring.swap_buffers(&mut old.delay_ring);
-            self.inherit_scalars(old.primary, old.settings);
+            let delay_ring_matched = self.delay_ring.len() == old.delay_ring.len();
+            if delay_ring_matched {
+                self.delay_ring.swap_buffers(&mut old.delay_ring);
+            }
+            self.inherit_scalars(old.primary, old.settings, delay_ring_matched);
             old.reset();
         }
     }

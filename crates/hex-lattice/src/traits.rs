@@ -266,8 +266,9 @@ pub trait NativeProcessorRuntime: StdAny + Send {
 
     /// This zero-latency native provider can retarget live directly from or to
     /// a memoryless host-matrix entry of the same device identity (same owner,
-    /// device id, device type, sample rate, power/bypass state, and unautomated
-    /// chain entry) without detaching sibling stages in the chain.
+    /// device id, device type, sample rate, and power/bypass state, including
+    /// when adding or removing parameter automation) without detaching sibling
+    /// stages in the chain.
     fn permits_memoryless_parameter_retarget(&self) -> bool {
         false
     }

@@ -418,14 +418,17 @@ impl NativeRuntimeChain {
     /// authored parameter change. Entry identity and processing topology must
     /// remain exact; a changed configuration is accepted only when both
     /// candidate twins explicitly support retargeting from the old committed
-    /// runtime, or when a compatible unautomated entry with unchanged bypass
-    /// state changes its static host matrix. The host ramps an active matrix
-    /// (and any active bypass fade-out) while a settled bypassed entry updates
-    /// silently without detaching downstream tails; a stateful entry must also
-    /// explicitly admit history and parameter retargeting. A simultaneous
-    /// bypass change also requires explicit smoothed bypass support,
-    /// transferable history and unchanged host gains, matrix and automation.
-    /// Empty and malformed ranges are refused.
+    /// runtime, when a compatible unautomated entry with unchanged bypass
+    /// state changes its static host matrix, or when a zero-latency provider
+    /// explicitly opts into live retargeting across a memoryless/stateful
+    /// representation switch (including adding or removing parameter
+    /// automation). The host ramps an active matrix (and any active bypass
+    /// fade-out) while a settled bypassed entry updates silently without
+    /// detaching downstream tails; a stateful entry must also explicitly admit
+    /// history and parameter retargeting. A simultaneous bypass change also
+    /// requires explicit smoothed bypass support, transferable history and
+    /// unchanged host gains, matrix and automation. Empty and malformed ranges
+    /// are refused.
     pub fn can_retarget_parameters_from_range(
         &self,
         previous: &Self,
@@ -476,8 +479,6 @@ impl NativeRuntimeChain {
                     && !old.committed_bypass_ramp.is_active()
                     && candidate.algorithmic_latency_frames == Some(0)
                     && old.algorithmic_latency_frames == Some(0)
-                    && candidate.automation.is_empty()
-                    && old.automation.is_empty()
                     && candidate.configuration.is_some()
                     && old.configuration.is_some()
                     && candidate

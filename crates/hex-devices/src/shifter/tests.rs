@@ -876,3 +876,108 @@ fn removing_automation_with_unchanged_base_retargets_to_canonical_settings() {
         shifter.primary.dry_wet.target()
     );
 }
+
+#[test]
+fn delay_enabled_toggle_inherits_pitch_history_and_resets_delay_ring_cleanly() {
+    let delay_off = patch(
+        &SHIFTER_DEFINITION.default_state().unwrap(),
+        parameter::DRY_WET,
+        ParameterValue::Float(1.0),
+    );
+    let delay_on = patch(
+        &delay_off,
+        parameter::DELAY_ENABLED,
+        ParameterValue::Bool(true),
+    );
+
+    // Prime delay-off runtime so pitch_ring holds live audio history.
+    let mut off_rt = prepare_runtime(&delay_off, 48_000, &[]);
+    let off_bytes = off_rt.fixed_storage_pair_bytes().unwrap();
+    let mut buf: Vec<[f32; 2]> = (0..512)
+        .map(|i| {
+            let s = ((i as f32) * 0.09).sin() * 0.4;
+            [s, -s]
+        })
+        .collect();
+    off_rt.begin_block();
+    off_rt.process_block(&mut buf, &EMPTY_DEVICE_RESOURCES);
+    off_rt.commit_block();
+    let primed_pitch_valid = off_rt
+        .as_any()
+        .downcast_ref::<super::ShifterRuntime>()
+        .unwrap()
+        .primary
+        .pitch_valid;
+    assert!(primed_pitch_valid > 0);
+
+    // 1. Toggle DELAY_ENABLED false -> true (stub delay_ring -> full delay_ring).
+    let mut on_copy = prepare_runtime(&delay_on, 48_000, &[]);
+    assert!(on_copy.can_inherit_from(&*off_rt));
+    assert!(on_copy.can_retarget_parameters_from(&*off_rt));
+    on_copy.inherit_from(&*off_rt);
+    {
+        let s = on_copy
+            .as_any()
+            .downcast_ref::<super::ShifterRuntime>()
+            .unwrap();
+        assert_eq!(s.primary.pitch_valid, primed_pitch_valid);
+        assert_eq!(s.primary.delay_valid, 0);
+        assert_eq!(s.primary.delay_next, 0);
+        assert!(
+            s.primary.delay_frames_smooth > 100.0,
+            "enabling delay must jump delay_frames_smooth to target delay instead of stub clamp, got {}",
+            s.primary.delay_frames_smooth
+        );
+    }
+
+    let mut on_rt = prepare_runtime(&delay_on, 48_000, &[]);
+    let on_bytes = on_rt.fixed_storage_pair_bytes().unwrap();
+    assert!(on_bytes > off_bytes);
+    on_rt.transfer_history_from(&mut *off_rt);
+    assert_eq!(on_rt.fixed_storage_pair_bytes(), Some(on_bytes));
+    assert_eq!(off_rt.fixed_storage_pair_bytes(), Some(off_bytes));
+    assert!(off_rt.committed_is_quiescent());
+
+    let mut out = [[0.25_f32, -0.25]; 256];
+    on_rt.begin_block();
+    on_rt.process_block(&mut out, &EMPTY_DEVICE_RESOURCES);
+    on_rt.commit_block();
+    assert!(out.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+    assert!(out.iter().any(|f| f[0].abs() > 1e-4 || f[1].abs() > 1e-4));
+    let on_pitch_valid = on_rt
+        .as_any()
+        .downcast_ref::<super::ShifterRuntime>()
+        .unwrap()
+        .primary
+        .pitch_valid;
+    let on_delay_valid = on_rt
+        .as_any()
+        .downcast_ref::<super::ShifterRuntime>()
+        .unwrap()
+        .primary
+        .delay_valid;
+    assert!(on_delay_valid > 0);
+
+    // 2. Toggle DELAY_ENABLED true -> false (full delay_ring -> stub delay_ring).
+    let mut off_next = prepare_runtime(&delay_off, 48_000, &[]);
+    assert!(off_next.can_inherit_from(&*on_rt));
+    assert!(off_next.can_retarget_parameters_from(&*on_rt));
+    off_next.transfer_history_from(&mut *on_rt);
+    assert_eq!(off_next.fixed_storage_pair_bytes(), Some(off_bytes));
+    assert_eq!(on_rt.fixed_storage_pair_bytes(), Some(on_bytes));
+    {
+        let s = off_next
+            .as_any()
+            .downcast_ref::<super::ShifterRuntime>()
+            .unwrap();
+        assert_eq!(s.primary.pitch_valid, on_pitch_valid);
+        assert_eq!(s.primary.delay_valid, 0);
+        assert_eq!(s.primary.delay_next, 0);
+    }
+
+    let mut tail = [[0.1_f32, -0.1]; 128];
+    off_next.begin_block();
+    off_next.process_block(&mut tail, &EMPTY_DEVICE_RESOURCES);
+    off_next.commit_block();
+    assert!(tail.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+}

@@ -4470,3 +4470,274 @@ fn utility_filter_toggles_retarget_live_alongside_active_foreign_effect() {
         }
     }
 }
+
+struct ForeignNativeLiveFixture {
+    fixture: crate::signal_graph::tests::Fixture,
+    track: hex_project::TrackId,
+    bus: Option<hex_project::ReturnId>,
+    native_device: hex_project::DeviceId,
+    definition: BorrowedDefinition,
+    endpoint: Borrowed,
+}
+
+fn foreign_and_native_live_fixture(
+    location: usize,
+    native_state: NativeDeviceState,
+) -> ForeignNativeLiveFixture {
+    let mut f = fixture(&[&[], &[]], 1024);
+    let track = f.tracks[0];
+    let bus = (location == 1).then(|| {
+        let Created::ReturnTrack(bus) = f
+            .editor
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "effect return".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("return");
+        };
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track: bus,
+                gain: 1.0,
+            }))
+            .unwrap();
+        bus
+    });
+    let owner = match location {
+        0 => ProcessorChainOwner::Track(track.value()),
+        1 => ProcessorChainOwner::Return(bus.unwrap().value()),
+        _ => ProcessorChainOwner::Main,
+    };
+    let insert = |device_state: NativeDeviceState| match location {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: device_state,
+        }),
+        1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus.unwrap(),
+            before: None,
+            state: device_state,
+        }),
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: device_state,
+        }),
+    };
+    let Created::Device(foreign_device) = f.editor.execute(insert(state(19).unwrap())).unwrap()
+    else {
+        panic!("foreign");
+    };
+    let Created::Device(native_device) = f.editor.execute(insert(native_state)).unwrap() else {
+        panic!("native");
+    };
+    let identity = ProcessorInstanceIdentity::new(owner, foreign_device.value()).unwrap();
+    let definition = BorrowedDefinition {
+        binding_epoch: Some(7),
+        instances: vec![(identity, 3)],
+        unbounded_tail: true,
+    };
+    let endpoint = Borrowed::new(owner, foreign_device.value());
+    ForeignNativeLiveFixture {
+        fixture: f,
+        track,
+        bus,
+        native_device,
+        definition,
+        endpoint,
+    }
+}
+
+#[test]
+fn shifter_delay_enabled_toggle_retargets_live_alongside_active_foreign_effect() {
+    use hex_devices::shifter::{SHIFTER_DEFINITION, SHIFTER_TYPE_ID, parameter};
+
+    for location in 0..3 {
+        let ForeignNativeLiveFixture {
+            fixture: mut f,
+            track,
+            bus,
+            native_device: shifter_device,
+            definition,
+            mut endpoint,
+        } = foreign_and_native_live_fixture(location, SHIFTER_DEFINITION.default_state().unwrap());
+        let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &SHIFTER_DEFINITION];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let prepare = |project: &hex_project::Project| {
+            let revision = PreparedRevision::prepare_with_effect_registry(
+                project,
+                &f.media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap();
+            SessionPlayback::new(Arc::new(revision)).unwrap()
+        };
+        let mut active = prepare(f.editor.project());
+        active.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = [[0.0; 2]; 32];
+        active
+            .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+            .unwrap();
+        assert!(out.iter().any(|frame| frame[0] != 0.0 || frame[1] != 0.0));
+
+        let patch_shifter =
+            |editor: &mut hex_project::Editor, param: ParameterId, value: ParameterValue| {
+                let devices = match location {
+                    0 => editor.project().track(track).unwrap().devices(),
+                    1 => editor
+                        .project()
+                        .return_tracks()
+                        .iter()
+                        .find(|r| r.id() == bus.unwrap())
+                        .unwrap()
+                        .devices(),
+                    _ => editor.project().main_devices(),
+                };
+                let current = devices
+                    .iter()
+                    .find(|d| d.id() == shifter_device)
+                    .unwrap()
+                    .state()
+                    .clone();
+                assert_eq!(current.type_id(), SHIFTER_TYPE_ID);
+                let next = SHIFTER_DEFINITION
+                    .patch_parameter(&current, param, value)
+                    .unwrap();
+                editor
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: shifter_device,
+                            state: next,
+                        },
+                    ))
+                    .unwrap();
+            };
+
+        for (param, value, label) in [
+            (
+                parameter::DELAY_ENABLED,
+                ParameterValue::Bool(true),
+                "delay_enabled false->true",
+            ),
+            (
+                parameter::FEEDBACK,
+                ParameterValue::Float(0.4),
+                "feedback edit while delay enabled",
+            ),
+            (
+                parameter::DELAY_ENABLED,
+                ParameterValue::Bool(false),
+                "delay_enabled true->false",
+            ),
+        ] {
+            patch_shifter(&mut f.editor, param, value);
+            let mut next = prepare(f.editor.project());
+            next.try_inherit_state_live_from(&mut active)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "location={location} {label} must retarget live without ForeignTailSourceBusy: {err:?}"
+                    )
+                });
+            active = next;
+            endpoint.next_offset = 0;
+            active
+                .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+                .unwrap();
+            assert!(out.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+        }
+    }
+}
+
+#[test]
+fn utility_automation_add_and_remove_retargets_live_alongside_active_foreign_effect() {
+    use hex_devices::utility::{UTILITY_DEFINITION, parameter};
+
+    for location in 0..3 {
+        let ForeignNativeLiveFixture {
+            fixture: mut f,
+            native_device: utility_device,
+            definition,
+            mut endpoint,
+            ..
+        } = foreign_and_native_live_fixture(location, UTILITY_DEFINITION.default_state().unwrap());
+        let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &UTILITY_DEFINITION];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let prepare = |project: &hex_project::Project| {
+            let revision = PreparedRevision::prepare_with_effect_registry(
+                project,
+                &f.media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap();
+            SessionPlayback::new(Arc::new(revision)).unwrap()
+        };
+        let mut active = prepare(f.editor.project());
+        active.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = [[0.0; 2]; 32];
+        active
+            .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+            .unwrap();
+        assert!(out.iter().any(|frame| frame[0] != 0.0 || frame[1] != 0.0));
+
+        let steps = [
+            (
+                "add GAIN automation (Memoryless -> Stateful)",
+                vec![hex_project::AutomationPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    value: hex_project::AutomationValue::new(0.5).unwrap(),
+                    outgoing: hex_project::AutomationInterpolation::Linear,
+                }],
+            ),
+            (
+                "edit GAIN automation (Stateful -> Stateful)",
+                vec![
+                    hex_project::AutomationPoint {
+                        beat: hex_project::BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(0.25).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    },
+                    hex_project::AutomationPoint {
+                        beat: hex_project::BeatTime::from_quarters(1).unwrap(),
+                        value: hex_project::AutomationValue::new(0.75).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    },
+                ],
+            ),
+            (
+                "remove GAIN automation (Stateful -> Memoryless)",
+                Vec::new(),
+            ),
+        ];
+
+        for (label, points) in steps {
+            f.editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device: utility_device,
+                        parameter: parameter::GAIN,
+                        points,
+                    },
+                ))
+                .unwrap();
+            let mut next = prepare(f.editor.project());
+            next.try_inherit_state_live_from(&mut active)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "location={location} {label} must retarget live without ForeignTailSourceBusy: {err:?}"
+                    )
+                });
+            active = next;
+            endpoint.next_offset = 0;
+            active
+                .render_with_foreign_processors(&mut out, None, None, None, &mut endpoint)
+                .unwrap();
+            assert!(out.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+        }
+    }
+}
