@@ -257,25 +257,32 @@ fn classify_delta(
 }
 
 /// True when two effect chains have identical topology, IDs, parents, types,
-/// bypass flags, modulation, and no foreign (VST3/CLAP) or asset-bearing devices,
-/// differing only in built-in native effect state bytes or authored automation lanes.
+/// bypass flags, modulation, and unchanged foreign (VST3/CLAP) or asset-bearing
+/// devices, differing only in built-in native effect state bytes or authored
+/// automation lanes.
 fn native_effect_states_or_automation_changed(old: &[Device], new: &[Device]) -> bool {
     if old.len() != new.len() {
         return false;
     }
-    // Any chain containing a foreign (VST3/CLAP) effect requires the host's foreign effect registry.
     let is_foreign = |d: &Device| {
         matches!(
             d.state().type_id(),
             VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID
         )
     };
-    if old.iter().any(is_foreign) || new.iter().any(is_foreign) {
-        return false;
-    }
+    let has_foreign = old.iter().any(is_foreign) || new.iter().any(is_foreign);
     old.iter().zip(new).all(|(a, b)| {
         if a == b {
             return true;
+        }
+        if is_foreign(a) || is_foreign(b) {
+            return false;
+        }
+        // Any container/rack with children in a chain containing a foreign
+        // device must remain unchanged so inherited effective bypass power and
+        // bypass automation overrides on the foreign device stay identical.
+        if has_foreign && old.iter().any(|child| child.parent() == Some(a.id())) {
+            return false;
         }
         a.id() == b.id()
             && a.parent() == b.parent()
@@ -1546,6 +1553,71 @@ mod tests {
             &base_rev.arrangement().tracks()[0].device_chain
         ));
 
+        // Editing a native effect (EQ) on the SAME track as the unchanged VST3
+        // device must also take the incremental fast-path and preserve the
+        // hosted VST3 binding and SignalGraph.
+        let Created::Device(eq_device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: track_a,
+                before: None,
+                state: hex_devices::eq::EQ_DEFINITION.default_state().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("eq device");
+        };
+        let eq_base_project = editor.project_arc();
+        let eq_base_rev =
+            crate::AudioCandidateEffects::with_host_definitions(&[&fixture], |effects| {
+                effects.prepare_semantic_revision(
+                    &eq_base_project,
+                    &empty,
+                    Arc::clone(&table),
+                    None,
+                    &Default::default(),
+                )
+            })
+            .unwrap();
+        let mut eq_state =
+            hex_devices::eq::EqState::decode(eq_base_project.device(eq_device).unwrap().state())
+                .unwrap();
+        let node =
+            hex_devices::eq::Node::new(hex_devices::eq::NodeId::new(1).unwrap(), 1000.0, 3.5, 0)
+                .unwrap();
+        eq_state.add(node).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: eq_device,
+                    state: eq_state.encode().unwrap(),
+                },
+            ))
+            .unwrap();
+        let eq_edited_project = editor.project_arc();
+        let eq_inc = PreparedRevision::try_prepare_incremental(
+            &eq_base_project,
+            &eq_edited_project,
+            &eq_base_rev,
+        )
+        .unwrap()
+        .expect(
+            "native EQ edit alongside unchanged VST3 on the same track must hit incremental path",
+        );
+        let eq_inc = eq_inc
+            .with_foreign_program_history_from(&eq_base_rev, |_| {
+                crate::ForeignProgramFrontier::Unknown
+            })
+            .expect("incremental EQ edit alongside VST3 must retain foreign program history");
+        assert_eq!(
+            eq_inc.compiled_vst3_device_state(owner, false, vst3_device.value()),
+            Some(crate::CompiledVst3DeviceState::Foreign(binding))
+        );
+        assert_eq!(eq_inc.arrangement_vst3_binding_count(), 1);
+        assert!(Arc::ptr_eq(
+            eq_inc.arrangement().signal_graph.as_ref().unwrap(),
+            eq_base_rev.arrangement().signal_graph.as_ref().unwrap(),
+        ));
+
         // Bypassing the VST3 device itself must still fall back to full compile.
         editor
             .execute(Command::from(
@@ -1556,7 +1628,7 @@ mod tests {
             .unwrap();
         let bypass_project = editor.project_arc();
         assert!(
-            PreparedRevision::try_prepare_incremental(&solo_project, &bypass_project, &solo_inc)
+            PreparedRevision::try_prepare_incremental(&eq_edited_project, &bypass_project, &eq_inc)
                 .unwrap()
                 .is_none(),
             "VST3 bypass change must fall back to full compilation"

@@ -39,16 +39,18 @@ impl Inputs<'_> {
             return Ok(None);
         }
         let has_vst3 = project_has_vst3_devices(source) || project_has_vst3_devices(project);
-        if has_vst3 && self.admission.preview.is_some() {
-            return Ok(None);
-        }
+        let predecessor = self
+            .admission
+            .preview
+            .filter(|preview| preview.follows(current))
+            .map_or(current, |preview| &preview.snapshot);
         crate::device_comparison::validate_project(project)?;
         let Some(prepared) =
             PreparedRevision::try_prepare_incremental(source, project, &current.prepared)?
         else {
             return Ok(None);
         };
-        let effect_input = ResidentEffectPreparation {
+        let make_effect_input = || ResidentEffectPreparation {
             import_cancellation: None,
             project,
             context,
@@ -61,8 +63,18 @@ impl Inputs<'_> {
         };
         let prepared = if has_vst3 {
             if !sink
-                .can_reuse_resident_effects_for_incremental(effect_input, &current.prepared)
+                .can_reuse_resident_effects_for_incremental(make_effect_input(), &current.prepared)
                 .map_err(SessionError::NativeAudio)?
+            {
+                return Ok(None);
+            }
+            if !std::ptr::eq(predecessor, current)
+                && !sink
+                    .can_reuse_resident_effects_for_incremental(
+                        make_effect_input(),
+                        &predecessor.prepared,
+                    )
+                    .map_err(SessionError::NativeAudio)?
             {
                 return Ok(None);
             }
@@ -82,7 +94,7 @@ impl Inputs<'_> {
                     .ok_or(hex_engine::Invalid("incremental revision already consumed"))
             };
             let hosted = sink
-                .prepare_resident_effects(effect_input, &mut compile)
+                .prepare_resident_effects(make_effect_input(), &mut compile)
                 .map_err(SessionError::NativeAudio)?;
             match (hosted, invoked) {
                 (Some(prepared), true) => prepared,
@@ -97,11 +109,6 @@ impl Inputs<'_> {
             }
         };
         let held = sink.native_sampler_hold();
-        let predecessor = self
-            .admission
-            .preview
-            .filter(|preview| preview.follows(current))
-            .map_or(current, |preview| &preview.snapshot);
         let prepared = prepared
             .with_foreign_program_history_from(&predecessor.prepared, |binding| {
                 sink.received_foreign_program_on_control(binding)

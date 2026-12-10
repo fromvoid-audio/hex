@@ -14,8 +14,8 @@ pub use effects::prepare_source_effect_suffix;
 #[doc(hidden)]
 pub use effects::test_retained_track_effect_alignment;
 pub(crate) use effects::{
-    CompiledEffectPlan, compile_device_effects, compile_effect_devices,
-    prepare_source_effect_recipes,
+    CompiledEffectPlan, compile_device_effects, compile_device_effects_reusing_foreign,
+    compile_effect_devices, compile_effect_devices_reusing_foreign, prepare_source_effect_recipes,
 };
 pub(crate) use entrypoints::{
     CompileOptions, PreparedAudioSourceRef, SourceBank, project_with_pitch_sources_and_effects,
