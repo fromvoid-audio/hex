@@ -4742,3 +4742,286 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
 
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn vertical_cursor_drag_e_splits_all_touched_tracks_only(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (base, t0, t1, clip0) = audio_project();
+    let clip0_obj = base.track(t0).expect("t0").clips()[0].clone();
+    let asset_id = clip0_obj.asset();
+    let clip_start = clip0_obj.start();
+    let clip_duration = clip0_obj.duration();
+    let clip_source_len = clip0_obj.source_length();
+    let mut doc = Editor::new(base, 16).expect("editor");
+    let Created::Track(t2) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "midi".into(),
+        }))
+        .expect("t2")
+    else {
+        panic!("t2");
+    };
+    doc.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+        track: t2,
+        start: BeatTime::ZERO,
+        length: BeatTime::from_quarters(8).expect("length"),
+    }))
+    .expect("midi clip on t2");
+    let Created::Track(t3) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "outside".into(),
+        }))
+        .expect("t3")
+    else {
+        panic!("t3");
+    };
+    doc.execute(Command::from(hex_project::ClipCommand::PlaceClip {
+        track: t3,
+        asset: asset_id,
+        start: clip_start,
+        source_offset: 0,
+        duration: clip_duration,
+        source_length: clip_source_len,
+        looping: false,
+    }))
+    .expect("audio clip on t3");
+
+    let (handle, editor) = editor_window(cx, doc.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(gpui::size(px(1200.0), px(720.0)));
+    visual.run_until_parked();
+
+    let lane = |visual: &mut VisualTestContext, track: hex_project::TrackId| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-lane-{}", track.value()).into_boxed_str(),
+            ))
+            .expect("lane bounds")
+    };
+    let l0 = lane(&mut visual, t0);
+    let l1 = lane(&mut visual, t1);
+    let l2 = lane(&mut visual, t2);
+    let target_frame = clip_start + clip_duration / 2;
+    let x = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let viewport = view.visible_viewport(state.timeline_frames);
+        let frac = viewport.fraction(target_frame).expect("target fraction");
+        l0.origin.x + l0.size.width * frac
+    });
+
+    // 1. Downward vertical drag from t0 across empty t1 onto t2 splits [t0, t1, t2] at one frame.
+    let p0 = point(x, l0.origin.y + l0.size.height * 0.65);
+    let p2 = point(x, l2.origin.y + l2.size.height * 0.65);
+    visual.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(p2, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(p2, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let frame = editor.read_with(&visual, |view, _| {
+        let sel = view.interaction.time_selection.expect("vertical selection");
+        assert!(!view.interaction.time_selection_project_scope);
+        assert_eq!(sel.anchor_track, Some(t0));
+        assert_eq!(sel.end_track, Some(t2));
+        assert_eq!(sel.anchor_frame, sel.end_frame);
+        let cursor = view.interaction.edit_cursor.expect("cursor");
+        assert_eq!(cursor.frame, sel.anchor_frame);
+        cursor.frame
+    });
+    assert!(frame > clip_start && frame < clip_start + clip_duration);
+    visual.simulate_keystrokes("e");
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks, frame: at })
+                    if tracks.as_slice() == [t0, t1, t2] && *at == frame
+            ),
+            "expected SplitTracksAtFrame for [t0, t1, t2], got {:?} (err: {:?})",
+            view.test_probes.last_enqueued_edit,
+            view.error,
+        );
+        view.test_probes.last_enqueued_edit = None;
+        view.worker_requests_pending = 0;
+        view.pending_requests.clear();
+    });
+
+    // 2. Upward vertical drag from t2 up to t0 splits [t0, t1, t2] in canonical order.
+    visual.simulate_mouse_down(p2, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(p0, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(p0, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("e");
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks, frame: at })
+                    if tracks.as_slice() == [t0, t1, t2] && *at == frame
+            ),
+            "expected upward SplitTracksAtFrame for [t0, t1, t2], got {:?} (err: {:?})",
+            view.test_probes.last_enqueued_edit,
+            view.error,
+        );
+        view.test_probes.last_enqueued_edit = None;
+        view.worker_requests_pending = 0;
+        view.pending_requests.clear();
+    });
+
+    // 3. Starting on empty track t1 and dragging onto t2 still splits t2.
+    let p1 = point(x, l1.origin.y + l1.size.height * 0.65);
+    visual.simulate_mouse_down(p1, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(p2, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(p2, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("e");
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks, frame: at })
+                    if tracks.as_slice() == [t1, t2] && *at == frame
+            ),
+            "expected SplitTracksAtFrame for [t1, t2], got {:?} (err: {:?})",
+            view.test_probes.last_enqueued_edit,
+            view.error,
+        );
+        view.test_probes.last_enqueued_edit = None;
+        view.worker_requests_pending = 0;
+        view.pending_requests.clear();
+    });
+
+    // 4. Plain single-track click on t0 retains single-clip SplitClip behavior.
+    visual.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(p0, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("e");
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitClip { clip, frame: at })
+                    if *clip == clip0 && *at == frame
+            ),
+            "expected SplitClip for clip0, got {:?} (err: {:?})",
+            view.test_probes.last_enqueued_edit,
+            view.error,
+        );
+        view.test_probes.last_enqueued_edit = None;
+    });
+}
+
+#[gpui::test]
+fn vertical_cursor_drag_skips_hidden_tracks_inside_collapsed_group(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (base, t0, hidden_child, _) = audio_project();
+    let clip0_obj = base.track(t0).expect("t0").clips()[0].clone();
+    let asset_id = clip0_obj.asset();
+    let clip_start = clip0_obj.start();
+    let clip_duration = clip0_obj.duration();
+    let clip_source_len = clip0_obj.source_length();
+    let mut doc = Editor::new(base, 16).expect("editor");
+    doc.execute(Command::from(hex_project::ClipCommand::PlaceClip {
+        track: hidden_child,
+        asset: asset_id,
+        start: clip_start,
+        source_offset: 0,
+        duration: clip_duration,
+        source_length: clip_source_len,
+        looping: false,
+    }))
+    .expect("clip on hidden_child");
+    let Created::Track(group) = doc
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[hidden_child]).expect("group member"),
+            name: "group".into(),
+        }))
+        .expect("group")
+    else {
+        panic!("group");
+    };
+    let Created::Track(t3) = doc
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "bottom".into(),
+        }))
+        .expect("t3")
+    else {
+        panic!("t3");
+    };
+    doc.execute(Command::from(hex_project::ClipCommand::PlaceClip {
+        track: t3,
+        asset: asset_id,
+        start: clip_start,
+        source_offset: 0,
+        duration: clip_duration,
+        source_length: clip_source_len,
+        looping: false,
+    }))
+    .expect("clip on t3");
+
+    let (handle, editor) = editor_window(cx, doc.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(gpui::size(px(1200.0), px(720.0)));
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(group);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let l0 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t0.value()).into_boxed_str(),
+        ))
+        .expect("t0 lane");
+    let l3 = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", t3.value()).into_boxed_str(),
+        ))
+        .expect("t3 lane");
+    let target_frame = clip_start + clip_duration / 2;
+    let x = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let viewport = view.visible_viewport(state.timeline_frames);
+        let frac = viewport.fraction(target_frame).expect("target fraction");
+        l0.origin.x + l0.size.width * frac
+    });
+    let p0 = point(x, l0.origin.y + l0.size.height * 0.65);
+    let p3 = point(x, l3.origin.y + l3.size.height * 0.65);
+    visual.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(p3, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(p3, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("e");
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.arrangement_track_visible(hidden_child));
+        assert!(
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(|c| c.as_clip()),
+                Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks, .. })
+                    if tracks.as_slice() == [t0, group, t3] && !tracks.contains(&hidden_child)
+            ),
+            "expected SplitTracksAtFrame for [t0, group, t3], got {:?} (err: {:?})",
+            view.test_probes.last_enqueued_edit,
+            view.error,
+        );
+    });
+}
