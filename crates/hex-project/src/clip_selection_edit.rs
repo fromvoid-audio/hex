@@ -6,8 +6,8 @@
 //! partial history, intermediate cuts, source transplantation or DSP work occurs.
 use crate::audio_edit::{DEFAULT_WARP_MODE, initial_audio_warp};
 use crate::{
-    BeatsPreserve, BeatsTail, ClipFlavor, ClipId, Command, Created, Invalid, MAX_CLIPS, Project,
-    Tempo, TrackContent, WarpMode, WarpSettings,
+    BeatsPreserve, BeatsTail, Clip, ClipFade, ClipFlavor, ClipId, Command, Created, FadeCurveLaw,
+    Invalid, MAX_CLIPS, Project, Tempo, TempoMap, TrackContent, WarpMode, WarpSettings,
 };
 use std::collections::BTreeSet;
 
@@ -54,6 +54,9 @@ pub enum ClipEdit {
     Looping {
         looping: bool,
     },
+    /// Instance one fade-side edit across every active selected audio clip,
+    /// clamping lengths to each clip's span while preserving its unedited side.
+    Fade(ClipFadeEdit),
     Flavor {
         flavor: ClipFlavor,
     },
@@ -61,6 +64,194 @@ pub enum ClipEdit {
         name: String,
     },
     Delete,
+}
+
+/// A fade-side edit instanced across a frozen selection of active audio clips.
+///
+/// Each target clip fits the edited side to its own local duration (clamping
+/// the opposite ramp if the two would exceed the clip span) while preserving
+/// its own unedited side and leaving MIDI or muted clips untouched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipFadeEdit {
+    /// Set fade-in length (clamped to clip span; pushes fade-out if needed),
+    /// activating default S-curve law when opening a ramp from zero.
+    FadeIn { frames: u64 },
+    /// Set fade-out length (clamped to clip span; pushes fade-in if needed),
+    /// activating default S-curve law when opening a ramp from zero.
+    FadeOut { frames: u64 },
+    /// Set fade-in curve shape (`curve`, `position`, `law`).
+    InCurve {
+        curve: i16,
+        position: u16,
+        law: FadeCurveLaw,
+    },
+    /// Set fade-out curve shape (`curve`, `position`, `law`).
+    OutCurve {
+        curve: i16,
+        position: u16,
+        law: FadeCurveLaw,
+    },
+    /// Set fade-in endpoint floor (`0..=1000` thousandths of unity).
+    InFloor { floor: u16 },
+    /// Set fade-out endpoint floor (`0..=1000` thousandths of unity).
+    OutFloor { floor: u16 },
+    /// Reset only fade-in (length 0, floor 0, straight linear ramp).
+    ResetIn,
+    /// Reset only fade-out (length 0, floor 0, straight linear ramp).
+    ResetOut,
+    /// Reset both fade-in and fade-out to neutral.
+    ResetBoth,
+}
+
+impl ClipFadeEdit {
+    /// Compute the resulting corner-anchored [`ClipFade`] for `clip` under `tempo`.
+    pub fn apply_to_clip(self, clip: &Clip, tempo: &TempoMap) -> Result<ClipFade, Invalid> {
+        let span = clip.duration();
+        let local = clip.visible_corner_fade(tempo)?;
+        let rebuild = |fade_in: u64,
+                       fade_out: u64,
+                       in_curve: i16,
+                       out_curve: i16,
+                       in_position: u16,
+                       out_position: u16,
+                       in_floor: u16,
+                       out_floor: u16,
+                       laws: [FadeCurveLaw; 2]|
+         -> Result<ClipFade, Invalid> {
+            ClipFade::new(span, 0, fade_in, fade_out)?
+                .with_shape(0, 0, in_curve, out_curve)?
+                .with_curve_positions(in_position, out_position)?
+                .with_endpoint_floors(in_floor, out_floor)
+                .map(|next| next.with_curve_laws(laws))
+        };
+        let local_in = local.fade_in().min(span);
+        let local_out = local.fade_out().min(span);
+        match self {
+            Self::FadeIn { frames } => {
+                let fade_in = frames.min(span);
+                let fade_out = local.fade_out().min(span - fade_in);
+                rebuild(
+                    fade_in,
+                    fade_out,
+                    local.in_curve(),
+                    local.out_curve(),
+                    local.in_position(),
+                    local.out_position(),
+                    local.in_floor(),
+                    local.out_floor(),
+                    local.curve_laws(),
+                )
+                .map(|next| next.with_new_ramp_defaults(local))
+            }
+            Self::FadeOut { frames } => {
+                let fade_out = frames.min(span);
+                let fade_in = local.fade_in().min(span - fade_out);
+                rebuild(
+                    fade_in,
+                    fade_out,
+                    local.in_curve(),
+                    local.out_curve(),
+                    local.in_position(),
+                    local.out_position(),
+                    local.in_floor(),
+                    local.out_floor(),
+                    local.curve_laws(),
+                )
+                .map(|next| next.with_new_ramp_defaults(local))
+            }
+            Self::InCurve {
+                curve,
+                position,
+                law,
+            } => {
+                if local_in == 0 {
+                    return Ok(clip.retained_fade());
+                }
+                let mut laws = local.curve_laws();
+                laws[0] = law;
+                rebuild(
+                    local_in,
+                    local_out,
+                    curve,
+                    local.out_curve(),
+                    position,
+                    local.out_position(),
+                    local.in_floor(),
+                    local.out_floor(),
+                    laws,
+                )
+            }
+            Self::OutCurve {
+                curve,
+                position,
+                law,
+            } => {
+                if local_out == 0 {
+                    return Ok(clip.retained_fade());
+                }
+                let mut laws = local.curve_laws();
+                laws[1] = law;
+                rebuild(
+                    local_in,
+                    local_out,
+                    local.in_curve(),
+                    curve,
+                    local.in_position(),
+                    position,
+                    local.in_floor(),
+                    local.out_floor(),
+                    laws,
+                )
+            }
+            Self::InFloor { floor } => rebuild(
+                local_in,
+                local_out,
+                local.in_curve(),
+                local.out_curve(),
+                local.in_position(),
+                local.out_position(),
+                floor,
+                local.out_floor(),
+                local.curve_laws(),
+            ),
+            Self::OutFloor { floor } => rebuild(
+                local_in,
+                local_out,
+                local.in_curve(),
+                local.out_curve(),
+                local.in_position(),
+                local.out_position(),
+                local.in_floor(),
+                floor,
+                local.curve_laws(),
+            ),
+            Self::ResetIn => rebuild(
+                0,
+                local_out,
+                local.in_curve(),
+                local.out_curve(),
+                local.in_position(),
+                local.out_position(),
+                0,
+                local.out_floor(),
+                local.curve_laws(),
+            )
+            .map(|next| next.straighten_ramp(false)),
+            Self::ResetOut => rebuild(
+                local_in,
+                0,
+                local.in_curve(),
+                local.out_curve(),
+                local.in_position(),
+                local.out_position(),
+                local.in_floor(),
+                0,
+                local.curve_laws(),
+            )
+            .map(|next| next.straighten_ramp(true)),
+            Self::ResetBoth => ClipFade::neutral(span),
+        }
+    }
 }
 
 impl Project {
@@ -237,6 +428,13 @@ impl ClipEdit {
                 clip,
                 looping: *looping,
             }),
+            Self::Fade(fade_edit) => {
+                let source = project
+                    .clip(clip)
+                    .ok_or(Invalid("selected audio clip no longer exists"))?;
+                let fade = fade_edit.apply_to_clip(source, project.tempo_map())?;
+                Command::from(crate::ClipCommand::SetClipFadeEnvelope { clip, fade })
+            }
             Self::Active { .. }
             | Self::Flavor { .. }
             | Self::Rename { .. }
@@ -298,13 +496,18 @@ pub(crate) fn apply(
     let selected = selection_ids(&clips)?;
     let mut found = 0_usize;
     let mut audio = 0_usize;
+    let mut active_audio = 0_usize;
     let mut audio_rows = [false; crate::MAX_TRACKS];
     for (index, track) in project.tracks().iter().enumerate() {
-        let audio_in_track = track
-            .clips()
-            .iter()
-            .filter(|clip| selected.contains(&clip.id()))
-            .count();
+        let mut audio_in_track = 0_usize;
+        for clip in track.clips() {
+            if selected.contains(&clip.id()) {
+                audio_in_track += 1;
+                if clip.active() {
+                    active_audio += 1;
+                }
+            }
+        }
         audio_rows[index] = audio_in_track != 0;
         audio += audio_in_track;
         found += audio_in_track;
@@ -319,6 +522,9 @@ pub(crate) fn apply(
     }
     if edit.audio_only() && audio == 0 {
         return Err(Invalid("clip property requires a selected audio clip"));
+    }
+    if matches!(edit, ClipEdit::Fade(_)) && active_audio == 0 {
+        return Err(Invalid("fade edits are disabled for muted clips"));
     }
 
     match edit {
@@ -426,7 +632,9 @@ pub(crate) fn apply(
             continue;
         }
         for source in &mut original.audio_clips {
-            if !selected.contains(&source.id()) {
+            if !selected.contains(&source.id())
+                || (matches!(edit, ClipEdit::Fade(_)) && !source.active())
+            {
                 continue;
             }
             row(&mut candidate, index)?
@@ -503,5 +711,278 @@ mod tests {
             }))
             .unwrap();
         assert!(!editor.project().midi_clip(clip).unwrap().active());
+    }
+
+    #[test]
+    fn edit_clips_fade_instances_across_active_audio_clips_and_undoes_atomically() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track_a) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track a")
+        };
+        let Created::Track(track_b) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track b")
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::from(crate::ClipCommand::AddAsset {
+                path: std::path::PathBuf::from("a.wav"),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let Created::Clip(long_clip) = editor
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
+                track: track_a,
+                asset,
+                start: 0,
+                duration: 96_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("long clip")
+        };
+        let Created::Clip(short_clip) = editor
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
+                track: track_b,
+                asset,
+                start: 0,
+                duration: 24_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("short clip")
+        };
+        let Created::Clip(muted_clip) = editor
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
+                track: track_a,
+                asset,
+                start: 96_000,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 96_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("muted clip")
+        };
+        let Created::Clip(midi_clip) = editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track: track_b,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi clip")
+        };
+        // Give short_clip an existing fade-out and mute muted_clip.
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
+                clip: short_clip,
+                fade_in: 0,
+                fade_out: 10_000,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![muted_clip],
+                edit: ClipEdit::Active { active: false },
+            }))
+            .unwrap();
+
+        let before_long = editor.project().clip(long_clip).unwrap().retained_fade();
+        let before_short = editor.project().clip(short_clip).unwrap().retained_fade();
+        let before_muted = editor.project().clip(muted_clip).unwrap().retained_fade();
+
+        // 1. FadeIn across mixed selection applies to active audio clips, clamps opposite
+        //    fade-out on shorter clip, skips muted audio & MIDI clips, and undoes in one step.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip, muted_clip, midi_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::FadeIn { frames: 20_000 }),
+            }))
+            .unwrap();
+        let long_after = editor.project().clip(long_clip).unwrap().retained_fade();
+        let short_after = editor.project().clip(short_clip).unwrap().retained_fade();
+        assert_eq!(long_after.fade_in(), 20_000);
+        assert_eq!(long_after.fade_out(), 0);
+        assert_eq!(long_after.curve_laws()[0], ClipFade::DEFAULT_S_CURVE);
+        assert_eq!(short_after.fade_in(), 20_000);
+        assert_eq!(short_after.fade_out(), 4_000);
+        assert_eq!(short_after.curve_laws()[0], ClipFade::DEFAULT_S_CURVE);
+        assert_eq!(
+            editor.project().clip(muted_clip).unwrap().retained_fade(),
+            before_muted
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().clip(long_clip).unwrap().retained_fade(),
+            before_long
+        );
+        assert_eq!(
+            editor.project().clip(short_clip).unwrap().retained_fade(),
+            before_short
+        );
+        assert!(editor.redo());
+
+        // 2. Curve and floor edits preserve each clip's own ramp lengths and opposite side,
+        //    and curve edits leave zero-length ramps untouched.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::OutCurve {
+                    curve: -300,
+                    position: 420,
+                    law: FadeCurveLaw::Linear,
+                }),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .clip(long_clip)
+                .unwrap()
+                .retained_fade()
+                .out_curve(),
+            0,
+            "curve edit must not dirty a zero-length fade-out ramp"
+        );
+        assert_eq!(
+            editor
+                .project()
+                .clip(short_clip)
+                .unwrap()
+                .retained_fade()
+                .out_curve(),
+            -300
+        );
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::InCurve {
+                    curve: 350,
+                    position: 620,
+                    law: FadeCurveLaw::Linear,
+                }),
+            }))
+            .unwrap();
+        for id in [long_clip, short_clip] {
+            let fade = editor.project().clip(id).unwrap().retained_fade();
+            assert_eq!(fade.in_curve(), 350);
+            assert_eq!(fade.in_position(), 620);
+            assert_eq!(fade.curve_laws()[0], FadeCurveLaw::Linear);
+        }
+        assert_eq!(
+            editor
+                .project()
+                .clip(short_clip)
+                .unwrap()
+                .retained_fade()
+                .fade_out(),
+            4_000
+        );
+
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::InFloor { floor: 250 }),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::OutFloor { floor: 400 }),
+            }))
+            .unwrap();
+        for id in [long_clip, short_clip] {
+            let fade = editor.project().clip(id).unwrap().retained_fade();
+            assert_eq!(fade.in_floor(), 250);
+            assert_eq!(fade.out_floor(), 400);
+        }
+
+        // 3. FadeOut larger than short_clip clamps to its duration and pushes its fade_in to 0,
+        //    while long_clip preserves its own fade_in.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::FadeOut { frames: 30_000 }),
+            }))
+            .unwrap();
+        let long_f = editor.project().clip(long_clip).unwrap().retained_fade();
+        let short_f = editor.project().clip(short_clip).unwrap().retained_fade();
+        assert_eq!((long_f.fade_in(), long_f.fade_out()), (20_000, 30_000));
+        assert_eq!((short_f.fade_in(), short_f.fade_out()), (0, 24_000));
+
+        // 4. ResetIn clears only fade-in & in-floor while retaining fade-out & out-floor.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::ResetIn),
+            }))
+            .unwrap();
+        let long_f = editor.project().clip(long_clip).unwrap().retained_fade();
+        assert_eq!(
+            (
+                long_f.fade_in(),
+                long_f.in_floor(),
+                long_f.fade_out(),
+                long_f.out_floor()
+            ),
+            (0, 0, 30_000, 400)
+        );
+        let short_f = editor.project().clip(short_clip).unwrap().retained_fade();
+        assert_eq!(
+            (
+                short_f.fade_in(),
+                short_f.in_floor(),
+                short_f.fade_out(),
+                short_f.out_floor()
+            ),
+            (0, 0, 24_000, 400)
+        );
+
+        // 5. ResetOut clears fade-out & out-floor; ResetBoth returns neutral envelopes.
+        editor
+            .execute(Command::from(crate::ClipCommand::EditClips {
+                clips: vec![long_clip, short_clip],
+                edit: ClipEdit::Fade(ClipFadeEdit::ResetOut),
+            }))
+            .unwrap();
+        for id in [long_clip, short_clip] {
+            let fade = editor.project().clip(id).unwrap().retained_fade();
+            assert_eq!(
+                (fade.fade_in(), fade.fade_out(), fade.out_floor()),
+                (0, 0, 0)
+            );
+        }
+
+        // 6. Muted-only / MIDI-only selections refuse cleanly.
+        assert!(
+            editor
+                .execute(Command::from(crate::ClipCommand::EditClips {
+                    clips: vec![muted_clip, midi_clip],
+                    edit: ClipEdit::Fade(ClipFadeEdit::FadeIn { frames: 4_000 }),
+                }))
+                .is_err()
+        );
     }
 }

@@ -53,6 +53,33 @@ pub(super) fn clip_edit(value: &hex_project::ClipEdit) -> Description {
         hex_project::ClipEdit::Looping { looping } => {
             describe!("looping"; ["looping" => looping]; omitted="")
         }
+        hex_project::ClipEdit::Fade(fade) => match fade {
+            hex_project::ClipFadeEdit::FadeIn { frames } => {
+                describe!("fade_in"; ["frames" => frames]; omitted="")
+            }
+            hex_project::ClipFadeEdit::FadeOut { frames } => {
+                describe!("fade_out"; ["frames" => frames]; omitted="")
+            }
+            hex_project::ClipFadeEdit::InCurve {
+                curve, position, ..
+            } => {
+                describe!("fade_in_curve"; ["curve" => curve, "position" => position]; omitted="law")
+            }
+            hex_project::ClipFadeEdit::OutCurve {
+                curve, position, ..
+            } => {
+                describe!("fade_out_curve"; ["curve" => curve, "position" => position]; omitted="law")
+            }
+            hex_project::ClipFadeEdit::InFloor { floor } => {
+                describe!("fade_in_floor"; ["floor" => floor]; omitted="")
+            }
+            hex_project::ClipFadeEdit::OutFloor { floor } => {
+                describe!("fade_out_floor"; ["floor" => floor]; omitted="")
+            }
+            hex_project::ClipFadeEdit::ResetIn => describe!("fade_reset_in"; []; omitted=""),
+            hex_project::ClipFadeEdit::ResetOut => describe!("fade_reset_out"; []; omitted=""),
+            hex_project::ClipFadeEdit::ResetBoth => describe!("fade_reset_both"; []; omitted=""),
+        },
         hex_project::ClipEdit::Flavor { .. } => describe!("flavor"; []; omitted="flavor"),
         hex_project::ClipEdit::Rename { name } => {
             describe!("rename"; ["name_redacted_bytes" => name.len()]; omitted="")

@@ -702,6 +702,31 @@ impl EditorView {
         self.selected_clip
     }
 
+    /// Focus a clip whose fade handle was clicked while preserving any active
+    /// multi-clip selection that already includes `clip`.
+    pub(super) fn focus_fade_handle_clip(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.clip_is_selected(clip) && self.selected_clip_count() > 1 {
+            if !self.focus_clip_details(window, cx) {
+                return false;
+            }
+            self.advance_selection_intent();
+            self.interaction.duplicate_intent.cancel_chain();
+            self.retire_clip_detail_state_for(clip);
+            self.audio_detail.detail_context = None;
+            self.selected_track = Some(track);
+            self.selected_clip = Some(clip);
+            self.focus.focus(window);
+            return true;
+        }
+        self.set_selected_clip(track, clip, window, cx)
+    }
+
     pub(super) fn set_selected_clip(
         &mut self,
         track: TrackId,

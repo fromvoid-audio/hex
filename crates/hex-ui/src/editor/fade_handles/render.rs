@@ -16,14 +16,23 @@ impl EditorView {
             })
     }
     pub(in crate::editor) fn fade_preview(&self, clip: ClipId) -> Option<ClipFade> {
-        self.displayed_fade_drag()
-            .filter(|drag| {
-                drag.clip.id() == clip
-                    && drag.moved
-                    && drag.preview != drag.original
-                    && drag.preview_clip.is_none()
-            })
-            .map(|drag| drag.preview)
+        let drag = self.displayed_fade_drag()?;
+        if !drag.moved || drag.preview_clip.is_some() {
+            return None;
+        }
+        if drag.clip.id() == clip {
+            return (drag.preview != drag.original).then_some(drag.preview);
+        }
+        let fade_edit = drag.fade_edit?;
+        if !drag.targets.contains(&clip) {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let target = state.project.clip(clip)?;
+        fade_edit
+            .apply_to_clip(target, state.project.tempo_map())
+            .ok()
+            .filter(|next| *next != target.retained_fade())
     }
     pub(in crate::editor) fn fade_trim_preview(&self, clip: ClipId) -> Option<&Clip> {
         self.displayed_fade_drag()
@@ -31,8 +40,13 @@ impl EditorView {
             .and_then(|drag| drag.preview_clip.as_ref())
     }
     pub(in crate::editor) fn fade_curve_active(&self, clip: ClipId) -> bool {
-        self.displayed_fade_drag()
-            .is_some_and(|d| d.clip.id() == clip)
+        self.displayed_fade_drag().is_some_and(|d| {
+            d.clip.id() == clip
+                || (d.moved
+                    && d.preview_clip.is_none()
+                    && d.fade_edit.is_some()
+                    && d.targets.contains(&clip))
+        })
     }
 
     pub(in crate::editor) fn is_fade_clip_hovered(&self, track: TrackId, clip: ClipId) -> bool {
@@ -277,6 +291,8 @@ impl EditorView {
                 preview_clip: None,
                 trim_frame: None,
                 snap_grid: self.timeline_nav.snap_grid,
+                targets: Vec::new(),
+                fade_edit: None,
             };
             handles.push(
                 div()
@@ -359,21 +375,35 @@ impl EditorView {
                         cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
                             if view.fade_drag_current(&drag)
                                 && view.interaction.active_fade_drag.is_none()
-                                && view.set_selected_clip(track, clip_id, window, cx)
+                                && view.focus_fade_handle_clip(track, clip_id, window, cx)
                             {
-                                let reset = (event.click_count >= 2)
+                                let targets = view.multi_fade_targets(clip_id);
+                                let double_click = event.click_count >= 2;
+                                let reset = double_click
                                     .then(|| double_click_fade(drag.original, handle))
                                     .flatten();
+                                let multi_reset_edit = (double_click && !targets.is_empty())
+                                    .then(|| {
+                                        fade_edit_for_drag(handle, drag.original, None, false, true)
+                                    })
+                                    .flatten()
+                                    .filter(|edit| view.multi_fade_changes_any(&targets, *edit));
                                 let precision = FadeDragPrecision::new(
                                     f64::from(f32::from(event.position.x)),
                                     f64::from(f32::from(event.position.y)),
                                 );
-                                if let Some(preview) = reset {
+                                if reset.is_some() || multi_reset_edit.is_some() {
+                                    let preview = reset.unwrap_or(drag.original);
+                                    let fade_edit = multi_reset_edit.or_else(|| {
+                                        fade_edit_for_drag(handle, preview, None, false, true)
+                                    });
                                     view.interaction.active_fade_drag = Some(FadeDrag {
                                         pointer: event.position,
                                         precision,
                                         preview,
                                         moved: true,
+                                        targets,
+                                        fade_edit,
                                         ..drag.clone()
                                     });
                                     view.finish_fade_gesture(window, cx);
@@ -389,6 +419,8 @@ impl EditorView {
                                         vertical_dy: 0.0,
                                         preview: drag.original,
                                         moved: false,
+                                        targets,
+                                        fade_edit: None,
                                         ..drag.clone()
                                     });
                                     cx.notify();

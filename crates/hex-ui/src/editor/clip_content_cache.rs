@@ -271,12 +271,12 @@ impl EditorView {
             .interaction
             .active_fade_drag
             .as_ref()
-            .is_some_and(|drag| drag.track == track_id)
+            .is_some_and(|drag| drag.affects_track(track))
             || self
                 .interaction
                 .pending_fade
                 .as_ref()
-                .is_some_and(|pending| pending.track() == track_id)
+                .is_some_and(|pending| pending.affects_track(track))
         {
             return false;
         }
