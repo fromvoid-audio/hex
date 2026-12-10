@@ -1556,3 +1556,154 @@ fn mutable_prepared_playback_admits_bounded_arrangement_transport_loops() {
     let prepared = revision_with_instrument_registry(&session_loop, table, &registry);
     assert!(SessionPlayback::new(prepared).is_ok());
 }
+
+#[test]
+fn shared_source_contributor_mutes_cut_held_mutable_gate() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = MutableFeedbackDefinition {
+        metadata: ContinuityInstrumentDefinition {
+            id,
+            levels: [0.2, 0.4],
+            release_frames: 8,
+        },
+    };
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let table = Arc::new(hex_devices::SineTable::new());
+
+    let build_shared = || {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(receiver) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "receiver".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("receiver");
+        };
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
+                },
+            ))
+            .unwrap();
+        let source = editor
+            .project()
+            .track(receiver)
+            .unwrap()
+            .source_id()
+            .unwrap();
+        let Created::Track(contributor) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("contributor");
+        };
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            }))
+            .unwrap();
+        let Created::Clip(clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track: contributor,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_raw(1 << 28),
+            }))
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(1 << 28),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+        (editor, contributor, clip)
+    };
+
+    // Sub-case A: muting the contributor's clip cuts the held gate immediately.
+    {
+        let (mut editor, _, clip) = build_shared();
+        let mut old = SessionPlayback::new(revision_with_instrument_registry(
+            editor.project(),
+            Arc::clone(&table),
+            &registry,
+        ))
+        .unwrap();
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        old.render(&mut [[0.0; 2]; 16]).unwrap();
+
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                clip,
+                active: false,
+            }))
+            .unwrap();
+        let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
+            editor.project(),
+            Arc::clone(&table),
+            &registry,
+        ))
+        .unwrap();
+        candidate.try_inherit_state_from(&mut old).unwrap();
+        let source = candidate.mutable_instruments[0].as_ref().unwrap();
+        assert!(
+            source.proofs().all(|proof| proof.gate_end_frame == 16),
+            "expected contributor clip mute to cut held gate at 16"
+        );
+        let mut actual = [[0.0; 2]; 16];
+        candidate.render(&mut actual).unwrap();
+        assert!(actual[..8].iter().any(|frame| frame[0] != 0.0));
+        assert!(
+            candidate.mutable_instruments[0]
+                .as_ref()
+                .unwrap()
+                .committed_is_quiescent()
+        );
+    }
+
+    // Sub-case B: range-muting the contributor's clip shortens the retained prefix gate.
+    {
+        let (mut editor, contributor, _) = build_shared();
+        let mut old = SessionPlayback::new(revision_with_instrument_registry(
+            editor.project(),
+            Arc::clone(&table),
+            &registry,
+        ))
+        .unwrap();
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        old.render(&mut [[0.0; 2]; 16]).unwrap();
+
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetTimeRangeActive {
+                    range: hex_project::TimeRange::new(vec![contributor], 32, 64).unwrap(),
+                    active: false,
+                },
+            ))
+            .unwrap();
+        let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
+            editor.project(),
+            Arc::clone(&table),
+            &registry,
+        ))
+        .unwrap();
+        candidate.try_inherit_state_from(&mut old).unwrap();
+        let source = candidate.mutable_instruments[0].as_ref().unwrap();
+        assert!(
+            source.proofs().any(|proof| proof.gate_end_frame == 32),
+            "expected contributor range mute to shorten retained prefix gate to 32"
+        );
+    }
+}

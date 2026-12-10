@@ -117,24 +117,29 @@ pub(crate) fn all_end_by(index: &[ClipIndexEntry], count: usize, frame: u64) -> 
     index.len() == count && index.last().is_none_or(|entry| entry.cluster_end <= frame)
 }
 
-/// Whether any clip covers this frame. Overlapping ranges in a cluster form
-/// one continuous half-open interval. A partial index falls back to the clips.
+/// Whether any matching clip covers `frame`. When the index is complete, only
+/// the cluster containing `frame` is scanned; a partial index falls back to all
+/// items.
 pub(crate) fn covers_frame<T>(
     index: &[ClipIndexEntry],
     items: &[T],
     frame: u64,
-    bounds: impl Fn(&T) -> (u64, u64),
+    bounds: impl Fn(&T) -> Option<(u64, u64)>,
 ) -> bool {
+    let matches = |item: &T| bounds(item).is_some_and(|(start, end)| (start..end).contains(&frame));
     if index.len() != items.len() {
-        return items.iter().any(|item| {
-            let (start, end) = bounds(item);
-            (start..end).contains(&frame)
-        });
+        return items.iter().any(matches);
     }
-    let next = index.partition_point(|entry| entry.cluster_end <= frame);
-    index
-        .get(next)
-        .is_some_and(|entry| entry.cluster_start <= frame)
+    let first = index.partition_point(|entry| entry.cluster_end <= frame);
+    for entry in &index[first..] {
+        if entry.cluster_start > frame {
+            break;
+        }
+        if items.get(entry.clip).is_some_and(matches) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Exact greatest clip end from a complete index in O(1), or `None` when the
@@ -204,13 +209,32 @@ mod tests {
                 .any(|&(start, end)| start <= frame && frame < end);
             for rows in [index.as_slice(), &index[1..]] {
                 assert_eq!(
-                    covers_frame(rows, &clips, frame, |clip| *clip),
+                    covers_frame(rows, &clips, frame, |clip| Some(*clip)),
                     expected,
                     "{frame}"
                 );
             }
         }
-        assert!(!covers_frame(&[], &clips[..0], 0, |clip| *clip));
+        assert!(!covers_frame(&[], &clips[..0], 0, |clip| Some(*clip)));
+
+        // An active clip overlapping a muted clip in the same cluster must not
+        // make frames covered only by the muted clip report as covered.
+        let active_and_muted = [((0, 80), true), ((60, 128), false)];
+        let cluster_index = build(&active_and_muted, |(bounds, _)| *bounds);
+        for rows in [cluster_index.as_slice(), &cluster_index[1..]] {
+            assert!(covers_frame(
+                rows,
+                &active_and_muted,
+                70,
+                |&(bounds, active)| active.then_some(bounds),
+            ));
+            assert!(!covers_frame(
+                rows,
+                &active_and_muted,
+                100,
+                |&(bounds, active)| active.then_some(bounds),
+            ));
+        }
     }
 
     #[test]

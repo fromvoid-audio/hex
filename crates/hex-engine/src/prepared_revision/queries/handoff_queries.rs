@@ -193,7 +193,7 @@ impl PreparedRevision {
         if let Some(clip) = self.session.midi_clip_for_track(clip, track) {
             return !clip.active;
         }
-        self.mutable_track_revision(track)
+        self.source_track_revision(track)
             .and_then(|track| {
                 track
                     .arrangement_midi_sources
@@ -220,8 +220,8 @@ impl PreparedRevision {
         candidate: &Self,
         key: crate::mutable_instrument::MutableOccurrenceKey,
     ) -> Option<(hex_project::BeatTime, u64)> {
-        let old = self.mutable_track_revision(key.track)?;
-        let new = candidate.mutable_track_revision(key.track)?;
+        let old = self.source_track_revision(key.track)?;
+        let new = candidate.source_track_revision(key.track)?;
         if !old.topology_matches(new) || old.midi_source_track != new.midi_source_track {
             return None;
         }

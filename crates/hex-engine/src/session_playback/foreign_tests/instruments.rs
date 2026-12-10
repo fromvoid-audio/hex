@@ -1558,6 +1558,67 @@ fn guarded_handoff_keeps_the_session_gate_deadline_only_for_the_same_midi_source
 }
 
 #[test]
+fn live_held_session_clip_and_note_mute_release_vst3_note_at_offset_zero() {
+    for mute_whole_clip in [true, false] {
+        let (mut editor, identity, clip) = session_held_note_project();
+        let note = editor.project().midi_source(clip).unwrap().notes()[0].id();
+        let revision = prepare(&editor, identity, true).unwrap();
+        let mut playing = SessionPlayback::new(revision).unwrap();
+        let mut endpoint = NoteEndpoint::default();
+        playing
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        playing.apply(SessionPlaybackCommand::Play).unwrap();
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 16]).unwrap();
+        let [(0, onset)] = endpoint.notes.as_slice() else {
+            panic!("one Session note-on");
+        };
+        let onset = *onset;
+        assert_eq!(onset.kind, On);
+
+        if mute_whole_clip {
+            editor
+                .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                    clip,
+                    active: false,
+                }))
+                .unwrap();
+        } else {
+            editor
+                .execute(Command::from(
+                    hex_project::MidiCommand::SetMidiNotesActive {
+                        clip,
+                        notes: vec![note],
+                        active: false,
+                    },
+                ))
+                .unwrap();
+        }
+        let mut muted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+        muted.try_inherit_state_live_from(&mut playing).unwrap();
+        assert_eq!(muted.performance_frame(), 16);
+
+        endpoint.render(&mut muted, &mut [[0.0; 2]; 16]).unwrap();
+        assert_eq!(
+            endpoint.notes,
+            [(
+                0,
+                hex_lattice::foreign::ForeignNote {
+                    kind: Off,
+                    value: 0,
+                    ..onset
+                }
+            )]
+        );
+        endpoint.render(&mut muted, &mut [[0.0; 2]; 384]).unwrap();
+        assert!(endpoint.notes.is_empty());
+    }
+}
+
+#[test]
 fn session_play_from_releases_and_restarts_foreign_note_across_partitions() {
     let (revision, clip) = session_held_note_fixture();
 

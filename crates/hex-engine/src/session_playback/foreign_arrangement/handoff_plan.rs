@@ -237,10 +237,25 @@ impl ForeignArrangement {
             }
             if !ledger.cut
                 && !node.bypassed
-                && matches!(ledger.route, Some(RouteOwner::Session { .. }))
+                && let Some(RouteOwner::Session { clip, .. }) = ledger.route
                 && ledger.has_held_notes()
             {
-                let proof = parameter_continuation.ok_or(INCOMPATIBLE_HANDOFF)?;
+                let muted =
+                    tempo_cut.is_none()
+                        && (revision.midi_clip_inactive(donor.track, clip)
+                            || ledger.notes.iter().filter(|note| !note.note_off_sent).all(
+                                |note| {
+                                    revision.midi_note_inactive(
+                                        note.signature.key().clip,
+                                        note.signature.key().note,
+                                    )
+                                },
+                            ));
+                let proof = if muted {
+                    None
+                } else {
+                    Some(parameter_continuation.ok_or(INCOMPATIBLE_HANDOFF)?)
+                };
                 if candidate.has_authored_automation || donor.has_authored_automation {
                     let next = tracks
                         .get(index)
@@ -250,7 +265,9 @@ impl ForeignArrangement {
                         .and_then(|track| track.foreign_instrument.as_ref());
                     let (old, next) = old
                         .zip(next)
-                        .filter(|(old, next)| proof.matches_instrument(old, next))
+                        .filter(|(old, next)| {
+                            proof.is_none_or(|proof| proof.matches_instrument(old, next))
+                        })
                         .ok_or(INCOMPATIBLE_HANDOFF)?;
                     let (old_program, next_program) = old
                         .automation
@@ -265,7 +282,27 @@ impl ForeignArrangement {
                         return Err(INCOMPATIBLE_HANDOFF);
                     }
                 }
-                plan.held_session_for_old[old_index] = true;
+                if muted {
+                    let notes = &mut candidate.scratch.notes;
+                    notes.clear();
+                    notes.extend_from_slice(&ledger.notes);
+                    let mut changed = false;
+                    for note in notes.iter_mut() {
+                        if !note.note_off_sent && note.gate_end_frame > cut.performance {
+                            note.gate_end_frame = cut.performance;
+                            note.quiet_deadline_frame = cut.performance;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        *plan
+                            .reconciled_gates
+                            .get_mut(index)
+                            .ok_or(SessionPlaybackError::RevisionTrackMismatch)? = true;
+                    }
+                } else {
+                    plan.held_session_for_old[old_index] = true;
+                }
             }
             if let Some((arrangement, pass)) = tempo_cut {
                 let prepared_track = tracks
