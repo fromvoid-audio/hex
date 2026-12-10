@@ -13,7 +13,9 @@ mod ruler_and_grid;
 pub(super) use ruler_and_grid::ARRANGEMENT_RULER_CONTROL_HEIGHT;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use ruler_and_grid::{ARRANGEMENT_RULER_HEIGHT, ELAPSED_ROW_HEIGHT};
-use ruler_and_grid::{loop_guides, timeline_grid_layer, vertical_timeline_guide};
+use ruler_and_grid::{
+    ArrangementGridData, loop_guides, timeline_grid_layer, vertical_timeline_guide,
+};
 /// Visible leading gutter width before frame `0` (bar `1`) in the Arrangement timeline.
 pub(super) const LEADING_BUFFER_WIDTH: f32 = 4.0;
 
@@ -219,7 +221,17 @@ impl EditorView {
                 active_theme,
                 theme::PaletteRole::Background,
             )));
-            let main = self.main_track_row(viewport, &[], &[], routing_open, window, cx);
+            let main = self.main_track_row(
+                viewport,
+                ArrangementGridData {
+                    bands: &[],
+                    lines: &[],
+                    ruler_ticks: &[],
+                },
+                routing_open,
+                window,
+                cx,
+            );
             let returns = self.return_tracks_view(cx);
             return self.arrangement_surface(upper, returns, main, None, viewport, cx);
         };
@@ -261,12 +273,19 @@ impl EditorView {
                 ruler_width,
                 self.timeline_nav.snap_grid,
             );
+            let ruler_ticks =
+                super::musical_time::ruler_ticks(&state.project, empty_viewport, ruler_width);
             let bands = super::musical_time::adaptive_grid_bands_for_grid(
                 &state.project,
                 empty_viewport,
                 ruler_width,
                 self.timeline_nav.snap_grid,
             );
+            let grid_data = ArrangementGridData {
+                bands: &bands,
+                lines: &grid,
+                ruler_ticks: &ruler_ticks,
+            };
             let upper = div()
                 .flex_1()
                 .min_h_0()
@@ -276,7 +295,14 @@ impl EditorView {
                     active_theme,
                     theme::PaletteRole::Background,
                 )))
-                .child(self.ruler(&state, ruler_width, clip_move_guide, clip_editor_start, cx))
+                .child(self.ruler(
+                    &state,
+                    &ruler_ticks,
+                    ruler_width,
+                    clip_move_guide,
+                    clip_editor_start,
+                    cx,
+                ))
                 .children(self.locator_strip(&locator_state, empty_viewport, ruler_width, cx))
                 .child(super::loop_rail::view(
                     self,
@@ -296,8 +322,7 @@ impl EditorView {
                             .flex()
                             .flex_col()
                             .children([timeline_grid_layer(
-                                &bands,
-                                &grid,
+                                grid_data,
                                 &self.arrangement_focus_tints(),
                                 empty_viewport,
                                 self.track_header_width(),
@@ -359,7 +384,7 @@ impl EditorView {
                     ),
                     cx,
                 )]);
-            let main = self.main_track_row(empty_viewport, &bands, &grid, routing_open, window, cx);
+            let main = self.main_track_row(empty_viewport, grid_data, routing_open, window, cx);
             let returns = self.return_tracks_view(cx);
             return self.arrangement_surface(upper, returns, main, guide_line, empty_viewport, cx);
         }
@@ -372,6 +397,7 @@ impl EditorView {
             self.timeline_nav.snap_grid,
         )
         .into();
+        let ruler_ticks = super::musical_time::ruler_ticks(&state.project, viewport, ruler_width);
         let bands = super::musical_time::adaptive_grid_bands_for_grid(
             &state.project,
             viewport,
@@ -430,6 +456,11 @@ impl EditorView {
         // Scroll past the final real row without inventing a track. A fraction
         // preserves usable track space even in a very short arranger viewport.
         .pb(relative(super::track_layout::BOTTOM_SCROLL_SPACE_RATIO));
+        let grid_data = ArrangementGridData {
+            bands: &bands,
+            lines: &grid,
+            ruler_ticks: &ruler_ticks,
+        };
         let mut content = div()
             .relative()
             .flex_1()
@@ -440,8 +471,7 @@ impl EditorView {
                 theme::PaletteRole::Background,
             )))
             .children([timeline_grid_layer(
-                &bands,
-                &grid,
+                grid_data,
                 &self.arrangement_focus_tints(),
                 viewport,
                 self.track_header_width(),
@@ -473,7 +503,14 @@ impl EditorView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(self.ruler(&state, ruler_width, clip_move_guide, clip_editor_start, cx))
+            .child(self.ruler(
+                &state,
+                &ruler_ticks,
+                ruler_width,
+                clip_move_guide,
+                clip_editor_start,
+                cx,
+            ))
             .children(self.locator_strip(&locator_state, viewport, ruler_width, cx))
             .child(super::loop_rail::view(
                 self, &state, viewport, &grid, window, cx,
@@ -487,7 +524,7 @@ impl EditorView {
                 std::rc::Rc::clone(&grid),
                 cx,
             ));
-        let main = self.main_track_row(viewport, &bands, &grid, routing_open, window, cx);
+        let main = self.main_track_row(viewport, grid_data, routing_open, window, cx);
         let returns = self.return_tracks_view(cx);
         self.arrangement_surface(upper, returns, main, guide_line, viewport, cx)
     }

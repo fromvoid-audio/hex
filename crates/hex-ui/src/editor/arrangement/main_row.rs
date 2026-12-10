@@ -1,5 +1,5 @@
 //! Arrangement Main track row, automation foldout, and header controls.
-use super::ruler_and_grid::main_track_grid_layer;
+use super::ruler_and_grid::{ArrangementGridData, main_track_grid_layer};
 use crate::editor::EditorView;
 use crate::editor::viewport::Viewport;
 use crate::theme;
@@ -12,8 +12,7 @@ impl EditorView {
     pub(super) fn main_track_row(
         &mut self,
         viewport: Viewport,
-        bands: &[crate::editor::musical_time::GridBand],
-        lines: &[crate::editor::musical_time::GridLine],
+        grid: ArrangementGridData<'_>,
         routing_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
@@ -93,7 +92,7 @@ impl EditorView {
                     cx.stop_propagation();
                 }),
             )
-            .children([main_track_grid_layer(bands, lines, viewport, scale)])
+            .children([main_track_grid_layer(grid, viewport, scale)])
             .child(crate::editor::arrangement_map::view(
                 self,
                 viewport,
