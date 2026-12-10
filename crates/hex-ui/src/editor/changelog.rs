@@ -474,9 +474,16 @@ impl EditorView {
                                 .items_center()
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .child(theme::text("changelog")),
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .child(theme::text("changelog")),
+                                        )
+                                        .child(crate::build_info::version_label(active_theme)),
                                 )
                                 .child(
                                     div()
@@ -622,17 +629,30 @@ mod ui_tests {
         let (_directory, mut visual, editor) = fixture(cx);
         let log = visual.debug_bounds("open-session-log").unwrap();
         let button = visual.debug_bounds("open-changelog").unwrap();
+        assert_eq!(button.size, size(px(20.0), px(20.0)));
+        assert!(visual.debug_bounds("open-changelog-icon").is_some());
         assert!(button.origin.x >= log.origin.x + log.size.width);
         assert!(button.origin.x + button.size.width <= px(960.0));
+        assert!(
+            visual.debug_bounds("application-build-version").is_none(),
+            "build version is omitted from the main toolbar while changelog is closed"
+        );
         editor.update(&mut visual, |view, cx| {
             view.settings.changelog.document = notes(r#"{"format":1,"batches":[{"input":{"version":"0.1.0","source":"0123456789012345678901234567890123456789"},"result":{"entries":[{"category":"fixes","text":"project opening responds on the first click"}]}}]}"#).unwrap();
             cx.notify();
         });
         click(&mut visual, "open-changelog");
-        assert!(visual.debug_bounds("changelog-notes").is_some());
+        let reader = visual.debug_bounds("changelog-reader").unwrap();
+        let notes_bounds = visual.debug_bounds("changelog-notes").unwrap();
+        let version = visual
+            .debug_bounds("application-build-version")
+            .expect("build version renders inside the changelog header");
+        assert!(version.left() >= reader.left() && version.right() <= reader.right());
+        assert!(version.top() >= reader.top() && version.bottom() <= notes_bounds.top());
         editor.read_with(&visual, |view, _| assert!(view.settings.changelog.open));
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
+        assert!(visual.debug_bounds("application-build-version").is_none());
         editor.update_in(&mut visual, |view, window, _cx| {
             assert!(!view.settings.changelog.open);
             assert!(view.focus.is_focused(window));

@@ -441,31 +441,64 @@ impl CpuMeterView {
 }
 
 impl Render for CpuMeterView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "ui-test-support"))]
         {
             self.render_count = self.render_count.saturating_add(1);
         }
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::action_style(active_theme);
+        let border_color = if self.warning {
+            self.primary_color
+        } else {
+            active_theme.color(theme::PaletteRole::Border)
+        };
+        let fill_color = if self.warning {
+            self.primary_color
+        } else {
+            self.secondary_color
+        };
+        let fill_alpha = if self.warning { 0.28 } else { 0.20 };
+        let fill_width = if self.fraction.is_finite() {
+            (CPU_METER_WIDTH * self.fraction).clamp(0.0, CPU_METER_WIDTH)
+        } else {
+            0.0
+        };
+        let hover_text = if self.warning {
+            self.primary_color
+        } else {
+            style.hover_text.unwrap_or(style.text)
+        };
         let description = self.description.clone();
         let editor = self.editor.clone();
         let cpu_meter = div()
             .id("editor-cpu-meter")
             .debug_selector(|| "editor-cpu-meter".into())
             .w(px(CPU_METER_WIDTH))
-            .h_full()
+            .h(px(CPU_METER_HEIGHT))
             .relative()
+            .overflow_hidden()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(border_color))
+            .bg(rgb(style.background))
+            .px(px(7.0))
             .flex()
             .items_center()
-            .justify_end()
+            .justify_center()
             .flex_shrink_0()
             .text_xs()
-            .text_right()
             .cursor_pointer()
             .text_color(rgb(if self.warning {
                 self.primary_color
             } else {
                 self.muted_color
             }))
+            .hover(move |hover| {
+                hover
+                    .bg(rgb(style.hover_background))
+                    .text_color(rgb(hover_text))
+            })
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -479,20 +512,23 @@ impl Render for CpuMeterView {
                     view.toggle_cpu_profiler(window, cx);
                 });
             })
+            .when(fill_width > 0.0, |pill| {
+                pill.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(fill_width))
+                        .bg(gpui::Hsla::from(rgb(fill_color)).alpha(fill_alpha)),
+                )
+            })
             .child(
                 div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .h(px(2.0))
-                    .w(px(CPU_METER_WIDTH * self.fraction))
-                    .bg(rgb(if self.warning {
-                        self.primary_color
-                    } else {
-                        self.secondary_color
-                    })),
-            )
-            .child(self.label.clone());
+                    .relative()
+                    .whitespace_nowrap()
+                    .child(self.label.clone()),
+            );
         if !self.use_sibling_overlay.get() {
             return cpu_meter.into_any_element();
         }

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 /// The fixed, bounded vector library used by Hex windows.
 pub struct HexAssets;
 
-const ICONS: [(&str, &[u8]); 25] = [
+const ICONS: [(&str, &[u8]); 26] = [
     (
         "icons/midi/audition.svg",
         include_bytes!("../../../assets/icons/midi/audition.svg"),
@@ -107,6 +107,10 @@ const ICONS: [(&str, &[u8]); 25] = [
     (
         "icons/transport/capture-automation.svg",
         include_bytes!("../../../assets/icons/transport/capture-automation.svg"),
+    ),
+    (
+        "icons/toolbar/changelog.svg",
+        include_bytes!("../../../assets/icons/toolbar/changelog.svg"),
     ),
 ];
 

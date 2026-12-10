@@ -340,10 +340,13 @@ mod ui_tests {
             assert!(title.size.width <= px(120.0));
             assert!(tempo.left() >= toolbar.left() + px(crate::theme::TITLEBAR_LEADING_INSET));
             assert!(mode.right() <= toolbar.right());
+            assert!(
+                visual.debug_bounds("application-build-version").is_none(),
+                "{width}: build version lives inside the changelog view, not the top toolbar"
+            );
             let mut previous_right = None;
             for selector in [
                 "editor-cpu-meter",
-                "application-build-version",
                 "open-session-log",
                 "open-changelog",
                 "help-tooltip-toggle",
@@ -360,6 +363,11 @@ mod ui_tests {
                 }
                 previous_right = Some(control.right());
             }
+            let cpu_pill = visual.debug_bounds("editor-cpu-meter").unwrap();
+            assert_eq!(cpu_pill.size.height, px(super::CONTROL_SIZE));
+            let changelog_icon_btn = visual.debug_bounds("open-changelog").unwrap();
+            assert_eq!(changelog_icon_btn.size, gpui::size(px(20.0), px(20.0)));
+            assert!(visual.debug_bounds("open-changelog-icon").is_some());
             let metronome = visual.debug_bounds("toggle metronome").unwrap();
             assert_eq!(
                 metronome.size,

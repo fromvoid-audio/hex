@@ -38,7 +38,7 @@ impl EditorView {
         div()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .flex_shrink_0()
             .child(self.midi_activity_indicator(cx))
             .children([self.transport_cpu_meter_element(cx)])
