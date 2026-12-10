@@ -526,11 +526,11 @@ pub(crate) fn isolated(
             )
         })
         .collect();
+    let detach_selected = !group_bus
+        && !matches!(target, BounceTarget::MergedRange { .. })
+        && !target.is_clip_render();
     for track in &mut snapshot.tracks {
-        if !group_bus
-            && !matches!(target, BounceTarget::MergedRange { .. })
-            && track.id == selected_track_id
-        {
+        if detach_selected && track.id == selected_track_id {
             track.parent_group = None;
             continue;
         }
@@ -542,6 +542,18 @@ pub(crate) fn isolated(
             parent = parents.get(&id).copied().flatten();
         }
         track.parent_group = parent;
+    }
+    if detach_selected
+        && snapshot.tracks.len() > 1
+        && let Some(position) = snapshot
+            .tracks
+            .iter()
+            .position(|track| track.id == selected_track_id)
+    {
+        // A detached top-level target must not sit between a surviving group
+        // parent and its following sibling children.
+        let detached = snapshot.tracks.remove(position);
+        snapshot.tracks.push(detached);
     }
     if matches!(target, BounceTarget::MergedRange { .. }) {
         // Merged bounces preserve explicit `Main` bypasses inside groups while
