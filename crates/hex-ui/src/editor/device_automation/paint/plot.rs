@@ -29,11 +29,17 @@ pub(super) fn plot(
             .is_empty();
     let project = state.project.clone();
     let revision = state.revision;
+    let overridden = view.device_automation_read_selection(target)
+        == Some(hex_project::AutomationReadSelection::Base);
+    let active_theme = theme::ActiveTheme::get(cx);
     entry.base = view.live_device_automation_base(&entry);
     let base = entry.base;
     let base_display = entry.display_position(base);
     let entity = cx.entity();
     let label = entry.label.clone();
+    let reenable_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> =
+        std::rc::Rc::new(std::cell::Cell::new(None));
+    let reenable_bounds_hit = std::rc::Rc::clone(&reenable_bounds);
     div()
         .id(gpui::SharedString::from(format!(
             "automation-plot-{}-{}-{main}",
@@ -86,7 +92,17 @@ pub(super) fn plot(
                         Some(point(px(x(frame(beat)?)), px(y(value))))
                     };
                     let active_theme = theme::ActiveTheme::get(cx);
-                    let color = rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary));
+                    let overridden_live = entity.read(cx).device_automation_read_selection(target)
+                        == Some(hex_project::AutomationReadSelection::Base);
+                    let color: gpui::Hsla = if overridden_live {
+                        gpui::Hsla::from(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
+                        .opacity(0.65)
+                    } else {
+                        rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary)).into()
+                    };
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
                     let all_points = lanes.points_ref(&project, target);
                     let paint_base = |section: std::ops::Range<u64>, window: &mut Window| {
@@ -306,10 +322,12 @@ pub(super) fn plot(
                                 None => transform_box::BoxGeometry::resting(x(start), x(end), rect),
                             }
                         {
-                            let primary =
-                                rgb(theme::color_in(active_theme, theme::PaletteRole::Primary));
-                            let surface =
-                                rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
+                            let primary: gpui::Hsla =
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Primary))
+                                    .into();
+                            let surface: gpui::Hsla =
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Surface))
+                                    .into();
                             let border_color = if active_transform.is_some() {
                                 primary
                             } else {
@@ -524,13 +542,27 @@ pub(super) fn plot(
                     let owner = entity.clone();
                     let entry = entry.clone();
                     let generation = target.generation;
+                    let reenable_bounds_hit = std::rc::Rc::clone(&reenable_bounds_hit);
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                        if !phase.capture()
-                            || !crate::editor::arrangement::bounds_or_leading_buffer_contains(
-                                hit_bounds,
-                                event.position,
-                            )
+                        if !phase.capture() {
+                            return;
+                        }
+                        if event.button == MouseButton::Left
+                            && hit_bounds.contains(&event.position)
+                            && reenable_bounds_hit
+                                .get()
+                                .is_some_and(|bounds| bounds.contains(&event.position))
                         {
+                            owner.update(cx, |view, cx| {
+                                view.reenable_device_automation(Some(target), cx);
+                            });
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if !crate::editor::arrangement::bounds_or_leading_buffer_contains(
+                            hit_bounds,
+                            event.position,
+                        ) {
                             return;
                         }
                         if event.button == MouseButton::Right {
@@ -593,13 +625,45 @@ pub(super) fn plot(
             )
         })
         .when(main, |plot| {
+            let text: gpui::SharedString = if overridden {
+                format!("{label} · overridden").into()
+            } else {
+                label.clone()
+            };
             plot.child(
                 div()
                     .absolute()
                     .top_0()
                     .left(px(3.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .text_xs()
-                    .child(theme::text(&label)),
+                    .when(overridden, |row| {
+                        let reenable_bounds = std::rc::Rc::clone(&reenable_bounds);
+                        row.child(
+                            super::reenable_lane_button(
+                                active_theme,
+                                gpui::SharedString::from(format!(
+                                    "automation-reenable-{}-{}-main",
+                                    target.device.value(),
+                                    target.key()
+                                )),
+                            )
+                            .relative()
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        reenable_bounds.set(Some(bounds));
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                        )
+                    })
+                    .child(theme::text(text)),
             )
         })
 }

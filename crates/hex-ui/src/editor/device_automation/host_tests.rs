@@ -769,6 +769,22 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
             "passive focus/blur is not an override"
         )
     });
+    let red = gpui::solid_background(gpui::rgb(
+        crate::theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
+    ));
+    let muted = gpui::solid_background(gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Muted,
+    )));
+    let warm = gpui::solid_background(gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::WarmAccent,
+    )));
+    assert_eq!(
+        visual.rendered_background("device-automation-indicator"),
+        Some(red)
+    );
+    assert!(visual.debug_bounds("reenable-device-automation").is_none());
     let bounds = visual.debug_bounds(selector).unwrap();
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
@@ -793,7 +809,31 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
         );
         project
     });
-    assert!(visual.debug_bounds("reenable-device-automation").is_some());
+    assert_eq!(
+        visual.rendered_background("device-automation-indicator"),
+        Some(muted),
+        "overridden parameter indicator dims from active red to muted"
+    );
+    assert_eq!(
+        visual.rendered_background("reenable-device-automation"),
+        Some(warm),
+        "toolbar re-enable control lights up in warm accent when overridden"
+    );
+    let lane_reenable_selector: &'static str = Box::leak(
+        format!(
+            "automation-reenable-{}-{}",
+            device.value(),
+            editor.read_with(&visual, |view, _| {
+                view.tracks.automation_view.devices.extra[0].target.key()
+            })
+        )
+        .into_boxed_str(),
+    );
+    assert_eq!(
+        visual.rendered_background(lane_reenable_selector),
+        Some(warm),
+        "expanded overridden lane header shows a one-click warm-accent re-enable button"
+    );
     let bounds = visual.debug_bounds(selector).unwrap();
     visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
@@ -807,9 +847,18 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
                 view.device_automation_read_selection(target),
                 Some(Read::Authored)
             );
+            assert!(
+                !view.has_overridden_device_automation(),
+                "pending re-enable clears override summary immediately"
+            );
             cx.notify();
         });
         visual.run_until_parked();
+        assert!(visual.debug_bounds("reenable-device-automation").is_none());
+        assert_eq!(
+            visual.rendered_background("device-automation-indicator"),
+            Some(red)
+        );
     }
     pump(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
@@ -821,6 +870,15 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, manual)
     });
+    let bounds = visual.debug_bounds(lane_reenable_selector).unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, original)
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&mut visual, &editor);
     let bounds = plot(&mut visual, device, kind);
     visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
@@ -838,6 +896,116 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
+}
+
+#[gpui::test]
+fn inline_main_lane_reenable_button_restores_automation_without_inserting_point(
+    cx: &mut TestAppContext,
+) {
+    use hex_lattice_contract::ParameterId;
+    use hex_project::AutomationReadSelection as Read;
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
+    let kind = DeviceAutomationTarget::Parameter(ParameterId::from_static(3));
+    let points = vec![AutomationPoint {
+        beat: BeatTime::ZERO,
+        value: AutomationValue::new(0.25).unwrap(),
+        outgoing: AutomationInterpolation::Step,
+    }];
+    editor.update(&mut visual, |view, _| {
+        let revision = view.state.as_ref().unwrap().revision;
+        assert!(view.enqueue(Request::DeviceAutomation {
+            project_generation: view.project_generation,
+            revision,
+            device,
+            target: kind,
+            vst3_class: None,
+            points: points.clone(),
+        }));
+    });
+    pump(&mut visual, &editor);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let project = &view.state.as_ref().unwrap().project;
+            let entry = Entry::read(project, view.project_generation, owner, device, kind).unwrap();
+            view.automation_menu_action(Action::Show(Box::new(entry), false), window, cx);
+        })
+    });
+    pump(&mut visual, &editor);
+    let red = gpui::solid_background(gpui::rgb(
+        crate::theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
+    ));
+    let muted = gpui::solid_background(gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Muted,
+    )));
+    let warm = gpui::solid_background(gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::WarmAccent,
+    )));
+    let selector: &'static str = Box::leak(
+        format!(
+            "automation-reenable-{}-{}-main",
+            device.value(),
+            editor.read_with(&visual, |view, _| {
+                view.tracks.automation_view.devices.main[0].target.key()
+            })
+        )
+        .into_boxed_str(),
+    );
+    assert_eq!(
+        visual.rendered_background("device-automation-indicator"),
+        Some(red)
+    );
+    assert!(visual.debug_bounds(selector).is_none());
+    // Dragging the automated knob triggers override immediately during the drag
+    // and commits Base read selection on release.
+    let knob_selector: &'static str =
+        Box::leak(format!("device-{}-parameter-3", device.value()).into_boxed_str());
+    let knob = visual.debug_bounds(knob_selector).unwrap();
+    let from = knob.center();
+    let to = point(from.x, from.y - px(24.0));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    pump(&mut visual, &editor);
+    assert_eq!(
+        visual.rendered_background("device-automation-indicator"),
+        Some(muted),
+        "live knob drag immediately dims automation indicator to overridden"
+    );
+    assert_eq!(
+        visual.rendered_background("reenable-device-automation"),
+        Some(warm),
+        "live knob drag immediately lights up toolbar re-enable button"
+    );
+    assert_eq!(visual.rendered_background(selector), Some(warm));
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    pump(&mut visual, &editor);
+    assert_eq!(visual.rendered_background(selector), Some(warm));
+    let bounds = visual.debug_bounds(selector).unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let lane = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .automation_target(kind)
+            .unwrap();
+        assert_eq!(lane.read_selection, Read::Authored);
+        assert_eq!(
+            lane.points, points,
+            "clicking inline re-enable button must not insert an automation point"
+        );
+    });
+    assert!(visual.debug_bounds(selector).is_none());
+    assert_eq!(
+        visual.rendered_background("device-automation-indicator"),
+        Some(red)
+    );
 }
 
 #[gpui::test]
@@ -2448,7 +2616,7 @@ fn lane_range_keyboard_edits_preserve_the_selected_clip_and_undo(cx: &mut TestAp
         anchor_frame: 0,
         end_frame: 2,
     };
-    let clips = editor.update(&mut visual, |view, _| {
+    let clips = editor.update(&mut visual, |view, cx| {
         let clips = view
             .state
             .as_ref()

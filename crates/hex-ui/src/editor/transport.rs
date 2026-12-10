@@ -374,17 +374,7 @@ impl EditorView {
             )
             .child(self.automation_lock_control(cx))
             .child(self.automation_step_control(cx))
-            .children(self.has_overridden_device_automation().then(|| {
-                self.control_icon(
-                    "↻",
-                    "re-enable all device automation",
-                    |view, _, cx| {
-                        view.reenable_device_automation(None, cx);
-                    },
-                    cx,
-                )
-                .debug_selector(|| "reenable-device-automation".into())
-            }))
+            .children(self.reenable_automation_control(cx))
             .children([self.snap_control(cx)])
             .children([self.section_focus_toggle(tempo_editing, cx)])
             .children([self.track_marks_toggle(cx)])

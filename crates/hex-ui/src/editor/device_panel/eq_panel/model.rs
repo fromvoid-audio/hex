@@ -236,6 +236,7 @@ pub(super) fn response_model(
         .map(|n| ResponseGraphNode {
             accent: super::super::automation_tint::graph_accent(
                 active_theme,
+                view,
                 canonical,
                 NodeParameter::ALL
                     .into_iter()

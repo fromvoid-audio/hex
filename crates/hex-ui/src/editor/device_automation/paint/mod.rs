@@ -38,6 +38,31 @@ fn lane_button(
         })
 }
 
+pub(super) fn reenable_lane_button(
+    theme: impl theme::ThemeSource,
+    id: SharedString,
+) -> gpui::Stateful<Div> {
+    let warm = theme::color_in(&theme, theme::PaletteRole::WarmAccent);
+    let fg = theme::readable_text(
+        warm,
+        theme::color_in(&theme, theme::PaletteRole::Background),
+    );
+    let style = theme::action_style(&theme).with_state_colors(warm, fg);
+    let selector = id.to_string();
+    hex_widgets::action(theme::text("↻"), style)
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .px(px(4.0))
+        .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+        .tooltip(|_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::control("re-enable automation"),
+                description: "automation overridden · click to re-enable this lane".into(),
+            })
+            .into()
+        })
+}
+
 pub(in crate::editor) fn overlay(
     view: &mut EditorView,
     state: &ViewState,
@@ -201,6 +226,23 @@ pub(in crate::editor) fn rows(
                 div()
                     .flex()
                     .gap(px(2.0))
+                    .when(overridden, |buttons| {
+                        buttons.child(
+                            reenable_lane_button(
+                                active_theme,
+                                gpui::SharedString::from(format!(
+                                    "automation-reenable-{}-{}",
+                                    target.device.value(),
+                                    target.key()
+                                )),
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.reenable_device_automation(Some(target), cx);
+                                },
+                            )),
+                        )
+                    })
                     .child(
                         lane_button(
                             active_theme,

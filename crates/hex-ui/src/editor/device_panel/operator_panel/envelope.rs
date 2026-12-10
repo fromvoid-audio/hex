@@ -70,7 +70,12 @@ fn envelope_accents(
     let base = 33 + key.operator as u32 * 6;
     let device = automation_tint::native_device(view, key.device, NativeDeviceClass::Instrument);
     [&[0][..], &[1, 3], &[2, 4], &[5]].map(|fields| {
-        automation_tint::graph_accent(&theme, device, fields.iter().map(|field| id(base + field)))
+        automation_tint::graph_accent(
+            &theme,
+            view,
+            device,
+            fields.iter().map(|field| id(base + field)),
+        )
     })
 }
 

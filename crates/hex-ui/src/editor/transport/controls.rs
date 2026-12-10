@@ -362,6 +362,40 @@ impl EditorView {
             }))
     }
 
+    pub(super) fn reenable_automation_control(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !self.has_overridden_device_automation() {
+            return None;
+        }
+        let active_theme = theme::ActiveTheme::get(cx);
+        let warm = active_theme.color(theme::PaletteRole::WarmAccent);
+        let fg = theme::readable_text(warm, active_theme.color(theme::PaletteRole::Background));
+        let style = theme::action_style(active_theme).with_state_colors(warm, fg);
+        Some(
+            hex_widgets::action(theme::text("↻ re-enable"), style)
+                .id("re-enable all device automation")
+                .debug_selector(|| "reenable-device-automation".to_owned())
+                .px(px(6.0))
+                .h(px(header::CONTROL_SIZE))
+                .text_xs()
+                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+                .tooltip(|_, cx| {
+                    cx.new(|_| MiniTooltip {
+                        kind: crate::tooltips::Kind::control("re-enable automation"),
+                        description:
+                            "automation overridden · click to re-enable all device automation"
+                                .into(),
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.reenable_device_automation(None, cx);
+                })),
+        )
+    }
+
     pub(super) fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         hex_widgets::toggle_action(
             theme::text(self.timeline_nav.snap_grid.label()),

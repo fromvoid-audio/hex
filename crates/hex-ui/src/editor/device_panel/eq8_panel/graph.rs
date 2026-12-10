@@ -529,6 +529,7 @@ pub(super) fn graph_model(
         std::array::from_fn(|band| {
             super::super::automation_tint::graph_accent(
                 active_theme,
+                view,
                 canonical,
                 (0..5).map(|field| band_id(bank, band, field)),
             )

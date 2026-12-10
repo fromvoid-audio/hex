@@ -99,11 +99,12 @@ pub(in crate::editor) fn bypass_action(
         .as_ref()
         .is_some_and(|state| nested::ancestor_displayed_bypassed(view, &state.project, id));
     let effective_enabled = !authored_bypassed && !ancestor_bypassed;
-    let automated = super::automation_tint::authored(
-        Some(device),
+    let automation_state = super::automation_tint::state(
+        view,
+        super::automation_tint::native_device(view, id, class).or(Some(device)),
         hex_lattice_contract::DeviceAutomationTarget::HostBypass,
-    )
-    .is_some();
+        None,
+    );
     let (on_color, off_color) = theme::device_enable_colors(&*cx);
     let tooltip = if ancestor_bypassed {
         if authored_bypassed {
@@ -159,11 +160,7 @@ pub(in crate::editor) fn bypass_action(
         }
         cx.notify();
     }));
-    if automated {
-        super::automation_tint::mark(&*cx, control)
-    } else {
-        control
-    }
+    super::automation_tint::mark(&*cx, control, automation_state)
 }
 
 pub(in crate::editor) fn device_actions(
