@@ -713,7 +713,7 @@ impl NativeProcessorRuntime for UtilityFilterProcessor {
     }
 
     fn permits_memoryless_parameter_retarget(&self) -> bool {
-        self.automation.is_none()
+        true
     }
 
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {

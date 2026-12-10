@@ -371,3 +371,23 @@ fn non_finite_inputs_never_poison_dc_or_bass_mono_filter_state() {
         );
     }
 }
+
+#[test]
+fn automated_utility_processor_permits_memoryless_parameter_retarget() {
+    use crate::utility::{UTILITY_DEFINITION, UtilityDefinition, parameter};
+    use hex_lattice::PreparedNativeProcessor;
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let state = UTILITY_DEFINITION.default_state().unwrap();
+    let prepared = UtilityDefinition::prepare_owned_automated_filter_for_parameters(
+        &state,
+        48_000,
+        &[parameter::GAIN],
+    )
+    .unwrap();
+    let runtime = prepared.create_runtime();
+    assert!(
+        runtime.permits_memoryless_parameter_retarget(),
+        "automated zero-latency Utility must permit memoryless<->stateful live retargeting"
+    );
+}
