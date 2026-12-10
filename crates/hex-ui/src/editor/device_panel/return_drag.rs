@@ -97,7 +97,9 @@ pub(super) fn render_chain(
         cx,
         visible_devices.is_empty() && proposed.is_none(),
     ));
+    let device_count = visible_devices.len();
     for (index, device) in visible_devices.iter().copied().enumerate() {
+        let is_last = index + 1 == device_count && proposed != Some(device_count);
         if proposed == Some(index) {
             chain = chain.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -127,6 +129,7 @@ pub(super) fn render_chain(
                 window,
                 cx,
                 device.id(),
+                is_last,
             ));
             chain = chain.child(render_return_drop_target_in_section(
                 view,

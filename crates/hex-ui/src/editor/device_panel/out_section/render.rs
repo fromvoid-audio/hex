@@ -237,7 +237,10 @@ pub(in crate::editor::device_panel) fn render_track_out(
         cx,
         prepared.visible_devices.is_empty() && prepared.proposed.is_none(),
     ));
+    let out_device_count = prepared.visible_devices.len();
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
+        let is_last =
+            index + 1 == out_device_count && prepared.proposed != Some(prepared.geometry_len);
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -264,6 +267,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
             window,
             cx,
             device.id(),
+            is_last,
         ));
         let focus = view
             .device_panel
@@ -383,7 +387,10 @@ pub(in crate::editor::device_panel) fn render_bus_out(
         cx,
         prepared.visible_devices.is_empty() && prepared.proposed.is_none(),
     ));
+    let out_device_count = prepared.visible_devices.len();
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
+        let is_last =
+            index + 1 == out_device_count && prepared.proposed != Some(prepared.geometry_len);
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -408,6 +415,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                 window,
                 cx,
                 device.id(),
+                is_last,
             ));
             rail = rail.child(
                 super::super::return_drag::render_return_drop_target_in_section(

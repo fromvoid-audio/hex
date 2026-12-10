@@ -526,15 +526,18 @@ pub(super) fn leading_out_section(
 
 /// Post-meter `+` slot immediately to the right of `device`'s output meter.
 ///
-/// Owns the trailing `DEVICE_CHAIN_PADDING` gutter and uses the exact same
-/// hover-highlight, delay, slide reveal, and `12px` `+` bar as the leading slot.
+/// Owns the trailing `DEVICE_CHAIN_PADDING` gutter. The final slot in a chain
+/// (`is_last`) stays permanently visible so appending requires no hover delay;
+/// intervening slots ahead of another device use the same hover-highlight,
+/// delay, and slide reveal as the leading slot.
 pub(super) fn after_device_section(
     view: &mut EditorView,
     window: Option<&Window>,
     cx: &mut Context<EditorView>,
     device: DeviceId,
+    is_last: bool,
 ) -> Stateful<Div> {
-    render_slot(view, window, cx, AddSlot::After(device), false)
+    render_slot(view, window, cx, AddSlot::After(device), is_last)
 }
 
 fn schedule_open_wakeup(
