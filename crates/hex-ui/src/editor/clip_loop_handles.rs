@@ -4,9 +4,10 @@
 //! corner of its own: option-dragging the right header edge repeats the clip
 //! (Pulse #3796) and shows the circle cursor (`CursorStyle::Loop`, drawn from
 //! `assets/cursors/loop.svg`), on hover while option is held and for the drag.
-//! Edge trimming only starts in the clip's header rail
-//! ([`super::edge_trim_height`]); the lower edge belongs to the body and the
-//! fade handles, whose fade-out handle sits in the true bottom-right corner.
+//! Edge trimming and the first-boundary loop handle live in the clip's top
+//! header/move rail ([`super::edge_trim_height`]); the lower two-thirds body
+//! stays free for time selection and fade handles, whose fade-out handle sits
+//! in the true bottom-right corner.
 use super::*;
 use crate::theme;
 use gpui::{CursorStyle, relative, rgb};
@@ -72,20 +73,21 @@ fn geometry(
     if !left.is_finite() || !width.is_finite() {
         return None;
     }
-    let body_top = super::super::clip_name::CLIP_NAME_HEIGHT + 1.0;
+    let rail_height = super::edge_trim_height(lane.height);
     let mut handles = [None, None];
-    // The first repeat boundary lives in the body below the header rail, away
-    // from the header-edge trim strips and the corner fade handles.
+    // The first repeat boundary lives in the top header/move rail alongside
+    // the edge trim strips so the lower two-thirds body stays free for time
+    // selection and fade handles.
     if width >= 24.0
         && lane.height >= 10.0
-        && lane.height - body_top >= 4.0
+        && rail_height >= 4.0
         && let Some(frame) = boundary.filter(|frame| *frame > a && *frame < b)
     {
         handles[1] = Some(LoopControl {
             kind: LoopHandleKind::FirstBoundary,
             left: lane.width * ((frame - a) as f64 / viewport.length as f64) as f32 - WIDTH / 2.0,
-            top: body_top,
-            height: (lane.height - body_top - 9.0).max(4.0),
+            top: 0.0,
+            height: rail_height,
         });
     }
     Some(LoopControls {
@@ -533,24 +535,34 @@ mod tests {
     }
 
     #[test]
-    fn first_boundary_handle_lives_below_header_rail_and_matches_hit_bounds() {
-        let lane = sample_lane();
+    fn first_boundary_handle_lives_in_top_rail_and_matches_hit_bounds() {
         let viewport = Viewport {
             start: 0,
             length: 400,
         };
-        let controls = geometry(0, 200, Some(100), lane, viewport)
-            .expect("visible clip with in-bounds repeat boundary produces controls");
-        assert!(controls.handles[0].is_none());
-        let handle = controls.handles[1].expect("first-boundary handle present");
-        assert_eq!(handle.kind, LoopHandleKind::FirstBoundary);
-        assert!(handle.top > crate::editor::clip_name::CLIP_NAME_HEIGHT);
-        assert_eq!(handle.left, 100.0 - WIDTH / 2.0);
-        // Inside the handle box hits; header rail above and regions outside do not.
-        assert!(controls.hit(lane.left + 100.0, lane.top + handle.top + 1.0));
-        assert!(!controls.hit(lane.left + 100.0, lane.top + 2.0));
-        assert!(!controls.hit(lane.left + 100.0 + WIDTH, lane.top + handle.top + 1.0));
-        assert!(!controls.hit(lane.left - 1.0, lane.top + handle.top + 1.0));
+        for (height, expected_rail) in [(60.0, 20.0), (90.0, 30.0), (22.0, 22.0)] {
+            let lane = LaneBounds {
+                height,
+                ..sample_lane()
+            };
+            let controls = geometry(0, 200, Some(100), lane, viewport)
+                .expect("visible clip with in-bounds repeat boundary produces controls");
+            assert!(controls.handles[0].is_none());
+            let handle = controls.handles[1].expect("first-boundary handle present");
+            assert_eq!(handle.kind, LoopHandleKind::FirstBoundary);
+            assert_eq!(handle.top, 0.0);
+            assert_eq!(handle.height, expected_rail);
+            assert_eq!(handle.left, 100.0 - WIDTH / 2.0);
+            // Inside the top rail hits; lower body and regions outside do not.
+            assert!(controls.hit(lane.left + 100.0, lane.top + 2.0));
+            assert!(controls.hit(lane.left + 100.0, lane.top + expected_rail - 1.0));
+            if height > expected_rail {
+                assert!(!controls.hit(lane.left + 100.0, lane.top + expected_rail));
+                assert!(!controls.hit(lane.left + 100.0, lane.top + height * 0.65));
+            }
+            assert!(!controls.hit(lane.left + 100.0 + WIDTH, lane.top + 2.0));
+            assert!(!controls.hit(lane.left - 1.0, lane.top + 2.0));
+        }
     }
 
     #[test]

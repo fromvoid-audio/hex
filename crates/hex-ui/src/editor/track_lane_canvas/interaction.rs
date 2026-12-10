@@ -94,42 +94,7 @@ impl EditorView {
             let rel_x = px_x - clip_left;
             let is_midi = matches!(entry.kind, IndexedClipKind::Midi(_));
 
-            // 1. Audio clip gain handle (top 4px strip, inset 9px each side, width >= 28).
-            if !is_midi
-                && !narrow
-                && clip_width >= 28.0
-                && track_height > super::super::track_layout::HEADER_ONLY_HEIGHT
-                && !self.interaction.fade_key_held
-                && !self.interaction.time_selection_key_held
-                && local_y < 4.0
-                && rel_x >= 9.0
-                && rel_x <= clip_width - 9.0
-            {
-                let cursor = if self.interaction.option_held {
-                    CursorStyle::ResizeUpDown
-                } else if self.drag_available() {
-                    CursorStyle::OpenHand
-                } else {
-                    CursorStyle::Arrow
-                };
-                return Some(LaneHit {
-                    clip_id: entry.id,
-                    is_midi,
-                    clip_start: entry.start,
-                    clip_end: entry.end,
-                    visible_start: vis_start,
-                    visible_end: vis_end,
-                    clip_left,
-                    clip_width,
-                    raw_clip_left,
-                    raw_clip_width,
-                    zone: LaneHitZone::GainHandle,
-                    repeat_available: false,
-                    cursor,
-                });
-            }
-
-            // 2. Trim & loop handles when admitted and wide enough.
+            // 1. Trim & loop handles in the top rail when admitted and wide enough.
             let hw = if trim_admitted {
                 trim::handle_width(clip_width)
             } else {
@@ -186,8 +151,8 @@ impl EditorView {
                 }
             }
 
-            // 2b. Loop first-repeat-boundary handle in body.
-            if hw > 0.0 {
+            // 1b. Loop first-repeat-boundary handle in the top rail.
+            if hw > 0.0 && local_y < edge_trim_h {
                 let controls = match entry.kind {
                     IndexedClipKind::Audio(i) => track.clips().get(i).and_then(|c| {
                         loop_handles::audio_controls(c, &state.project, lane, viewport)
@@ -225,6 +190,41 @@ impl EditorView {
                         }
                     }
                 }
+            }
+
+            // 2. Audio clip gain handle (top 4px strip, inset 9px each side, width >= 28).
+            if !is_midi
+                && !narrow
+                && clip_width >= 28.0
+                && track_height > super::super::track_layout::HEADER_ONLY_HEIGHT
+                && !self.interaction.fade_key_held
+                && !self.interaction.time_selection_key_held
+                && local_y < 4.0
+                && rel_x >= 9.0
+                && rel_x <= clip_width - 9.0
+            {
+                let cursor = if self.interaction.option_held {
+                    CursorStyle::ResizeUpDown
+                } else if self.drag_available() {
+                    CursorStyle::OpenHand
+                } else {
+                    CursorStyle::Arrow
+                };
+                return Some(LaneHit {
+                    clip_id: entry.id,
+                    is_midi,
+                    clip_start: entry.start,
+                    clip_end: entry.end,
+                    visible_start: vis_start,
+                    visible_end: vis_end,
+                    clip_left,
+                    clip_width,
+                    raw_clip_left,
+                    raw_clip_width,
+                    zone: LaneHitZone::GainHandle,
+                    repeat_available: false,
+                    cursor,
+                });
             }
 
             // 3. Clip name header strip vs move surface vs body.
@@ -470,13 +470,16 @@ impl EditorView {
                     match hit.zone {
                         LaneHitZone::Header
                         | LaneHitZone::MoveSurface
-                        | LaneHitZone::GainHandle => {
+                        | LaneHitZone::GainHandle
+                        | LaneHitZone::LoopHandle(_) => {
                             if matches!(hit.zone, LaneHitZone::GainHandle) && event.modifiers().alt
                             {
                                 cx.stop_propagation();
                                 return;
                             }
-                            view.clear_pointer_down(generation, hit.clip_id, None);
+                            let edge = matches!(hit.zone, LaneHitZone::LoopHandle(_))
+                                .then_some(TrimEdge::Right);
+                            view.clear_pointer_down(generation, hit.clip_id, edge);
                             cx.stop_propagation();
                             if view.clip_name_is_editing(hit.clip_id) {
                                 return;
@@ -498,7 +501,7 @@ impl EditorView {
                             view.clear_pointer_down(generation, hit.clip_id, Some(TrimEdge::Left));
                             cx.stop_propagation();
                         }
-                        LaneHitZone::TrimRight | LaneHitZone::LoopHandle(_) => {
+                        LaneHitZone::TrimRight => {
                             view.clear_pointer_down(generation, hit.clip_id, Some(TrimEdge::Right));
                             cx.stop_propagation();
                         }

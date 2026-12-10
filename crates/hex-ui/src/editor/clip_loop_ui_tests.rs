@@ -436,7 +436,14 @@ fn audio_repeat_gap_drag_retains_marker_until_the_worker_ack(cx: &mut TestAppCon
                 .is_some()
         );
     });
-    assert_eq!(f.visual.debug_bounds("clip-repeat-marker-0"), Some(marker));
+    let committed = f
+        .visual
+        .debug_bounds("clip-repeat-marker-0")
+        .expect("committed repeat marker");
+    assert!(
+        (f32::from(committed.origin.x - marker.origin.x)).abs() <= 1.0,
+        "committed marker {committed:?} must match held preview {marker:?}"
+    );
     f.visual.simulate_keystrokes("cmd-z");
     pump(&f.editor, &mut f.visual);
     f.editor.read_with(&f.visual, |v, _| {
@@ -1193,6 +1200,91 @@ fn option_repeat_edge_has_priority_over_a_covering_time_selection(cx: &mut TestA
             } else {
                 loop_handles::audio_repeats(project.clip(f.clip).unwrap())
             });
+        });
+    }
+}
+
+#[gpui::test]
+fn first_boundary_handle_lives_in_top_third_so_lower_body_selects_time(cx: &mut TestAppContext) {
+    for midi in [false, true] {
+        let mut f = fixture(cx, midi);
+        let outer = drag(&mut f, "outer", 70.0, Modifiers::default());
+        f.visual
+            .simulate_mouse_up(outer, MouseButton::Left, Modifiers::default());
+        pump(&f.editor, &mut f.visual);
+        let before = f.editor.read_with(&f.visual, |v, _| {
+            v.state.as_ref().unwrap().project.snapshot()
+        });
+        let clip_selector = Box::leak(
+            format!(
+                "{}clip-visual-{}",
+                if midi { "midi-" } else { "" },
+                f.clip.value()
+            )
+            .into_boxed_str(),
+        );
+        let clip = f.visual.debug_bounds(clip_selector).expect("painted clip");
+        let cycle = f
+            .visual
+            .debug_bounds(selector(&f, "cycle"))
+            .expect("first-boundary handle");
+        let rail = edge_trim_height(f32::from(clip.size.height));
+        assert_eq!(cycle.top(), clip.top(), "handle starts at top of clip");
+        assert!(
+            (f32::from(cycle.size.height) - rail).abs() <= 1.0,
+            "handle covers the top-third bar: got {:?}, expected {rail} (midi={midi})",
+            cycle.size.height
+        );
+
+        // Top of the top-third bar (including the top 4px strip on audio clips) hits the loop handle.
+        for y in [clip.top() + px(2.0), cycle.center().y] {
+            f.visual
+                .simulate_mouse_move(point(cycle.center().x, y), None, Modifiers::default());
+            f.visual.run_until_parked();
+            assert_eq!(
+                f.visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::ResizeLeftRight),
+                "top-third bar exposes loop resize cursor (midi={midi}, y={y:?})"
+            );
+        }
+
+        // Lower two-thirds body right at the repeat seam stays free for time selection.
+        let lower_y = clip.top() + px(rail + 10.0);
+        assert!(lower_y < clip.bottom());
+        let seam_body = point(cycle.center().x, lower_y);
+        f.visual
+            .simulate_mouse_move(seam_body, None, Modifiers::default());
+        f.visual.run_until_parked();
+        assert_eq!(
+            f.visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::Arrow),
+            "lower body at repeat seam must not grab loop handle (midi={midi})"
+        );
+        let select_end = point(seam_body.x + px(40.0), lower_y);
+        f.visual
+            .simulate_mouse_down(seam_body, MouseButton::Left, Modifiers::default());
+        f.visual
+            .simulate_mouse_move(select_end, MouseButton::Left, Modifiers::default());
+        f.visual.run_until_parked();
+        f.editor.read_with(&f.visual, |v, _| {
+            assert!(
+                v.interaction.time_selection_gesture.is_some(),
+                "dragging across lower body at repeat seam starts time selection (midi={midi})"
+            );
+            assert!(
+                v.interaction.active_trim_drag.is_none()
+                    && v.midi_editor.active_trim_drag.is_none()
+            );
+        });
+        f.visual
+            .simulate_mouse_up(select_end, MouseButton::Left, Modifiers::default());
+        f.visual.run_until_parked();
+        f.editor.read_with(&f.visual, |v, _| {
+            assert!(
+                v.normalized_time_selection().is_some(),
+                "lower-body drag across repeat seam commits a time selection (midi={midi})"
+            );
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         });
     }
 }
