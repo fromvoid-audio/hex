@@ -234,6 +234,7 @@ pub(super) fn render_body(
     }
     let accent = automation_tint::graph_accent(
         active_theme,
+        view,
         automation_tint::native_device(view, device, NativeDeviceClass::Effect),
         [FREQUENCY, WIDTH],
     );

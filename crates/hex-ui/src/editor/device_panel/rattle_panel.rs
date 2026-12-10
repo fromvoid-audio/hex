@@ -106,8 +106,13 @@ pub(super) fn render_body(
         .gap(px(3.0))
         .p(px(4.0));
     if let (Some(parameter), Some(preview)) = (parameter, preview) {
-        let color = automation_tint::graph_accent(active_theme, Some(device), [DRIVE])
-            .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
+        let color = automation_tint::graph_accent(
+            active_theme,
+            view,
+            automation_tint::native_device(view, id, NativeDeviceClass::Effect).or(Some(device)),
+            [DRIVE],
+        )
+        .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
         let display = div()
             .debug_selector(move || format!("rattle-diamonds-{}", id.value()))
             .w_full()

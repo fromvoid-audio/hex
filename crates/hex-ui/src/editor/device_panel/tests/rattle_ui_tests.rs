@@ -477,9 +477,13 @@ fn rattle_display_reads_authored_automation_and_manual_draft_precedence(cx: &mut
     editor.read_with(cx, |v, _| {
         assert_eq!(rattle_panel::displayed(v, device).unwrap(), base)
     });
+    let muted = gpui::solid_background(gpui::rgb(theme::color_in(
+        &visual,
+        theme::PaletteRole::Muted,
+    )));
     assert_eq!(
         visual.rendered_background("device-automation-indicator"),
-        Some(red),
+        Some(muted),
     );
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(

@@ -319,16 +319,17 @@ pub(super) fn render_parameter(
         device,
         parameter: parameter.descriptor.id,
     };
-    let automated = super::automation_tint::authored(
+    let automation_state = super::automation_tint::state(
+        view,
         super::automation_tint::native_device(view, device, identity.class),
         automation_target(key.parameter),
-    )
-    .is_some();
+        None,
+    );
     let active_theme = theme::ActiveTheme::get(cx);
     let style = super::automation_tint::style(
         active_theme,
         parameter_style(active_theme, presentation),
-        automated,
+        automation_state,
     );
     let descriptor = parameter.descriptor;
     let target = automation_target(key.parameter);
@@ -599,44 +600,38 @@ pub(super) fn render_parameter(
         descriptor,
         package_sha256: current_package_sha256,
     };
-    rendered
-        .when(automated, |control| {
-            super::automation_tint::mark(active_theme, control)
-        })
-        .capture_any_mouse_down(cx.listener(
-            move |view, event: &gpui::MouseDownEvent, window, cx| {
-                let left = event.button == gpui::MouseButton::Left;
-                if (!left && event.button != gpui::MouseButton::Right)
-                    || (left && !enabled)
-                    || view
-                        .state
-                        .as_ref()
-                        .is_none_or(|state| state.revision != revision)
-                    || !pointer_binding.accepts_event(view, left)
-                {
-                    return;
-                }
-                let target = automation_target(key.parameter);
-                if left {
-                    // This press selects view state before the child decides
-                    // whether a value-edit gesture has actually begun.
-                    if view.remember_automation_parameter(key.device, target) {
-                        if view.tracks.automation_view.enabled
-                            && view.mode == EditorMode::Arrangement
-                        {
-                            view.tracks.scroll.remeasure();
-                        }
-                        cx.notify();
+    super::automation_tint::mark(active_theme, rendered, automation_state).capture_any_mouse_down(
+        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+            let left = event.button == gpui::MouseButton::Left;
+            if (!left && event.button != gpui::MouseButton::Right)
+                || (left && !enabled)
+                || view
+                    .state
+                    .as_ref()
+                    .is_none_or(|state| state.revision != revision)
+                || !pointer_binding.accepts_event(view, left)
+            {
+                return;
+            }
+            let target = automation_target(key.parameter);
+            if left {
+                // This press selects view state before the child decides
+                // whether a value-edit gesture has actually begun.
+                if view.remember_automation_parameter(key.device, target) {
+                    if view.tracks.automation_view.enabled && view.mode == EditorMode::Arrangement {
+                        view.tracks.scroll.remeasure();
                     }
-                } else if view.open_parameter_automation_menu(
-                    event.position,
-                    key.device,
-                    target,
-                    window,
-                    cx,
-                ) {
-                    cx.stop_propagation();
+                    cx.notify();
                 }
-            },
-        ))
+            } else if view.open_parameter_automation_menu(
+                event.position,
+                key.device,
+                target,
+                window,
+                cx,
+            ) {
+                cx.stop_propagation();
+            }
+        }),
+    )
 }

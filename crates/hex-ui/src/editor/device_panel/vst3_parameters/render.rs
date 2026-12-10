@@ -35,6 +35,7 @@ pub(in crate::editor) fn pending_body(
     Some(render_body(view, device, cx))
 }
 
+#[cfg(test)]
 pub(in crate::editor) fn row_automated(
     device: Option<&hex_project::Device>,
     row: &PluginParameterRow,
@@ -44,6 +45,22 @@ pub(in crate::editor) fn row_automated(
     };
     let target = hex_lattice_contract::DeviceAutomationTarget::Vst3 { parameter: row.id };
     automation_tint::authored(device, target).is_some_and(|lane| lane.vst3_class == Some(class))
+}
+
+fn row_automation_state(
+    view: &EditorView,
+    device: Option<&hex_project::Device>,
+    row: &PluginParameterRow,
+) -> automation_tint::State {
+    let Some(class) = row.automation_class else {
+        return automation_tint::State::None;
+    };
+    automation_tint::state(
+        view,
+        device,
+        hex_lattice_contract::DeviceAutomationTarget::Vst3 { parameter: row.id },
+        Some(class),
+    )
 }
 
 pub(in crate::editor) fn render_body(
@@ -89,14 +106,17 @@ pub(in crate::editor) fn render_body(
                 ),
         );
     }
-    let project = view.state.as_ref().map(|state| state.project.clone());
+    let project = view.automation_read_project().cloned();
     let (follow, follow_row, _) = follow_display(view, device, cx);
-    let follow_automated = follow_row.as_ref().is_some_and(|row| {
-        row_automated(
-            project.as_ref().and_then(|project| project.device(device)),
-            row,
-        )
-    });
+    let follow_state = follow_row
+        .as_ref()
+        .map_or(automation_tint::State::None, |row| {
+            row_automation_state(
+                view,
+                project.as_ref().and_then(|project| project.device(device)),
+                row,
+            )
+        });
     let follow_mapping = follow_row.as_ref().and_then(|row| {
         super::super::modulators::vst3_target_overlay(view, cx, device, row, "follow")
     });
@@ -193,37 +213,36 @@ pub(in crate::editor) fn render_body(
                 automation_tint::style(
                     active_theme,
                     theme::control_style(active_theme),
-                    follow_automated,
+                    follow_state,
                 ),
                 cx,
             );
-            div()
-                .debug_selector(|| "vst3-last-touched-knob".to_string())
-                .w(px(hex_widgets::MICRO_DIAL_WIDTH))
-                .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
-                .flex_shrink_0()
-                .child(control.into_slot_element())
-                .when(follow_automated, |control| {
-                    automation_tint::mark(active_theme, control)
-                })
-                .capture_any_mouse_down(cx.listener(
-                    move |view, event: &gpui::MouseDownEvent, _, cx| {
-                        if event.button == gpui::MouseButton::Left {
-                            if let Some((_, parameter)) = follow_target {
-                                flush_pending_toggle_if_different(
-                                    view, device, parameter, true, cx,
-                                );
-                            } else {
-                                flush_pending_toggle_commit(view, cx);
-                            }
-                            if !recover_stranded_vst3_gesture(view, cx)
-                                && let Some((query, parameter)) = follow_target
-                            {
-                                select_host_automation_lane(view, query, parameter, cx);
-                            }
+            automation_tint::mark(
+                active_theme,
+                div()
+                    .debug_selector(|| "vst3-last-touched-knob".to_string())
+                    .w(px(hex_widgets::MICRO_DIAL_WIDTH))
+                    .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
+                    .flex_shrink_0()
+                    .child(control.into_slot_element()),
+                follow_state,
+            )
+            .capture_any_mouse_down(cx.listener(
+                move |view, event: &gpui::MouseDownEvent, _, cx| {
+                    if event.button == gpui::MouseButton::Left {
+                        if let Some((_, parameter)) = follow_target {
+                            flush_pending_toggle_if_different(view, device, parameter, true, cx);
+                        } else {
+                            flush_pending_toggle_commit(view, cx);
                         }
-                    },
-                ))
+                        if !recover_stranded_vst3_gesture(view, cx)
+                            && let Some((query, parameter)) = follow_target
+                        {
+                            select_host_automation_lane(view, query, parameter, cx);
+                        }
+                    }
+                },
+            ))
         },
     );
     let controls = div()
@@ -340,9 +359,10 @@ pub(in crate::editor) fn render_body(
                                     .filter_map(|index| {
                                         let row_index = *matched.get(index)?;
                                         let row = rows.get(row_index)?;
-                                        let automated = row_automated(canonical, row);
-                                        let (knob, mapping) = editor
+                                        let (knob, mapping, row_state) = editor
                                             .update(app, |view, cx| {
+                                                let row_state =
+                                                    row_automation_state(view, canonical, row);
                                                 let knob = if row.editable && !restoring {
                                                     if let Some(panel) = view
                                                         .device_panel
@@ -361,7 +381,7 @@ pub(in crate::editor) fn render_body(
                                                         automation_tint::style(
                                                             active_theme,
                                                             theme::control_style(active_theme),
-                                                            automated,
+                                                            row_state,
                                                         ),
                                                         cx,
                                                     );
@@ -369,9 +389,13 @@ pub(in crate::editor) fn render_body(
                                                 let mapping = super::super::modulators::vst3_target_overlay(
                                                     view, cx, device, row, "row",
                                                 );
-                                                (knob.map(ParameterControl::into_slot_element), mapping)
+                                                (
+                                                    knob.map(ParameterControl::into_slot_element),
+                                                    mapping,
+                                                    row_state,
+                                                )
                                             })
-                                            .unwrap_or_default();
+                                            .unwrap_or((None, None, automation_tint::State::None));
                                         let row_id = row.id;
                                         let row_editor = editor.clone();
                                         Some(
@@ -412,9 +436,16 @@ pub(in crate::editor) fn render_body(
                                                     )
                                                     .children(knob)
                                                     .children(mapping)
-                                                    .when(automated, |item| {
-                                                        automation_tint::mark(active_theme, item)
-                                                    })
+                                                    .when(
+                                                        row_state != automation_tint::State::None,
+                                                        |item| {
+                                                            automation_tint::mark(
+                                                                active_theme,
+                                                                item,
+                                                                row_state,
+                                                            )
+                                                        },
+                                                    )
                                                     .capture_any_mouse_down({
                                                         let press_editor = row_editor.clone();
                                                         let has_automation =

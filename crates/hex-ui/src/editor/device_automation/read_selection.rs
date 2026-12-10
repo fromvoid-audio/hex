@@ -28,7 +28,7 @@ pub(super) struct PendingRead {
 }
 
 impl EditorView {
-    fn automation_read_project(&self) -> Option<&std::sync::Arc<Project>> {
+    pub(in crate::editor) fn automation_read_project(&self) -> Option<&std::sync::Arc<Project>> {
         let state = self.state.as_ref()?;
         if let Some(active) = self.device_panel.gesture.snapshot()
             && let Some(preview) = self
@@ -46,51 +46,95 @@ impl EditorView {
         }
         Some(&state.project)
     }
+
+    fn current_read_pending(&self) -> Option<&PendingRead> {
+        let pending = self.tracks.automation_view.devices.read_pending.as_ref()?;
+        (pending.generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == pending.revision))
+        .then_some(pending)
+    }
+
+    pub(in crate::editor) fn pending_device_automation_read_selection(
+        &self,
+        device: DeviceId,
+        target: hex_lattice_contract::DeviceAutomationTarget,
+        vst3_class: Option<[u8; 16]>,
+        canonical: AutomationReadSelection,
+    ) -> AutomationReadSelection {
+        let Some(pending) = self.current_read_pending() else {
+            return canonical;
+        };
+        match pending.edit {
+            DeviceAutomationControlEdit::ReadSelection {
+                device: pending_device,
+                target: pending_target,
+                vst3_class: pending_class,
+                selection,
+            } if pending_device == device
+                && pending_target == target
+                && pending_class == vst3_class =>
+            {
+                selection
+            }
+            DeviceAutomationControlEdit::Reenable => AutomationReadSelection::Authored,
+            _ => canonical,
+        }
+    }
+
     pub(in crate::editor) fn device_automation_read_selection(
         &self,
         target: Target,
     ) -> Option<AutomationReadSelection> {
         let project = self.automation_read_project()?;
         target.current(project, self.project_generation)?;
-        let selection = project
+        let lane = project
             .device(target.device)?
-            .automation_target(target.kind)?
-            .read_selection;
-        if let Some(pending) = &self.tracks.automation_view.devices.read_pending
-            && pending.generation == self.project_generation
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|state| state.revision == pending.revision)
-        {
+            .automation_target(target.kind)?;
+        Some(self.pending_device_automation_read_selection(
+            target.device,
+            target.kind,
+            target.vst3_class,
+            lane.read_selection,
+        ))
+    }
+
+    pub(in crate::editor) fn has_overridden_device_automation(&self) -> bool {
+        let Some(project) = self.automation_read_project() else {
+            return false;
+        };
+        if let Some(pending) = self.current_read_pending() {
             match pending.edit {
+                DeviceAutomationControlEdit::Reenable => return false,
+                DeviceAutomationControlEdit::ReadSelection {
+                    selection: AutomationReadSelection::Base,
+                    ..
+                } => return true,
                 DeviceAutomationControlEdit::ReadSelection {
                     device,
-                    target: kind,
+                    target,
                     vst3_class,
-                    selection,
-                } if device == target.device
-                    && kind == target.kind
-                    && vst3_class == target.vst3_class =>
-                {
-                    return Some(selection);
+                    selection: AutomationReadSelection::Authored,
+                } => {
+                    return project.automation_devices().any(|entry| {
+                        entry.automation().iter().any(|lane| {
+                            let cleared = entry.id() == device
+                                && lane.target == target
+                                && lane.vst3_class == vst3_class;
+                            !lane.is_reading() && !cleared
+                        })
+                    });
                 }
-                DeviceAutomationControlEdit::Reenable => {
-                    return Some(AutomationReadSelection::Authored);
-                }
-                _ => {}
+                DeviceAutomationControlEdit::ManualParameter { .. } => {}
             }
         }
-        Some(selection)
-    }
-    pub(in crate::editor) fn has_overridden_device_automation(&self) -> bool {
-        self.automation_read_project().is_some_and(|project| {
-            self.tracks
-                .automation_view
-                .devices
-                .read_summary
-                .has_overrides(project)
-        })
+        self.tracks
+            .automation_view
+            .devices
+            .read_summary
+            .has_overrides(project)
     }
     pub(in crate::editor) fn manual_device_parameter_request(
         &self,
