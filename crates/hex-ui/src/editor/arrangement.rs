@@ -489,31 +489,6 @@ impl EditorView {
         self.arrangement_surface(upper, returns, main, guide_line, viewport, cx)
     }
 
-    /// Resolve the applied insertion in the current painted layout, never the pointer target.
-    pub(super) fn new_track_audible_marker(&self) -> Option<(f32, f32)> {
-        if self.timeline_caches.arrangement_bounds_epoch
-            != self.timeline_caches.drag_layout_generation
-        {
-            return None;
-        }
-        let (hex_session::service::ClipMovePreviewDestination::NewTrack { before_track }, frame) =
-            self.audible_clip_move_position()?
-        else {
-            return None;
-        };
-        let state = self.state.as_ref()?;
-        let bounds = self.timeline_caches.arrangement_bounds?;
-        let y = self.painted_track_insertion_line(before_track)?;
-        let fraction = self
-            .visible_viewport(state.timeline_frames)
-            .fraction(frame)?;
-        let width = bounds.width - self.track_header_width();
-        if !y.is_finite() || y < bounds.top || y >= bounds.top + bounds.height || width <= 0.0 {
-            return None;
-        }
-        Some((bounds.left + width * fraction, y))
-    }
-
     /// Paint after the body and Main have measured their current-frame bounds.
     /// The shared timeline line spans gain/Return rows without owning any input.
     fn arrangement_playback_layer(&self, cx: &mut Context<Self>) -> gpui::AnyElement {

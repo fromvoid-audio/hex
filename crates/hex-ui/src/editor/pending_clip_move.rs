@@ -403,13 +403,15 @@ impl EditorView {
         drag.cursor_position().map(|(_, frame)| frame)
     }
 
-    /// Show the callback-confirmed anchor for the held gesture. Never infer an
-    /// audible position from a submitted pointer target.
+    /// Callback-confirmed anchor for the held gesture. Never infer an audible
+    /// position from a submitted pointer target.
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn audible_clip_move_anchor(&self) -> Option<(hex_project::TrackId, u64)> {
         let (destination, frame) = self.audible_clip_move_position()?;
         Some((destination.existing_track()?, frame))
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn audible_clip_move_position(
         &self,
     ) -> Option<(hex_session::service::ClipMovePreviewDestination, u64)> {

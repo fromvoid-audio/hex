@@ -571,11 +571,11 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         Modifiers::default(),
     );
     visual.run_until_parked();
-    let (next_identity, marker_fraction) = editor.update(&mut visual, |view, cx| {
+    let next_identity = editor.update(&mut visual, |view, cx| {
         let expected = view.interaction.expected_clip_preview.unwrap();
         assert_ne!(expected.position, identity.position);
         assert_ne!(expected.destination, identity.destination);
-        let (track, frame) = view
+        let (track, _frame) = view
             .audible_clip_move_anchor()
             .expect("actual A while B prepares");
         assert_eq!(Some(track), identity.destination.existing_track());
@@ -595,49 +595,19 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             "another project cannot be displayed"
         );
         view.interaction.applied_clip_preview = saved;
-        let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-        let fraction = viewport.fraction(frame).unwrap();
         cx.notify();
-        (expected, fraction)
-    });
-    visual.run_until_parked();
-    let marker = visual
-        .debug_bounds("clip-audition-audible-marker")
-        .expect("actual placement marker");
-    assert!(visual.debug_bounds("clip-audition-audible-label").is_some());
-    editor.read_with(&visual, |view, _| {
-        let lane = view
-            .timeline_caches
-            .drag_lanes
-            .get(&identity.destination.existing_track().unwrap())
-            .unwrap();
-        let expected_x = lane.left + lane.width * marker_fraction;
-        assert!((f32::from(marker.left()) - expected_x).abs() < 2.0);
-        assert!((f32::from(marker.top()) - lane.top).abs() < 2.0);
-    });
-    let saved_actual = editor.update(&mut visual, |view, cx| {
-        let saved = view.interaction.applied_clip_preview.unwrap();
-        let mut offscreen = saved.1;
-        offscreen.position = hex_project::ClipGroupPosition::Audio(u64::MAX);
-        view.interaction.applied_clip_preview = Some((saved.0, offscreen));
-        cx.notify();
-        saved
+        expected
     });
     visual.run_until_parked();
     assert!(
         visual
             .debug_bounds("clip-audition-audible-marker")
-            .is_none()
+            .is_none(),
+        "clip drag must not paint the removed orange audible bar on the clip's left edge"
     );
-    editor.update(&mut visual, |view, cx| {
-        view.interaction.applied_clip_preview = Some(saved_actual);
-        cx.notify();
-    });
-    visual.run_until_parked();
     assert!(
-        visual
-            .debug_bounds("clip-audition-audible-marker")
-            .is_some()
+        visual.debug_bounds("clip-audition-audible-label").is_none(),
+        "clip drag must not paint the removed audible badge"
     );
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -662,17 +632,14 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         std::thread::yield_now();
     }
     visual.run_until_parked();
-    let marker = visual
-        .debug_bounds("clip-audition-audible-marker")
-        .expect("applied B marker");
+    assert!(
+        visual
+            .debug_bounds("clip-audition-audible-marker")
+            .is_none()
+    );
     editor.read_with(&visual, |view, _| {
-        let (track, frame) = view.audible_clip_move_anchor().unwrap();
+        let (track, _frame) = view.audible_clip_move_anchor().unwrap();
         assert_eq!(Some(track), next_identity.destination.existing_track());
-        let lane = view.timeline_caches.drag_lanes.get(&track).unwrap();
-        let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-        let expected_x = lane.left + lane.width * viewport.fraction(frame).unwrap();
-        assert!((f32::from(marker.left()) - expected_x).abs() < 2.0);
-        assert!((f32::from(marker.top()) - lane.top).abs() < 2.0);
     });
     let identity = next_identity;
     editor.update(&mut visual, |view, cx| {
@@ -1170,11 +1137,12 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         assert!(
             visual
                 .debug_bounds("new-track-audition-audible-marker")
-                .is_some()
+                .is_none(),
+            "new-track drag must not paint the removed orange audible marker"
         );
         let actual_a = editor.read_with(&visual, |view, _| {
-            view.new_track_audible_marker()
-                .expect("callback-applied new-track marker")
+            view.audible_clip_move_position()
+                .expect("callback-applied new-track audition")
         });
         let saved = editor.update(&mut visual, |view, cx| {
             let saved = view.interaction.applied_clip_preview.unwrap();
@@ -1183,11 +1151,9 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             saved
         });
         visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none()
-        );
+        editor.read_with(&visual, |view, _| {
+            assert!(view.audible_clip_move_position().is_none());
+        });
         editor.update(&mut visual, |view, cx| {
             let mut wrong_source = saved.1;
             wrong_source.context.project_generation += 1;
@@ -1195,25 +1161,14 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             cx.notify();
         });
         visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none()
-        );
+        editor.read_with(&visual, |view, _| {
+            assert!(view.audible_clip_move_position().is_none());
+        });
         editor.update(&mut visual, |view, cx| {
             view.interaction.applied_clip_preview = Some(saved);
             cx.notify();
         });
         visual.run_until_parked();
-        editor.update(&mut visual, |view, _| {
-            let epoch = view
-                .timeline_caches
-                .drag_lane_epochs
-                .remove(&second)
-                .unwrap();
-            assert!(view.new_track_audible_marker().is_none());
-            view.timeline_caches.drag_lane_epochs.insert(second, epoch);
-        });
         let second_lane = visual
             .debug_bounds(Box::leak(
                 format!("arrangement-lane-{}", second.value()).into_boxed_str(),
@@ -1232,7 +1187,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         });
         visual.run_until_parked();
         assert_eq!(
-            editor.read_with(&visual, |view, _| view.new_track_audible_marker()),
+            editor.read_with(&visual, |view, _| view.audible_clip_move_position()),
             Some(actual_a)
         );
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -1256,10 +1211,15 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         }
         visual.run_until_parked();
         let actual_b = editor.read_with(&visual, |view, _| {
-            view.new_track_audible_marker()
-                .expect("updated callback-applied marker")
+            view.audible_clip_move_position()
+                .expect("updated callback-applied audition")
         });
         assert_ne!(actual_a, actual_b);
+        assert!(
+            visual
+                .debug_bounds("new-track-audition-audible-marker")
+                .is_none()
+        );
         let destination = editor.update(&mut visual, |view, cx| {
             let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
             let destination = drag.destination.get();
