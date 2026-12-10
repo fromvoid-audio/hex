@@ -52,10 +52,6 @@ pub(super) struct ClipAliasAction {
 #[derive(Clone)]
 pub(super) enum EditorContextAction {
     RestartAudioEngine,
-    AudioInput {
-        id: Option<hex_audio::input_devices::InputDeviceId>,
-        name: gpui::SharedString,
-    },
     SourcePicker(device_panel::SourcePickerChoice),
     SourceManager(device_panel::SourceManagerAction),
     HistoryPlayback(super::history_playback::MenuAction),

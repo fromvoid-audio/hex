@@ -86,6 +86,7 @@ impl EditorView {
         self.close_non_strict_overlays(window, cx);
         self.prepare_controller_settings(cx);
         self.prepare_audio_device_settings(cx);
+        self.refresh_audio_input_devices(cx);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.load_vst3_editor_settings(cx);
         self.settings.project_rate.clear_draft();

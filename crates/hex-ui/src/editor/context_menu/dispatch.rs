@@ -76,10 +76,6 @@ impl EditorView {
                     cx.notify();
                 }
             }
-            EditorContextAction::AudioInput { id, name } => {
-                self.select_audio_input(id, name);
-                cx.notify();
-            }
             EditorContextAction::LaunchQuantization {
                 generation,
                 quantization,
@@ -476,7 +472,6 @@ impl EditorView {
     ) -> Option<Div> {
         if self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
-                EditorContextAction::AudioInput { .. } => self.recording.audio.blocks_edits(),
                 EditorContextAction::SourcePicker(choice) => !choice.current(self),
                 EditorContextAction::SourceManager(action) => !action.current(self),
                 EditorContextAction::HistoryPlayback(action) => {
@@ -664,7 +659,6 @@ impl EditorView {
                     item.action,
                     EditorContextAction::NoteChase(_)
                         | EditorContextAction::Automation(_)
-                        | EditorContextAction::AudioInput { .. }
                         | EditorContextAction::SourcePicker(_)
                         | EditorContextAction::SourceManager(_)
                         | EditorContextAction::MoveTracksToGroup(_)
@@ -706,10 +700,6 @@ pub(in super::super) fn context_item_label(
     item: &MenuItem<EditorContextAction>,
 ) -> gpui::SharedString {
     match &item.action {
-        EditorContextAction::AudioInput { id: Some(_), name } => {
-            hex_session::service::text::verbatim(name).into()
-        }
-        EditorContextAction::AudioInput { name, .. } => name.clone(),
         EditorContextAction::SourcePicker(choice) => choice.label.clone(),
         EditorContextAction::SourceManager(action) => action.label.clone(),
         EditorContextAction::Tags(action) => action.label(),

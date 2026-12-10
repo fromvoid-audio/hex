@@ -1193,19 +1193,7 @@ fn send_menu_hold_picker_toggle_browser_and_modal_openers_respect_overlay_lifecy
             view.is_focal_mark_editor_open(),
             "background mark type editor must remain untouched behind strict modal"
         );
-        view.show_audio_input_menu(Vec::new(), gpui::point(px(100.0), px(100.0)), window, cx);
-        assert!(
-            view.interaction.context_menu.is_none(),
-            "audio input menu must not mount behind strict modal"
-        );
         view.persistence.close_prompt_open = false;
         view.close_mark_type_editor(window, cx);
-        view.settings.theme.open = true;
-        view.show_audio_input_menu(Vec::new(), gpui::point(px(100.0), px(100.0)), window, cx);
-        assert!(
-            view.interaction.context_menu.is_none(),
-            "audio input menu must not mount behind blocking settings modal"
-        );
-        view.settings.theme.open = false;
     });
 }

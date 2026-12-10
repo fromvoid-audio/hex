@@ -141,6 +141,7 @@ impl EditorView {
                     .child(controls),
             );
         let audio_output = self.audio_device_settings_row(cx);
+        let audio_input = self.audio_input_settings_row(cx);
         let audio_rates = self.project_rate_settings_row(cx);
         let project_target_gain = self.project_target_gain_row(cx);
         let live_mode = self.live_mode_settings_row(cx);
@@ -156,6 +157,7 @@ impl EditorView {
             .gap(px(8.0))
             .children([
                 audio_output,
+                audio_input,
                 audio_rates,
                 project_target_gain,
                 live_mode,
