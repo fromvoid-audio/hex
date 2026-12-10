@@ -36,10 +36,11 @@ impl EditorView {
             header_only,
             on_backdrop,
         } = spec;
-        let (id, name, source_range) = match source {
+        let (id, name, active, source_range) = match source {
             ClipPaintSource::Audio(clip) => (
                 clip.id(),
                 clip.name(),
+                clip.active(),
                 (clip.start(), clip.start().checked_add(clip.duration())?),
             ),
             ClipPaintSource::Midi(clip) => {
@@ -47,6 +48,7 @@ impl EditorView {
                 (
                     clip.id(),
                     clip.name(),
+                    clip.active(),
                     (preview.frame_start, preview.frame_end),
                 )
             }
@@ -59,6 +61,7 @@ impl EditorView {
                 id,
                 name,
                 fill,
+                active,
                 on_backdrop,
                 active_theme,
             )));
@@ -107,13 +110,26 @@ impl EditorView {
                     end,
                     crate::editor::midi_loop_notes::merge_frames(end - start, pixel_width, scale),
                 );
-                let (notes, _) = midi_note_body(id, shapes, fit, true);
-                content = content.child(clip_waveform_body(
-                    notes.opacity(theme::clip_detail_opacity(canonical.active())),
-                ));
+                let (note_rgb, note_opacity) =
+                    theme::clip_note_preview_ink(active_theme, fill, canonical.active());
+                let (notes, _) = midi_note_body(
+                    id,
+                    shapes,
+                    fit,
+                    gpui::Hsla::from(rgb(note_rgb)).opacity(note_opacity),
+                    true,
+                );
+                content = content.child(clip_waveform_body(notes));
             }
         }
-        Some(content.child(self.clip_name_drag_header(id, name, fill, on_backdrop, active_theme)))
+        Some(content.child(self.clip_name_drag_header(
+            id,
+            name,
+            fill,
+            active,
+            on_backdrop,
+            active_theme,
+        )))
     }
 
     pub(in crate::editor) fn resolve_audio_waveform_source(

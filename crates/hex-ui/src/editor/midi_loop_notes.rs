@@ -518,7 +518,18 @@ struct TileImage {
     notes: Rc<VisibleNotes>,
     size: (u32, u32),
     scale: u32,
+    pixel: [u8; 4],
     image: Arc<gpui::RenderImage>,
+}
+
+/// Convert packed RGB and opacity into the straight-alpha BGRA pixel format
+/// expected by `gpui::RenderImage`.
+fn tile_bgra(rgb: u32, opacity: f32) -> [u8; 4] {
+    let r = ((rgb >> 16) & 0xff) as u8;
+    let g = ((rgb >> 8) & 0xff) as u8;
+    let b = (rgb & 0xff) as u8;
+    let a = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [b, g, r, a]
 }
 
 /// Rasterized loop tiles per clip for one project snapshot.
@@ -542,6 +553,11 @@ pub(super) struct TileImages {
 }
 
 impl TileImages {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn tile_pixel(&self, clip: ClipId) -> Option<[u8; 4]> {
+        self.entries.get(&clip).map(|tile| tile.pixel)
+    }
+
     fn retire(&mut self, tile: TileImage) {
         self.bytes = self
             .bytes
@@ -580,6 +596,7 @@ fn tile_rects(
 /// Paint `notes.tiles` into `bounds`, the visible clip body showing frames
 /// `[visible_start, visible_end)`: one sprite per visible tile, or the same
 /// rectangles as quads when the tile budget is spent.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_tiles(
     window: &mut gpui::Window,
     images: &RefCell<TileImages>,
@@ -588,6 +605,7 @@ pub(super) fn paint_tiles(
     notes: &Rc<VisibleNotes>,
     bounds: gpui::Bounds<gpui::Pixels>,
     visible: (u64, u64),
+    note_ink: (u32, f32),
 ) {
     let Some(tiles) = notes.tiles.as_ref() else {
         return;
@@ -619,11 +637,13 @@ pub(super) fn paint_tiles(
     let per_frame = body_width / span;
     let width = (tiles.period * f64::from(tiles.repeats) * per_frame).ceil() as u32 + 1;
     let height = (body_height * scale).ceil() as u32;
+    let pixel = tile_bgra(note_ink.0, note_ink.1);
     let rects = tile_rects(tiles, notes.fit, span, (body_width, body_height), scale);
     let reusable = images.entries.get(&clip).is_some_and(|tile| {
         Rc::ptr_eq(&tile.notes, notes)
             && tile.size == (width, height)
             && tile.scale == scale.to_bits()
+            && tile.pixel == pixel
     });
     if !reusable {
         if let Some(old) = images.entries.remove(&clip) {
@@ -635,7 +655,7 @@ pub(super) fn paint_tiles(
             for &(left, top, right, bottom) in &rects {
                 for y in top.max(0)..bottom.min(i64::from(height)) {
                     for x in left.max(0)..right.min(i64::from(width)) {
-                        buffer.put_pixel(x as u32, y as u32, image::Rgba([0, 0, 0, 255]));
+                        buffer.put_pixel(x as u32, y as u32, image::Rgba(pixel));
                     }
                 }
             }
@@ -647,6 +667,7 @@ pub(super) fn paint_tiles(
                     notes: Rc::clone(notes),
                     size: (width, height),
                     scale: scale.to_bits(),
+                    pixel,
                     image,
                 },
             );
@@ -692,7 +713,10 @@ pub(super) fn paint_tiles(
                                 gpui::px((y1 - y0) as f32 / scale),
                             ),
                         );
-                        window.paint_quad(gpui::fill(rect, gpui::rgb(0x000000)));
+                        window.paint_quad(gpui::fill(
+                            rect,
+                            gpui::Hsla::from(gpui::rgb(note_ink.0)).opacity(note_ink.1),
+                        ));
                     }
                 }
             }
@@ -1398,5 +1422,85 @@ mod tests {
                 "a trim preview note at playback frame {onset} (x {x})"
             );
         }
+    }
+
+    #[test]
+    fn tile_bgra_encodes_straight_alpha_bgra_for_active_and_muted_notes() {
+        assert_eq!(tile_bgra(0x000000, 1.0), [0, 0, 0, 255]);
+        assert_eq!(tile_bgra(0x112233, 0.5), [0x33, 0x22, 0x11, 128]);
+        assert_eq!(tile_bgra(0xe0e0e0, 0.28), [0xe0, 0xe0, 0xe0, 71]);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn muted_looped_midi_clip_rasterizes_greyed_out_tiles_and_rebuilds_on_unmute(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut editor, id) = tiled_clip();
+        let track = editor.project().tracks()[0].id();
+        let clip = editor.project().midi_clip(id).unwrap().clone();
+        let tempo = editor.project().tempo_map().clone();
+        let start = tempo.beat_to_frame(clip.start()).unwrap();
+        let end = tempo
+            .beat_to_frame(BeatTime::from_raw(clip.start().raw() + clip.length().raw()))
+            .unwrap();
+        let project = editor.project().clone();
+        let (_, preview) =
+            hex_engine::compile::project_with_midi_preview(&project, &Default::default()).unwrap();
+        let (handle, view) =
+            crate::editor::clip_drag_ui_test::editor_window(cx, project.clone(), Arc::new(preview));
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(gpui::px(2400.0), gpui::px(800.0)));
+        publish(&mut visual, &view, None, start, end - start);
+        let active_pixel = view
+            .read_with(&visual, |view, _| {
+                view.midi_editor.tile_images.borrow().tile_pixel(id)
+            })
+            .expect("active looped MIDI clip must rasterize a tile");
+        assert_eq!(active_pixel, [0, 0, 0, 255]);
+
+        // Mute the looped MIDI clip and republish; cached tile must rebuild with muted gray ink.
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                clip: id,
+                active: false,
+            }))
+            .unwrap();
+        let muted_project = editor.project().clone();
+        let muted_color = muted_project.track(track).unwrap().color();
+        let muted_flavor = muted_project.midi_clip(id).unwrap().flavor();
+        publish(&mut visual, &view, Some(muted_project), start, end - start);
+        let muted_pixel = view
+            .read_with(&visual, |view, _| {
+                view.midi_editor.tile_images.borrow().tile_pixel(id)
+            })
+            .expect("muted looped MIDI clip must rasterize a greyed-out tile");
+        let muted_fill =
+            crate::theme::clip_activity_fill(&visual, muted_color, muted_flavor, false, false);
+        let expected_ink = crate::theme::clip_note_preview_ink(&visual, muted_fill, false);
+        assert_eq!(muted_pixel, tile_bgra(expected_ink.0, expected_ink.1));
+        assert_ne!(muted_pixel, [0, 0, 0, 255]);
+        assert!(muted_pixel[3] < 255, "muted loop tile must be translucent");
+
+        // Unmuting must rebuild the tile back to active ink.
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                clip: id,
+                active: true,
+            }))
+            .unwrap();
+        publish(
+            &mut visual,
+            &view,
+            Some(editor.project().clone()),
+            start,
+            end - start,
+        );
+        let restored_pixel = view
+            .read_with(&visual, |view, _| {
+                view.midi_editor.tile_images.borrow().tile_pixel(id)
+            })
+            .expect("unmuted looped MIDI clip must restore active tile");
+        assert_eq!(restored_pixel, [0, 0, 0, 255]);
     }
 }

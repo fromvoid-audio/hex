@@ -375,6 +375,7 @@ impl EditorView {
                                         clip.id(),
                                         clip.name(),
                                         header_fill,
+                                        active,
                                         cx,
                                     ))
                                     .into_any_element(),

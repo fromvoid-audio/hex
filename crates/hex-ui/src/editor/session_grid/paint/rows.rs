@@ -114,7 +114,8 @@ impl EditorView {
                             clip.active(),
                         ))
                         .text_color(rgb(if !clip.active() {
-                            theme::readable_text(
+                            theme::clip_activity_text(
+                                active_theme,
                                 theme::clip_activity_fill(
                                     active_theme,
                                     track.color(),
@@ -122,7 +123,7 @@ impl EditorView {
                                     selected_cell,
                                     false,
                                 ),
-                                theme::color_in(active_theme, theme::PaletteRole::Text),
+                                false,
                             )
                         } else {
                             match clip.flavor() {
@@ -158,6 +159,8 @@ impl EditorView {
                                     selected_cell,
                                     clip.active(),
                                 ),
+                                clip.active(),
+                                active_theme,
                             )
                             .map(|badge| badge.right(px(8.0))),
                         )
@@ -250,7 +253,8 @@ impl EditorView {
                             clip.active(),
                         ))
                         .text_color(rgb(if !clip.active() {
-                            theme::readable_text(
+                            theme::clip_activity_text(
+                                active_theme,
                                 theme::clip_activity_fill(
                                     active_theme,
                                     track.color(),
@@ -258,7 +262,7 @@ impl EditorView {
                                     selected_cell,
                                     false,
                                 ),
-                                theme::color_in(active_theme, theme::PaletteRole::Text),
+                                false,
                             )
                         } else {
                             match clip.flavor() {
@@ -294,6 +298,8 @@ impl EditorView {
                                     selected_cell,
                                     clip.active(),
                                 ),
+                                clip.active(),
+                                active_theme,
                             )
                             .map(|badge| badge.right(px(8.0))),
                         )

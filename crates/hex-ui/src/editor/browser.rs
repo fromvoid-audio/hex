@@ -615,6 +615,7 @@ fn browser_audio_drag_ghost(
             &drag_source_caption(EntryKind::WaveAudio, &payload.label),
             fill,
             true,
+            true,
         )
         .debug_selector(|| "browser-drag-name".into())
         .gap_1()

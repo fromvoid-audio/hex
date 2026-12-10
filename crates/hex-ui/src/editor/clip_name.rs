@@ -41,6 +41,7 @@ pub(super) struct ClipNameHeader<'a> {
     pub clip: ClipId,
     pub name: &'a str,
     pub fill: u32,
+    pub active: bool,
     pub notched: bool,
 }
 
@@ -49,6 +50,7 @@ struct ClipNameStrip {
     clip: ClipId,
     label: Option<gpui::AnyElement>,
     fill: u32,
+    active: bool,
     interactive: bool,
     on_backdrop: bool,
     notched: bool,
@@ -214,11 +216,13 @@ impl EditorView {
         &self,
         clip: ClipId,
         fill: u32,
+        active: bool,
+        theme: impl theme::ThemeSource,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         if !self.clip_has_alias(clip) {
             return None;
         }
-        let ink = rgb(theme::readable_text(fill, 0x000000));
+        let ink = rgb(theme::clip_activity_text(theme, fill, active));
         Some(
             div()
                 .id(("clip-alias", clip.value()))
@@ -283,6 +287,7 @@ impl EditorView {
         clip: ClipId,
         name: &str,
         fill: u32,
+        active: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.clip_name_strip(
@@ -291,6 +296,7 @@ impl EditorView {
                 clip,
                 label: Some(self.clip_name_label(clip, name)),
                 fill,
+                active,
                 interactive: true,
                 on_backdrop: false,
                 notched: false,
@@ -338,6 +344,7 @@ impl EditorView {
                 clip: header.clip,
                 label,
                 fill: header.fill,
+                active: header.active,
                 interactive: true,
                 on_backdrop: true,
                 notched: header.notched,
@@ -358,6 +365,7 @@ impl EditorView {
                 clip: header.clip,
                 label: Some(self.clip_name_label(header.clip, header.name)),
                 fill: header.fill,
+                active: header.active,
                 interactive: false,
                 on_backdrop,
                 notched: header.notched,
@@ -370,10 +378,11 @@ impl EditorView {
         clip: ClipId,
         name: &str,
         fill: u32,
+        active: bool,
         on_backdrop: bool,
         theme: impl theme::ThemeSource,
     ) -> gpui::Stateful<gpui::Div> {
-        passive_name_header(theme, name, fill, on_backdrop)
+        passive_name_header(theme, name, fill, active, on_backdrop)
             .id(("clip-drag-name", clip.value()))
             .debug_selector(move || format!("clip-drag-name-{}", clip.value()))
     }
@@ -388,11 +397,12 @@ impl EditorView {
             clip,
             label,
             fill,
+            active,
             interactive,
             on_backdrop,
             notched,
         } = strip;
-        clip_name_surface(&*cx, fill)
+        clip_name_surface(&*cx, fill, active)
             .when(on_backdrop, |header| header.bg(gpui::transparent_black()))
             .id(("clip-name", clip.value()))
             .debug_selector(move || format!("clip-name-{}", clip.value()))
@@ -405,7 +415,7 @@ impl EditorView {
             })
             .children(label)
             .children(
-                self.clip_alias_indicator(clip, fill)
+                self.clip_alias_indicator(clip, fill, active, &*cx)
                     .map(|indicator| indicator.when(notched, |indicator| indicator.right(px(7.0)))),
             )
     }
@@ -440,17 +450,18 @@ pub(super) fn passive_name_header(
     theme: impl theme::ThemeSource,
     name: &str,
     fill: u32,
+    active: bool,
     on_backdrop: bool,
 ) -> gpui::Div {
-    clip_name_surface(theme, fill)
+    clip_name_surface(theme, fill, active)
         .when(on_backdrop, |header| {
             header.bg(gpui::transparent_black()).pr(px(6.0))
         })
         .child(clip_name_text(name))
 }
 
-fn clip_name_surface(theme: impl theme::ThemeSource, fill: u32) -> gpui::Div {
-    let text = theme::readable_text(fill, theme::color_in(theme, theme::PaletteRole::Text));
+fn clip_name_surface(theme: impl theme::ThemeSource, fill: u32, active: bool) -> gpui::Div {
+    let text = theme::clip_activity_text(theme, fill, active);
     div()
         .absolute()
         .top(px(-1.0))

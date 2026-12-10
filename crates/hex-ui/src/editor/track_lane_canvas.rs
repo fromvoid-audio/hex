@@ -396,11 +396,13 @@ fn paint_alias_badge(
     clip_id: ClipId,
     clip_bounds: Bounds<Pixels>,
     fill_color: u32,
+    active: bool,
+    active_theme: theme::ActiveTheme,
     notched: bool,
     window: &mut Window,
 ) {
     let _ = clip_id;
-    let ink = rgb(theme::readable_text(fill_color, 0x000000));
+    let ink = rgb(theme::clip_activity_text(active_theme, fill_color, active));
     let right_inset = if notched { 7.0 } else { 2.0 };
     let badge_left = clip_bounds.right() - px(right_inset + 10.0);
     let badge_top = clip_bounds.top() + px(2.0);

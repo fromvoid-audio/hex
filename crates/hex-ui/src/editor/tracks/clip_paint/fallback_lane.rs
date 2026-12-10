@@ -385,7 +385,10 @@ impl EditorView {
                             visible_end,
                         )
                     });
-                let (mut notes, _) = midi_note_body(midi_clip_id, note_shapes, fit, false);
+                let note_ink = theme::clip_note_preview_ink(active_theme, fill, active);
+                let note_color = gpui::Hsla::from(rgb(note_ink.0)).opacity(note_ink.1);
+                let (mut notes, _) =
+                    midi_note_body(midi_clip_id, note_shapes, fit, note_color, false);
                 // Tileable repeats paint one rasterized period per repeat.
                 if let Some(visible) = visible.filter(|visible| visible.tiles.is_some()) {
                     let images = std::rc::Rc::clone(&self.midi_editor.tile_images);
@@ -409,6 +412,7 @@ impl EditorView {
                                             &visible,
                                             bounds,
                                             (visible_start, visible_end),
+                                            note_ink,
                                         );
                                     },
                                 )
@@ -417,7 +421,7 @@ impl EditorView {
                             ),
                     );
                 }
-                midi = midi.child(clip_waveform_body(notes.opacity(detail_opacity)));
+                midi = midi.child(clip_waveform_body(notes));
             }
             let header = if narrow {
                 self.narrow_clip_header(track_id, midi_clip_id, cx)
@@ -429,6 +433,7 @@ impl EditorView {
                         clip: clip.id(),
                         name: clip.name(),
                         fill: header_fill,
+                        active,
                         notched: notch.enabled(),
                     },
                     caption_rem_size.is_some_and(|rem| {
@@ -442,7 +447,7 @@ impl EditorView {
                 )
                 .into_any_element()
             } else {
-                self.clip_name_header(track_id, clip.id(), clip.name(), header_fill, cx)
+                self.clip_name_header(track_id, clip.id(), clip.name(), header_fill, active, cx)
                     .into_any_element()
             };
             midi = midi.child(header);

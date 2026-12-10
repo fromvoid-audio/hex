@@ -428,6 +428,36 @@ fn inactive_clip_surfaces_recede_into_background_and_labels_remain_legible() {
             assert_eq!(outline >> 16, outline & 0xff);
             assert_eq!((outline >> 8) & 0xff, outline & 0xff);
         }
+        // Inactive clip names and MIDI note previews recede to neutral gray while
+        // staying distinct from the muted fill across dark and light themes.
+        for selected in [false, true] {
+            let fill = clip_activity_fill(
+                theme,
+                hex_project::ElementColor::Cyan,
+                hex_project::ClipFlavor::Accent,
+                selected,
+                false,
+            );
+            let full = clip_activity_text(theme, fill, true);
+            let muted = clip_activity_text(theme, fill, false);
+            assert_eq!(muted >> 16, muted & 0xff);
+            assert_eq!((muted >> 8) & 0xff, muted & 0xff);
+            assert!(
+                contrast_ratio(muted, fill) < contrast_ratio(full, fill),
+                "muted clip title must be dimmer than active title on {background:06x}"
+            );
+            assert!(
+                contrast_ratio(muted, fill) >= 2.0,
+                "muted clip title must stay quietly readable on {background:06x}"
+            );
+            let (active_note_rgb, active_note_opacity) = clip_note_preview_ink(theme, fill, true);
+            let (muted_note_rgb, muted_note_opacity) = clip_note_preview_ink(theme, fill, false);
+            assert_eq!(active_note_rgb, theme.color(PaletteRole::ClipText));
+            assert_eq!(active_note_opacity, 1.0);
+            assert_eq!(muted_note_rgb >> 16, muted_note_rgb & 0xff);
+            assert_eq!((muted_note_rgb >> 8) & 0xff, muted_note_rgb & 0xff);
+            assert_eq!(muted_note_opacity, clip_detail_opacity(false));
+        }
         let (own_ink, own_alpha) = muted_surface_hatch_ink(theme, false);
         let (inh_ink, inh_alpha) = muted_surface_hatch_ink(theme, true);
         assert_eq!(own_ink, inh_ink);

@@ -647,6 +647,10 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
                 .waveform_geometry_cache
                 .borrow_mut()
                 .clear_paint_samples();
+            view.timeline_caches
+                .clip_title_cache
+                .borrow_mut()
+                .clear_for_test();
         });
         for clip in [f.audio, f.midi] {
             f.editor.update(&mut visual, |view, _| {
@@ -660,14 +664,9 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
             (f.audio, ClipFlavor::Muted, "clip-visual"),
             (f.midi, ClipFlavor::Accent, "midi-clip-visual"),
         ] {
-            let expected: gpui::Background = gpui::rgb(theme::clip_activity_fill(
-                &visual,
-                ElementColor::Cyan,
-                flavor,
-                false,
-                active,
-            ))
-            .into();
+            let fill =
+                theme::clip_activity_fill(&visual, ElementColor::Cyan, flavor, false, active);
+            let expected: gpui::Background = gpui::rgb(fill).into();
             assert_eq!(
                 visual.rendered_background(selector(prefix, clip)),
                 Some(expected)
@@ -676,25 +675,50 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
                 visual.rendered_background(selector("clip-name", clip)),
                 Some(expected)
             );
+            let expected_title_color = theme::clip_activity_text(&visual, fill, active);
+            let clip_name = f.editor.read_with(&visual, |view, _| {
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip_name(clip)
+                    .unwrap()
+                    .to_owned()
+            });
+            assert!(
+                f.editor.read_with(&visual, |view, _| {
+                    view.timeline_caches
+                        .clip_title_cache
+                        .borrow()
+                        .has_cached_color(&clip_name, expected_title_color)
+                }),
+                "clip title color must follow clip activation (active={active}, color={expected_title_color:06x})"
+            );
+            if !active {
+                let full_text = theme::clip_activity_text(&visual, fill, true);
+                assert_ne!(expected_title_color, full_text);
+                assert!(
+                    !f.editor.read_with(&visual, |view, _| {
+                        view.timeline_caches
+                            .clip_title_cache
+                            .borrow()
+                            .has_cached_color(&clip_name, full_text)
+                    }),
+                    "muted clip title must not paint with full-contrast active text"
+                );
+            }
         }
         let notes = visual.rendered_filled_quads(selector("clip-notes", f.midi));
         let black: gpui::Background = gpui::rgb(0).into();
-        let expected_note = if active {
-            black
-        } else {
-            let muted_fill = theme::clip_activity_fill(
-                &visual,
-                ElementColor::Cyan,
-                ClipFlavor::Accent,
-                false,
-                false,
-            );
-            gpui::Background::from(gpui::rgb(theme::readable_text(
-                muted_fill,
-                theme::color_in(&visual, theme::PaletteRole::Text),
-            )))
-            .opacity(0.28)
-        };
+        let midi_fill = theme::clip_activity_fill(
+            &visual,
+            ElementColor::Cyan,
+            ClipFlavor::Accent,
+            false,
+            active,
+        );
+        let (note_rgb, note_opacity) = theme::clip_note_preview_ink(&visual, midi_fill, active);
+        let expected_note = gpui::Background::from(gpui::rgb(note_rgb)).opacity(note_opacity);
         assert!(
             notes.iter().any(|(_, color)| *color == expected_note),
             "MIDI note paint must reflect activation: {notes:?}",

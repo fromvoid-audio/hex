@@ -102,6 +102,19 @@ impl ClipTitleCache {
         });
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn has_cached_color(&self, raw_name: &str, color: u32) -> bool {
+        let text = theme::text(raw_name);
+        self.entries
+            .keys()
+            .any(|key| key.text == text && key.color == color)
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn clear_for_test(&mut self) {
+        self.entries.clear();
+    }
+
     fn evict_oldest(&mut self) {
         let target = MAX_CACHED_TITLES / 2;
         if self.entries.len() <= target {

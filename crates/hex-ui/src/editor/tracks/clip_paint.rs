@@ -12,6 +12,7 @@ pub(super) fn midi_note_body(
     clip: hex_project::ClipId,
     shapes: impl IntoIterator<Item = (f32, f32, u8)>,
     fit: crate::editor::midi_thumbnail::PitchFit,
+    note_color: gpui::Hsla,
     dragging: bool,
 ) -> (Div, usize) {
     midi_note_canvas(
@@ -24,6 +25,7 @@ pub(super) fn midi_note_body(
         },
         shapes,
         fit,
+        note_color,
     )
 }
 
@@ -34,6 +36,7 @@ pub(in crate::editor) fn midi_note_canvas(
     selector: impl Fn() -> String + 'static,
     shapes: impl IntoIterator<Item = (f32, f32, u8)>,
     fit: crate::editor::midi_thumbnail::PitchFit,
+    note_color: gpui::Hsla,
 ) -> (Div, usize) {
     let shapes: Vec<_> = shapes.into_iter().collect();
     let count = shapes.len();
@@ -55,7 +58,7 @@ pub(in crate::editor) fn midi_note_canvas(
                             fit,
                             window.scale_factor(),
                         ) {
-                            window.paint_quad(gpui::fill(note, rgb(0x000000)));
+                            window.paint_quad(gpui::fill(note, note_color));
                         }
                     }
                 },

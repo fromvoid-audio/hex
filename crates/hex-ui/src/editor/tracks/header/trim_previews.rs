@@ -106,8 +106,14 @@ impl EditorView {
             // Keep the resting clip's zoom so the drag doesn't
             // change note thickness.
             let fit = crate::editor::midi_loop_notes::sounding_fit(&clip);
-            let (notes, _) = midi_note_canvas(|| "midi-trim-preview-notes".to_owned(), shapes, fit);
-            overlay = overlay.child(clip_waveform_body(notes.opacity(detail_opacity)));
+            let (note_rgb, note_opacity) = theme::clip_note_preview_ink(active_theme, fill, active);
+            let (notes, _) = midi_note_canvas(
+                || "midi-trim-preview-notes".to_owned(),
+                shapes,
+                fit,
+                gpui::Hsla::from(rgb(note_rgb)).opacity(note_opacity),
+            );
+            overlay = overlay.child(clip_waveform_body(notes));
         }
         overlay = overlay.child(self.clip_name_preview_header(
             crate::editor::clip_name::ClipNameHeader {
@@ -115,6 +121,7 @@ impl EditorView {
                 clip: clip.id(),
                 name: clip.name(),
                 fill,
+                active,
                 notched,
             },
             has_border,
@@ -310,6 +317,7 @@ impl EditorView {
                 clip: original_clip.id(),
                 name: original_clip.name(),
                 fill,
+                active,
                 notched,
             },
             has_border,
