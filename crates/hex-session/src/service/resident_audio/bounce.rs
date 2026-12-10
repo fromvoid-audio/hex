@@ -116,6 +116,7 @@ pub(in crate::service) struct ResidentBounceContext<'a> {
     pub(in crate::service) cancellation: &'a RequestCancellation,
     pub(in crate::service) context: hex_engine::AudioSourceContext,
     pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) auto_color_group_tracks: bool,
 }
 
 /// Selected-track bounce through existing resident admission and final import
@@ -136,6 +137,7 @@ pub(in crate::service) fn bounce_arrangement(
         cancellation,
         context,
         admission,
+        auto_color_group_tracks,
     } = bounce;
     session
         .project()
@@ -351,6 +353,7 @@ pub(in crate::service) fn bounce_arrangement(
                         files,
                         prepared,
                         previous: current.as_ref().map(|s| s.prepared.as_ref()),
+                        auto_color_group_tracks,
                     },
                     |input| {
                         let mut sink = sink

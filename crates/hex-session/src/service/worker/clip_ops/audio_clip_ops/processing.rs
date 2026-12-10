@@ -178,6 +178,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.doc.recovery.as_deref(),
                 )
                 .and_then(|root| {
+                    let auto_color_group_tracks = ctx
+                        .worker
+                        .doc
+                        .auto_color_group_tracks
+                        .load(Ordering::Acquire);
                     if let Some(sink) = ctx.worker.io.events.resident_audio() {
                         let context = hex_engine::AudioSourceContext {
                             project_generation: ctx.worker.doc.project_generation,
@@ -210,6 +215,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 cancellation: &cancellation,
                                 context,
                                 admission,
+                                auto_color_group_tracks,
                             },
                             sink,
                             &mut ctx.worker.media.resident_snapshot,
@@ -229,6 +235,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     .as_ref()
                                     .map(|(_, p)| p.as_ref()),
                                 streamed: ctx.worker.io.events.streamed_bouncer(),
+                                auto_color_group_tracks,
                             },
                         )
                     }

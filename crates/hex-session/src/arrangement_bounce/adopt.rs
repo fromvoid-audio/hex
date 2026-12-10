@@ -13,6 +13,7 @@ pub(crate) struct BounceAdoptionInput<'a> {
     pub(crate) files: Vec<BounceFile>,
     pub(crate) prepared: Vec<PreparedBounceMedia>,
     pub(crate) previous: Option<&'a hex_engine::PreparedRevision>,
+    pub(crate) auto_color_group_tracks: bool,
 }
 
 impl Session {
@@ -32,6 +33,7 @@ impl Session {
             files,
             prepared,
             previous,
+            auto_color_group_tracks,
         } = input;
         enum AdoptedEntry {
             Resident(ResidentAsset),
@@ -164,7 +166,8 @@ impl Session {
                 in_place,
                 adoption,
                 files,
-            }),
+            })
+            .with_auto_group_color(auto_color_group_tracks),
             |candidate| {
                 let mut ids = candidate
                     .assets()

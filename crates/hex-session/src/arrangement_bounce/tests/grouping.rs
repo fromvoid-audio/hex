@@ -473,6 +473,7 @@ fn grouping_final_preparation_failure_removes_unpublished_render_and_preserves_c
                             .map(PreparedBounceMedia::Resident)
                             .collect(),
                         previous: None,
+                        auto_color_group_tracks: false,
                     },
                     |_| Err::<(), _>(SessionError::Invalid("injected final refusal")),
                 )

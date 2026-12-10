@@ -390,6 +390,7 @@ fn bounce_failure_case(whole_track: bool) {
             }],
             prepared: vec![PreparedBounceMedia::Resident(prepared)],
             previous: None,
+            auto_color_group_tracks: false,
         },
         |_| Err::<(), _>(SessionError::Invalid("publication refused")),
     );
@@ -2533,6 +2534,7 @@ fn whole_track_console_second_output_cancel_and_final_publication_fail_without_p
                                 .map(PreparedBounceMedia::Resident)
                                 .collect(),
                             previous: None,
+                            auto_color_group_tracks: false,
                         },
                         |_| Err::<(), _>(SessionError::Invalid("final publication refused")),
                     )
