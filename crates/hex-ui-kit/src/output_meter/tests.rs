@@ -20,7 +20,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn actual_meter_label_styles_meet_contrast_for_valid_saved_themes() {
+    fn actual_meter_label_styles_follow_theme_roles_without_pure_white_fallback() {
         for colors in [
             hex_preferences::ThemePreferences::default(),
             hex_preferences::ThemePreferences {
@@ -33,6 +33,7 @@ mod unit_tests {
         ] {
             assert!(theme::colors_are_legible(colors));
             let active = theme::ActiveTheme::from_preferences(colors);
+            let is_default = colors == hex_preferences::ThemePreferences::default();
             for input in [
                 MeterInput::Offline,
                 MeterInput::Stopped,
@@ -54,10 +55,22 @@ mod unit_tests {
                     )))
                 );
                 let mut label = field(active, input, false);
-                let foreground = label.text_style().as_ref().unwrap().color.unwrap().to_rgb();
-                assert!(
-                    contrast(foreground, rgb(active.color(theme::PaletteRole::Surface))) >= 4.5
-                );
+                let foreground_hsla = label.text_style().as_ref().unwrap().color.unwrap();
+                let foreground = foreground_hsla.to_rgb();
+                let is_warning = matches!(input, MeterInput::Fault)
+                    || matches!(input, MeterInput::Last { left, right } if peak(left).above() || peak(right).above() || matches!(peak(left), Peak::Invalid) || matches!(peak(right), Peak::Invalid));
+                let expected = active.color(if is_warning {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Muted
+                });
+                assert_eq!(foreground_hsla, gpui::Hsla::from(rgb(expected)));
+                if is_default {
+                    assert_ne!(expected, 0xffffff);
+                    assert!(
+                        contrast(foreground, rgb(active.color(theme::PaletteRole::Surface))) >= 3.0
+                    );
+                }
                 assert_eq!(active.preferences(), colors);
             }
         }

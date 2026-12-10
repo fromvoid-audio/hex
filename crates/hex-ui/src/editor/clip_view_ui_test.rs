@@ -853,13 +853,25 @@ fn status_slots_keep_layout_stable_while_edits_and_work_switch_pending(cx: &mut 
     let bounds = |visual: &mut VisualTestContext, selector| {
         visual.debug_bounds(selector).expect("status slot bounds")
     };
+    assert!(
+        visual.debug_bounds("editor-revision-status").is_none(),
+        "internal revision telemetry stays out of the bottom status bar"
+    );
+    assert!(
+        visual.debug_bounds("editor-audio-diagnostics").is_none(),
+        "healthy audio omits internal diagnostics from the bottom status bar"
+    );
+    assert!(
+        visual.debug_bounds("editor-activity-status").is_none(),
+        "idle status bar omits empty activity slot"
+    );
+    let title = bounds(&mut visual, "project-title-label");
     let before = [
-        bounds(&mut visual, "editor-status-message"),
-        bounds(&mut visual, "editor-revision-status"),
-        bounds(&mut visual, "editor-activity-status"),
         bounds(&mut visual, "editor-unsaved-status"),
-        bounds(&mut visual, "editor-audio-diagnostics"),
+        bounds(&mut visual, "controller-input-menu"),
+        bounds(&mut visual, "output-meter"),
     ];
+    assert!(before[0].left() >= title.right());
     editor.update(cx, |view, cx| {
         view.worker_requests_pending = 1;
         view.persistence.export_pending = true;
@@ -869,25 +881,28 @@ fn status_slots_keep_layout_stable_while_edits_and_work_switch_pending(cx: &mut 
         cx.notify();
     });
     visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("editor-activity-status").is_some(),
+        "active export/save/pending work surfaces compact activity badge"
+    );
     let after = [
-        bounds(&mut visual, "editor-status-message"),
-        bounds(&mut visual, "editor-revision-status"),
-        bounds(&mut visual, "editor-activity-status"),
         bounds(&mut visual, "editor-unsaved-status"),
-        bounds(&mut visual, "editor-audio-diagnostics"),
+        bounds(&mut visual, "controller-input-menu"),
+        bounds(&mut visual, "output-meter"),
     ];
     for (before, after) in before.iter().zip(after.iter()) {
         assert_eq!(
             before.size, after.size,
-            "status updates keep slot widths fixed"
+            "status updates keep anchored control widths fixed"
         );
         assert_eq!(
             before.origin, after.origin,
-            "status updates do not shift neighbors"
+            "status updates do not shift anchored neighbors"
         );
     }
+    let message = bounds(&mut visual, "editor-status-message");
     assert!(
-        f32::from(after[0].size.width) >= 100.0,
+        f32::from(message.size.width) >= 100.0,
         "device errors retain visible space at the compact window width"
     );
 }

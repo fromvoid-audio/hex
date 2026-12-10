@@ -128,4 +128,21 @@ fn availability_and_new_samples_do_not_invent_freshness_or_held_peaks() {
     };
     assert_eq!(readout(same), "last l -6.0 r -6.0 dbfs");
     assert_eq!(readout(MeterInput::Offline), "sample peak · offline");
+    assert_eq!(compact_readout(MeterInput::Offline), "offline");
+    assert_eq!(compact_readout(MeterInput::Stopped), "-inf db");
+    assert_eq!(compact_readout(MeterInput::Fault), "fault");
+    assert_eq!(
+        compact_readout(MeterInput::Last {
+            left: 0.5,
+            right: 1.0,
+        }),
+        "-6.0 / 0.0 db"
+    );
+    assert_eq!(
+        compact_readout(MeterInput::Last {
+            left: 1.0,
+            right: 2.0,
+        }),
+        "0.0 / +6.0! db"
+    );
 }

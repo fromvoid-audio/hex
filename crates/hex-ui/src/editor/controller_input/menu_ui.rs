@@ -139,16 +139,20 @@ impl EditorView {
         let description = theme::text(format!(
             "controller input {connection} · {monitoring} · click to choose port and channel · hardware notes support piano-roll step entry"
         ));
-        div().w(px(46.0)).flex_shrink_0().children([div()
+        let active_theme = theme::ActiveTheme::get(cx);
+        let hover_bg = active_theme.color(theme::PaletteRole::Hover);
+        div().flex_shrink_0().children([div()
             .id("controller-input-menu")
             .debug_selector(|| "controller-input-menu".into())
-            .h(px(20.0))
+            .h(px(18.0))
+            .px(px(5.0))
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_color(rgb(theme::color_in(
-                &*cx,
+            .hover(move |style| style.bg(rgb(hover_bg)))
+            .text_color(rgb(active_theme.color(
                 if self.recording.controller_input.connected {
                     theme::PaletteRole::Primary
                 } else {
