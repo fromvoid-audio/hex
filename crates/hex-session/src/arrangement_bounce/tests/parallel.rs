@@ -329,6 +329,7 @@ fn parallel_bounce_backpressure_throttles_concurrency_and_still_succeeds() {
                             files,
                             prepared,
                             previous: None,
+                            auto_color_group_tracks: false,
                         },
                         |input| crate::import_batch::prepare_asset_free(input, &mut || Ok(())),
                     )
@@ -497,6 +498,7 @@ fn parallel_bounce_honors_explicit_resident_frame_budget_and_spills_to_verified(
                             files,
                             prepared,
                             previous: None,
+                            auto_color_group_tracks: false,
                         },
                         |input| crate::import_batch::prepare_asset_free(input, &mut || Ok(())),
                     )

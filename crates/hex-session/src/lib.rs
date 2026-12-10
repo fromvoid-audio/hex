@@ -351,7 +351,7 @@ pub struct Session {
 /// These commands require an owned prepared import/bounce transaction instead.
 fn validate_command_media(command: &Command) -> Result<(), SessionError> {
     use hex_project::{ClipCommand, DeviceCommand, TrackCommand};
-    let requires_prepared_import = match command {
+    let requires_prepared_import = match command.unwrap_auto_group_color().unwrap_locked() {
         Command::Clip(clip) => matches!(
             clip.as_ref(),
             ClipCommand::AddAsset { .. }

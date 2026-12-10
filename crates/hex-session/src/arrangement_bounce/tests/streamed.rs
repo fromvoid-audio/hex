@@ -230,6 +230,7 @@ fn bounce(
         control: &ExportControl::default(),
         previous: None,
         streamed,
+        auto_color_group_tracks: false,
     })?;
     let added: Vec<AssetId> = session
         .project()

@@ -39,6 +39,7 @@ pub(crate) struct BounceArrangementOptions<'a> {
     pub(crate) control: &'a hex_export::ExportControl,
     pub(crate) previous: Option<&'a hex_engine::PreparedRevision>,
     pub(crate) streamed: Option<StreamedBouncer>,
+    pub(crate) auto_color_group_tracks: bool,
 }
 
 impl Session {
@@ -82,6 +83,7 @@ impl Session {
             control,
             previous,
             streamed: None,
+            auto_color_group_tracks: false,
         })
     }
 
@@ -100,6 +102,7 @@ impl Session {
             control,
             previous,
             streamed,
+            auto_color_group_tracks,
         } = options;
         self.project()
             .validate_bounce_adoption(&target, in_place, adoption)
@@ -162,6 +165,7 @@ impl Session {
                             files,
                             prepared,
                             previous,
+                            auto_color_group_tracks,
                         },
                         |input| {
                             crate::import_batch::prepare_asset_free(input, &mut || {

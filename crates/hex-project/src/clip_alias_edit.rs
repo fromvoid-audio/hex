@@ -195,8 +195,9 @@ fn propagate_midi(
 impl Plan {
     pub(crate) fn capture(project: &Project, command: &mut Command) -> Result<Self, Invalid> {
         command.with_unlocked_mut(|command| {
+            let inner = command.unwrap_auto_group_color();
             let explicit = matches!(
-                command.as_clip(),
+                inner.as_clip(),
                 Some(
                     ClipCommand::DuplicateAliasClips(_)
                         | ClipCommand::DuplicateAliasClipsAt { .. }
@@ -213,10 +214,10 @@ impl Plan {
                     explicit,
                 });
             }
-            let inspect = match command.clip_scope() {
+            let inspect = match inner.clip_scope() {
                 ClipCommandScope::Unrelated => {
                     matches!(
-                        command.as_track(),
+                        inner.as_track(),
                         Some(
                             TrackCommand::RemoveTrack(_)
                                 | TrackCommand::RemoveTracks(_)
@@ -224,7 +225,7 @@ impl Plan {
                                 | TrackCommand::SetTempoPoint { .. }
                         )
                     ) || matches!(
-                        command.as_clip(),
+                        inner.as_clip(),
                         Some(
                             ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
                                 | ClipCommand::ImportPreparedSessionAudioClip { .. }
@@ -235,7 +236,7 @@ impl Plan {
                                 | ClipCommand::MoveSessionCell { .. }
                         )
                     ) || matches!(
-                        command.as_clip(),
+                        inner.as_clip(),
                         Some(ClipCommand::ImportExistingAudio { placement, .. })
                             if placement.may_replace_clips()
                     )

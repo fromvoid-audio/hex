@@ -504,6 +504,7 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
                     cancellation: &cancellation,
                     context: context(bounce_revision),
                     admission: sampler_export::Admission::default(),
+                    auto_color_group_tracks: false,
                 },
                 sink,
                 current,
@@ -698,6 +699,7 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
             cancellation: &cancellation,
             context: ctx(rev),
             admission: sampler_export::Admission::default(),
+            auto_color_group_tracks: false,
         },
         &mut sink,
         &mut current,
@@ -904,6 +906,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                 cancellation: &cancellation,
                 context: ctx(rev),
                 admission: sampler_export::Admission::default(),
+                auto_color_group_tracks: false,
             },
             &mut sink,
             &mut current,
@@ -1019,6 +1022,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                 cancellation: &cancellation,
                 context: ctx(rev),
                 admission: sampler_export::Admission::default(),
+                auto_color_group_tracks: false,
             },
             &mut sink,
             &mut current,
@@ -1067,5 +1071,183 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                 .is_some()
         );
         assert!(!audition.is_cancelled());
+    }
+}
+
+#[test]
+fn bounce_arrangement_respects_auto_color_group_tracks_setting() {
+    for resident in [false, true] {
+        let files = sampler_export::tests::Files::new(true);
+        let root = files.source().parent().unwrap();
+        let service = if resident {
+            let observed = Arc::new(Observed::default());
+            let playing = Arc::new(AtomicBool::new(false));
+            let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
+            Service::with_audio_sink_and_native_reservation(
+                16,
+                2_000_000,
+                Some(root.join("recovery/untitled.hex-journal")),
+                Box::new(FenceSink {
+                    inner: OfflineSink {
+                        observed,
+                        pending: None,
+                    },
+                    playing,
+                }),
+                crate::ResidentNativeReservation {
+                    storage: hex_engine::AudioStorageLedgerReservation {
+                        data_rows: 512,
+                        handle_rows: 128,
+                        root_rows: 128,
+                        max_retained_bytes: retained,
+                        max_construction_peak_bytes: retained
+                            + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                    },
+                    max_scan_frames: 2_000_000,
+                },
+            )
+            .unwrap()
+        } else {
+            Service::with_recovery(
+                48_000,
+                16,
+                2_000_000,
+                root.join("recovery/untitled.hex-journal"),
+            )
+            .unwrap()
+        };
+        let receive = || {
+            service
+                .events
+                .recv_timeout(crate::test_wait::HANG_BOUND)
+                .unwrap()
+        };
+        let _ = receive();
+        let submit = |request: Request| {
+            service.submit(request).unwrap();
+            let event = receive();
+            assert!(
+                event.error.is_none(),
+                "resident={resident}: {:?}",
+                event.error
+            );
+            event
+        };
+
+        let imported = submit(Request::Import(files.source().to_owned()));
+        let track_a = imported.state.project.tracks()[0].id();
+        let clip_a = imported.state.project.tracks()[0].clips()[0].id();
+        let clip_end = imported.state.project.tracks()[0].clips()[0].duration();
+
+        let grouped = submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track_a]).unwrap(),
+                name: "bus".into(),
+            },
+        )));
+        let Some(Created::Track(group)) = grouped.created else {
+            panic!("expected group");
+        };
+        submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTrackColor {
+                track: group,
+                color: hex_project::ElementColor::Cyan,
+            },
+        )));
+        let styled = submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTrackColor {
+                track: track_a,
+                color: hex_project::ElementColor::Amber,
+            },
+        )));
+
+        // Auto-color OFF: new-track clip bounce keeps source track color (Amber).
+        service.set_auto_color_group_tracks(false);
+        let bounce_off = submit(Request::BounceArrangement {
+            project_generation: 0,
+            revision: styled.state.revision,
+            target: hex_project::BounceTarget::Clips(vec![clip_a]),
+            in_place: false,
+            adoption: hex_project::BounceAdoption::NewTracks,
+            control: hex_export::ExportControl::default(),
+        });
+        let Some(Created::Clips {
+            first: clip_off, ..
+        }) = bounce_off.created
+        else {
+            panic!("expected bounced clip");
+        };
+        let track_off = bounce_off
+            .state
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == clip_off))
+            .unwrap();
+        assert_eq!(track_off.parent_group(), Some(group));
+        assert_eq!(track_off.color(), hex_project::ElementColor::Amber);
+
+        let undone = submit(Request::Undo);
+
+        // Auto-color ON: new-track clip bounce adopts parent group color (Cyan).
+        service.set_auto_color_group_tracks(true);
+        let bounce_on = submit(Request::BounceArrangement {
+            project_generation: 0,
+            revision: undone.state.revision,
+            target: hex_project::BounceTarget::Clips(vec![clip_a]),
+            in_place: false,
+            adoption: hex_project::BounceAdoption::NewTracks,
+            control: hex_export::ExportControl::default(),
+        });
+        let Some(Created::Clips { first: clip_on, .. }) = bounce_on.created else {
+            panic!("expected bounced clip");
+        };
+        let track_on = bounce_on
+            .state
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == clip_on))
+            .unwrap();
+        assert_eq!(track_on.parent_group(), Some(group));
+        assert_eq!(
+            track_on.color(),
+            hex_project::ElementColor::Cyan,
+            "resident={resident}: clip bounce should inherit group color when flag is enabled"
+        );
+
+        let undone_again = submit(Request::Undo);
+
+        // Auto-color ON: merged-range bounce inside group adopts parent group color (Cyan).
+        let merged_on = submit(Request::BounceArrangement {
+            project_generation: 0,
+            revision: undone_again.state.revision,
+            target: hex_project::BounceTarget::MergedRange {
+                range: hex_project::TimeRange::new(vec![track_a], 0, clip_end).unwrap(),
+                expand_groups: true,
+            },
+            in_place: false,
+            adoption: hex_project::BounceAdoption::NewTracksMutingSources,
+            control: hex_export::ExportControl::default(),
+        });
+        let Some(Created::Clips {
+            first: merged_clip, ..
+        }) = merged_on.created
+        else {
+            panic!("expected merged bounce clip");
+        };
+        let merged_track = merged_on
+            .state
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == merged_clip))
+            .unwrap();
+        assert_eq!(merged_track.parent_group(), Some(group));
+        assert_eq!(
+            merged_track.color(),
+            hex_project::ElementColor::Cyan,
+            "resident={resident}: merged bounce should inherit group color when flag is enabled"
+        );
     }
 }

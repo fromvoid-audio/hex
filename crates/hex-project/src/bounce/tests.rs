@@ -3818,3 +3818,175 @@ fn merged_range_inside_group_places_bounce_inside_common_group_after_last_select
     );
     assert!(editor.undo());
 }
+
+#[test]
+fn commit_arrangement_bounce_respects_auto_group_color_and_preserves_staging_invariants() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut tracks = Vec::new();
+    for (index, name) in ["a", "b"].into_iter().enumerate() {
+        editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: format!("auto-color-{index}.wav").into(),
+                sample_rate: 48_000,
+                frames: 400,
+            }))
+            .unwrap();
+        tracks.push(editor.project().tracks().last().unwrap().id());
+    }
+    let [a, b] = tracks.try_into().unwrap();
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[a, b]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected group");
+    };
+    editor
+        .execute(Command::from(crate::TrackCommand::SetTrackColor {
+            track: group,
+            color: crate::ElementColor::Cyan,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::SetTrackColor {
+            track: a,
+            color: crate::ElementColor::Amber,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::SetTrackColor {
+            track: b,
+            color: crate::ElementColor::Rose,
+        }))
+        .unwrap();
+
+    let clip_a = editor.project().track(a).unwrap().clips()[0].id();
+
+    // 1. New-track clip bounce: off keeps source track color, on adopts group color.
+    for (auto_color, expected_color, path) in [
+        (false, crate::ElementColor::Amber, "clip-off.wav"),
+        (true, crate::ElementColor::Cyan, "clip-on.wav"),
+    ] {
+        let target = BounceTarget::Clips(vec![clip_a]);
+        let plan = editor
+            .project()
+            .plan_arrangement_bounce(&target, false)
+            .unwrap();
+        let Created::Clips { first, .. } = editor
+            .execute(
+                Command::from(crate::ClipCommand::CommitArrangementBounce {
+                    target,
+                    in_place: false,
+                    adoption: BounceAdoption::NewTracks,
+                    files: vec![BounceFile {
+                        source: plan[0].source,
+                        track: plan[0].track,
+                        start: plan[0].start,
+                        frames: plan[0].end - plan[0].start,
+                        path: path.into(),
+                    }],
+                })
+                .with_auto_group_color(auto_color),
+            )
+            .unwrap()
+        else {
+            panic!("expected bounced clip");
+        };
+        let bounced_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == first))
+            .unwrap();
+        assert_eq!(bounced_track.parent_group(), Some(group));
+        assert_eq!(bounced_track.color(), expected_color);
+        assert!(editor.undo());
+    }
+
+    // 2. Merged-range bounce inside group adopts group color when enabled.
+    {
+        let target = BounceTarget::MergedRange {
+            range: TimeRange::new(vec![a, b], 0, 200).unwrap(),
+            expand_groups: true,
+        };
+        let plan = editor
+            .project()
+            .plan_arrangement_bounce(&target, false)
+            .unwrap();
+        let Created::Clips { first, .. } = editor
+            .execute(
+                Command::from(crate::ClipCommand::CommitArrangementBounce {
+                    target,
+                    in_place: false,
+                    adoption: BounceAdoption::NewTracksMutingSources,
+                    files: vec![BounceFile {
+                        source: plan[0].source,
+                        track: plan[0].track,
+                        start: plan[0].start,
+                        frames: plan[0].end - plan[0].start,
+                        path: "merged-on.wav".into(),
+                    }],
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap()
+        else {
+            panic!("expected merged bounce clip");
+        };
+        let bounced_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.clips().iter().any(|c| c.id() == first))
+            .unwrap();
+        assert_eq!(bounced_track.parent_group(), Some(group));
+        assert_eq!(bounced_track.color(), crate::ElementColor::Cyan);
+        assert!(editor.undo());
+    }
+
+    // 3. In-place bounce wrapped in WithAutoGroupColor keeps stopped_bounce,
+    // preserves the existing track color, and cleans up clip aliases.
+    editor
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![clip_a],
+        )))
+        .unwrap();
+    let alias_clip = editor.project().track(a).unwrap().clips()[1].id();
+    assert!(editor.project().clip_alias(clip_a).is_some());
+    assert!(editor.project().clip_alias(alias_clip).is_some());
+
+    let target = BounceTarget::Track(a);
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    editor
+        .execute(
+            Command::from(crate::ClipCommand::CommitArrangementBounce {
+                target,
+                in_place: true,
+                adoption: BounceAdoption::NewTracks,
+                files: vec![BounceFile {
+                    source: plan[0].source,
+                    track: plan[0].track,
+                    start: plan[0].start,
+                    frames: plan[0].end - plan[0].start,
+                    path: "in-place-on.wav".into(),
+                }],
+            })
+            .with_auto_group_color(true),
+        )
+        .unwrap();
+    assert!(
+        editor.next_history_requires_stopped_bounce(false),
+        "WithAutoGroupColor must preserve stopped_bounce staging flag"
+    );
+    assert_eq!(
+        editor.project().track(a).unwrap().color(),
+        crate::ElementColor::Amber
+    );
+    assert!(!editor.project().has_clip_aliases());
+}
