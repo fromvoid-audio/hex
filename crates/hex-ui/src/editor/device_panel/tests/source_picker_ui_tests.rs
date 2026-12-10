@@ -4101,7 +4101,7 @@ fn source_manager_edits_unassigned_operator_with_its_specialized_panel(cx: &mut 
         .debug_bounds(selector(format!("device-title-{}", device.value())))
         .unwrap();
     visual.simulate_click(title.center(), Modifiers::default());
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     settle(&editor, &mut visual, |view| {
         view.state
             .as_ref()

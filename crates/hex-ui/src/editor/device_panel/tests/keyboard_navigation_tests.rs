@@ -481,8 +481,8 @@ fn device_d_transfers_focus_to_new_copy_for_delete_bypass_fold_compare_and_prese
         assert!(!view.device_panel.collapsed.contains(&copy));
     });
 
-    // Select B (`.`) acts on the new copy immediately.
-    visual.simulate_keystrokes(".");
+    // Toggle A/B (`'`) acts on the new copy immediately.
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, |view| {
         settled(view)
             && view
