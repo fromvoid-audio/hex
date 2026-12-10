@@ -207,3 +207,115 @@ fn toggling_shared_source_updates_all_bindings_without_changing_identity() {
         );
     }
 }
+
+#[test]
+fn set_devices_bypass_updates_multiple_devices_atomically_with_single_undo_and_rejects_invalid() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "chain".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut devices = Vec::new();
+    for _ in 0..3 {
+        let Created::Device(id) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![])
+                    .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("device")
+        };
+        devices.push(id);
+    }
+
+    let Created::Device(removed) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![])
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            removed,
+        )))
+        .unwrap();
+
+    // Empty, duplicate, and missing-device batches must reject without partial mutation.
+    assert!(
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetDevicesBypass {
+                    devices: Vec::new(),
+                    bypassed: true,
+                },
+            ))
+            .is_err()
+    );
+    assert!(
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetDevicesBypass {
+                    devices: vec![devices[0], devices[0]],
+                    bypassed: true,
+                },
+            ))
+            .is_err()
+    );
+    assert!(
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetDevicesBypass {
+                    devices: vec![devices[0], removed],
+                    bypassed: true,
+                },
+            ))
+            .is_err()
+    );
+    assert!(
+        devices
+            .iter()
+            .all(|&id| !editor.project().device(id).unwrap().bypassed())
+    );
+
+    // Valid multi-device batch flips all 3 devices in one revision and one Undo step.
+    let before_rev = editor.history_revision();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetDevicesBypass {
+                devices: devices.clone(),
+                bypassed: true,
+            },
+        ))
+        .unwrap();
+    assert_eq!(editor.history_revision(), before_rev + 1);
+    assert!(
+        devices
+            .iter()
+            .all(|&id| editor.project().device(id).unwrap().bypassed())
+    );
+
+    assert!(editor.undo());
+    assert!(
+        devices
+            .iter()
+            .all(|&id| !editor.project().device(id).unwrap().bypassed())
+    );
+    assert!(editor.redo());
+    assert!(
+        devices
+            .iter()
+            .all(|&id| editor.project().device(id).unwrap().bypassed())
+    );
+}

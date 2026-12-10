@@ -206,6 +206,11 @@ pub enum DeviceCommand {
         device: DeviceId,
         bypassed: bool,
     },
+    /// Set bypass state on multiple existing devices as one atomic history edit.
+    SetDevicesBypass {
+        devices: Vec<DeviceId>,
+        bypassed: bool,
+    },
     /// Toggle the device's current canonical bypass state as one history edit.
     ToggleDeviceBypass {
         device: DeviceId,

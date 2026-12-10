@@ -31,7 +31,7 @@ pub(super) struct PendingKinds {
     clip_detail: bool,
     audio_events: bool,
     clip_loop: bool,
-    bypass: Option<hex_project::DeviceId>,
+    bypass: Option<u64>,
     mixer_edit: bool,
     modulation_depth: bool,
     clip_move: bool,
@@ -250,17 +250,7 @@ impl EditorView {
                 clip_detail: self.audio_detail.clip_controls.matches(request),
                 audio_events: self.pending_audio_events_matches(request),
                 clip_loop: self.pending_clip_loop_matches(request),
-                bypass: match request {
-                    Request::Edit(cmd) if self.pending_bypass_matches(request) => {
-                        match cmd.as_device() {
-                            Some(hex_project::DeviceCommand::ToggleDeviceBypass { device }) => {
-                                Some(*device)
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                },
+                bypass: self.pending_bypass_id(request),
                 mixer_edit: self.pending_mixer_edit_matches(request),
                 modulation_depth: self.pending_modulation_depth_matches(request),
                 clip_move: self.pending_clip_move_matches(request),
@@ -392,10 +382,8 @@ impl EditorView {
         if kinds.clip_loop {
             self.clip_loop_submitted();
         }
-        if let Some(device) = kinds.bypass {
-            self.bypass_submitted(&Request::Edit(hex_project::Command::from(
-                hex_project::DeviceCommand::ToggleDeviceBypass { device },
-            )));
+        if let Some(bypass_id) = kinds.bypass {
+            self.bypass_submitted_by_id(bypass_id);
         }
         if kinds.mixer_edit {
             self.mixer_edit_submitted();

@@ -142,6 +142,9 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         DeviceCommand::SetDeviceBypass { device, bypassed } => {
             describe!("set_device_bypass"; ["device" => device.value(), "bypassed" => bypassed]; omitted="")
         }
+        DeviceCommand::SetDevicesBypass { devices, bypassed } => {
+            describe!("set_devices_bypass"; ["count" => devices.len(), "bypassed" => bypassed]; omitted="devices")
+        }
         DeviceCommand::ToggleDeviceBypass { device } => {
             describe!("toggle_device_bypass"; ["device" => device.value()]; omitted="")
         }
