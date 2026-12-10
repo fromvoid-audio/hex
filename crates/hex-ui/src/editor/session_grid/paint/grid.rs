@@ -55,23 +55,26 @@ impl EditorView {
                     .pending_return_gain(generation, cx)
             })
             .or_else(|| pending_send.map(|(_, id)| id));
+        let column_width = self.console_column_width();
         let return_page = self.session_grid.console_returns.page(
             &state.project,
             generation,
-            available_width - TRACK_COLUMN_WIDTH - SCENE_HEADER_WIDTH - 12.0,
+            available_width - column_width - SCENE_HEADER_WIDTH - 12.0,
             pending_return,
         );
         let return_width = return_page.width();
-        let visible_columns = ((available_width - return_width - SCENE_HEADER_WIDTH - 12.0)
-            / TRACK_COLUMN_WIDTH)
-            .floor()
-            .max(1.0) as usize;
+        let viewport_width = (available_width - return_width - SCENE_HEADER_WIDTH - 12.0).max(0.0);
+        let visible_columns = (viewport_width / column_width).floor().max(1.0) as usize;
         self.session_grid.visible_columns = visible_columns;
         let indices = &self
             .timeline_nav
             .arrangement_focus
             .projection
             .console_indices;
+        let track_count = indices.len();
+        self.session_grid
+            .mixer_resize
+            .update_horizontal_bounds(viewport_width, track_count);
         if let Some(index) = pending_send.and_then(|(track, _)| {
             indices.iter().position(|&index| {
                 tracks
@@ -86,10 +89,20 @@ impl EditorView {
             );
             if index < range.start || index >= range.end {
                 self.session_grid.track_start = index.saturating_sub(visible_columns - 1);
+                self.session_grid.scroll_sub_px = 0.0;
             }
         }
-        let track_count = indices.len();
-        let page = self.session_track_page(&state.project, visible_columns);
+        self.clamp_console_horizontal_scroll();
+        let scroll_sub_px = self.session_grid.scroll_sub_px;
+        let max_render = track_count
+            .saturating_sub(self.session_grid.track_start)
+            .max(visible_columns);
+        let render_columns = ((viewport_width + scroll_sub_px) / column_width)
+            .ceil()
+            .max(visible_columns as f32) as usize;
+        let page_columns = render_columns.min(max_render).max(1);
+        self.session_grid.rendered_columns = page_columns;
+        let page = self.session_track_page(&state.project, page_columns);
         let column_start = page.range.start;
         let next_track = page.next;
         let frame = ColumnFrame::capture(self, window, revision);
@@ -103,6 +116,8 @@ impl EditorView {
             transport_playing,
             stroke: 1.0 / window.scale_factor().max(1.0),
             return_width,
+            column_width,
+            scroll_sub_px,
         };
         let active_theme = theme::ActiveTheme::get(cx);
         let header = div()
@@ -111,6 +126,7 @@ impl EditorView {
             .h(px(TRACK_HEADER_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
             .border_b_1()
             .border_color(rgb(theme::color_in(
                 active_theme,
@@ -130,18 +146,18 @@ impl EditorView {
                         let track = match column {
                             Ok(track) => track,
                             Err(TrackProposal::Device { .. }) => {
-                                return self.proposed_session_track(TRACK_COLUMN_WIDTH, cx);
+                                return self.proposed_session_track(column_width, cx);
                             }
                             Err(TrackProposal::AudioImport(row)) => {
                                 return self
-                                    .import_header(row, TRACK_COLUMN_WIDTH, active_theme)
+                                    .import_header(row, column_width, active_theme)
                                     .id(("pending-import", row));
                             }
                             Err(TrackProposal::Empty(id)) => {
                                 return self.proposed_session_empty_track(
                                     active_theme,
                                     id,
-                                    TRACK_COLUMN_WIDTH,
+                                    column_width,
                                 );
                             }
                         };
@@ -250,7 +266,7 @@ impl EditorView {
                                     },
                                 ),
                             )
-                            .w(px(TRACK_COLUMN_WIDTH))
+                            .w(px(column_width))
                             .pt(px(if band_height > 0.0 {
                                 band_height + 4.0
                             } else {
@@ -368,14 +384,19 @@ impl EditorView {
                             ))
                             .children([self.focal_header_slot_or_inline(track_id, active_theme)]);
                         let header = self.device_drop_header(track_id, header, cx);
-                        header.child(self.console_column_edge(
-                            Some(track_id),
-                            SessionSceneTarget::Insert { before: None },
-                            frame,
-                            true,
-                            format!("console-column-header-before-{}", track_id.value()),
-                            cx,
-                        ))
+                        header
+                            .child(self.console_column_edge(
+                                Some(track_id),
+                                SessionSceneTarget::Insert { before: None },
+                                frame,
+                                true,
+                                format!("console-column-header-before-{}", track_id.value()),
+                                cx,
+                            ))
+                            .child(self.console_column_resize_handle(
+                                format!("console-column-resize-{}", track_id.value()),
+                                cx,
+                            ))
                     }),
             )
             .child(
@@ -408,7 +429,8 @@ impl EditorView {
         .child(self.console_reorder_layer(
             page.clone(),
             frame,
-            TRACK_COLUMN_WIDTH,
+            column_width,
+            scroll_sub_px,
             SCENE_HEADER_WIDTH + return_width,
             cx,
         ));
@@ -443,11 +465,25 @@ impl EditorView {
             return_page.range.len(),
             cx,
         );
+        let horizontal_scrollbar =
+            self.console_horizontal_scrollbar(return_width, SCENE_HEADER_WIDTH, cx);
+        let scrollbar_height = if horizontal_scrollbar.is_some() {
+            hex_ui_model::console_mixer_layout::HORIZONTAL_SCROLLBAR_HEIGHT
+        } else {
+            0.0
+        };
         self.session_grid.mixer_resize.update_max_height(
             measured_body_height,
             TRACK_HEADER_HEIGHT,
-            sections_above,
+            sections_above + scrollbar_height,
         );
+        let fader_height = self.console_mixer_fader_height();
+        let mixer_total_height = sections_above
+            + hex_ui_model::console_mixer_layout::RESIZE_HANDLE_HEIGHT
+            + fader_height
+            + scrollbar_height;
+        let pan_entity = cx.entity();
+        let pinned_right_width = return_width + SCENE_HEADER_WIDTH;
         let body = div()
             .relative()
             .flex_1()
@@ -468,7 +504,107 @@ impl EditorView {
                             cx.defer(move |cx| cx.notify(view));
                         }
                     },
-                    |_, _, _, _| (),
+                    move |bounds, _, window, _| {
+                        let tracks_right = bounds.right() - px(pinned_right_width.max(0.0));
+                        let header_bottom = bounds.top() + px(TRACK_HEADER_HEIGHT);
+                        let mixer_top = bounds.bottom() - px(mixer_total_height);
+                        let wheel_entity = pan_entity.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::ScrollWheelEvent, phase, _, cx| {
+                                if !phase.capture()
+                                    || !bounds.contains(&event.position)
+                                    || event.position.x >= tracks_right
+                                {
+                                    return;
+                                }
+                                let delta = event.delta.pixel_delta(px(36.0));
+                                let dx = f32::from(delta.x);
+                                let dy = f32::from(delta.y);
+                                let over_scene_rows = event.position.y > header_bottom
+                                    && event.position.y < mixer_top;
+                                let horizontal = if event.modifiers.shift && dy.abs() >= dx.abs() {
+                                    -dy
+                                } else if dx.abs() > dy.abs() && dx != 0.0 {
+                                    -dx
+                                } else if !over_scene_rows && dy != 0.0 {
+                                    -dy
+                                } else {
+                                    0.0
+                                };
+                                if horizontal == 0.0 || !horizontal.is_finite() {
+                                    return;
+                                }
+                                let scrolled = wheel_entity.update(cx, |view, cx| {
+                                    view.scroll_console_horizontal_by(horizontal, cx)
+                                });
+                                if scrolled {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
+                        let down_entity = pan_entity.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                                if !phase.capture()
+                                    || event.button != gpui::MouseButton::Middle
+                                    || !bounds.contains(&event.position)
+                                    || event.position.x >= tracks_right
+                                {
+                                    return;
+                                }
+                                let started = down_entity.update(cx, |view, cx| {
+                                    view.begin_console_horizontal_pan(
+                                        f32::from(event.position.x),
+                                        window,
+                                        cx,
+                                    )
+                                });
+                                if started {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
+                        let move_entity = pan_entity.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                                if !phase.capture()
+                                    || !move_entity.read(cx).session_grid.mixer_resize.pan_active()
+                                {
+                                    return;
+                                }
+                                if event.pressed_button != Some(gpui::MouseButton::Middle) {
+                                    move_entity.update(cx, |view, cx| {
+                                        view.finish_console_horizontal_pan(cx);
+                                    });
+                                    return;
+                                }
+                                let moved = move_entity.update(cx, |view, cx| {
+                                    view.update_console_horizontal_pan(
+                                        f32::from(event.position.x),
+                                        window,
+                                        cx,
+                                    )
+                                });
+                                if moved {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
+                        let up_entity = pan_entity.clone();
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                            if !phase.capture()
+                                || event.button != gpui::MouseButton::Middle
+                                || !up_entity.read(cx).session_grid.mixer_resize.pan_active()
+                            {
+                                return;
+                            }
+                            let finished = up_entity
+                                .update(cx, |view, cx| view.finish_console_horizontal_pan(cx));
+                            if finished {
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
                 )
                 .absolute()
                 .inset_0(),
@@ -492,18 +628,22 @@ impl EditorView {
             )
             .child(self.console_mixer_row(
                 &page,
-                TRACK_COLUMN_WIDTH,
-                SCENE_HEADER_WIDTH,
+                crate::editor::console_mixer::ConsoleMixerLayout {
+                    column_width,
+                    scroll_sub_px,
+                    scene_width: SCENE_HEADER_WIDTH,
+                },
                 &return_page,
                 timeline,
                 cx,
             ))
+            .children(horizontal_scrollbar)
             .children(self.console_return_bank(
                 &return_page,
                 frame,
                 SCENE_HEADER_WIDTH,
-                timeline.mixer_show_io,
-                timeline.mixer_show_sends,
+                timeline,
+                scrollbar_height,
                 cx,
             ));
         div()

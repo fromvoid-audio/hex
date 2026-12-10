@@ -21,7 +21,6 @@ use hex_project::{
 use hex_session::{import_batch::ConsoleDestination, service::Request};
 use std::sync::Arc;
 
-const TRACK_COLUMN_WIDTH: f32 = 148.0;
 pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 26.0;
 const SCENE_ROW_HEIGHT: f32 = 31.0;
 // Shared by the pinned Return bank so scene and mixer columns stay aligned.
@@ -161,6 +160,8 @@ struct SessionRowContext {
     transport_playing: bool,
     stroke: f32,
     return_width: f32,
+    column_width: f32,
+    scroll_sub_px: f32,
 }
 
 #[derive(Clone, Copy)]

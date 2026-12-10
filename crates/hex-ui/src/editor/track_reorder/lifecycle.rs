@@ -245,6 +245,7 @@ impl EditorView {
         }
         self.tracks.reorder.painted_gap = None;
         self.session_grid.track_start = next;
+        self.session_grid.scroll_sub_px = 0.0;
         true
     }
 

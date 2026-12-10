@@ -36,6 +36,8 @@ impl EditorView {
         page: &TrackPage,
         frame: ColumnFrame,
         return_width: f32,
+        column_width: f32,
+        scroll_sub_px: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -44,6 +46,7 @@ impl EditorView {
             .h(px(SCENE_ROW_HEIGHT))
             .flex()
             .flex_shrink_0()
+            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
             .border_b_1()
             .border_color(rgb(theme::color_in(
                 active_theme,
@@ -52,7 +55,7 @@ impl EditorView {
         if let Some(state) = self.state.as_ref() {
             for column in page.displayed_columns() {
                 let Some(column) = column else {
-                    row = row.child(pending_device_column(active_theme, TRACK_COLUMN_WIDTH));
+                    row = row.child(pending_device_column(active_theme, column_width));
                     continue;
                 };
                 let Some(track) = state
@@ -68,7 +71,7 @@ impl EditorView {
                     .id(("console-append-track", id.value()))
                     .relative()
                     .debug_selector(move || format!("console-append-track-{}", id.value()))
-                    .w(px(TRACK_COLUMN_WIDTH))
+                    .w(px(column_width))
                     .h(px(SCENE_ROW_HEIGHT))
                     .flex_shrink_0()
                     .border_l_1()

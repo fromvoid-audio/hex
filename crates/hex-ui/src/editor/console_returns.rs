@@ -40,7 +40,7 @@ impl Page {
             .end
             .min(self.total.saturating_sub(self.range.len()))
     }
-    fn paged(&self) -> bool {
+    pub(super) fn paged(&self) -> bool {
         self.total > self.range.len()
     }
 }
@@ -171,7 +171,7 @@ impl EditorView {
             return None;
         }
         let active_theme = theme::ActiveTheme::get(cx);
-        let mut row = div().flex().items_center().gap(px(2.0));
+        let mut row = div().flex().items_center().gap(px(1.0)).flex_shrink_0();
         for (previous, glyph, title, selector, destination, enabled) in [
             (
                 true,
@@ -193,7 +193,7 @@ impl EditorView {
             let captured = page.clone();
             row = row.child(
                 button(active_theme, glyph, title, (selector, 0))
-                    .size(px(18.0))
+                    .size(px(16.0))
                     .opacity(if enabled { 1.0 } else { 0.4 })
                     .debug_selector(move || {
                         if previous {
@@ -224,16 +224,17 @@ impl EditorView {
         page: &Page,
         frame: ColumnFrame,
         scene_width: f32,
-        show_io: bool,
-        mixer_show_sends: bool,
+        timeline: &super::surface_views::TimelineSurfaceState,
+        scrollbar_height: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         if page.range.is_empty() {
             return None;
         }
         let state = self.state.clone()?;
+        let show_io = timeline.mixer_show_io;
         let show_sends =
-            self.console_mixer_shows_sends_with(mixer_show_sends, page.range.len(), cx);
+            self.console_mixer_shows_sends_with(timeline.mixer_show_sends, page.range.len(), cx);
         let fader_height = self.console_mixer_fader_height();
         let meter_height = hex_ui_model::console_mixer_layout::meter_travel_height(fader_height);
         let active_theme = theme::ActiveTheme::get(cx);
@@ -513,7 +514,19 @@ impl EditorView {
                     active_theme,
                     theme::PaletteRole::Background,
                 )))
-                .child(columns),
+                .child(columns)
+                .when(scrollbar_height > 0.0, |bank| {
+                    bank.child(
+                        div()
+                            .w_full()
+                            .h(px(scrollbar_height))
+                            .flex_shrink_0()
+                            .border_t_1()
+                            .border_l_1()
+                            .border_color(rgb(border))
+                            .bg(rgb(surface)),
+                    )
+                }),
         )
     }
 }

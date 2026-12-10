@@ -418,6 +418,7 @@ impl EditorView {
                 || index >= self.session_grid.track_start.saturating_add(page_size)
             {
                 self.session_grid.track_start = index / page_size * page_size;
+                self.session_grid.scroll_sub_px = 0.0;
             }
         }
         if let Some(index) = scene_index {
@@ -456,8 +457,10 @@ impl EditorView {
         );
         if index < range.start {
             self.session_grid.track_start = index;
+            self.session_grid.scroll_sub_px = 0.0;
         } else if index >= range.end {
             self.session_grid.track_start = index.saturating_sub(columns - 1);
+            self.session_grid.scroll_sub_px = 0.0;
         }
     }
 
