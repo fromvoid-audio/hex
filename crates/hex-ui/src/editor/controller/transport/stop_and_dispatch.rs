@@ -262,10 +262,26 @@ impl EditorView {
         self.audio_pub.latency_waiting_notified = None;
         self.clear_latency_waiting();
         self.midi_editor.step.cancel_pending();
+        // The worker is preparing this document's first VST3 graph. A Stop
+        // with no running or admitted Play only has editor intent to clear.
+        // Sending an output-wide Stop here can revoke the staged endpoints.
+        let awaiting_initial_vst3_graph = self.audio_pub.applied_project_revision.is_none()
+            && self.has_resident_vst3()
+            && !self.desired_playing(false)
+            && self.audio.as_ref().is_some_and(|audio| {
+                audio.control.worker_owns_graph_publication()
+                    && audio.control.status().is_some_and(|status| {
+                        !status.playing.load(Acquire)
+                            && !status.device_fault.load(Acquire)
+                            && !status.render_fault.load(Acquire)
+                            && !status.shutdown_complete.load(Acquire)
+                    })
+            });
+        let stop_graph = stop_output && !awaiting_initial_vst3_graph;
         // Stop explicitly discards voice histories. A previously refused edit
         // or restoration can now install the canonical sound without inheriting
         // an incompatible preview's history. Keep construction on the worker.
-        let can_restore = stop_output
+        let can_restore = stop_graph
             && self.audio_pub.stopped_playback_restore.is_none()
             && !self.edit_pending_for_stopped_restore()
             && self.device_panel.gesture.snapshot().is_none()
@@ -319,7 +335,7 @@ impl EditorView {
             )
         });
         // Publish the MIDI finish intent before any input prefix is revoked.
-        if stop_output
+        if stop_graph
             && !restore_owns_stopped_output
             && let Some(audio) = &self.audio
         {
@@ -356,7 +372,7 @@ impl EditorView {
             self.recover_audio_at(0);
         } else if restore && !self.update_preparing() {
             self.queue_stopped_playback_restore();
-        } else if stop_output
+        } else if stop_graph
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()
             && (self.has_resident_vst3() || self.has_live_vst3_for_restore())

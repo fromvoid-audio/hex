@@ -29,6 +29,7 @@ impl EditorView {
             return false;
         };
         let mut visible_change = false;
+        let restoring = self.audio_pub.stopped_playback_restore.is_some();
         let applied = audio
             .control
             .status()
@@ -288,6 +289,15 @@ impl EditorView {
                 &mut self.audio_pub.audible_playback,
                 source,
             );
+        }
+        if restoring
+            && self.audio_pub.stopped_playback_restore.is_none()
+            && matches!(
+                self.status.as_str(),
+                "stopped · restoring current sound" | "restoring stopped playback"
+            )
+        {
+            visible_change |= replace_status(&mut self.status, "stopped");
         }
         visible_change |= clear_applied_submitted_audio_status(&mut self.status, applied);
         if let Some((revision, _)) = rejected_revision {

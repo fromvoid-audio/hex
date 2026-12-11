@@ -80,7 +80,8 @@ DEV_ALLOWED = {
     # Actual Session -> native adapter fixtures, never a production editor model.
     'hex-native-audio': {'hex-devices', 'hex-live-input', 'hex-midi', 'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
     # Rendered GPUI UI, stream-export, and opt-in VST3 integration fixtures.
-    'hex-desktop': {'hex-devices', 'hex-engine', 'hex-export', 'hex-live-input', 'hex-media', 'hex-plugin-catalog', 'hex-preferences', 'hex-project', 'hex-session', 'hex-stream', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
+    # The VST3 target includes the native adapter's test source and its event contract.
+    'hex-desktop': {'hex-devices', 'hex-editor-backend', 'hex-engine', 'hex-export', 'hex-live-input', 'hex-media', 'hex-plugin-catalog', 'hex-preferences', 'hex-project', 'hex-session', 'hex-stream', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
     'hex-stream': {'hex-devices'},
     # Actual provider/pair callback allocation probes; never a production edge.
     'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-device-packages', 'hex-plugin-worker', 'hex-plugin-state'},
