@@ -275,7 +275,7 @@ impl EditorView {
             row = row.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()));
         }
         if entry.kind == EntryKind::Directory && !self.browser_place_unavailable() {
-            row = Self::file_move_target(row, path.clone(), cx);
+            row = Self::file_drop_target(row, path.clone(), cx);
             let payload = self.browser_folder_drag(path.clone(), name);
             row = row.on_drag(payload, |payload, _, _, cx| {
                 cx.new(|_| folder_places::FolderGhost(payload.label.clone()))

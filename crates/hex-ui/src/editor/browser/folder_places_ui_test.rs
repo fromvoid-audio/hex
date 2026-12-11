@@ -11,7 +11,7 @@ fn settle(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
             view.state.is_some()
                 && !view.browser.preferences_loading
                 && !view.browser.loading
-                && !view.browser.file_move_pending
+                && !view.browser.file_transfer_pending
                 && !view.browser.folder_bookmark_pending
                 && !view.browser.places_save_in_flight
                 && view.browser.pending_places_save.is_none()
@@ -268,6 +268,94 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
         );
         assert!(view.browser.active_audio_drag.is_none());
     });
+}
+
+#[gpui::test]
+fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut TestAppContext) {
+    use hex_project::{ClipCommand, Command, Created, Editor, Project};
+    use hex_session::service::Request;
+
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let source = samples.join("file.wav");
+    let bytes = super::ui_test::mono_pcm_wav(96_000);
+    std::fs::write(&source, &bytes).unwrap();
+
+    let mut document = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let Created::Imported { clip, .. } = document
+        .execute(Command::from(ClipCommand::ImportPreparedAudioTrackAt {
+            name: "kit".into(),
+            before_track: None,
+            start: 0,
+            path: "samples/file.wav".into(),
+            source_sample_rate: 48_000,
+            source_frames: 96_000,
+            playback_frames: 96_000,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        }))
+        .unwrap()
+    else {
+        panic!("fixture must create a sample clip");
+    };
+    let project_path = environment.root().join("set.hex");
+    hex_storage::save_new(&project_path, document.project()).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, _| {
+        assert!(view.enqueue(Request::Open(project_path.clone())));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |view, _| {
+            view.state
+                .as_ref()
+                .and_then(|state| state.document_path.as_ref())
+                == Some(&project_path)
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fixture project did not open"
+        );
+    }
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+    });
+    settle_catalog(&editor, visual);
+    let before = editor.read_with(visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        (state.revision, Arc::clone(&state.project))
+    });
+    let selector = Box::leak(format!("clip-drag-surface-{}", clip.value()).into_boxed_str());
+    for (selector_target, copied) in [
+        ("browser-entry-0", samples.join("outer/file.wav")),
+        ("browser-place-0", samples.join("file 2.wav")),
+    ] {
+        let from = visual.debug_bounds(selector).unwrap().center();
+        let target = visual.debug_bounds(selector_target).unwrap().center();
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            from + point(px(12.0), px(0.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(visual, |view, _| {
+            assert!(view.interaction.active_clip_drag.is_some());
+        });
+        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        settle_catalog(&editor, visual);
+        assert_eq!(std::fs::read(copied).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        editor.read_with(visual, |view, _| {
+            assert!(view.interaction.active_clip_drag.is_none());
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(state.revision, before.0);
+            assert_eq!(state.project, before.1);
+        });
+    }
 }
 
 #[cfg(unix)]

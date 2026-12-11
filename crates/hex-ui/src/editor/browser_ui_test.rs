@@ -31,7 +31,7 @@ impl Drop for PreferencesTestDirectory {
     }
 }
 
-fn mono_pcm_wav(frame_count: usize) -> Vec<u8> {
+pub(super) fn mono_pcm_wav(frame_count: usize) -> Vec<u8> {
     let samples = vec![4_000_i16; frame_count];
     let data = samples
         .iter()

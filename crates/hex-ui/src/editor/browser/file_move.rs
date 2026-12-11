@@ -1,6 +1,6 @@
-//! Filesystem drop targets share the audio drag used by arrangement and sampler.
+//! Browser folders accept browser file moves and copies of Arrangement samples.
 use super::*;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// Files without an audio-placement gesture use this browser-only payload.
 #[derive(Clone)]
@@ -20,7 +20,7 @@ impl gpui::Render for FileDrag {
 }
 
 impl EditorView {
-    pub(super) fn file_move_target(
+    pub(super) fn file_drop_target(
         row: gpui::Stateful<Div>,
         directory: PathBuf,
         cx: &Context<Self>,
@@ -28,8 +28,15 @@ impl EditorView {
         let entity = cx.entity();
         let target = directory.clone();
         let audio_target = directory.clone();
+        let copy_target = directory.clone();
         row.can_drop(move |payload, window, cx| {
             let view = entity.read(cx);
+            if view.browser.file_transfer_pending {
+                return false;
+            }
+            if let Some(clip) = payload.downcast_ref::<drag::ClipDrag>() {
+                return view.can_collect_arrangement_sample(clip);
+            }
             let (source, generation) = if let Some(audio) =
                 payload.downcast_ref::<drag::BrowserAudioDrag>()
             {
@@ -49,7 +56,6 @@ impl EditorView {
                 return false;
             };
             !window.modifiers().alt
-                && !view.browser.file_move_pending
                 && view.browser.samples.loaded
                 && generation == Some(view.browser.scan_generation())
                 && source.parent() != Some(target.as_path())
@@ -60,6 +66,12 @@ impl EditorView {
         .drag_over::<drag::BrowserAudioDrag>(|style, _, _, cx| {
             style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
         })
+        .drag_over::<drag::ClipDrag>(|style, _, _, cx| {
+            style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
+        })
+        .on_drop(cx.listener(move |view, clip: &drag::ClipDrag, _, cx| {
+            view.collect_arrangement_samples(clip, &copy_target, cx);
+        }))
         .on_drop(
             cx.listener(move |view, audio: &drag::BrowserAudioDrag, _, cx| {
                 view.clear_browser_audio_drag(audio);
@@ -71,19 +83,129 @@ impl EditorView {
         }))
     }
 
+    fn can_collect_arrangement_sample(&self, clip: &drag::ClipDrag) -> bool {
+        self.mode == EditorMode::Arrangement
+            && matches!(clip.position, drag::ClipPosition::Audio { .. })
+            && self
+                .interaction
+                .active_clip_drag
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(&active.group, &clip.group))
+    }
+
+    fn collect_arrangement_samples(
+        &mut self,
+        clip: &drag::ClipDrag,
+        directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        if self.browser.file_transfer_pending
+            || !self.can_collect_arrangement_sample(clip)
+            || !self.drag_start_is_current(clip)
+            || !self.browser_has_drop_directory(directory, &self.browser_visible_entries(cx))
+        {
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let project_folder = state.document_path.as_deref().and_then(Path::parent);
+        let sources: BTreeSet<_> = clip
+            .group
+            .borrow()
+            .ids
+            .iter()
+            .filter_map(|&id| {
+                let sample = state.project.clip(id)?;
+                let path = state.project.asset(sample.asset())?.path();
+                if path.is_absolute() {
+                    Some(path.to_owned())
+                } else {
+                    Some(project_folder?.join(path))
+                }
+            })
+            .collect();
+        self.retire_active_clip_drag();
+        if sources.is_empty() {
+            self.browser.tree.status = Some("sample source is unavailable".into());
+            cx.notify();
+            return;
+        }
+
+        self.browser.file_transfer_pending = true;
+        let directory = directory.to_owned();
+        #[cfg(test)]
+        let environment = Arc::clone(&self.test_environment);
+        cx.spawn(async move |this, cx| {
+            let (copied, failure) = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(test)]
+                    let _environment = environment;
+                    let mut copied = 0;
+                    let mut failure = None;
+                    for source in sources {
+                        match hex_library::file_copy::copy_sample(&source, &directory) {
+                            Ok(_) => copied += 1,
+                            Err(error) => {
+                                failure.get_or_insert_with(|| {
+                                    format!(
+                                        "{} · {}",
+                                        hex_session::service::text::verbatim(
+                                            source
+                                                .file_name()
+                                                .unwrap_or_default()
+                                                .to_string_lossy(),
+                                        ),
+                                        error.to_string().to_lowercase()
+                                    )
+                                });
+                            }
+                        }
+                    }
+                    (copied, failure)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.browser.file_transfer_pending = false;
+                if copied > 0 {
+                    view.refresh_browser_tree(cx);
+                    view.status = if copied == 1 {
+                        "copied 1 sample".into()
+                    } else {
+                        format!("copied {copied} samples")
+                    };
+                }
+                if let Some(reason) = failure {
+                    view.browser.tree.status = Some(format!("could not copy sample · {reason}"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn browser_has_drop_directory(
+        &self,
+        directory: &Path,
+        entries: &[hex_library::LibraryEntry],
+    ) -> bool {
+        self.browser
+            .places
+            .iter()
+            .any(|place| place == directory && self.browser_place_visible(place))
+            || entries
+                .iter()
+                .any(|entry| entry.path == directory && entry.kind == EntryKind::Directory)
+    }
+
     fn move_browser_file(&mut self, source: &Path, directory: &Path, cx: &mut Context<Self>) {
         let entries = self.browser_visible_entries(cx);
         if !entries
             .iter()
             .any(|entry| entry.path == source && entry.kind != EntryKind::Directory)
-            || !(self
-                .browser
-                .places
-                .iter()
-                .any(|place| place == directory && self.browser_place_visible(place))
-                || entries
-                    .iter()
-                    .any(|entry| entry.path == directory && entry.kind == EntryKind::Directory))
+            || !self.browser_has_drop_directory(directory, &entries)
         {
             return;
         }
@@ -92,7 +214,7 @@ impl EditorView {
             .state
             .as_ref()
             .and_then(|state| state.document_path.clone());
-        self.browser.file_move_pending = true;
+        self.browser.file_transfer_pending = true;
         let source = source.to_owned();
         let directory = directory.to_owned();
         #[cfg(test)]
@@ -117,7 +239,7 @@ impl EditorView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.browser.file_move_pending = false;
+                view.browser.file_transfer_pending = false;
                 match result {
                     Ok(destination) => {
                         if hex_library::is_supported_audio_extension(source.extension()) {
