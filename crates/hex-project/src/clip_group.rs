@@ -68,6 +68,23 @@ pub(crate) fn place_batch(
     Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy, cuts)?.created)
 }
 
+/// Clear the audio span covered by a render while preserving the original
+/// fade clock of the surrounding fragments. Track automation stays in place.
+pub(crate) fn clear_rendered_range(
+    project: &mut Project,
+    track: TrackId,
+    start: u64,
+    end: u64,
+) -> Result<(), Invalid> {
+    batch::apply_with_cuts(
+        project,
+        Vec::new(),
+        batch::Mode::ReplaceRenderedRange,
+        &[(track, start, end)],
+    )?;
+    Ok(())
+}
+
 /// Linked placements keep their source payload. A drag also protects every original.
 pub(crate) fn place_linked_copy(
     project: &mut Project,

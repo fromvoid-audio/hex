@@ -361,13 +361,7 @@ fn adopt_rendered_clip(
         .ok_or(Invalid("audio consolidation source missing"))?
         .clone();
     if delete_range {
-        project.apply(Command::from(
-            crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
-                crate::ClipCommand::DeleteTimeRange {
-                    range: TimeRange::new(vec![item.track], item.start, item.end)?,
-                },
-            ))),
-        ))?;
+        crate::clip_group::clear_rendered_range(project, item.track, item.start, item.end)?;
     } else {
         for id in item.clips {
             project.apply(Command::from(crate::ClipCommand::RemoveClip(id)))?;
