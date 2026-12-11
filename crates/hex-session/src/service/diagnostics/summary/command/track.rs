@@ -212,6 +212,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::ToggleMainProcessingBypass => {
             describe!("toggle_main_processing_bypass"; []; omitted="")
         }
+        TrackCommand::ToggleMainMono => {
+            describe!("toggle_main_mono"; []; omitted="")
+        }
         TrackCommand::ToggleSolo { track, exclusive } => {
             describe!("toggle_solo"; ["track" => track.value(), "exclusive" => exclusive]; omitted="")
         }

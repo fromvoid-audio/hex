@@ -319,6 +319,7 @@ impl Project {
                 ids
             },
             main_processing_bypassed: self.main_processing_bypassed,
+            main_mono: self.main_mono,
             mark_types: self
                 .mark_types()
                 .iter()

@@ -381,6 +381,28 @@ pub(super) fn processing_bypass_button_colors(
     }
 }
 
+/// Resolve `(background, foreground, border)` for the Main track mono-sum
+/// (`mono`) toggle button.
+///
+/// Uses a distinct cyan highlight when active so mono monitoring stands apart
+/// from the adjacent amber `fx` bypass button; stays neutral when stereo.
+pub(super) fn main_mono_button_colors(
+    theme: impl theme::ThemeSource,
+    mono: bool,
+) -> (u32, u32, u32) {
+    let theme = theme.active_theme();
+    let default_border = theme::control_style(theme).border;
+    if mono {
+        let bg = theme::element_colors(theme, hex_project::ElementColor::Cyan).accent;
+        let fg = theme::readable_text(bg, theme::color_in(theme, theme::PaletteRole::Surface));
+        (bg, fg, bg)
+    } else {
+        let bg = theme::color_in(theme, theme::PaletteRole::Raised);
+        let fg = theme::color_in(theme, theme::PaletteRole::Muted);
+        (bg, fg, default_border)
+    }
+}
+
 fn automated(track: &Track) -> bool {
     !track.gain_envelope().is_empty() || !track.gain_lane().spans().is_empty()
 }

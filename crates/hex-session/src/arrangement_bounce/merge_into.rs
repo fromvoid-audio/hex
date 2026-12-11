@@ -294,6 +294,7 @@ pub(super) fn isolate_merge_sources(
         .processing_bypassed_tracks
         .retain(|track| kept.contains(track));
     snapshot.main_processing_bypassed = false;
+    snapshot.main_mono = false;
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
     if key_only.is_empty() {

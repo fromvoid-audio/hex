@@ -454,25 +454,43 @@ impl Project {
 
 /// Validated post-sum master stage, reusable by other track-source mixes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PreparedMasterGain(f32);
+pub struct PreparedMasterGain {
+    gain: f32,
+    mono: bool,
+}
 impl PreparedMasterGain {
     pub fn new(gain: f32) -> Result<Self, Invalid> {
+        Self::with_mono(gain, false)
+    }
+
+    pub fn with_mono(gain: f32, mono: bool) -> Result<Self, Invalid> {
         if !gain.is_finite() || !(0.0..=2.0).contains(&gain) {
             return Err(Invalid("master gain must be finite and within 0..2"));
         }
-        Ok(Self(gain))
+        Ok(Self { gain, mono })
     }
 
     pub fn value(self) -> f32 {
-        self.0
+        self.gain
+    }
+
+    pub fn mono(self) -> bool {
+        self.mono
     }
 
     /// Apply after all track contributions have been accumulated.
     pub fn apply(self, output: &mut [Frame]) {
-        if self.0 != 1.0 {
+        if self.mono {
+            let scale = 0.5 * self.gain;
             for frame in output {
-                frame[0] *= self.0;
-                frame[1] *= self.0;
+                let sum = (frame[0] + frame[1]) * scale;
+                frame[0] = sum;
+                frame[1] = sum;
+            }
+        } else if self.gain != 1.0 {
+            for frame in output {
+                frame[0] *= self.gain;
+                frame[1] *= self.gain;
             }
         }
     }
@@ -503,5 +521,112 @@ mod tests {
         assert!(PreparedMasterGain::new(-0.1).is_err());
         assert!(PreparedMasterGain::new(2.5).is_err());
         assert!(PreparedMasterGain::new(f32::NAN).is_err());
+    }
+
+    #[test]
+    fn main_mono_sums_stereo_frames_and_prepares_incrementally() {
+        use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+        use hex_project::{
+            BeatTime, Command, Created, Editor, Project as SourceProject, TrackCommand,
+        };
+        use std::collections::BTreeMap;
+
+        // Direct post-sum stage: stereo -> 0.5*(L+R)*gain, unity on mono, zero on anti-phase.
+        let mut frames = [[1.0, 0.0], [0.5, 0.5], [0.8, -0.8]];
+        PreparedMasterGain::with_mono(0.5, true)
+            .unwrap()
+            .apply(&mut frames);
+        assert_eq!(frames, [[0.25, 0.25], [0.25, 0.25], [0.0, 0.0]]);
+
+        // End-to-end playback with hard-left panned instrument + incremental MixerOnly toggle.
+        let mut editor = Editor::new(SourceProject::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "left".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        editor
+            .execute(Command::from(TrackCommand::Balance {
+                track,
+                balance: -1.0,
+            }))
+            .unwrap();
+        let Created::Clip(clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                pitch: 60,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(1).unwrap(),
+                velocity: 100,
+                channel: 0,
+            }))
+            .unwrap();
+
+        let render = |revision: Arc<PreparedRevision>| {
+            let mut playback = SessionPlayback::new(revision).unwrap();
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            let mut out = [[0.0_f32; 2]; 128];
+            playback.render(&mut out).unwrap();
+            out
+        };
+        let stereo_project = editor.project().clone();
+        let stereo_rev = Arc::new(
+            PreparedRevision::prepare(
+                &stereo_project,
+                &BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let stereo_out = render(Arc::clone(&stereo_rev));
+        assert!(stereo_out.iter().any(|f| f[0].abs() > 1e-3));
+        assert!(stereo_out.iter().all(|f| f[1].abs() < 1e-6));
+
+        editor
+            .execute(Command::from(TrackCommand::ToggleMainMono))
+            .unwrap();
+        let mono_inc = Arc::new(
+            PreparedRevision::try_prepare_incremental(
+                &stereo_project,
+                editor.project(),
+                &stereo_rev,
+            )
+            .unwrap()
+            .expect("toggling main mono must prepare incrementally"),
+        );
+        let mono_full = Arc::new(
+            PreparedRevision::prepare(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mono_inc_out = render(mono_inc);
+        let mono_full_out = render(mono_full);
+        assert_eq!(mono_inc_out, mono_full_out);
+        for (mono, stereo) in mono_inc_out.iter().zip(stereo_out.iter()) {
+            let expected = 0.5 * (stereo[0] + stereo[1]);
+            assert!((mono[0] - expected).abs() < 1e-6);
+            assert_eq!(mono[0], mono[1]);
+        }
     }
 }

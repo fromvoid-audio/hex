@@ -39,6 +39,8 @@ pub struct Snapshot {
     pub processing_bypassed_tracks: Vec<u64>,
     /// Whether all devices on the Main track are bypassed.
     pub main_processing_bypassed: bool,
+    /// Whether the Main track sums stereo output to mono.
+    pub main_mono: bool,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.

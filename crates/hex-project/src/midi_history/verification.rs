@@ -495,6 +495,7 @@ pub(super) fn same_shell(
         main_devices,
         main_out_device_count,
         main_processing_bypassed,
+        main_mono,
         tempo_map,
         meter_map,
         offline_assets,
@@ -571,6 +572,7 @@ pub(super) fn same_shell(
         || main_devices != &b.main_devices
         || main_out_device_count != &b.main_out_device_count
         || main_processing_bypassed != &b.main_processing_bypassed
+        || main_mono != &b.main_mono
         || tempo_map != &b.tempo_map
         || meter_map != &b.meter_map
         || tracks.len() != b.tracks.len()

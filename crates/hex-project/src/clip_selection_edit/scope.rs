@@ -389,6 +389,7 @@ impl Command {
                 | TrackCommand::ToggleSoloLockTracks { .. }
                 | TrackCommand::ToggleProcessingBypass { .. }
                 | TrackCommand::ToggleMainProcessingBypass
+                | TrackCommand::ToggleMainMono
                 | TrackCommand::SetLoopRegion { .. }
                 | TrackCommand::ToggleLoopRegion
                 | TrackCommand::ClearLoopRegion

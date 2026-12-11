@@ -139,7 +139,9 @@ fn classify_delta(
         .zip(project.authored_routing())
         .any(|(a, b)| a.gain() != b.gain());
 
-    let mut mixer_changed = previous.master_gain() != project.master_gain() || feeds_gain_changed;
+    let mut mixer_changed = previous.master_gain() != project.master_gain()
+        || previous.main_mono() != project.main_mono()
+        || feeds_gain_changed;
     let mut midi_changed_tracks = Vec::new();
     let mut effect_target: Option<EffectChainTarget> = None;
 
@@ -366,7 +368,8 @@ fn prepare_mixer_only(
     }
 
     let mut arrangement = previous_revision.arrangement().as_ref().clone();
-    arrangement.master_gain = PreparedMasterGain::new(project.master_gain())?;
+    arrangement.master_gain =
+        PreparedMasterGain::with_mono(project.master_gain(), project.main_mono())?;
 
     let solo = TrackSoloSelection::prepare(project);
     let any_soloed = solo.any;

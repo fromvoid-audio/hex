@@ -418,6 +418,12 @@ impl EditorView {
         )));
     }
 
+    pub(super) fn toggle_main_mono(&mut self) {
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMainMono,
+        )));
+    }
+
     fn solo_shortcut_blocked_by_dialog(&self) -> bool {
         self.persistence.opening_project
             || self.persistence.close_prompt_open

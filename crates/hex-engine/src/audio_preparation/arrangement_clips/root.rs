@@ -199,7 +199,7 @@ impl ArrangementRootAssembly {
                 return Err(AudioStorageError::UnsupportedGraph);
             }
         }
-        let master_gain = PreparedMasterGain::new(project.master_gain())
+        let master_gain = PreparedMasterGain::with_mono(project.master_gain(), project.main_mono())
             .map_err(|_| AudioStorageError::SourceMismatch)?;
         let mut end = None;
         for clip in project.tracks().iter().flat_map(|t| t.clips()) {
