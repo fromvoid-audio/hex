@@ -351,23 +351,84 @@ impl Plugins {
         }
         self.edit = Some(context);
         let provider = provider_identity(state)?;
-        let predecessor = self
+        let predecessor_source = self
             .sources
             .iter()
+            .enumerate()
             .rev()
-            .find(|source| {
+            .find(|(_, source)| {
                 source.project_generation == context.project_generation
                     && source.device == device
                     && source.accepted
                     && !source.retiring
             })
-            .filter(|source| source.provider == Some(provider))
-            .map(|source| source.binding);
-        let predecessor = if let Some(binding) = predecessor {
-            self.observe_editor_preparation_cut(output, desired, binding, cancellation)?
+            .filter(|(_, source)| source.provider == Some(provider))
+            .map(|(index, source)| (index, source.binding));
+        let mut same_canonical_state_in_previous = false;
+        if let Some(previous) = desired
+            .filter(|source| source.context().project_generation == context.project_generation)
+            .map(CanonicalAudioSourceSnapshot::effect_preparation)
+        {
+            previous.visit_plugin_devices(|_, old_device, old_state| {
+                if old_device == device && old_state.processing_eq(state) {
+                    same_canonical_state_in_previous = true;
+                }
+                Ok(())
+            })?;
+        }
+        let preserve_live_state = if let Some((_, binding)) = predecessor_source {
+            let control = output.publication.control().ok_or("native output closed")?;
+            let healthy = !self.is_binding_degraded_on_control(control, binding)
+                && !self.replay_state_is_unconfirmed(binding);
+            let matches_canonical = if healthy && same_canonical_state_in_previous {
+                original_state(control, binding, cancellation)?.processing_eq(state)
+                    || captured_state_approved(control, binding, state, cancellation)?
+            } else {
+                false
+            };
+            preserves_predecessor_live_state(
+                healthy,
+                same_canonical_state_in_previous,
+                matches_canonical,
+                input.reload_plugin_device() == Some(device),
+                powering_on,
+            )
         } else {
-            None
+            false
         };
+        let (predecessor, restore_state, canonical_state) =
+            if preserve_live_state && let Some((predecessor_index, binding)) = predecessor_source {
+                self.flush_idle_editor_for_edit_capture(
+                    output,
+                    context,
+                    predecessor_index,
+                    binding,
+                    cancellation,
+                )?;
+                // Observe the editor frontier *before* live capture begins so
+                // any GUI edit arriving during capture exceeds the cut and is
+                // replayed onto the successor.
+                let cut =
+                    self.observe_editor_preparation_cut(output, desired, binding, cancellation)?;
+                let captured = self.capture_predecessor_live_state(
+                    output,
+                    desired,
+                    binding,
+                    state,
+                    provider,
+                    cancellation,
+                )?;
+                let (restore_state, canonical_state) =
+                    select_edit_restore_states(state, Some(captured));
+                (cut, restore_state, canonical_state)
+            } else {
+                let cut = if let Some((_, binding)) = predecessor_source {
+                    self.observe_editor_preparation_cut(output, desired, binding, cancellation)?
+                } else {
+                    None
+                };
+                (cut, state.clone(), None)
+            };
         let control = output.publication.control().ok_or("native output closed")?;
         let begin_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
         let binding = loop {
@@ -376,7 +437,7 @@ impl Plugins {
                 .host
                 .as_ref()
                 .ok_or("qualified vst3 helper unavailable")?
-                .begin_on_control(
+                .begin_with_canonical_state_on_control(
                     control,
                     hex_audio::plugin_effects::BeginEffectRequest {
                         selection: EffectSelection { ..selection },
@@ -385,9 +446,10 @@ impl Plugins {
                         graph: context.editor_revision.max(1),
                         sample_rate: output.sample_rate,
                         profile: hosting_profile(destination),
-                        restore: Some(state.clone()),
+                        restore: Some(restore_state.clone()),
                         timings: None,
                     },
+                    canonical_state.clone(),
                 );
             match result {
                 Ok(binding) => break binding,

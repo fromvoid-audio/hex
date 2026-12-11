@@ -296,11 +296,11 @@ impl Hosting {
             .checked_add(std::mem::size_of::<Self>())?
             .checked_add(Self::CAPTURE_RESPONSE_DATA_BYTES)
     }
-    /// Per-source listed DATA includes two packets, initial and restored state,
-    /// one worker capture response, the largest admitted dense transport rings,
-    /// and bounded metadata. Reserve both bounded helper/source file workspaces
-    /// and protocol work before any load. Root compares actual source-specific
-    /// quotes against these limits.
+    /// Per-source listed DATA includes two packets, initial, restored, and
+    /// distinct canonical state, one worker capture response, the largest
+    /// admitted dense transport rings, and bounded metadata. Reserve both
+    /// bounded helper/source file workspaces and protocol work before any load.
+    /// Root compares actual source-specific quotes against these limits.
     pub fn source_data_reservation() -> Result<crate::NativeSourceDataReservation, String> {
         let transport_bytes = hex_plugin_host::transport::dense_channel_storage_bound()
             .ok_or("native dense transport reservation overflow")?
@@ -308,7 +308,7 @@ impl Hosting {
         let retained = 2_usize
             .checked_mul(hex_plugin_host::protocol::PACKET_LIMIT)
             .and_then(|bytes| {
-                bytes.checked_add(3_usize.checked_mul(hex_plugin_state::MAX_ENVELOPE_BYTES)?)
+                bytes.checked_add(4_usize.checked_mul(hex_plugin_state::MAX_ENVELOPE_BYTES)?)
             })
             .and_then(|bytes| bytes.checked_add(transport_bytes))
             .and_then(|bytes| bytes.checked_add(2 * 1024 * 1024))
@@ -408,6 +408,19 @@ impl Hosting {
         output: &mut PublicationControl,
         request: BeginEffectRequest<'_>,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_with_canonical_state_on_control(output, request, None)
+    }
+
+    /// Begin an explicit user-selected effect whose newly spawned helper
+    /// restores live captured runtime bytes (`request.restore`) while retaining
+    /// the device's unchanged canonical project state (`canonical_state`) for
+    /// host configuration and save/edit matching.
+    pub fn begin_with_canonical_state_on_control(
+        &self,
+        output: &mut PublicationControl,
+        request: BeginEffectRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         let BeginEffectRequest {
             selection,
             owner,
@@ -443,7 +456,7 @@ impl Hosting {
         } else {
             source
         };
-        output.begin_native_source_preparation(
+        output.begin_native_source_preparation_with_canonical(
             crate::candidate_custody::NativeSourcePreparationRequest {
                 identity,
                 graph,
@@ -470,6 +483,7 @@ impl Hosting {
                 trust: native::TrustUserCode::Acknowledged,
                 timings,
             },
+            canonical_state,
         )
     }
     /// Complete the original source with known contributions or explicit unknown.
@@ -638,7 +652,7 @@ mod tests {
             .unwrap()
             .data_bytes;
         let minimum = 2 * hex_plugin_host::protocol::PACKET_LIMIT
-            + 3 * hex_plugin_state::MAX_ENVELOPE_BYTES
+            + 4 * hex_plugin_state::MAX_ENVELOPE_BYTES
             + dense_transport
             + hex_plugin_host::NATIVE_DIAGNOSTIC_DATA_BYTES;
         assert!(

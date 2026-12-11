@@ -104,6 +104,7 @@ struct NativeEffectInner {
     worker: NativeWorker,
     source_metadata: EffectSourceMetadata,
     state_authority: hex_lattice_contract::Vst3StateAuthority,
+    canonical_state_data_bytes: usize,
 }
 
 /// One actually prepared native source and its exact constructor-paired queues.
@@ -126,19 +127,24 @@ pub(crate) struct NativeEffectRenewal {
     dense_raw_id: Option<u32>,
     unpersisted: state_approval::UnpersistedParameters,
     state_authority: hex_lattice_contract::Vst3StateAuthority,
+    canonical_state: NativeDeviceState,
 }
 
 /// Listed constructor backing of the original unsplit effect. Inline effect
-/// storage belongs to the host cell. The configuration state aliases the actual
-/// worker source's restored/captured payload, so it adds one handle, no payload
-/// or shared group. Copied source paths/digests add listed control DATA and no
-/// shared handles; temporary query copies belong to their caller. Diagnostics
-/// and construction/exchange peaks remain separate.
+/// storage belongs to the host cell. When the configuration state aliases the
+/// actual worker source's restored/captured payload, it adds one handle and
+/// zero separate payload bytes; when a live-move worker restores a captured
+/// runtime state while retaining a distinct canonical project state, those
+/// separate payload bytes are listed in `canonical_state_data_bytes`. Copied
+/// source paths/digests add listed control DATA and no shared handles;
+/// temporary query copies belong to their caller. Diagnostics and
+/// construction/exchange peaks remain separate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeEffectStorage {
     pub worker: crate::plugin_worker::NativeWorkerStorage,
     pub dry_data_bytes: usize,
     pub source_metadata_data_bytes: usize,
+    pub canonical_state_data_bytes: usize,
     pub state_alias_handles: usize,
 }
 
@@ -147,7 +153,8 @@ impl NativeEffectStorage {
         self.worker
             .data_bytes
             .checked_add(self.dry_data_bytes)?
-            .checked_add(self.source_metadata_data_bytes)
+            .checked_add(self.source_metadata_data_bytes)?
+            .checked_add(self.canonical_state_data_bytes)
     }
 
     pub fn shared_handle_bound(&self) -> Option<usize> {

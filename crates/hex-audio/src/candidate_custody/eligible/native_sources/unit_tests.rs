@@ -419,3 +419,82 @@ fn retire_displaced_instrument_on_control_marks_only_accepted_referenced_instrum
     assert!(bank.slots[0].retiring);
     assert!(bank.slots[0].release_instrument_gates);
 }
+
+#[test]
+fn canonical_state_override_validates_restore_identity_and_accounts_bytes() {
+    use super::custody::validate_canonical_state_input;
+    use crate::plugin_effects::NativeEffectStorage;
+    use crate::plugin_worker::NativeWorkerStorage;
+
+    let identity = hex_plugin_state::Identity {
+        class: hex_plugin_state::ClassId::new([7; 16]).unwrap(),
+        binary: hex_plugin_state::BinaryIdentity {
+            executable_sha256: [1; 32],
+            info_sha256: [2; 32],
+        },
+    };
+    let other_identity = hex_plugin_state::Identity {
+        class: hex_plugin_state::ClassId::new([8; 16]).unwrap(),
+        ..identity
+    };
+    let canonical = hex_plugin_state::encode(hex_plugin_state::State {
+        identity,
+        component: Some(b"canonical"),
+        controller: None,
+    })
+    .unwrap();
+    let wrong_class = hex_plugin_state::encode(hex_plugin_state::State {
+        identity: other_identity,
+        component: Some(b"other"),
+        controller: None,
+    })
+    .unwrap();
+
+    // No override requires zero extra payload bytes.
+    assert_eq!(
+        validate_canonical_state_input(None, false, identity).unwrap(),
+        0
+    );
+    // An override without a live restore payload is refused.
+    assert_eq!(
+        validate_canonical_state_input(Some(&canonical), false, identity)
+            .unwrap_err()
+            .to_string(),
+        "native canonical state requires a restore state"
+    );
+    // An override for a different VST3 class/binary identity is refused.
+    assert!(validate_canonical_state_input(Some(&wrong_class), true, identity).is_err());
+    // A matching asset-free canonical override succeeds and reports its exact byte size.
+    assert_eq!(
+        validate_canonical_state_input(Some(&canonical), true, identity).unwrap(),
+        canonical.payload().len()
+    );
+
+    // NativeEffectStorage accounts for distinct canonical payload bytes and guards overflow.
+    let worker = NativeWorkerStorage {
+        data_bytes: 100,
+        shared_groups: 2,
+        shared_handle_bound: 2,
+        ipc_handle_bound: 2,
+        native_child_lifetime_bound: 1,
+        joining_thread_lifetime_bound: 1,
+    };
+    let aliased = NativeEffectStorage {
+        worker,
+        dry_data_bytes: 16,
+        source_metadata_data_bytes: 32,
+        canonical_state_data_bytes: 0,
+        state_alias_handles: 1,
+    };
+    assert_eq!(aliased.data_bytes(), Some(148));
+    let distinct = NativeEffectStorage {
+        canonical_state_data_bytes: canonical.payload().len(),
+        ..aliased
+    };
+    assert_eq!(distinct.data_bytes(), Some(148 + canonical.payload().len()));
+    let overflow = NativeEffectStorage {
+        canonical_state_data_bytes: usize::MAX,
+        ..aliased
+    };
+    assert_eq!(overflow.data_bytes(), None);
+}

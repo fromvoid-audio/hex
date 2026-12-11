@@ -355,6 +355,9 @@ struct Execution {
     owner: Option<Owner>,
     // Unique source facts survive only the original quiescence/resume carrier.
     renewal: Option<crate::plugin_effects::NativeEffectRenewal>,
+    // Canonical project state retained across preparation when a fresh worker
+    // restores live captured runtime bytes from its predecessor.
+    canonical_state: Option<NativeDeviceState>,
     error: Option<hex_plugin_host::Error>,
     cleanup_error: Option<hex_plugin_host::Error>,
     // Constructor refusals retain their original cause in the actual owner

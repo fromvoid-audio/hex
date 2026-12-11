@@ -409,8 +409,27 @@ impl Plugins {
     pub(super) fn poll_idle_save_editor_input(
         &mut self,
         control: &mut PublicationControl,
+        active: (AppliedAudioSource, u64),
+        index: usize,
+    ) -> Result<bool, &'static str> {
+        self.poll_idle_editor_input_for_capture(
+            control,
+            active,
+            index,
+            "vst3 editor group is still open · finish editing, then try save again",
+            "vst3 timing changed while preparing save · retry after audio recovers",
+        )
+    }
+
+    /// Drive the ordered idle editor reader before a synchronous live state
+    /// capture (Save or chain-edit live state carry-over).
+    pub(super) fn poll_idle_editor_input_for_capture(
+        &mut self,
+        control: &mut PublicationControl,
         (active, epoch): (AppliedAudioSource, u64),
         index: usize,
+        open_group_err: &'static str,
+        timing_err: &'static str,
     ) -> Result<bool, &'static str> {
         let previous_notice = self.latency_notice;
         let progress = self.poll_parameter_source(
@@ -422,14 +441,14 @@ impl Plugins {
         );
         match progress {
             ReceiptProgress::QueueDrained if self.sources[index].open_editor_group.is_some() => {
-                Err("vst3 editor group is still open · finish editing, then try save again")
+                Err(open_group_err)
             }
             ReceiptProgress::QueueDrained => Ok(true),
             ReceiptProgress::Waiting | ReceiptProgress::ReadyBacklog => Ok(false),
             ReceiptProgress::Recover(_) => {
                 // The normal worker loop owns the transport notification.
                 self.latency_notice = previous_notice;
-                Err("vst3 timing changed while preparing save · retry after audio recovers")
+                Err(timing_err)
             }
         }
     }

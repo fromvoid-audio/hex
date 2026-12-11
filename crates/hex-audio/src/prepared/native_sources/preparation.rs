@@ -53,6 +53,16 @@ impl PublicationControl {
         &mut self,
         request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, NativeControlError> {
+        self.begin_native_source_preparation_with_canonical(request, None)
+    }
+    /// Variant of [`Self::begin_native_source_preparation`] for a fresh worker
+    /// that restores live captured runtime bytes while keeping an unchanged
+    /// canonical project state for configuration and host matching.
+    pub fn begin_native_source_preparation_with_canonical(
+        &mut self,
+        request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
+    ) -> Result<Binding, NativeControlError> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || request.preparation.sample_rate != f64::from(self.rate)
@@ -66,9 +76,11 @@ impl PublicationControl {
             self.plugin_output_fence_on_control().is_some()
                 && std::env::var_os("HEX_VST3_DISABLE_WORKER_DEADLINE").is_none(),
         );
-        self.candidate_root.begin_native_source_preparation(
-            crate::candidate_custody::NativeSourcePreparationRequest { source, ..request },
-        )
+        self.candidate_root
+            .begin_native_source_preparation_with_canonical(
+                crate::candidate_custody::NativeSourcePreparationRequest { source, ..request },
+                canonical_state,
+            )
     }
     /// Supply the presentation plan. The exact Pending becomes a Root-held Prepared or retained
     /// refusal. Ok acknowledges custody only; inspect progress/error separately.

@@ -230,13 +230,14 @@ impl Custody {
         let Some(Owner::Prepared(owner)) = work.sources.cells[index].owner.as_ref() else {
             return None;
         };
-        // Preserve the original restore envelope, even if the plugin normalizes
-        // its capture. A copy is a query, never a source/publication witness.
+        // Preserve the original canonical envelope, even if the plugin
+        // normalizes its capture or restores live captured state during a move.
+        // A copy is a query, never a source/publication witness.
         Some(
-            owner
-                .configuration()
-                .restore
+            work.sources.cells[index]
+                .canonical_state
                 .as_ref()
+                .or(owner.configuration().restore.as_ref())
                 .unwrap_or(&owner.ready().initial_state)
                 .clone(),
         )

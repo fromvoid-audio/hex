@@ -364,3 +364,40 @@ pub(in crate::native_audio::plugins) const fn allows_sequenced_candidate_reuse(
 ) -> bool {
     !is_instrument || (!playing && matches!(bypassed, Some(false)) && !has_authored)
 }
+
+/// Whether `prepare_edit_source` should capture and carry forward the
+/// predecessor worker's live runtime state into the fresh replacement worker
+/// while retaining the device's unchanged canonical project state for host
+/// configuration and save/edit matching.
+///
+/// Only chain-topology edits (reorders, cross-track moves, section moves,
+/// upstream device insertions/removals, and their undo/redo edges) preserve
+/// live runtime state; explicit authored-state changes (preset loads, A/B
+/// switches, undo of a parameter commit), reloads, and power-on transitions
+/// always restore the target authored state directly.
+pub(in crate::native_audio::plugins) const fn preserves_predecessor_live_state(
+    has_healthy_predecessor: bool,
+    same_canonical_state_in_previous: bool,
+    predecessor_matches_canonical: bool,
+    reloading_device: bool,
+    powering_on: bool,
+) -> bool {
+    has_healthy_predecessor
+        && same_canonical_state_in_previous
+        && predecessor_matches_canonical
+        && !reloading_device
+        && !powering_on
+}
+
+/// Pair the fresh worker's helper restore state with an optional distinct
+/// canonical state. When the live captured state still equals the canonical
+/// state, no separate canonical override is needed.
+pub(in crate::native_audio::plugins) fn select_edit_restore_states(
+    canonical: &NativeDeviceState,
+    captured: Option<NativeDeviceState>,
+) -> (NativeDeviceState, Option<NativeDeviceState>) {
+    match captured {
+        Some(live) if !live.processing_eq(canonical) => (live, Some(canonical.clone())),
+        _ => (canonical.clone(), None),
+    }
+}
