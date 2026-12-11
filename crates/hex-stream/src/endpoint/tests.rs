@@ -1147,3 +1147,104 @@ fn targeted_protection_updates_preserve_pins_and_lru_in_ok_probes() {
         assert_eq!(pinned_of(&test.endpoint, p), 0);
     }
 }
+
+#[test]
+fn request_pages_bounded_evicts_unpinned_victims_and_caps_committed_buffers() {
+    let source = source();
+    let (request_tx, mut requests) = RingBuffer::new(16);
+    let (mut ready, ready_rx) = RingBuffer::new(16);
+    let (return_tx, returns) = RingBuffer::new(16);
+    let (_failures, failure_rx) = RingBuffer::new(8);
+    // Pool has 4 buffers total: max_cached_pages = 3 plus 1 turnover buffer.
+    let mut endpoint = Endpoint::new(
+        4,
+        16,
+        vec![source.into()],
+        EndpointQueues {
+            request_tx,
+            ready_rx,
+            return_tx,
+            failure_rx,
+        },
+    )
+    .expect("endpoint");
+    let make_page = |page_index: u64| {
+        let mut buf = PageBuffer::new().expect("page buffer");
+        buf.key = Some(ResourcePageKey {
+            source: source.into(),
+            page_index,
+        });
+        buf.valid_frames = STREAM_PAGE_FRAMES;
+        buf
+    };
+    // Fill cache to capacity (3 pages) and pin page 0.
+    for p in 0..3_u64 {
+        assert!(ready.push(make_page(p)).is_ok());
+    }
+    assert_eq!(endpoint.pump_ready(3), 3);
+    assert!(endpoint.pin_pages(&[PageKey {
+        source,
+        page_index: 0
+    }]));
+    assert_eq!(endpoint.cache_count, 3);
+    assert_eq!(endpoint.unpinned_count, 2);
+
+    // Queue a speculative prefetch for page 5 (uses the 1 reserved turnover
+    // buffer, leaving 0 uncommitted worker buffers) and simulate the worker
+    // completing it into `ready_rx` before the next demand batch arrives.
+    endpoint.prefetch(PageKey {
+        source,
+        page_index: 5,
+    });
+    let prefetched = requests.pop().expect("prefetch request");
+    assert_eq!(prefetched.0.page_index, 5);
+    assert!(ready.push(make_page(5)).is_ok());
+
+    // Demand 4 pages [0 (pinned), 5 (already pending prefetch), 6, 7, 8].
+    // Page 0 is cached, page 5 must be promoted in-place (not discarded from
+    // `ready_rx`), pages 6 and 7 reclaim the 2 unpinned cache pages (1 and 2)
+    // into `return_tx`, and page 8 must defer because all 4 pool buffers are
+    // now committed (1 pinned cached + 3 pending: 5, 6, 7).
+    let batch = [
+        PageKey {
+            source,
+            page_index: 0,
+        },
+        PageKey {
+            source,
+            page_index: 5,
+        },
+        PageKey {
+            source,
+            page_index: 6,
+        },
+        PageKey {
+            source,
+            page_index: 7,
+        },
+        PageKey {
+            source,
+            page_index: 8,
+        },
+    ];
+    assert!(endpoint.request_pages_bounded(&batch));
+
+    // Pinned page 0 stayed resident; unpinned pages 1 and 2 were returned.
+    assert!(endpoint.page(source, 0).is_some());
+    assert!(endpoint.page(source, 1).is_none());
+    assert!(endpoint.page(source, 2).is_none());
+    assert_eq!(returns.slots(), 2);
+    // Exactly pages 6 and 7 were pushed to `request_tx` (page 5 was promoted
+    // in place, page 8 deferred so worker buffers are never overcommitted).
+    assert_eq!(requests.slots(), 2);
+    assert_eq!(requests.pop().unwrap().0.page_index, 6);
+    assert_eq!(requests.pop().unwrap().0.page_index, 7);
+    assert_eq!(
+        endpoint.cache_count + endpoint.held_returns.len() + endpoint.pending_count,
+        4,
+        "committed buffers must never exceed total pool_buffers"
+    );
+    // Page 5's already-decoded buffer remained in `ready_rx` and installs on pump.
+    assert_eq!(endpoint.pump_ready(1), 1);
+    assert!(endpoint.page(source, 5).is_some());
+}

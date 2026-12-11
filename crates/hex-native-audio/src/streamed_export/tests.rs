@@ -1007,3 +1007,148 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
         );
     }
 }
+
+#[test]
+fn multi_source_streamed_export_reclaims_full_pool_without_capacity_exhausted() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(multi_source_streamed_export_case)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn multi_source_streamed_export_case() {
+    use hex_engine::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
+    use std::collections::BTreeMap;
+
+    const TRACKS: usize = 4;
+    const FRAMES: usize = hex_engine::STREAM_PAGE_FRAMES * 4;
+    let cancelled = AtomicBool::new(false);
+    let dir = crate::test_temp::TestTempDir::new("hex-multi-source-full-pool");
+    let limits = hex_media::VerifiedWavReaderLimits::new(
+        hex_media::WavReaderLimits::new(16 << 20, 65_536, 128, 4096),
+        16 << 20,
+    );
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut files = BTreeMap::new();
+    let mut sources = BTreeMap::new();
+
+    for track_idx in 0..TRACKS {
+        let path = dir.join(format!("track-{track_idx}.wav"));
+        let amp = 0.1 * (track_idx as f32 + 1.0);
+        let mut offset = 0;
+        hex_export::write_float_wav_new(&path, 48_000, FRAMES as u64, &cancelled, |output| {
+            for (i, frame) in output.iter_mut().enumerate() {
+                let sample = ((offset + i) as f32 * 0.01 * (track_idx as f32 + 1.0)).sin() * amp;
+                *frame = [sample, -sample];
+            }
+            offset += output.len();
+            Ok(())
+        })
+        .unwrap();
+        let file = VerifiedAudioFile::inspect(path.clone(), 48_000, limits, || false).unwrap();
+        let Created::Imported { clip, asset, .. } = editor
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: format!("track {track_idx}"),
+                path,
+                sample_rate: 48_000,
+                frames: FRAMES as u64,
+            }))
+            .unwrap()
+        else {
+            panic!("audio fixture")
+        };
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            }))
+            .unwrap();
+        let raw = file.source_metadata(asset, 9).unwrap();
+        sources.insert(
+            asset,
+            hex_engine::compile::PreparedAudioSource::Streamed(Arc::new(raw)),
+        );
+        files.insert(asset, file);
+    }
+
+    let resources = PreparedDeviceResources::prepare_on_control(
+        &ResidentDeviceAssets::default(),
+        editor.project(),
+        1 << 20,
+        &cancelled,
+    )
+    .unwrap();
+    let transforms = hex_engine::audio_transform::AudioTransformPreparation::default();
+    let revision = Arc::new(
+        hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
+            editor.project(),
+            hex_engine::PreparedPitchSources {
+                sources: &sources,
+                pitched: &BTreeMap::new(),
+                expected_generation: 9,
+            },
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancelled,
+            },
+        )
+        .unwrap(),
+    );
+    // Pool of 10 buffers (cache_capacity = 9 >= TRACKS + 2): fills on page 2
+    // so every subsequent page crossing demands 4 missing pages at once with a
+    // full cache. Without bounded eviction/admission, the worker immediately
+    // emits `StreamFailureKind::CapacityExhausted`.
+    let mut pages = VerifiedPages::capture_files(
+        &revision,
+        |key| {
+            files
+                .get(&key.asset())
+                .ok_or(ExportError::Invalid("missing fixture file"))
+        },
+        &[],
+        DerivedCapture::Captured(&[]),
+        None,
+        StreamConfig::with_pool_pages(10),
+        &cancelled,
+    )
+    .unwrap();
+
+    let mut playback =
+        SessionPlayback::new_with_device_resources(Arc::clone(&revision), &resources).unwrap();
+    playback
+        .apply(hex_engine::SessionPlaybackCommand::Play)
+        .unwrap();
+    let mut out = [[0.0; 2]; 1024];
+    let mut rendered = 0;
+    let mut non_zero = false;
+    while rendered < FRAMES {
+        let remaining = (FRAMES - rendered).min(out.len());
+        let chunk = hex_engine::PreparedPrerollPages::prepare_chunk(
+            &mut pages, &playback, remaining, &cancelled,
+        )
+        .expect("multi-track streamed export must not exhaust fixed pool resources");
+        assert!(chunk > 0);
+        playback
+            .render_with_pages(&mut out[..chunk], &mut pages)
+            .unwrap();
+        hex_engine::PreparedPrerollPages::complete_chunk(&mut pages).unwrap();
+        if out[..chunk]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 0.01)
+        {
+            non_zero = true;
+        }
+        rendered += chunk;
+    }
+    assert!(non_zero);
+    pages.finish_pages(&cancelled).unwrap();
+}
