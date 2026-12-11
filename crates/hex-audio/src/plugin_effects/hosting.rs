@@ -10,7 +10,9 @@ use hex_plugin_host::{
 use hex_plugin_state::{BinaryIdentity, ClassId};
 use hex_plugin_worker::macos::{build_identity::InstanceBuild, package::InstancePackage};
 use std::{
-    path::Path,
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -103,6 +105,40 @@ pub struct OfflineProcessorRequest<'a> {
     pub authored: Option<&'a AuthoredSelection>,
 }
 
+const MAX_CACHED_INSPECTED_SOURCES: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InspectedSourceKey {
+    module: PathBuf,
+    executable: String,
+    cid: [u8; 16],
+}
+
+#[derive(Default)]
+struct InspectedSourceCache {
+    entries: VecDeque<(InspectedSourceKey, native::Source)>,
+}
+
+impl InspectedSourceCache {
+    fn get(&self, key: &InspectedSourceKey) -> Option<native::Source> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, source)| source.clone())
+    }
+
+    fn insert(&mut self, key: InspectedSourceKey, source: native::Source) {
+        if let Some(existing) = self.entries.iter_mut().find(|(k, _)| k == &key) {
+            existing.1 = source;
+            return;
+        }
+        if self.entries.len() >= MAX_CACHED_INSPECTED_SOURCES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, source));
+    }
+}
+
 /// Checked helper artifact held by the canonical worker. Actual native source,
 /// worker, endpoint, cancellation and retirement owners remain in its output Root.
 #[derive(Clone)]
@@ -111,8 +147,44 @@ pub struct Hosting {
     limits: native::Limits,
     grouped_editor_callbacks: bool,
     transport_space: bool,
+    inspected_sources: Arc<Mutex<InspectedSourceCache>>,
 }
 impl Hosting {
+    /// Inspect or fast-revalidate a catalog-selected plugin source on the
+    /// control thread, avoiding redundant multi-MB Mach-O SHA-256 reads when
+    /// the bundle's canonical non-symlink path and `Info.plist`/executable
+    /// `stat` fingerprints are unchanged.
+    fn inspect_selection_on_control(
+        &self,
+        selection: &EffectSelection<'_>,
+    ) -> Result<native::Source, String> {
+        let expected = BinaryIdentity {
+            executable_sha256: digest(selection.executable_sha256)?,
+            info_sha256: digest(selection.info_sha256)?,
+        };
+        let key = InspectedSourceKey {
+            module: selection.module.to_path_buf(),
+            executable: selection.executable.to_owned(),
+            cid: selection.cid,
+        };
+        let cached = self
+            .inspected_sources
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key));
+        if let Some(source) = cached
+            && source.identity().binary == expected
+            && source.revalidate_on_control().is_ok()
+        {
+            return Ok(source);
+        }
+        let source = selection.inspect_on_control()?;
+        if let Ok(mut cache) = self.inspected_sources.lock() {
+            cache.insert(key, source.clone());
+        }
+        Ok(source)
+    }
+
     /// Prepare a private offline source. Its reserved root is never admitted
     /// by the live output. The owner must join the instance before publishing.
     pub fn prepare_offline_processor_on_control(
@@ -132,7 +204,7 @@ impl Hosting {
             ProcessorInstanceIdentity::new(owner, device_id).map_err(|e| e.to_string())?;
         let pending = native::Pending::prepare_offline_restored_on_control(
             &self.build,
-            selection.inspect_on_control()?,
+            self.inspect_selection_on_control(&selection)?,
             native::Preparation {
                 binding: Binding {
                     root: u64::MAX,
@@ -283,6 +355,7 @@ impl Hosting {
                 exchange: Duration::from_secs(1),
                 retirement: Duration::from_secs(3),
             },
+            inspected_sources: Arc::new(Mutex::new(InspectedSourceCache::default())),
         })
     }
     /// Explicit headless fixture metadata, read without native execution.
@@ -311,6 +384,7 @@ impl Hosting {
                 exchange: Duration::from_secs(1),
                 retirement: Duration::from_secs(3),
             },
+            inspected_sources: Arc::new(Mutex::new(InspectedSourceCache::default())),
         }
     }
     /// Opt in before a live SDK controller is constructed. This grants no
@@ -354,7 +428,7 @@ impl Hosting {
         let identity = ProcessorInstanceIdentity::new(owner, device_id)
             .map_err(|error| NativeControlError::failed(error.to_string()))?;
         let inspected_at = timings.as_ref().map(|_| Instant::now());
-        let source = selection.inspect_on_control();
+        let source = self.inspect_selection_on_control(&selection);
         if let Some((started, timings)) = inspected_at.zip(timings.as_deref_mut()) {
             timings.selection_inspection = started.elapsed();
         }
@@ -587,6 +661,7 @@ crate::include_vst3_sdk_tests! {
                 limits,
                 grouped_editor_callbacks: false,
                 transport_space: false,
+                inspected_sources: Arc::new(Mutex::new(InspectedSourceCache::default())),
             }
         }
     }

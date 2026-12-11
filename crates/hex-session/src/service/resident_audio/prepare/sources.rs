@@ -364,8 +364,9 @@ impl Inputs<'_> {
             context,
         } = inputs;
         let offline = options.offline;
+        let is_offline = options.is_offline_bounce || offline.is_some();
         let work = resources.compiler_scan_work_on_control(project)?;
-        let external_inputs = if offline.is_none() && !self.automation_record_tracks.is_empty() {
+        let external_inputs = if !is_offline && !self.automation_record_tracks.is_empty() {
             hex_engine::armed_track_native_parameter_targets(
                 project,
                 self.automation_record_tracks,
@@ -374,14 +375,14 @@ impl Inputs<'_> {
             Vec::new()
         };
         let prepare = |effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>| {
-            crate::prepare_with_waveforms_using(project, media, transforms, waveforms, || {
+            let compile_revision = || {
                 media.prepare_with_device_resources_catalog_and_inputs(
                     project,
                     hex_engine::PreparedDeviceResourcesInputs {
                         sine_table: Arc::clone(&table),
                         previous_session: self
                             .current
-                            .filter(|_| offline.is_none())
+                            .filter(|_| !is_offline)
                             .map(|s| s.prepared.session().as_ref()),
                         transforms,
                         resources,
@@ -393,7 +394,23 @@ impl Inputs<'_> {
                     self.native_parameter_input,
                     &external_inputs,
                 )
-            })
+            };
+            if is_offline {
+                crate::session_prepare::prepare_for_offline_bounce_using(
+                    project,
+                    media,
+                    transforms,
+                    compile_revision,
+                )
+            } else {
+                crate::prepare_with_waveforms_using(
+                    project,
+                    media,
+                    transforms,
+                    waveforms,
+                    compile_revision,
+                )
+            }
         };
         let mut invoked = false;
         let mut compile = |effects: &hex_engine::AudioCandidateEffects<'_, '_>| {
@@ -407,6 +424,8 @@ impl Inputs<'_> {
         };
         let hosted = if let Some(offline) = offline {
             offline.prepare(&mut compile).map(Some)
+        } else if is_offline {
+            Ok(None)
         } else {
             sink.prepare_resident_effects(
                 ResidentEffectPreparation {

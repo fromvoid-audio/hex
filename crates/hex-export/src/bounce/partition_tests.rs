@@ -326,3 +326,128 @@ fn latent_bounce_matches_reference_across_render_partitions() {
         }
     }
 }
+
+#[test]
+fn unbounded_foreign_tail_exits_after_sustained_silence_and_preserves_delayed_echo() {
+    let rate = 8_000_u32;
+    let span = 256_u64;
+    let mut editor = Editor::new(Project::new(rate).unwrap(), 4).unwrap();
+    let Created::Imported { asset, .. } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: rate,
+                source_frames: span,
+                playback_frames: span,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_test_registries(
+            editor.project(),
+            &BTreeMap::from([(
+                asset,
+                Audio::new(rate, vec![[0.25; 2]; span as usize]).unwrap(),
+            )]),
+            Arc::new(SineTable::new()),
+            None,
+            &NativeDeviceRegistry::new(&[]).unwrap(),
+            &NativeInstrumentRegistry::new(&[]).unwrap(),
+        )
+        .unwrap(),
+    );
+    let directory = crate::test_temp::TempDir::new("hex-unbounded-foreign-tail");
+
+    // Case 1: 200-frame audible tail then silence -> stops ~1s after tail instead of 30s cap.
+    struct TailProvider {
+        cursor: u64,
+        audible_ranges: Vec<std::ops::Range<u64>>,
+    }
+    impl ForeignBounceRenderer for TailProvider {
+        fn max_block_frames(&self) -> usize {
+            256
+        }
+        fn has_unbounded_tail(&self) -> bool {
+            true
+        }
+        fn render_block(
+            &mut self,
+            _: &mut SessionPlayback,
+            output: &mut [hex_engine::Frame],
+            _: Option<&mut dyn hex_engine::MediaPages>,
+            _: &ExportControl,
+        ) -> Result<(), ExportError> {
+            for frame in output {
+                let active = self.audible_ranges.iter().any(|r| r.contains(&self.cursor));
+                *frame = if active { [0.5, -0.5] } else { [0.0, 0.0] };
+                self.cursor += 1;
+            }
+            Ok(())
+        }
+        fn finish(&mut self, _: &ExportControl) -> Result<(), ExportError> {
+            Ok(())
+        }
+    }
+
+    let mut short_tail = TailProvider {
+        cursor: 0,
+        audible_ranges: vec![0..span + 200],
+    };
+    let short_path = directory.join("short-tail.wav");
+    let short_report = render_arrangement_bounce_with_foreign(
+        BounceSpec {
+            path: &short_path,
+            revision: Arc::clone(&revision),
+            resources: None,
+            start: 0,
+            frames: span,
+            include_tails: true,
+            control: &ExportControl::default(),
+        },
+        None,
+        &mut short_tail,
+    )
+    .unwrap();
+    // 1s silence hold at 8 kHz = 8000 frames; 30s cap would be 240,256 frames.
+    assert!(
+        short_tail.cursor < span + 200 + u64::from(rate) * 2,
+        "unbounded tail rendered too many silent frames: {}",
+        short_tail.cursor
+    );
+    let expected_padding = u64::from(rate.div_ceil(20));
+    assert_eq!(short_report.frames, span + 200 + expected_padding);
+
+    // Case 2: 0.5s silent gap followed by a delayed echo -> gap < 1s must not stop early.
+    let echo_start = span + u64::from(rate) / 2;
+    let echo_end = echo_start + 128;
+    let mut delayed_echo = TailProvider {
+        cursor: 0,
+        audible_ranges: vec![0..span, echo_start..echo_end],
+    };
+    let echo_path = directory.join("delayed-echo.wav");
+    let echo_report = render_arrangement_bounce_with_foreign(
+        BounceSpec {
+            path: &echo_path,
+            revision: Arc::clone(&revision),
+            resources: None,
+            start: 0,
+            frames: span,
+            include_tails: true,
+            control: &ExportControl::default(),
+        },
+        None,
+        &mut delayed_echo,
+    )
+    .unwrap();
+    assert_eq!(echo_report.frames, echo_end + expected_padding);
+    assert!(
+        delayed_echo.cursor < echo_end + u64::from(rate) * 2,
+        "delayed echo rendered too many trailing silent frames: {}",
+        delayed_echo.cursor
+    );
+}

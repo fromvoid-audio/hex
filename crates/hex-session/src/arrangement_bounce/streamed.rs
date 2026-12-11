@@ -148,11 +148,15 @@ impl BounceRevision {
         prepared: Arc<PreparedRevision>,
         verified: &BTreeMap<AssetId, VerifiedAudioFile>,
     ) -> Self {
-        let files = if prepared.arrangement_stream_sources().next().is_some() {
-            verified.clone()
-        } else {
-            BTreeMap::new()
-        };
+        let mut files = BTreeMap::new();
+        for metadata in prepared.arrangement_stream_sources() {
+            let asset = metadata.key().asset();
+            if !files.contains_key(&asset)
+                && let Some(file) = verified.get(&asset)
+            {
+                files.insert(asset, file.clone());
+            }
+        }
         Self {
             prepared,
             files,

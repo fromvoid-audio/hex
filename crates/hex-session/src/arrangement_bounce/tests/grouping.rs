@@ -683,4 +683,16 @@ fn consolidate_clip_on_non_last_track_inside_group_preserves_hierarchy() {
     assert_eq!((clip.start(), clip.duration()), (0, 392));
     assert_eq!(s.project().track(child_a).unwrap().clips().len(), 1);
     close(&pcm(prepared, 440), &expected);
+
+    // Clip-render isolation retains only the single target track (detached),
+    // never cloning unrelated sibling/group tracks into the render project.
+    let target = BounceTarget::Consolidate {
+        clips: vec![consolidated],
+        range: None,
+    };
+    let plan = s.project().plan_arrangement_bounce(&target, true).unwrap();
+    let iso = super::super::isolated(s.project(), &target, &plan[0], true).unwrap();
+    assert_eq!(iso.tracks().len(), 1);
+    assert_eq!(iso.tracks()[0].id(), child_a);
+    assert_eq!(iso.tracks()[0].parent_group(), None);
 }

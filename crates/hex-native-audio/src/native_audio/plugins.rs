@@ -277,6 +277,11 @@ pub(crate) struct Plugins {
     hosted_move: Option<hosted_move::MoveRoute>,
     edit: Option<AudioSourceContext>,
     pub(crate) catalog: Option<std::path::PathBuf>,
+    cached_catalog: Option<(
+        std::path::PathBuf,
+        hex_media::SourceFileIdentity,
+        Arc<hex_plugin_catalog::Catalog>,
+    )>,
     degraded: degraded::DegradedReport<Binding>,
     degraded_changed: Option<DegradedChange>,
     diagnostics: Option<hex_diagnostics::DiagnosticsHandle>,
@@ -322,6 +327,29 @@ pub(crate) fn catalog_path_from_home(home: &std::path::Path) -> Option<std::path
 }
 
 impl Plugins {
+    pub(super) fn load_catalog_cached(
+        &mut self,
+    ) -> Result<Arc<hex_plugin_catalog::Catalog>, String> {
+        let path = self.catalog.as_deref().ok_or("vst3 catalog unavailable")?;
+        let current_identity = hex_media::SourceFileIdentity::observe(path).ok().flatten();
+        if let Some((cached_path, cached_id, catalog)) = self.cached_catalog.as_ref()
+            && cached_path == path
+            && current_identity == Some(*cached_id)
+        {
+            return Ok(Arc::clone(catalog));
+        }
+        let loaded = Arc::new(hex_plugin_catalog::Catalog::load(path)?);
+        let post_identity = hex_media::SourceFileIdentity::observe(path).ok().flatten();
+        if let (Some(pre), Some(post)) = (current_identity, post_identity)
+            && pre == post
+        {
+            self.cached_catalog = Some((path.to_path_buf(), post, Arc::clone(&loaded)));
+        } else {
+            self.cached_catalog = None;
+        }
+        Ok(loaded)
+    }
+
     pub fn set_diagnostics(&mut self, log: Option<hex_diagnostics::DiagnosticsHandle>) {
         self.diagnostics = log;
     }
