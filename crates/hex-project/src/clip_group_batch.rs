@@ -120,6 +120,7 @@ pub(super) struct Placement {
 pub(super) enum Mode<'a> {
     Move(&'a BTreeSet<ClipId>),
     Copy,
+    ReplaceRenderedRange,
     LinkedCopy(&'a BTreeSet<ClipId>),
 }
 
@@ -147,7 +148,7 @@ pub(super) fn apply_with_cuts(
     let independent = matches!(mode, Mode::Copy);
     let (copy, selected, protected) = match mode {
         Mode::Move(ids) => (false, ids, &empty),
-        Mode::Copy => (true, &empty, &empty),
+        Mode::Copy | Mode::ReplaceRenderedRange => (true, &empty, &empty),
         Mode::LinkedCopy(ids) => (true, &empty, ids),
     };
     let mut overwrote = false;
@@ -301,10 +302,12 @@ pub(super) fn apply_with_cuts(
                 for (index, (start, end)) in pieces.into_iter().enumerate() {
                     count.clip(0)?;
                     let id = if index == 0 { original.id() } else { ClipId(0) };
-                    push(
-                        &mut row.audio,
-                        crate::edit::split_audio_fragment(original, start, end, id, tempo)?,
-                    )?;
+                    let fragment = if matches!(mode, Mode::ReplaceRenderedRange) {
+                        crate::edit::retained_audio_fragment(original, start, end, id, tempo)?
+                    } else {
+                        crate::edit::split_audio_fragment(original, start, end, id, tempo)?
+                    };
+                    push(&mut row.audio, fragment)?;
                 }
             } else {
                 count.clip(0)?;
