@@ -265,6 +265,30 @@ mod tests {
     }
 
     #[test]
+    fn queued_play_from_nonzero_when_stopped_ramps_in_and_frame_zero_keeps_transient() {
+        for block in [1, 64, 512] {
+            let (mut control, mut callback) = session_dc_callback();
+            control.command(PlaybackCommand::PlayFrom(5000)).unwrap();
+            let output = render(&mut callback, F as usize + 16, block);
+            assert_eq!(output[0][0], 1.0 / F as f32, "block {block}: ramp in");
+            assert_eq!(output[F as usize - 1], [1.0, -1.0], "block {block}");
+            let mut with_silence = vec![[0.0; 2]];
+            with_silence.extend_from_slice(&output);
+            let step = largest_step(&with_silence);
+            assert!(step <= 1.0 / F as f32 + 1e-6, "block {block}: step {step}");
+            control.request_shutdown();
+            callback.begin_block();
+        }
+
+        let (mut control, mut callback) = session_dc_callback();
+        control.command(PlaybackCommand::PlayFrom(0)).unwrap();
+        let output = render(&mut callback, 4, 4);
+        assert_eq!(output[0], [1.0, -1.0], "frame zero keeps its transient");
+        control.request_shutdown();
+        callback.begin_block();
+    }
+
+    #[test]
     fn a_full_queue_still_stops_at_once_through_the_priority_stop() {
         let (mut control, mut callback) = dc_callback();
         control.command(PlaybackCommand::Play).unwrap();

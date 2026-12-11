@@ -416,6 +416,67 @@ fn play_from_while_playing_declicks_across_blocks() {
     assert_seek_action(PlaybackAction::Transport(PlaybackCommand::PlayFrom(5000)));
 }
 
+#[test]
+fn play_from_nonzero_when_stopped_ramps_in_and_frame_zero_keeps_transient() {
+    let nonzero_actions = [
+        PlaybackCommand::PlayFrom(5000),
+        PlaybackCommand::PlayFromWithNoteChase {
+            frame: 5000,
+            note_chase: crate::playback::NoteChase::On,
+        },
+    ];
+    for (name, make) in [
+        ("session", session_playback as fn() -> Playback),
+        ("linear", linear_playback),
+    ] {
+        for command in nonzero_actions {
+            let mut reference = None;
+            for block in [1, 7, 64, 100, 512] {
+                let mut playback = make();
+                let mut output = Vec::new();
+                declicked(&mut playback, command);
+                assert!(playback.playing(), "{name}, {command:?}");
+                assert_eq!(playback.pending_transport_fade(), None);
+                assert_eq!(playback.position(), 5000);
+                render(&mut playback, block, F + 32, &mut output);
+                assert_eq!(output[0][0], 1.0 / F as f32, "{name}, {command:?}");
+                assert_eq!(output[F - 1], [1.0, -1.0], "{name}, {command:?}");
+                assert_eq!(output[F], [1.0, -1.0], "{name}, {command:?}");
+                let mut with_silence = vec![[0.0; 2]];
+                with_silence.extend_from_slice(&output);
+                let step = largest_step(&with_silence);
+                assert!(
+                    step <= 1.0 / F as f32 + 1e-6,
+                    "{name}, {command:?}, block {block}: step {step}"
+                );
+                match &reference {
+                    None => reference = Some(output),
+                    Some(reference) => {
+                        assert_eq!(&output, reference, "{name}, {command:?}, block {block}");
+                    }
+                }
+            }
+        }
+        for zero_command in [
+            PlaybackCommand::PlayFrom(0),
+            PlaybackCommand::PlayFromWithNoteChase {
+                frame: 0,
+                note_chase: crate::playback::NoteChase::On,
+            },
+        ] {
+            let mut playback = make();
+            let mut output = Vec::new();
+            declicked(&mut playback, zero_command);
+            render(&mut playback, 64, 4, &mut output);
+            assert_eq!(
+                output[0],
+                [1.0, -1.0],
+                "{name}, {zero_command:?}: frame zero keeps its first transient"
+            );
+        }
+    }
+}
+
 fn assert_seek_action(action: PlaybackAction) {
     let mut reference = None;
     for block in [1, 7, 64, 100, 512] {

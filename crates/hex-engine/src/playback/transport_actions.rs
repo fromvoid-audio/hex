@@ -18,10 +18,11 @@ impl Playback {
 
     /// Apply with the transport declick described in `transport_fade`: a
     /// Pause/Stop, Seek or PlayFrom while playing is admitted now and applied
-    /// after its fade, a Seek or PlayFrom then ramping in at its target; Play from a
-    /// paused, nonzero position ramps in. Static refusals are
-    /// reported here. A deferred action that fails at its fade end falls back
-    /// to Stop and is reported once by `take_transport_fade_failure`.
+    /// after its fade, a Seek or PlayFrom then ramping in at its target; Play
+    /// from a paused, nonzero position or PlayFrom from a stopped, nonzero
+    /// position ramps in. Static refusals are reported here. A deferred action
+    /// that fails at its fade end falls back to Stop and is reported once by
+    /// `take_transport_fade_failure`.
     pub fn try_apply_declicked_action(
         &mut self,
         action: PlaybackAction,
@@ -35,11 +36,11 @@ impl Playback {
             return Ok(());
         }
         let stopped = !self.playing();
-        let resume = transport_fade::resumes(action) && stopped && self.position() != 0;
         self.apply_now(action)?;
         if stopped && self.playing() {
-            // Play from frame zero keeps its first transient.
-            let frames = if resume {
+            // Play or PlayFrom from frame zero keeps its first transient;
+            // starting or resuming at a nonzero position ramps in over F frames.
+            let frames = if transport_fade::starts_at_position(action) && self.position() != 0 {
                 transport_fade::fade_frames(self.sample_rate())
             } else {
                 0

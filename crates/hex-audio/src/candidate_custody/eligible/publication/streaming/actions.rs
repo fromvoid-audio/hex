@@ -22,6 +22,16 @@ fn is_stream_seek(action: PlaybackAction) -> bool {
     )
 }
 
+fn starts_nonzero_play_from(action: PlaybackAction) -> bool {
+    matches!(
+        action,
+        PlaybackAction::Transport(
+            hex_engine::PlaybackCommand::PlayFrom(frame)
+                | hex_engine::PlaybackCommand::PlayFromWithNoteChase { frame, .. }
+        ) if frame != 0
+    )
+}
+
 impl ActiveView<'_> {
     pub(crate) fn has_stream_action(&self) -> bool {
         self.state
@@ -104,12 +114,14 @@ impl ActiveView<'_> {
             });
             return StageAction::Pending;
         }
-        // A settled page hold already silenced the old position. Admit the
-        // destination through normal readiness and ramp it up after commit.
+        // A settled page hold already silenced the old position; a stopped
+        // nonzero PlayFrom starts mid-timeline. Admit through normal readiness
+        // and ramp in over F frames on commit.
+        let fade_in = playing_seek || (!playing && starts_nonzero_play_from(action));
         workspace.pending_action = Some(PendingAction {
             prepared,
             ticket,
-            fade_in: playing_seek,
+            fade_in,
         });
         StageAction::Pending
     }
@@ -135,6 +147,7 @@ impl ActiveView<'_> {
         self.state.cancel_stream_pending(domains);
         if pending.fade_in
             && let Some(runtime) = self.state.runtime.as_mut()
+            && runtime.status().is_some_and(|status| status.playing)
         {
             let total = runtime.transport_fade_frames().unwrap_or(1);
             runtime.begin_transport_fade_in(total);
@@ -289,6 +302,7 @@ impl ActiveView<'_> {
             self.state.cancel_stream_pending(request.domains);
             if pending.fade_in
                 && let Some(runtime) = self.state.runtime.as_mut()
+                && runtime.status().is_some_and(|status| status.playing)
             {
                 let total = runtime.transport_fade_frames().unwrap_or(1);
                 runtime.begin_transport_fade_in(total);
