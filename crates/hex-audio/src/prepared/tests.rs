@@ -212,6 +212,7 @@ fn spectrum_eq_graph_with_params(
         next_id: DEVICE_ID + if effect_buses { 3 } else { 2 },
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: ASSET_ID,
             path: "analyzer-test.wav".into(),
             source_sample_rate: 48_000,
@@ -403,6 +404,7 @@ fn native_effect_track_and_return_graph(
         next_id: RETURN_DEVICE_ID + 1,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: ASSET_ID,
             path: "saturator-callback-test.wav".into(),
             source_sample_rate: 48_000,
@@ -563,6 +565,7 @@ fn compressor_track_and_return_graph(threshold_db: f32) -> Playback {
         next_id: RETURN_DEVICE_ID + 1,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: ASSET_ID,
             path: "compressor-callback-test.wav".into(),
             source_sample_rate: 48_000,
@@ -742,6 +745,7 @@ fn native_track_and_return_graph(
         next_id: RETURN_DEVICE_ID + 1,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: ASSET_ID,
             path: "gate-callback-test.wav".into(),
             source_sample_rate: 48_000,
@@ -1448,6 +1452,7 @@ fn session_audio_graph() -> (
         next_id: 5,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 4,
             path: "session.wav".into(),
             source_sample_rate: 48_000,

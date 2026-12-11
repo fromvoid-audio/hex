@@ -400,9 +400,38 @@ impl OriginalSourceFacts {
     }
 }
 
+/// Exact file-content identity used to recover a relocated audio source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AssetFingerprint {
+    byte_len: u64,
+    sha256: [u8; 32],
+}
+
+impl AssetFingerprint {
+    pub const MAX_BYTE_LEN: u64 = 4 * 1024 * 1024 * 1024;
+
+    pub fn new(byte_len: u64, sha256: [u8; 32]) -> Result<Self, Invalid> {
+        if !(1..=Self::MAX_BYTE_LEN).contains(&byte_len) {
+            return Err(Invalid(
+                "audio source fingerprint byte count is unsupported",
+            ));
+        }
+        Ok(Self { byte_len, sha256 })
+    }
+
+    pub const fn byte_len(self) -> u64 {
+        self.byte_len
+    }
+
+    pub const fn sha256(self) -> [u8; 32] {
+        self.sha256
+    }
+}
+
 /// Location and validated metadata. Paths/names retain the user's casing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
+    pub(crate) source_fingerprint: Option<AssetFingerprint>,
     pub(crate) original_source: Option<OriginalSourceFacts>,
     pub(crate) id: AssetId,
     pub(crate) path: PathBuf,
@@ -412,6 +441,9 @@ pub struct Asset {
     pub(crate) conversion_version: u32,
 }
 impl Asset {
+    pub fn source_fingerprint(&self) -> Option<AssetFingerprint> {
+        self.source_fingerprint
+    }
     pub fn original_source(&self) -> Option<OriginalSourceFacts> {
         self.original_source
     }

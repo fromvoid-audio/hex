@@ -58,6 +58,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         assets: vec![
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: STREAM_ASSET,
                 path: "session-source.wav".into(),
                 source_sample_rate: RATE,
@@ -67,6 +68,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
             },
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: BED_ASSET,
                 path: "resident-bed.wav".into(),
                 source_sample_rate: RATE,
@@ -76,6 +78,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
             },
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: 9,
                 path: "unused.wav".into(),
                 source_sample_rate: RATE,

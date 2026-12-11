@@ -86,6 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         next_id,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: "generated/shared.wav".into(),
             source_sample_rate: 48_000,

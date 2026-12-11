@@ -74,6 +74,7 @@ fn item(id: u64, path: PathBuf, frames: u64) -> MissingMedia {
         asset: asset_id(id),
         expected_path: path,
         project_relative_path: None,
+        source_fingerprint: None,
         source_frames: frames,
         source_sample_rate: 48_000,
         device_original: false,
@@ -275,6 +276,77 @@ fn shared_candidate_names_preserve_each_assets_expected_rate_and_length() {
     }
     assert!(outcome.unique_match(missing[1].asset).is_none());
     assert!(outcome.unique_match(missing[2].asset).is_none());
+}
+
+#[test]
+fn one_historical_track_zero_cannot_automatically_relink_two_distinct_bounces() {
+    let files = Files::new();
+    let candidate = files.wav("found/track-0.wav", 48_000, 10);
+    let missing = [
+        item(1, "/old/arrangement-123/track-0.wav".into(), 10),
+        item(2, "/old/arrangement-456/track-0.wav".into(), 10),
+    ];
+    let report = search(&missing, &[files.0.join("found")], SearchLimits::default());
+    for row in missing {
+        assert_eq!(report.unique_match(row.asset), None);
+        assert_eq!(
+            report.candidates[&row.asset],
+            [(candidate.clone(), CandidateFit::Matches)]
+        );
+    }
+}
+
+#[test]
+fn folder_search_checks_fingerprints_when_both_the_path_and_name_changed() {
+    let files = Files::new();
+    let original = files.wav("gone/track-0.wav", 48_000, 10);
+    let renamed = files.0.join("found/renamed.wav");
+    let wrong = files.wav("found/track-0.wav", 48_000, 10);
+    let mut bytes = fs::read(&wrong).unwrap();
+    bytes[44] ^= 0x80;
+    fs::write(&wrong, bytes).unwrap();
+    let mut missing = item(1, original.clone(), 10);
+    missing.source_fingerprint =
+        Some(hex_media::source_file_fingerprint(&original, 64, || false).unwrap());
+    fs::rename(&original, &renamed).unwrap();
+    let report = search(
+        std::slice::from_ref(&missing),
+        &[files.0.join("found")],
+        SearchLimits::default(),
+    );
+    assert_eq!(report.unique_match(missing.asset), Some(renamed.as_path()));
+    assert!(matches!(
+        check_candidate(&missing, &wrong),
+        CandidateFit::Mismatch(_)
+    ));
+    assert!(matches!(
+        check_candidate(&missing, &renamed),
+        CandidateFit::Matches
+    ));
+
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let hex_project::Created::Asset(asset) = editor
+        .execute(
+            hex_project::ClipCommand::AddAsset {
+                path: original,
+                sample_rate: 48_000,
+                frames: 10,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let project = editor
+        .project()
+        .clone()
+        .with_asset_fingerprints([(asset, missing.source_fingerprint.unwrap())])
+        .unwrap();
+    let saved = project.asset(asset).unwrap();
+    verify_relink_fingerprint(saved, &renamed, || false).unwrap();
+    fs::copy(&wrong, &renamed).unwrap();
+    assert!(verify_relink_fingerprint(saved, &renamed, || false).is_err());
 }
 
 #[test]

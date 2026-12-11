@@ -975,6 +975,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
         assets: vec![
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: 4,
                 path: "shared.wav".into(),
                 source_sample_rate: 48_000,
@@ -984,6 +985,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
             },
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: 5,
                 path: "replacement.wav".into(),
                 source_sample_rate: 48_000,

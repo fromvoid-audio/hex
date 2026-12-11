@@ -424,6 +424,7 @@ mod tests {
         let (editor, _, _) = fixture();
         editor.inspect_history(false, |current, raw| {
             let asset = |id| Asset {
+                source_fingerprint: None,
                 id: AssetId(id), path: format!("{id}.wav").into(),
                 source_sample_rate: 48000, source_frames: 4, playback_frames: 4,
                 conversion_version: 1, original_source: None,

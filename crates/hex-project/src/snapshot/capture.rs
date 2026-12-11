@@ -358,6 +358,7 @@ impl Project {
                 .values()
                 .map(|asset| AssetSnapshot {
                     original_source: asset.original_source,
+                    source_fingerprint: asset.source_fingerprint,
                     id: asset.id.0,
                     path: asset.path.clone(),
                     source_sample_rate: asset.source_sample_rate,

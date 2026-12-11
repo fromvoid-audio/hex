@@ -1274,6 +1274,7 @@ fn mutable_instrument_adds_to_hybrid_audio_before_ordered_suffix_effects() {
     snapshot.next_id = 23;
     snapshot.assets.push(AssetSnapshot {
         original_source: None,
+        source_fingerprint: None,
         id: asset,
         path: "mutable-hybrid.wav".into(),
         source_sample_rate: 48_000,

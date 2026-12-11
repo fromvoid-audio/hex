@@ -90,6 +90,7 @@ impl Project {
         self.assets.insert(
             asset_id,
             Asset {
+                source_fingerprint: None,
                 original_source: None,
                 id: asset_id,
                 path,

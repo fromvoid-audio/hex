@@ -136,6 +136,7 @@ fn fixture(
         next_id,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: PathBuf::from("memory/grid.wav"),
             source_sample_rate: RATE,

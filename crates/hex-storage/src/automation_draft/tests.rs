@@ -607,6 +607,7 @@ fn source_media_paths_require_explicit_absolute_normalization() {
     let mut snapshot = source.snapshot();
     snapshot.assets.push(hex_project::AssetSnapshot {
         original_source: None,
+        source_fingerprint: None,
         id: snapshot.next_id,
         path: PathBuf::from("MixedCase.wav"),
         source_sample_rate: source.sample_rate(),

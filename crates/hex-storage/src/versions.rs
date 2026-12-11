@@ -39,7 +39,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = MAIN_MONO_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = ASSET_FINGERPRINT_SCHEMA_VERSION;
+
+/// Schema 148 adds optional exact file fingerprints for missing-media recovery.
+/// Older projects migrate with no fingerprints and retain their original format
+/// until a file identity is captured. Earlier readers refuse this capability.
+pub const ASSET_FINGERPRINT_SCHEMA_VERSION: u32 = 148;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).

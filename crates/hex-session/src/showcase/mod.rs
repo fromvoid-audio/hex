@@ -234,6 +234,7 @@ pub fn build_showcase_project(
         assets: vec![
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: assets.drums_id,
                 path: drums_wav.0.to_path_buf(),
                 source_sample_rate: SAMPLE_RATE,
@@ -243,6 +244,7 @@ pub fn build_showcase_project(
             },
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: assets.perc_id,
                 path: perc_wav.0.to_path_buf(),
                 source_sample_rate: SAMPLE_RATE,
@@ -252,6 +254,7 @@ pub fn build_showcase_project(
             },
             AssetSnapshot {
                 original_source: None,
+                source_fingerprint: None,
                 id: assets.texture_id,
                 path: texture_wav.0.to_path_buf(),
                 source_sample_rate: SAMPLE_RATE,

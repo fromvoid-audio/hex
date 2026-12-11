@@ -26,6 +26,7 @@ fn fixture(count: usize) -> Result<Project, Box<dyn Error>> {
     let mut snapshot = Project::new(RATE)?.snapshot();
     snapshot.assets = vec![AssetSnapshot {
         original_source: None,
+        source_fingerprint: None,
         id: 1,
         path: "memory/utility-profile.wav".into(),
         source_sample_rate: RATE,

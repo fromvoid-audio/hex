@@ -140,6 +140,7 @@ fn project(count: usize, wav: &Path, audio_only: bool) -> Result<Project, Box<dy
         next_id,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: wav.to_path_buf(),
             source_sample_rate: 48_000,

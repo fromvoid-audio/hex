@@ -129,6 +129,7 @@ pub(super) struct Panel {
     revision: u64,
     pub(super) rows: Vec<Row>,
     search: Option<Search>,
+    audition_path: Option<PathBuf>,
     pub(super) catalog: Option<CatalogOffer>,
     catalog_lookup: CatalogLookup,
     note: Option<String>,
@@ -145,6 +146,7 @@ impl Panel {
             revision: 0,
             rows: Vec::new(),
             search: None,
+            audition_path: None,
             catalog: None,
             catalog_lookup: CatalogLookup::default(),
             note: None,
@@ -248,6 +250,9 @@ fn search_summary(outcome: &SearchOutcome, found: usize) -> String {
     if outcome.unreadable > 0 {
         text.push_str(&format!(" · {} unreadable skipped", outcome.unreadable));
     }
+    if outcome.fingerprint_limited {
+        text.push_str(" · fingerprint search limit reached");
+    }
     if outcome.depth_skipped > 0 {
         text.push_str(&format!(" · {} too deep skipped", outcome.depth_skipped));
     }
@@ -296,6 +301,7 @@ impl EditorView {
                                 })
                                 .collect(),
                             search: None,
+                            audition_path: None,
                             catalog: None,
                             catalog_lookup: CatalogLookup::default(),
                             note: None,
@@ -458,7 +464,8 @@ impl EditorView {
                     if cancelled() {
                         return None;
                     }
-                    let fit = missing_media::check_candidate(&media, &path);
+                    let fit =
+                        missing_media::check_candidate_with_cancel(&media, &path, &worker_owner);
                     let mapped = if fit.usable() {
                         missing_media::resolve_relative(&all, &resolved, &media, &path, cancelled)
                     } else {
@@ -605,6 +612,50 @@ impl EditorView {
         .detach();
     }
 
+    fn missing_media_audition(
+        &mut self,
+        owner: &Arc<AtomicBool>,
+        index: usize,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.settings.missing_media.as_ref().filter(|panel| {
+            Arc::ptr_eq(&panel.catalog_lookup.cancel, owner)
+                && panel.rows.get(index).is_some_and(|row| {
+                    matches!(&row.resolution, Resolution::Choices(paths) if paths.iter().any(|candidate| candidate == path))
+                })
+        }) else {
+            return;
+        };
+        let playing =
+            panel.audition_path.as_deref() == Some(path) && self.relink_candidate_playing(path);
+        if playing {
+            self.stop_missing_media_audition();
+        } else {
+            self.play_relink_candidate(path.to_path_buf(), cx);
+            let active = self.relink_candidate_playing(path);
+            if let Some(panel) = self.settings.missing_media.as_mut() {
+                panel.audition_path = active.then(|| path.to_path_buf());
+                panel.note = (!active)
+                    .then(|| "sample audition unavailable on the current audio output".into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn stop_missing_media_audition(&mut self) {
+        let audition = self
+            .settings
+            .missing_media
+            .as_mut()
+            .and_then(|panel| panel.audition_path.take());
+        if let Some(path) = audition
+            && self.relink_candidate_playing(&path)
+        {
+            self.cancel_browser_sample_playback();
+        }
+    }
+
     fn missing_media_choose(
         &mut self,
         owner: &Arc<AtomicBool>,
@@ -622,11 +673,13 @@ impl EditorView {
             && paths.iter().any(|candidate| candidate == path)
         {
             row.resolution = Resolution::Found(path.to_owned(), CandidateFit::Matches);
+            self.stop_missing_media_audition();
             cx.notify();
         }
     }
 
     pub(super) fn missing_media_dismiss(&mut self, cx: &mut Context<Self>) {
+        self.stop_missing_media_audition();
         if let Some(panel) = self.settings.missing_media.take() {
             if matches!(panel.target, Target::Open { .. }) {
                 self.persistence.opening_project = false;
@@ -666,6 +719,7 @@ impl EditorView {
             revision: state.revision,
             rows,
             search: None,
+            audition_path: None,
             catalog: None,
             catalog_lookup: CatalogLookup::default(),
             note: None,
@@ -687,6 +741,7 @@ impl EditorView {
         {
             return;
         }
+        self.stop_missing_media_audition();
         let Some(panel) = self.settings.missing_media.take() else {
             return;
         };
@@ -730,12 +785,14 @@ impl EditorView {
                 .as_ref()
                 .is_none_or(|state| state.revision != panel.revision)
         {
+            self.stop_missing_media_audition();
             self.settings.missing_media = None;
             self.persistence.opening_project = false;
             self.error = Some("project changed · open cancelled".into());
         } else {
             let request = open_request(source.clone(), panel.resolved(), *mode, *reservation);
             if self.begin_open_request(request) {
+                self.stop_missing_media_audition();
                 self.settings.missing_media = None;
             } else {
                 // A refused submission can release the open guard. The retained

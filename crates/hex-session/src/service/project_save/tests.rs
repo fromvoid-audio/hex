@@ -134,6 +134,12 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     assert!(!files.0.join("Song.hex").exists());
     assert_eq!(first.state.project, bounced.state.project);
     let on_disk = hex_storage::load(&saved).unwrap();
+    for (asset, source) in on_disk.assets().zip([external.as_path(), original]) {
+        assert_eq!(
+            asset.source_fingerprint(),
+            Some(hex_media::source_file_fingerprint(source, u64::MAX, || false).unwrap())
+        );
+    }
     let samples: Vec<_> = on_disk.assets().map(|asset| asset.path()).collect();
     assert_eq!(samples[0], external);
     assert_eq!(

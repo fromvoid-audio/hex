@@ -122,6 +122,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
         next_id: 102 + clips_total,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: PathBuf::from("profile-source.wav"),
             source_sample_rate: RATE,

@@ -485,6 +485,7 @@ fn mutable_to_analytic_handoff_refuses_active_chase_then_preserves_old_gate_and_
     source.next_id += 2;
     source.assets.push(AssetSnapshot {
         original_source: None,
+        source_fingerprint: None,
         id: asset,
         path: "mutable-tail-input.wav".into(),
         source_sample_rate: 48_000,

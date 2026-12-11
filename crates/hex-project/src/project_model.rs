@@ -413,6 +413,21 @@ impl Project {
         Ok(self)
     }
 
+    /// Attach exact file identities to the save projection without editing live media paths.
+    pub fn with_asset_fingerprints(
+        mut self,
+        fingerprints: impl IntoIterator<Item = (AssetId, crate::AssetFingerprint)>,
+    ) -> Result<Self, Invalid> {
+        for (id, fingerprint) in fingerprints {
+            let asset = self
+                .assets
+                .get_mut(&id)
+                .ok_or(Invalid("media fingerprint refers to an unknown asset"))?;
+            asset.source_fingerprint = Some(fingerprint);
+        }
+        Ok(self)
+    }
+
     /// Whether the asset's media was missing at open; its clips play silence.
     pub fn asset_offline(&self, id: AssetId) -> bool {
         self.offline_assets.contains(&id)

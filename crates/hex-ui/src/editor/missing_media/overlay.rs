@@ -105,23 +105,66 @@ impl EditorView {
                 for (choice, path) in paths.iter().enumerate() {
                     let owner = Arc::clone(&panel.catalog_lookup.cancel);
                     let path: Arc<Path> = Arc::from(path.as_path());
+                    let candidate_label = hex_session::service::text::verbatim(path.display());
+                    let full_path = candidate_label.clone();
+                    let preview_path = Arc::clone(&path);
+                    let preview_owner = Arc::clone(&owner);
+                    let playing = panel.audition_path.as_deref() == Some(path.as_ref())
+                        && self.relink_candidate_playing(&path);
                     entry = entry.child(
                         div()
-                            .id(Arc::clone(&path))
-                            .debug_selector(move || {
-                                format!("missing-media-choice-{index}-{choice}")
-                            })
-                            .text_xs()
-                            .truncate()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(active_theme.color(PaletteRole::Hover))))
-                            .child(theme::text(format!(
-                                "use {}",
-                                hex_session::service::text::verbatim(path.display())
-                            )))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.missing_media_choose(&owner, index, &path, cx)
-                            })),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(Arc::clone(&path))
+                                    .debug_selector(move || {
+                                        format!("missing-media-choice-{index}-{choice}")
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .truncate()
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(rgb(active_theme.color(PaletteRole::Hover)))
+                                    })
+                                    .child(theme::text(format!("use {candidate_label}")))
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| crate::editor::transport::MiniTooltip {
+                                            kind: crate::tooltips::Kind::Identification,
+                                            description: full_path.clone().into(),
+                                        })
+                                        .into()
+                                    })
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.missing_media_choose(&owner, index, &path, cx)
+                                    })),
+                            )
+                            .child(
+                                button(
+                                    active_theme,
+                                    (
+                                        gpui::ElementId::Path(Arc::clone(&preview_path)),
+                                        format!("missing-media-audition-{index}"),
+                                    ),
+                                    if playing { "stop" } else { "audition" },
+                                )
+                                .debug_selector(move || {
+                                    format!("missing-media-audition-{index}-{choice}")
+                                })
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.missing_media_audition(
+                                            &preview_owner,
+                                            index,
+                                            &preview_path,
+                                            cx,
+                                        )
+                                    },
+                                )),
+                            ),
                     );
                 }
             }
