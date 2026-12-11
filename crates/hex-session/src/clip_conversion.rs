@@ -280,6 +280,7 @@ fn isolated_source(
     snapshot.solo_locked_tracks.clear();
     snapshot.processing_bypassed_tracks.clear();
     snapshot.main_processing_bypassed = false;
+    snapshot.main_mono = false;
     snapshot.retained_source_paths.clear();
     snapshot.frozen_tracks.clear();
     snapshot.mixer_automation.clear();

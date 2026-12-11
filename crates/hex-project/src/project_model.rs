@@ -52,6 +52,9 @@ pub struct Project {
     /// When true, all devices on the Main track are bypassed while preserving
     /// each device's individual bypass switch for dry master auditioning.
     pub(crate) main_processing_bypassed: bool,
+    /// When true, the Main track sums stereo output (`0.5 * (L + R)`) to mono
+    /// at the post-device master output stage.
+    pub(crate) main_mono: bool,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: Arc<MeterMap>,
     /// Assets whose media was missing when the project opened. This is runtime
@@ -92,6 +95,7 @@ impl Project {
             main_devices: CowContent::default(),
             main_out_device_count: 0,
             main_processing_bypassed: false,
+            main_mono: false,
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: Arc::new(MeterMap::common_time()),
             offline_assets: Default::default(),
@@ -132,6 +136,7 @@ impl Project {
             main_devices,
             main_out_device_count,
             main_processing_bypassed,
+            main_mono,
             tempo_map,
             meter_map,
             offline_assets,
@@ -159,6 +164,7 @@ impl Project {
             && main_devices == &other.main_devices
             && main_out_device_count == &other.main_out_device_count
             && main_processing_bypassed == &other.main_processing_bypassed
+            && main_mono == &other.main_mono
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && tempo_map == &other.tempo_map
@@ -340,6 +346,10 @@ impl Project {
     /// True when all devices on the Main track are bypassed for dry auditioning.
     pub fn main_processing_bypassed(&self) -> bool {
         self.main_processing_bypassed
+    }
+
+    pub fn main_mono(&self) -> bool {
+        self.main_mono
     }
 
     /// True when any track or the Main track has processing bypassed.

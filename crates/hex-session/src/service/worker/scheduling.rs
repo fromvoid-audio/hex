@@ -100,6 +100,7 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
                         | hex_project::TrackCommand::ToggleLoopRegion
                         | hex_project::TrackCommand::ToggleProcessingBypass { .. }
                         | hex_project::TrackCommand::ToggleMainProcessingBypass
+                        | hex_project::TrackCommand::ToggleMainMono
                 )
             ) || matches!(
                 command.as_device(),

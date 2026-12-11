@@ -91,6 +91,7 @@ impl Project {
             main_devices,
             main_out_device_count,
             main_processing_bypassed,
+            main_mono,
             tempo_map,
             meter_map,
             offline_assets,
@@ -120,6 +121,7 @@ impl Project {
             || main_devices != &target.main_devices
             || main_out_device_count != &target.main_out_device_count
             || main_processing_bypassed != &target.main_processing_bypassed
+            || main_mono != &target.main_mono
             || tempo_map != &target.tempo_map
             || meter_map != &target.meter_map
             || tracks.len() != target.tracks.len()

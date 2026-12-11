@@ -658,4 +658,48 @@ impl EditorView {
             cx.notify();
         }))
     }
+
+    pub(in crate::editor) fn main_mono_button(
+        &self,
+        active_theme: theme::ActiveTheme,
+        width: f32,
+        console: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let mono = self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.project.main_mono());
+        let (bg, fg, border) =
+            crate::editor::track_gain::main_mono_button_colors(active_theme, mono);
+        let selector = if console {
+            "console-main-mono"
+        } else {
+            "main-mono"
+        };
+        let tooltip = if mono {
+            "return main output to stereo (mono active)"
+        } else {
+            "sum main output to mono"
+        };
+        toggle_button_with_style(
+            "mono",
+            tooltip,
+            (selector, 0),
+            theme::action_style(active_theme).with_state_colors(bg, fg),
+        )
+        .debug_selector(move || selector.into())
+        .w(px(width))
+        .h(px(14.0))
+        .px_0()
+        .flex_shrink_0()
+        .text_size(px(9.0))
+        .border_1()
+        .border_color(rgb(border))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.toggle_main_mono();
+            cx.notify();
+        }))
+    }
 }

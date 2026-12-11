@@ -61,6 +61,7 @@ impl Project {
         let processing_bypassed_track_entries =
             std::mem::take(&mut snapshot.processing_bypassed_tracks);
         let main_processing_bypassed = snapshot.main_processing_bypassed;
+        let main_mono = snapshot.main_mono;
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
         if solo_locked_track_entries.len() > MAX_TRACKS
             || solo_locked_track_entries
@@ -498,6 +499,7 @@ impl Project {
             return Err(Invalid("processing bypassed track owner is missing"));
         }
         project.main_processing_bypassed = main_processing_bypassed;
+        project.main_mono = main_mono;
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;

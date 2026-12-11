@@ -362,6 +362,7 @@ impl Project {
             main_devices,
             main_out_device_count,
             main_processing_bypassed,
+            main_mono,
             tempo_map,
             meter_map,
         } = self;
@@ -390,6 +391,7 @@ impl Project {
             && *main_devices == other.main_devices
             && *main_out_device_count == other.main_out_device_count
             && *main_processing_bypassed == other.main_processing_bypassed
+            && *main_mono == other.main_mono
             && *tracks == other.tracks
     }
     pub fn preview_section_reorder(

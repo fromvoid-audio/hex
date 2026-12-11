@@ -170,6 +170,12 @@ pub(crate) fn contains_processing_bypass(project: &Project) -> bool {
     project.has_processing_bypass()
 }
 
+/// True when the Main track sums stereo output to mono, requiring schema 147
+/// (`main_mono`).
+pub(crate) fn contains_main_mono(project: &Project) -> bool {
+    project.main_mono()
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

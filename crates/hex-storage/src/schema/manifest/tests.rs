@@ -2771,6 +2771,56 @@ fn schema146_processing_bypass_roundtrip_migration_and_downgrade_refusal() {
 }
 
 #[test]
+fn schema147_main_mono_roundtrip_migration_and_downgrade_refusal() {
+    // Historical schema 146 fixture without main_mono migrates cleanly as stereo.
+    let empty = Project::new(48_000).unwrap();
+    let mut legacy_doc: Value =
+        serde_json::from_slice(&crate::encode_capability_manifest(&empty).unwrap()).unwrap();
+    legacy_doc["version"] = serde_json::json!(crate::PROCESSING_BYPASS_SCHEMA_VERSION);
+    let migrated = crate::decode(&serde_json::to_vec(&legacy_doc).unwrap()).unwrap();
+    assert!(!migrated.main_mono());
+    assert!(crate::schema_version_for(&migrated) < crate::MAIN_MONO_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::MAIN_MONO_SCHEMA_VERSION);
+
+    // Enabling Main mono upgrades saved schema to 147 with `main_mono`.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleMainMono))
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::MAIN_MONO_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(editor.project()).unwrap();
+    let doc: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        doc["version"],
+        serde_json::json!(crate::MAIN_MONO_SCHEMA_VERSION)
+    );
+    assert!(
+        doc["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("main_mono"))
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert!(decoded.main_mono());
+
+    // Schema 146 must refuse main_mono cleanly even if capability header is stripped.
+    let mut downgraded = doc.clone();
+    downgraded["version"] = serde_json::json!(crate::PROCESSING_BYPASS_SCHEMA_VERSION);
+    downgraded["capabilities"] = serde_json::json!([]);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Disabling Main mono drops saved schema back below 147.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleMainMono))
+        .unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::MAIN_MONO_SCHEMA_VERSION);
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1

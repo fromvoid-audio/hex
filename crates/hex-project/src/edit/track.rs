@@ -493,6 +493,10 @@ impl Project {
                 self.main_processing_bypassed = !self.main_processing_bypassed;
                 Ok(Created::None)
             }
+            TrackCommand::ToggleMainMono => {
+                self.main_mono = !self.main_mono;
+                Ok(Created::None)
+            }
             TrackCommand::SetLoopRegion {
                 start,
                 end,
@@ -1113,5 +1117,26 @@ mod tests {
         assert!(editor.project().track(lead).unwrap().processing_bypassed());
         assert!(editor.redo());
         assert!(editor.project().main_processing_bypassed());
+    }
+
+    #[test]
+    fn toggle_main_mono_roundtrip_and_undo() {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        assert!(!editor.project().main_mono());
+
+        editor
+            .execute(Command::from(TrackCommand::ToggleMainMono))
+            .unwrap();
+        assert!(editor.project().main_mono());
+
+        let snapshot = editor.project().snapshot();
+        assert!(snapshot.main_mono);
+        let restored = Project::from_snapshot(snapshot).unwrap();
+        assert!(restored.main_mono());
+
+        assert!(editor.undo());
+        assert!(!editor.project().main_mono());
+        assert!(editor.redo());
+        assert!(editor.project().main_mono());
     }
 }

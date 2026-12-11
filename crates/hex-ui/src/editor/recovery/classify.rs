@@ -221,6 +221,9 @@ pub(super) fn deferred_graph_edit_waiting_status(request: &Request) -> &'static 
                 TrackCommand::ToggleProcessingBypass { .. }
                 | TrackCommand::ToggleMainProcessingBypass,
             ) => "restarting audio · processing bypass will update when ready",
+            Some(TrackCommand::ToggleMainMono) => {
+                "restarting audio · main mono will update when ready"
+            }
             _ => "restarting audio · edit will apply when ready",
         },
         Request::Undo => "restarting audio · undo will apply when ready",
@@ -249,6 +252,7 @@ pub(super) fn deferred_graph_edit_applying_status(request: &Request) -> &'static
                 TrackCommand::ToggleProcessingBypass { .. }
                 | TrackCommand::ToggleMainProcessingBypass,
             ) => "updating processing bypass",
+            Some(TrackCommand::ToggleMainMono) => "updating main mono",
             _ => "applying edit",
         },
         Request::Undo => "undoing",
@@ -521,7 +525,7 @@ pub(super) fn request_is_current_for_recovery(
                 | TrackCommand::ToggleProcessingBypass { track }
                 | TrackCommand::ToggleMute(track)
                 | TrackCommand::Mute { track, .. } => state.project.track(*track).is_some(),
-                TrackCommand::ToggleMainProcessingBypass => true,
+                TrackCommand::ToggleMainProcessingBypass | TrackCommand::ToggleMainMono => true,
                 TrackCommand::ToggleSoloTracks { tracks, .. }
                 | TrackCommand::ToggleSoloLockTracks { tracks }
                 | TrackCommand::IsolateSoloTracks { tracks }

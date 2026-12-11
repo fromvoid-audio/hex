@@ -558,6 +558,8 @@ pub(super) fn compile_project_inner<'a>(
         snapshot.master_gain(),
         shared_contexts,
     )?;
+    project.master_gain =
+        crate::PreparedMasterGain::with_mono(snapshot.master_gain(), snapshot.main_mono())?;
     project.main_device_chain = std::sync::Arc::from(main_plan.device_chain);
     project.audio_clip_views = audio_clip_views;
     project.return_feed_plan = return_feed_plan;

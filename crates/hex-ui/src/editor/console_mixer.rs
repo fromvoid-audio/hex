@@ -709,6 +709,7 @@ impl EditorView {
                                             )))
                                             .child(theme::text("main")),
                                     )
+                                    .child(self.main_mono_button(active_theme, 30.0, true, cx))
                                     .child(
                                         div()
                                             .flex()

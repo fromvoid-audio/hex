@@ -471,6 +471,7 @@ impl DocumentV13 {
             solo_locked_tracks: Vec::new(),
             processing_bypassed_tracks: Vec::new(),
             main_processing_bypassed: false,
+            main_mono: false,
             mark_types: Vec::new(),
             track_focal_ranges: Vec::new(),
             retained_source_paths: Vec::new(),

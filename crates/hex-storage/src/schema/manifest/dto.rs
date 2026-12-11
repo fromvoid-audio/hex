@@ -94,6 +94,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) processing_bypassed_tracks: Vec<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) main_processing_bypassed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) main_mono: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -384,6 +386,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) processing_bypassed_tracks: Vec<u64>,
     #[serde(default)]
     pub(super) main_processing_bypassed: bool,
+    #[serde(default)]
+    pub(super) main_mono: bool,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]

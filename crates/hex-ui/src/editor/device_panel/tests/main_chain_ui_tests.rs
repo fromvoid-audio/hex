@@ -1149,3 +1149,56 @@ fn processing_bypass_buttons_toggle_track_and_main_and_dim_non_instrument_device
         );
     });
 }
+
+#[gpui::test]
+fn main_mono_button_toggles_in_arrangement_and_console(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let environment = Environment::new().unwrap();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_environment(
+                    window,
+                    cx,
+                    Service::new(48_000, 32, 8_000_000).unwrap(),
+                    Arc::clone(&environment),
+                )
+            })
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.), px(900.)));
+    pump(&editor, &mut visual);
+
+    let arrangement_mono = visual
+        .debug_bounds("main-mono")
+        .expect("arrangement main mono button");
+    let inactive_bg = visual.rendered_background("main-mono");
+    visual.simulate_click(arrangement_mono.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.state.as_ref().unwrap().project.main_mono());
+    });
+    let active_bg = visual.rendered_background("main-mono");
+    assert_ne!(
+        active_bg, inactive_bg,
+        "active main mono button must paint distinct highlight"
+    );
+
+    // Console view exposes the Main mono button and toggles it back to stereo.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = crate::editor::EditorMode::Session;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let console_mono = visual
+        .debug_bounds("console-main-mono")
+        .expect("console main mono button");
+    visual.simulate_click(console_mono.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.state.as_ref().unwrap().project.main_mono());
+    });
+}

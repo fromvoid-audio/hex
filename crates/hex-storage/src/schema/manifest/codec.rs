@@ -205,6 +205,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             ids
         },
         main_processing_bypassed: project.main_processing_bypassed(),
+        main_mono: project.main_mono(),
         device_output_routes: project
             .device_output_routes()
             .iter()
@@ -444,6 +445,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         solo_locked_tracks: body.solo_locked_tracks,
         processing_bypassed_tracks: body.processing_bypassed_tracks,
         main_processing_bypassed: body.main_processing_bypassed,
+        main_mono: body.main_mono,
         mark_types,
         track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),

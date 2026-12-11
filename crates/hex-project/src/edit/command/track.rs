@@ -273,6 +273,8 @@ pub enum TrackCommand {
     /// Toggle processing bypass on the Main track, disabling all Main devices
     /// while preserving individual device switches.
     ToggleMainProcessingBypass,
+    /// Toggle mono summing (`0.5 * (L + R)`) on the Main track output stage.
+    ToggleMainMono,
     SetLoopRegion {
         start: u64,
         end: u64,
