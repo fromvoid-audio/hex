@@ -1,9 +1,11 @@
 //! Sequential and parallel Arrangement bounce job execution and scratch cleanup.
 use super::{
-    NEXT_JOB, PrepareBounceError, PreparedBounceMedia, PreparedBounceWork, isolated,
+    PrepareBounceError, PreparedBounceMedia, PreparedBounceWork, isolated,
     parallel::{self, BouncePlanSpec},
 };
-use crate::{DocumentAudioMode, MAX_ASSETS, PreparedImport, Project, Session};
+use crate::{
+    DocumentAudioMode, MAX_ASSETS, PreparedImport, Project, Session, bounce_path::BouncePaths,
+};
 use hex_project::{BounceFile, BounceTarget, BounceTrack};
 use std::{
     fs,
@@ -28,38 +30,27 @@ pub(crate) struct ParallelBounceSpec<'a> {
     pub(crate) resident_frame_budget: Option<u64>,
 }
 
-fn reserve_bounce_folder(
+fn bounce_paths(
     directory: &Path,
-    count: usize,
-) -> Result<(PathBuf, Vec<PathBuf>), String> {
-    fs::create_dir_all(directory).map_err(|e| format!("could not create bounce folder: {e}"))?;
-    let directory = fs::canonicalize(directory).map_err(|e| e.to_string())?;
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let folder = directory.join(format!(
-        "arrangement-{}-{nonce}-{}",
-        std::process::id(),
-        NEXT_JOB.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&folder).map_err(|e| format!("could not reserve bounce folder: {e}"))?;
-    let paths = (0..count)
-        .map(|i| folder.join(format!("track-{i}.wav")))
-        .collect::<Vec<_>>();
-    Ok((folder, paths))
+    project: &Project,
+    plan: &[BounceTrack],
+) -> Result<Vec<PathBuf>, String> {
+    let paths = BouncePaths::new(directory)?;
+    plan.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let track = project.track(item.track).ok_or("bounce track changed")?;
+            Ok(paths.wav(track.name(), index))
+        })
+        .collect()
 }
 
-fn cleanup_failed_bounce(folder: &Path, published: Vec<PathBuf>) {
+fn cleanup_failed_bounce(published: Vec<PathBuf>) {
+    // All workers have joined. Only delete destinations the exporter
+    // successfully created. Leave any exporter-owned recovery file alone.
     for path in published {
         let _ = fs::remove_file(path);
     }
-    // `folder` was freshly created exclusively for this bounce job via
-    // `fs::create_dir`, and all worker threads have already joined.
-    // Removing the directory tree also cleans up any staging files
-    // retained by `hex-export` when a concurrent worker was cancelled
-    // mid-publication.
-    let _ = fs::remove_dir_all(folder);
 }
 
 impl Session {
@@ -104,7 +95,7 @@ impl Session {
         {
             return Err("bounce exceeds resident asset limit".into());
         }
-        let (folder, paths) = reserve_bounce_folder(directory, plan.len())?;
+        let paths = bounce_paths(directory, self.project(), &plan)?;
         let mut published = Vec::new();
         let result = (|| {
             control
@@ -182,7 +173,7 @@ impl Session {
             commit(self, prepared, files)
         })();
         if result.is_err() {
-            cleanup_failed_bounce(&folder, published);
+            cleanup_failed_bounce(published);
         }
         result
     }
@@ -243,7 +234,7 @@ impl Session {
         {
             return Err("bounce exceeds resident asset limit".into());
         }
-        let (folder, paths) = reserve_bounce_folder(directory, plan.len())?;
+        let paths = bounce_paths(directory, self.project(), &plan)?;
         let mut published = Vec::new();
         let result = (|| {
             let (prepared, files) = parallel::run_bounce_plan(
@@ -260,10 +251,25 @@ impl Session {
                 prepare,
                 &render,
             )?;
-            commit(self, prepared, files)
+            let verified: Vec<_> = prepared
+                .iter()
+                .filter_map(|item| match item {
+                    PreparedBounceMedia::Verified(source) => Some(source.clone()),
+                    PreparedBounceMedia::Resident(_) => None,
+                })
+                .collect();
+            let result = commit(self, prepared, files)?;
+            // Derived sidecars are published only for adopted WAVs so a failed
+            // batch leaves neither sidecars nor unpublished media behind.
+            if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+                for source in verified {
+                    let _ = source.publish_analysis(&dir, || self.shutdown.load(Ordering::Acquire));
+                }
+            }
+            Ok(result)
         })();
         if result.is_err() {
-            cleanup_failed_bounce(&folder, published);
+            cleanup_failed_bounce(published);
         }
         result
     }

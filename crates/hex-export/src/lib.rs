@@ -489,6 +489,20 @@ pub fn write_float_wav_new(
     )
 }
 
+/// Publish a project-owned bounce mix with the same cancellation cleanup as
+/// the arrangement bounce renderer.
+pub fn write_float_bounce_wav_new(
+    path: &Path,
+    sample_rate: u32,
+    frames: u64,
+    cancel: &AtomicBool,
+    read: impl FnMut(&mut [hex_engine::Frame]) -> Result<(), ExportError>,
+) -> Result<ExportReport, ExportError> {
+    staging::publish_bounce(path, sample_rate, 0, frames, || {
+        Ok(CopiedPcm { cancel, read })
+    })
+}
+
 struct CopiedPcm<'a, F> {
     cancel: &'a AtomicBool,
     read: F,

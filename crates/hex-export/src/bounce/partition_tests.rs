@@ -396,7 +396,7 @@ fn unbounded_foreign_tail_exits_after_sustained_silence_and_preserves_delayed_ec
 
     let mut short_tail = TailProvider {
         cursor: 0,
-        audible_ranges: vec![0..span + 200],
+        audible_ranges: std::iter::once(0..span + 200).collect(),
     };
     let short_path = directory.join("short-tail.wav");
     let short_report = render_arrangement_bounce_with_foreign(

@@ -37,6 +37,7 @@ use std::{
 };
 
 mod arrangement_bounce;
+mod bounce_path;
 pub use arrangement_bounce::{StreamedBounceRequest, StreamedBouncer};
 pub mod arrangement_seek;
 mod audio_sources;

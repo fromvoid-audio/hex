@@ -357,15 +357,7 @@ impl<'a> BounceSampleSink<'a> {
                     .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?;
                 audio.truncate(end);
                 audio.fade_out_tail(fade_out_frames);
-                publish_encoded(
-                    path,
-                    rate,
-                    start,
-                    final_frames,
-                    &Publication::CreateNew,
-                    ExportFormat::Float32,
-                    || Ok(audio),
-                )
+                staging::publish_bounce(path, rate, start, final_frames, || Ok(audio))
             }
             Self::Streamed(sink) => sink.finish_and_publish(final_frames, fade_out_frames),
         }

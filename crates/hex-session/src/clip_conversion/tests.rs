@@ -1,24 +1,8 @@
 use super::*;
+use crate::test_temp::TempDir;
 use hex_engine::{SessionPlayback, SessionPlaybackCommand};
 use hex_project::{BeatTime, Command, Created, Tempo};
 
-struct Folder(PathBuf);
-impl Folder {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "hex-bounce-test-{}-{}",
-            std::process::id(),
-            NEXT_BOUNCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 fn beat(n: u64) -> BeatTime {
     BeatTime::from_raw(n << 32)
 }
@@ -83,7 +67,7 @@ fn bounce_preserves_placement_sound_mix_history_and_saved_media() {
     }
 }
 fn bounce_with_main(main_type: &'static str) {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     session
         .command(Command::from(hex_project::ClipCommand::RenameClip {
@@ -164,7 +148,7 @@ fn bounce_with_main(main_type: &'static str) {
     let expected = pcm(Arc::clone(&before), (start + frames) as usize);
     assert!(expected.iter().flatten().any(|sample| sample.abs() > 0.001));
     let (_, bounced) = session
-        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .bounce_midi_clip(clip, folder.path(), Some(&before))
         .unwrap();
     let audio = session.project().clip(clip).unwrap();
     assert_eq!(audio.name(), "Rendered Chorus");
@@ -206,7 +190,7 @@ fn bounce_with_main(main_type: &'static str) {
         "float bounce must preserve samples above full scale"
     );
     // Save/reopen must use generated media, not a transient resident-only source.
-    let saved = folder.0.join("project.hex");
+    let saved = folder.join("project.hex");
     hex_storage::save_new(&saved, session.project()).unwrap();
     let loaded = hex_storage::load(&saved).unwrap();
     let decoded = loaded
@@ -261,7 +245,7 @@ fn bounce_with_main(main_type: &'static str) {
 
 #[test]
 fn refused_bounce_leaves_project_and_redo_and_files_untouched() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     session
         .command(Command::from(hex_project::TrackCommand::Gain {
@@ -271,7 +255,7 @@ fn refused_bounce_leaves_project_and_redo_and_files_untouched() {
         .unwrap();
     assert!(session.undo());
     let original = session.project().clone();
-    let blocked = folder.0.join("file");
+    let blocked = folder.join("file");
     fs::write(&blocked, b"preserve").unwrap();
     assert!(session.bounce_midi_clip(clip, &blocked, None).is_err());
     assert_eq!(session.project(), &original);
@@ -281,14 +265,14 @@ fn refused_bounce_leaves_project_and_redo_and_files_untouched() {
     // that uncommitted generated file, retaining the original source and history.
     assert!(
         session
-            .bounce_midi_clip_with_admission(clip, &folder.0, None, |_, _| Err(
+            .bounce_midi_clip_with_admission(clip, folder.path(), None, |_, _| Err(
                 SessionError::Invalid("injected final bounce refusal")
             ),)
             .is_err()
     );
     assert_eq!(session.project(), &original);
     assert!(session.can_redo());
-    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     assert_eq!(fs::read(&blocked).unwrap(), b"preserve");
     session
         .command(Command::from(hex_project::MidiCommand::RemoveMidiClip(
@@ -298,13 +282,13 @@ fn refused_bounce_leaves_project_and_redo_and_files_untouched() {
     session.undo();
     session.redo();
     let original = session.project().clone();
-    assert!(session.bounce_midi_clip(clip, &folder.0, None).is_err());
+    assert!(session.bounce_midi_clip(clip, folder.path(), None).is_err());
     assert_eq!(session.project(), &original);
 }
 
 #[test]
 fn session_conversion_retains_cell_name_identity_and_source_window() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, arrangement) = fixture();
     let Created::Scene(scene) = session
         .command(Command::from(hex_project::ClipCommand::AddScene {
@@ -387,7 +371,7 @@ fn session_conversion_retains_cell_name_identity_and_source_window() {
     );
     let original = session.project().clone();
     let (_, frames) = original.midi_bounce_range(clip).unwrap();
-    session.bounce_midi_clip(clip, &folder.0, None).unwrap();
+    session.bounce_midi_clip(clip, folder.path(), None).unwrap();
     let audio = session.project().session_audio_clip(clip).unwrap();
     assert_eq!(audio.name(), "phrase");
     assert_eq!(audio.source_end(), frames);
@@ -419,7 +403,7 @@ fn session_conversion_retains_cell_name_identity_and_source_window() {
 #[test]
 fn looped_and_mutable_bounces_chase_history_and_isolate_other_clips() {
     for mutable in [false, true] {
-        let folder = Folder::new();
+        let folder = TempDir::new("hex-clip-bounce");
         let (mut session, track, clip) = fixture();
         let instrument = session
             .project()
@@ -497,7 +481,7 @@ fn looped_and_mutable_bounces_chase_history_and_isolate_other_clips() {
                 velocity: 120,
             }))
             .unwrap();
-        session.bounce_midi_clip(clip, &folder.0, None).unwrap();
+        session.bounce_midi_clip(clip, folder.path(), None).unwrap();
         let bounced = session.project().clip(clip).unwrap();
         let actual = session.audio(bounced.asset()).unwrap().frames();
         let error = actual
@@ -524,7 +508,7 @@ fn looped_and_mutable_bounces_chase_history_and_isolate_other_clips() {
 
 #[test]
 fn effects_before_instrument_refuse_without_changing_source_or_redo() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     let instrument = session
         .project()
@@ -548,12 +532,12 @@ fn effects_before_instrument_refuse_without_changing_source_or_redo() {
     let original = session.project().clone();
     assert!(
         session
-            .bounce_midi_clip(clip, &folder.0, None)
+            .bounce_midi_clip(clip, folder.path(), None)
             .unwrap_err()
             .contains("after the instrument")
     );
     assert_eq!(session.project(), &original);
-    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -674,7 +658,7 @@ fn isolated_conversion_keeps_one_linked_clip_inside_a_group_with_scene_actions()
 
 #[test]
 fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     let source = session.project().track(track).unwrap().source_id().unwrap();
     let Created::Track(other) = session
@@ -704,7 +688,7 @@ fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver()
     let before = session.compile_prepared_revision(None).unwrap();
     let expected = pcm(Arc::clone(&before), (start + frames) as usize);
     let (_, bounced) = session
-        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .bounce_midi_clip(clip, folder.path(), Some(&before))
         .unwrap();
     assert_eq!(
         session.project().native_sources(),
@@ -729,7 +713,7 @@ fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver()
 
 #[test]
 fn clip_conversion_prints_instrument_parameter_automation() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     let device = session
         .project()
@@ -765,7 +749,7 @@ fn clip_conversion_prints_instrument_parameter_automation() {
     let before = session.compile_prepared_revision(None).unwrap();
     let expected = pcm(Arc::clone(&before), (start + frames) as usize);
     let (_, after) = session
-        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .bounce_midi_clip(clip, folder.path(), Some(&before))
         .unwrap();
     let actual = pcm(after, expected.len());
     let error = actual
@@ -783,7 +767,7 @@ fn clip_conversion_prints_instrument_parameter_automation() {
 
 #[test]
 fn clip_conversion_succeeds_with_out_section_devices_on_track_return_and_main() {
-    let folder = Folder::new();
+    let folder = TempDir::new("hex-clip-bounce");
     let (mut session, track, clip) = fixture();
     let Created::ReturnTrack(ret) = session
         .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
@@ -816,7 +800,7 @@ fn clip_conversion_succeeds_with_out_section_devices_on_track_return_and_main() 
     }
     let before = session.compile_prepared_revision(None).unwrap();
     session
-        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .bounce_midi_clip(clip, folder.path(), Some(&before))
         .unwrap();
     assert_eq!(
         session.project().track(track).unwrap().out_device_count(),

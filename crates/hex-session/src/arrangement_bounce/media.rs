@@ -73,9 +73,6 @@ pub(crate) fn prepare_bounce_media(
             &mut |_: &hex_media::waveform::PeakBuilder| {},
         )
         .map_err(|e| e.to_string())?;
-        if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
-            let _ = source.publish_analysis(&dir, cancelled);
-        }
         return Ok(PreparedBounceMedia::Verified(source));
     }
     Err("bounce exceeds resident frame limit".into())

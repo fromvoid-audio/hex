@@ -270,11 +270,7 @@ pub(crate) fn paste(
     }
     let mapped = |id: TrackId| remap.get(&id).copied().unwrap_or(id);
     let mut copies = clipboard.tracks.clone();
-    let mut used_names: std::collections::HashSet<String> = project
-        .tracks
-        .iter()
-        .map(|track| track.name().to_lowercase())
-        .collect();
+    let mut used_names = project.track_name_keys(None);
     let mut sidechains = Vec::new();
     let mut outputs = Vec::new();
     let retime = project.tempo_map != clipboard.tempo;

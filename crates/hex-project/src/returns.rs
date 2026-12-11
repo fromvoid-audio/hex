@@ -101,6 +101,8 @@ pub(crate) fn apply_track(
         }
         TrackCommand::RenameReturnTrack { return_track, name } => {
             crate::edit::name_valid(&name)?;
+            let name =
+                project.allocate_track_name(name, Some(crate::RoutingOwner::Return(return_track)));
             find_mut(project, return_track)?.name = name;
             Ok(crate::Created::None)
         }
@@ -357,6 +359,7 @@ fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::C
     if project.returns.len() >= MAX_RETURN_TRACKS {
         return Err(Invalid("return track limit reached"));
     }
+    let name = project.allocate_track_name(name, None);
     let id = ReturnId(project.allocate_id()?);
     project.returns.push(ReturnTrack {
         id,
