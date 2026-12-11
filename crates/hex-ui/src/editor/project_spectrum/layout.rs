@@ -69,6 +69,9 @@ impl EditorView {
     }
 
     pub(super) fn project_spectrum_height(&self, window: &Window, chrome: f32) -> f32 {
+        if !self.device_panel.project_spectrum.visible {
+            return 0.0;
+        }
         if !self.device_panel.project_spectrum.expanded
             || self.project_spectrum_compact(window, chrome)
         {
@@ -100,7 +103,8 @@ impl EditorView {
         let workspace = if self.mode == crate::editor::EditorMode::Session {
             hex_ui_model::console_mixer_layout::MIN_SCENE_GRID_HEIGHT
         } else if self.device_panel.project_spectrum.detail_height.is_some()
-            && (!self.device_panel.project_spectrum.expanded
+            && (!self.device_panel.project_spectrum.visible
+                || !self.device_panel.project_spectrum.expanded
                 || self.project_spectrum_compact(window, chrome))
         {
             44.0

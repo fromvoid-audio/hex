@@ -470,6 +470,7 @@ impl EditorView {
             return;
         }
         let Some(collector) = &self.device_panel.sample_recorder.rolling else {
+            self.device_panel.project_spectrum.visible = true;
             self.device_panel.sample_recorder.visible = true;
             self.device_panel.sample_recorder.error =
                 Some("rolling audio recorder is waiting for active audio output".into());
@@ -478,6 +479,7 @@ impl EditorView {
         if collector.worker.generation() != self.project_generation
             || collector.current_frames() == 0
         {
+            self.device_panel.project_spectrum.visible = true;
             self.device_panel.sample_recorder.visible = true;
             self.device_panel.sample_recorder.error = Some("rolling audio buffer is empty".into());
             return;
@@ -502,6 +504,7 @@ impl EditorView {
             dir_name,
         ) {
             Ok(worker) => {
+                self.device_panel.project_spectrum.visible = true;
                 self.device_panel.sample_recorder.visible = true;
                 self.device_panel.sample_recorder.error = None;
                 self.device_panel.sample_recorder.keep_job = Some(KeepJob {
@@ -973,6 +976,9 @@ mod tests {
                 .worker
                 .set_epoch_for_test(0);
         });
+        editor.update(&mut visual, |view, cx| {
+            view.toggle_project_spectrum_pane(cx)
+        });
         visual.simulate_keystrokes("cmd-shift-k");
         visual.run_until_parked();
 
@@ -990,6 +996,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.project_spectrum.visible);
             assert!(view.device_panel.sample_recorder.visible);
             assert!(
                 view.device_panel.sample_recorder.error.is_none(),

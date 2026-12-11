@@ -54,8 +54,25 @@ impl EditorView {
     }
 
     pub(super) fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let chrome = self.project_spectrum_chrome(window, cx);
-        let content = self.project_spectrum_panel(window, chrome, cx);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let spectrum = self.device_panel.project_spectrum.visible.then(|| {
+            let chrome = self.project_spectrum_chrome(window, cx);
+            let content = self.project_spectrum_panel(window, chrome, cx);
+            let splitter = self
+                .project_spectrum_full_plot_visible(window, chrome)
+                .then(|| {
+                    (
+                        "project-spectrum-resize",
+                        self.project_spectrum_splitter_input(cx),
+                    )
+                });
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .child(content)
+                .child(panel_gutter(active_theme, splitter))
+        });
         let main = self.surfaces.timeline.clone();
         let detail_plan = self.surfaces.detail_plan(cx);
         let clip_view = if detail_plan.open && detail_plan.device_panel_active {
@@ -63,17 +80,6 @@ impl EditorView {
         } else {
             self.surfaces.clip_detail.clone().into_any_element()
         };
-        let active_theme = theme::ActiveTheme::get(cx);
-        let spectrum_gutter = panel_gutter(
-            active_theme,
-            self.project_spectrum_full_plot_visible(window, chrome)
-                .then(|| {
-                    (
-                        "project-spectrum-resize",
-                        self.project_spectrum_splitter_input(cx),
-                    )
-                }),
-        );
         let detail_gutter = self.audio_detail.clip_view_open.then(|| {
             panel_gutter(
                 active_theme,
@@ -104,8 +110,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .bg(rgb(theme::workspace_gutter_fill(active_theme)))
-            .child(content)
-            .child(spectrum_gutter)
+            .children(spectrum)
             .child(lower_row)
     }
 

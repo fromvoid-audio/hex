@@ -16,6 +16,7 @@ pub(super) enum TransportIcon {
     CaptureAutomation,
     Loop,
     SectionAutoplay,
+    ProjectSpectrum,
 }
 
 impl TransportIcon {
@@ -50,6 +51,10 @@ impl TransportIcon {
                 "icons/transport/section-autoplay.svg",
                 "transport-section-autoplay-icon",
             ),
+            Self::ProjectSpectrum => (
+                "icons/browser-place/waveform.svg",
+                "project-spectrum-pane-icon",
+            ),
         }
     }
 
@@ -60,7 +65,8 @@ impl TransportIcon {
             | Self::Stop
             | Self::Record
             | Self::Loop
-            | Self::SectionAutoplay => 14.0,
+            | Self::SectionAutoplay
+            | Self::ProjectSpectrum => 14.0,
             Self::RecordMidi
             | Self::RecordAutomation
             | Self::MidiOverdub
@@ -415,6 +421,7 @@ impl EditorView {
         }
         audio_status = audio_status
             .child(self.header_diagnostics(cx))
+            .child(self.project_spectrum_pane_toggle(cx))
             .child(self.workspace_view_toggle(cx));
 
         let row = header::toolbar_row(active_theme)
