@@ -22,7 +22,7 @@ use super::recovery::read_source;
 use hex_project::{AssetId, Project};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
@@ -38,6 +38,8 @@ pub struct MissingMedia {
     pub asset: AssetId,
     /// Last known location, resolved against the project folder.
     pub expected_path: PathBuf,
+    /// Saved folder-relative path, including any legacy generated-media directories.
+    pub project_relative_path: Option<PathBuf>,
     pub source_frames: u64,
     pub source_sample_rate: u32,
     /// Device-owned original whose saved content digest the open path verifies.
@@ -146,6 +148,7 @@ pub(super) fn report_for(project: &Project, base: &Path) -> Result<Vec<MissingMe
             Err(error) if path_is_absent(&error) => missing.push(MissingMedia {
                 asset: asset.id(),
                 expected_path: path,
+                project_relative_path: project_relative_path(asset.path(), Some(base)),
                 source_frames: asset.source_frames(),
                 source_sample_rate: asset.source_sample_rate(),
                 device_original: asset.original_source().is_some(),
@@ -184,6 +187,7 @@ pub fn offline_media_report(project: &Project, base: Option<&Path>) -> Vec<Missi
             Some(base) if !asset.path().is_absolute() => base.join(asset.path()),
             _ => asset.path().to_path_buf(),
         },
+        project_relative_path: project_relative_path(asset.path(), base),
         source_frames: asset.source_frames(),
         source_sample_rate: asset.source_sample_rate(),
         device_original: asset.original_source().is_some(),
@@ -205,6 +209,32 @@ pub fn offline_media_report(project: &Project, base: Option<&Path>) -> Vec<Missi
         );
     }
     with_usages(project, missing)
+}
+
+fn project_relative_path(path: &Path, base: Option<&Path>) -> Option<PathBuf> {
+    let relative = if !path.is_absolute() {
+        path
+    } else if let Some(relative) = base.and_then(|base| path.strip_prefix(base).ok()) {
+        relative
+    } else {
+        // Older Save As could leave absolute references to generated media in
+        // a moved project. Recover the managed suffix, including nested bounces.
+        path.ancestors().skip(1).find_map(|dir| {
+            let category = dir.file_name()?;
+            if category != "bounces" && category != "recorded" {
+                return None;
+            }
+            let samples = dir
+                .parent()
+                .filter(|parent| parent.file_name().is_some_and(|name| name == "samples"))?;
+            path.strip_prefix(samples.parent()?).ok()
+        })?
+    };
+    (!relative.as_os_str().is_empty()
+        && relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))))
+    .then(|| relative.to_path_buf())
 }
 
 fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<MissingMedia> {
@@ -482,6 +512,49 @@ impl SearchOutcome {
         let (path, _) = matches.next()?;
         matches.next().is_none().then_some(path.as_path())
     }
+}
+
+/// Check the exact saved paths beneath a user-selected project folder before
+/// any name-based search. Paths that leave the selected tree are refused.
+pub fn locate_project_folder(
+    missing: &[MissingMedia],
+    root: &Path,
+    cancel: &AtomicBool,
+    progress: &AtomicUsize,
+) -> SearchOutcome {
+    let mut outcome = SearchOutcome::default();
+    let Ok(canonical_root) = root.canonicalize() else {
+        outcome.unreadable = 1;
+        return outcome;
+    };
+    for item in missing {
+        if cancel.load(Ordering::Relaxed) {
+            outcome.stopped = Some(SearchStop::Cancelled);
+            break;
+        }
+        let Some(relative) = &item.project_relative_path else {
+            continue;
+        };
+        if relative.as_os_str().is_empty()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            continue;
+        }
+        outcome.scanned += 1;
+        progress.store(outcome.scanned, Ordering::Relaxed);
+        let path = root.join(relative);
+        match path.canonicalize() {
+            Ok(canonical) if canonical.starts_with(&canonical_root) => {
+                let fit = check_candidate(item, &path);
+                outcome.candidates.insert(item.asset, vec![(path, fit)]);
+            }
+            Err(error) if path_is_absent(&error) => {}
+            _ => outcome.unreadable += 1,
+        }
+    }
+    outcome
 }
 
 /// Searches directories in increasing depth from all roots for files named

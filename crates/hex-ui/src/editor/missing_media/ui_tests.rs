@@ -32,7 +32,7 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
     let environment = test_environment::Environment::new().unwrap();
     let root = environment.root().to_path_buf();
     std::fs::create_dir(root.join("samples")).unwrap();
-    std::fs::create_dir(root.join("moved")).unwrap();
+    std::fs::create_dir_all(root.join("moved/samples")).unwrap();
     let original = root.join("samples/Kick.WAV");
     wav(&original, 64);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -59,7 +59,7 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
         assert!(view.enqueue(Request::SaveNew(song.clone())));
     });
     pump(&editor, &mut visual);
-    let moved = root.join("moved/Kick.WAV");
+    let moved = root.join("moved/samples/Kick.WAV");
     std::fs::rename(&original, &moved).unwrap();
     let generation = editor.read_with(&visual, |view, _| view.project_generation);
 
@@ -108,11 +108,33 @@ fn moved_media_shows_panel_instead_of_failing_and_opens_with_relink(cx: &mut Tes
     // The open stays disabled until every file is resolved.
     editor.update(&mut visual, |view, cx| view.missing_media_open(cx));
     assert!(editor.read_with(&visual, |view, _| view.settings.missing_media.is_some()));
+    let locate = visual
+        .debug_bounds("missing-media-locate-project-folder")
+        .unwrap();
+    visual.simulate_click(locate.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_paths_selection(Some(vec![root.join("moved")]));
+    let until = crate::test_wait::hang_deadline();
+    loop {
+        visual.run_until_parked();
+        if editor.read_with(&visual, |view, _| {
+            view.settings
+                .missing_media
+                .as_ref()
+                .is_some_and(Panel::complete)
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "project-folder search did not settle"
+        );
+        std::thread::yield_now();
+    }
     editor.update(&mut visual, |view, cx| {
-        let panel = view.settings.missing_media.as_mut().unwrap();
-        let media = panel.rows[0].media.clone();
-        let fit = missing_media::check_candidate(&media, &moved);
-        apply_locate(&mut panel.rows, 0, moved.clone(), fit, Vec::new());
+        let panel = view.settings.missing_media.as_ref().unwrap();
+        assert!(panel.resolved().values().eq([&moved]));
         let cancel = Arc::clone(&panel.catalog_lookup.cancel);
         for _ in 0..crate::editor::UI_REQUEST_CAPACITY {
             view.pending_requests.push_back(Request::Undo);

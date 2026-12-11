@@ -29,6 +29,7 @@ fn rows(ids: &[hex_project::AssetId]) -> Vec<Row> {
             media: MissingMedia {
                 asset,
                 expected_path: PathBuf::from("/gone/a.wav"),
+                project_relative_path: None,
                 source_frames: 1,
                 source_sample_rate: 48_000,
                 device_original: false,

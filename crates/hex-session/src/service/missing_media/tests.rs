@@ -73,6 +73,7 @@ fn item(id: u64, path: PathBuf, frames: u64) -> MissingMedia {
     MissingMedia {
         asset: asset_id(id),
         expected_path: path,
+        project_relative_path: None,
         source_frames: frames,
         source_sample_rate: 48_000,
         device_original: false,
@@ -274,6 +275,52 @@ fn shared_candidate_names_preserve_each_assets_expected_rate_and_length() {
     }
     assert!(outcome.unique_match(missing[1].asset).is_none());
     assert!(outcome.unique_match(missing[2].asset).is_none());
+}
+
+#[test]
+fn locate_project_folder_matches_nested_bounces_with_equal_audio_dimensions() {
+    let files = Files::new();
+    let first = "samples/bounces/arrangement-123/track-0.wav";
+    let second = "samples/bounces/arrangement-456/track-0.wav";
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let original_base = files.0.join("Old Song");
+    let missing_base = files.0.join("Moved Document");
+    for path in [
+        PathBuf::from(first),
+        original_base.join(second),
+        files.0.join("Library/track-0.wav"),
+    ] {
+        editor
+            .execute(
+                hex_project::ClipCommand::AddAsset {
+                    path,
+                    sample_rate: 48_000,
+                    frames: 10,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let report = report_for(editor.project(), &missing_base).unwrap();
+    assert_eq!(report.len(), 3);
+    let renamed_root = files.0.join("Renamed Song");
+    let candidates =
+        [first, second].map(|path| files.wav(&format!("Renamed Song/{path}"), 48_000, 10));
+    let cancel = AtomicBool::new(false);
+    let progress = AtomicUsize::new(0);
+    let by_name = search(
+        &report,
+        std::slice::from_ref(&renamed_root),
+        SearchLimits::default(),
+    );
+    assert!(by_name.unique_match(report[0].asset).is_none());
+    assert!(by_name.unique_match(report[1].asset).is_none());
+    let by_path = locate_project_folder(&report, &renamed_root, &cancel, &progress);
+    for (row, path) in report.iter().zip(&candidates) {
+        assert_eq!(by_path.unique_match(row.asset), Some(path.as_path()));
+    }
+    assert!(by_path.unique_match(report[2].asset).is_none());
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
 }
 
 #[test]
