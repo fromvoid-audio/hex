@@ -9,6 +9,7 @@ use hex_widgets::{
 };
 use std::sync::atomic::Ordering::Acquire;
 mod pending;
+mod preview;
 mod retirement;
 use pending::SealedTake;
 mod controls;

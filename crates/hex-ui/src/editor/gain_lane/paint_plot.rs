@@ -75,6 +75,7 @@ pub(super) fn plot(
     let generation = view.project_generation;
     let revision = state.revision;
     let preview = state.gain_preview.clone();
+    let loop_region = state.project.loop_region();
     let static_gain = view.live_track_gain_display(track_id, track.gain());
     let unautomated = track.gain_envelope().is_empty() && track.gain_lane().spans().is_empty();
     let points_source = group_points.as_deref().unwrap_or(track.gain_envelope());
@@ -207,6 +208,52 @@ pub(super) fn plot(
                                     )),
                                 );
                             }
+                        }
+                    }
+                    let view = entity.read(cx);
+                    if view.project_generation == generation
+                        && let Some(end) = viewport.end()
+                    {
+                        let point = |frame, gain| {
+                            let x = viewport.fraction(frame).unwrap_or_default();
+                            gpui_point(
+                                px(rect[0] + rect[2] * x),
+                                px(rect[1] + rect[3] * (1.0 - gain_display_position(gain))),
+                            )
+                        };
+                        let color = rgb(active_theme.color(theme::PaletteRole::Recording));
+                        let mut path = PathBuilder::stroke(px(1.5));
+                        let mut has_segments = false;
+                        let tip = view.visit_gain_recording_preview(
+                            track_id,
+                            revision,
+                            loop_region,
+                            |(start, start_gain), (finish, end_gain)| {
+                                if start <= finish && finish >= viewport.start && start <= end {
+                                    let from = point(start.max(viewport.start), start_gain);
+                                    let to = point(finish.min(end), end_gain);
+                                    if from != to {
+                                        path.move_to(from);
+                                        path.line_to(to);
+                                        has_segments = true;
+                                    }
+                                }
+                            },
+                        );
+                        if has_segments && let Ok(path) = path.build() {
+                            window.paint_path(path, color);
+                        }
+                        if let Some((frame, gain)) =
+                            tip.filter(|(frame, _)| viewport.fraction(*frame).is_some())
+                        {
+                            let tip = point(frame, gain);
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    gpui_point(tip.x - px(2.0), tip.y - px(2.0)),
+                                    size(px(4.0), px(4.0)),
+                                ),
+                                color,
+                            ));
                         }
                     }
                     if let Some(marquee) = active_marquee {
