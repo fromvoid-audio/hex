@@ -30,6 +30,37 @@ see [development maturity, known limitations and roadmap gaps](#development-matu
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
 
+## what's new in 0.1.3
+
+### highlights
+
+- save the current project as your default template for new projects, or reset the template to start blank again.
+- tap `l` to place a temporary review bookmark at the play point. click to jump to it, or hold `l` and click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
+- press `shift+v` to paste the arrangement clipboard as bounced audio. hold `shift+b` while dragging clips or a time range to merge the bounce into the destination track, including its source track.
+- use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` on main to sum its output to mono. both controls save with the project.
+
+### instruments and effects
+
+- hover over the parametric eq's spectrum to slow and freeze it, then pull down on a peak to make a focused bell cut. drag near the graph sides for shelves, double-click there for cuts, or press `/` to toggle selected bands in either eq.
+- adjust controls directly in the compressor and gate live displays. the compressor also offers configurable attack and release curves.
+- press `'` to switch device a/b slots and `;` to copy the active slot. the trailing device `+` stays visible, and a collapsible, resizable `out` section gives output devices their own space.
+
+### arrangement, editing and mixing
+
+- drag selected clips between tracks or drag a time selection between tracks to create new tracks. use `y` to turn a selection into a time selection and drag vertically with `e` to split across the tracks you cross.
+- use `command+g` or `option+g` to consolidate audio or midi in place. audio and midi clip editors now have separate loop, play-start, and clip-end controls. fade edits can apply across selected audio clips.
+- use `s` for isolated solo, `shift+s` for additive solo, `option+s` to clear regular solos, `shift+option+s` for locked solo, and `\` to mute tracks. locked solos are violet and save with the project.
+- resize and pan across console columns, search track routing menus by typing, and double-click a group count badge to set a visual track-count warning.
+- restore overridden automation from its inline re-enable controls. hover over the collections heading to reveal its edit toggle.
+- choose input and monitoring in settings. open output recovery from the toolbar's sample-rate pill and find the installed version in the changelog.
+
+### fixes and stability
+
+- opening a project now shows verification progress and lets you cancel. file-backed media checks run in parallel, and audio imports preserve track and group rename focus.
+- active bounces show progress and lock the affected clips or ranges. hex runs one bounce at a time, avoids unnecessary vst3 tail waits, and keeps grouped tracks together when adopting rendered audio.
+- fixed clicks, dropouts, and timing drift on quantized section jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes.
+- vst3 popups stay above the floating editor, plug-in settings survive device moves, and lane-only automation edits keep effect editors open. soloed destinations retain their sidechain keys, and the metronome keeps its enabled state across playback starts.
+
 ## what's new in 0.1.2
 
 released 2026-12-06.
@@ -106,17 +137,17 @@ hex is its own workstation with its own features, architecture, and interpretati
 
 ## what makes hex stand out
 
-1. **hybrid tracks everywhere**: every track holds both audio clips and midi clips under one identity, mixer strip, and effect chain—never separate audio vs. midi track types.
-2. **arrangement sections as first-class musical objects**: instead of passive timeline markers, hex treats verse/chorus/bridge sections as movable, copyable, replaceable blocks. dragging a section ripples all tracks, tempo, meter, gain, locators, focal points, and device automation atomically. **section focus (`q`)** temporarily hides tracks without active clips in the selected sections so large arrangements collapse to just the parts that matter right now, and sections can be launched or looped live at quantized boundaries.
-3. **track focal points (`8`)**: mark which tracks carry the listener's ear in each bar. focal ranges paint subtle accent rails across clips or empty time and spotlight the active track headers in real time as the playhead passes through.
-4. **peer linked clip copies (`command+d` vs. `d`)**: hex's linked aliases are peers with no privileged original. edit notes, events, pitch, or warp in any alias and every sibling updates; delete the first copy and the rest stay intact; press `shift+i` to detach any single alias whenever you want a variation, or use `d` for independent copies.
-5. **non-destructive event-container grouping (`g`)**: pressing `g` groups audio clips into an editable event container without rendering a flat wav. dive into nested sources (`src`), adjust per-event fades, mute spans with `/`, and tweak warp pins while original files and track effects stay live.
-6. **frictionless bouncing (`b`, `command+b`, `shift+b`, drag-drop bounce)**: turn any clip, track range, group submix, or dragged clip (hold `b` while dropping) into rendered float audio in a single gesture, with automatic release-tail detection up to 30 seconds (`-80 dbfs` silence floor with echo lookahead) and single-step undo.
-7. **integrated microtonal tuning & live mts-esp master**: open the tuning editor (`command+option+t`) to drag scale degrees on a pitch line, snap to a just-intonation lattice, inspect harmonic intervals, audition immediately, and broadcast your tuning live as an mts-esp master to compatible vst3 plug-ins.
-8. **always-on rolling audio recorder & dual retrospective capture**: hex keeps a rolling audio capture buffer beside the global spectrum so you can grab happy accidents from any track, return, or main output (`command+shift+k`) without arming first, paired with retrospective **capture midi** (`command+option+c`) and **capture automation** (`command+option+a`).
-9. **universal device a/b compare & live fft spectra**: every native device and vst3 card supports instant a/b compare (`,`, `.`, `option+,`, `option+.`) even mid-parameter-drag, alongside calibrated live pre/post fft spectra in every eq and the global project spectrum.
-10. **momentary tools and listening speed**: hold `2` to force time selection anywhere, hold `f` to reveal fade handles, press `command+i` while listening to drop session-only review markers without polluting undo history, drag clips across tracks with automatic snap-back to their original song time, paste quantized in place with `v`, and toggle zoom-to-fit with `z`.
-11. **strict memory safety, live de-clicked re-patching, and explicit recovery custody**: the workspace enforces `unsafe_code = "forbid"` in rust, separates verified file-backed streaming from zero-allocation audio callbacks, swaps live routing edits with short de-click fades, writes project saves atomically, and preserves explicit multi-tier recovery checkpoints without ever silently overwriting your work.
+1. **hybrid tracks** hold audio and midi clips under one track identity, mixer strip, and device chain.
+2. **arrangement sections** move, copy, and replace musical passages together with their tracks, tempo, meter, gain, locators, focal points, and device automation. use `q` to focus on the tracks in a section or launch sections at quantized boundaries.
+3. **track focal points (`8`)** mark which tracks carry the arrangement at a given moment and spotlight their headers as the playhead passes through.
+4. **peer linked clip copies (`command+d`)** share edits across siblings. use `shift+i` to detach one copy for a variation or `d` to make an independent copy.
+5. **non-destructive event grouping (`g`)** keeps audio sources editable inside a single clip. use `command+g` or `option+g` when you want to consolidate the selection into rendered audio with track effects left live.
+6. **bounce workflows** render clips, time ranges, or a group submix. hold `shift+b` while dragging to merge into the destination track, or use `shift+v` to paste the arrangement clipboard as bounced audio.
+7. **integrated microtonal tuning** lets you edit and audition a scale with `command+option+t` and broadcast it live to compatible vst3 plug-ins via mts-esp.
+8. **retrospective capture** gives you a rolling audio recorder for tracks, returns, and main (`command+shift+k`), alongside capture midi (`command+option+c`) and capture automation (`command+option+a`).
+9. **device a/b compare and live spectra** let you switch between two settings with `'`, copy the active slot with `;`, and pull a narrow bell cut directly from a frozen peak in the parametric `eq` spectrum.
+10. **temporary review bookmarks** let you mark the audible playhead with `l`, revisit a spot by clicking its marker, and remove it with hold `l` + click. bookmarks stay out of project history.
+11. **live re-patching and recovery** combine short de-click fades on routing changes, verified file-backed playback, atomic project saves, and explicit recovery checkpoints.
 
 ## where established daws are still ahead today
 
@@ -154,6 +185,8 @@ shortcuts apply when the relevant workspace has focus. text fields, browser sear
   - **note chase** (on by default, remembered across launches): when on, normal arrangement starts, live seeks, and section launches retrigger midi notes whose gates cross the destination while preserving their original note-off times. when off, only note starts at or after the destination play. normal session clip and scene launches apply the same choice to a clip's initial source window; later loop passes always play. changing note chase applies to subsequent launches without interrupting active notes.
   - **play with history**: in arrangement view, prepares earlier song history before the cursor and ignores note chase. session midi source cueing retains its own no-chase behavior, and offline export is unaffected.
 
+- starting playback from a stopped position away from the beginning uses a short fade-in to prevent mid-sample clicks. the metronome keeps its enabled state when playback starts and when settings are restored.
+
 # hex concepts
 
 ## hybrid tracks
@@ -166,10 +199,12 @@ press `tab` (or click the top header switcher) to switch between **arrangement v
 
 ## scope bar vs. transport loop
 
-the **scope bar** at the top of the arranger (and at the top of each clip editor) defines a time span called the **scope**.
+the **scope bar** at the top of the arranger and in each clip editor defines a time span called the **scope**. the bar highlights when you hover over it.
 
-- in arrangement, pressing `l` or `w` (with computer midi keyboard off) frames the scope around selected clips, a time selection, or selected sections and enables looping. pressing again on identical bounds toggles looping without moving the scope. `command+l` or `command+w` toggles transport looping directly.
-- starting playback with `space` always starts at the time-selection start or edit cursor even when looping is enabled elsewhere: starting before the scope plays into it and loops; starting after its end plays on without looping. moving or resizing the scope during playback updates immediately using the same rule.
+- with the computer midi keyboard off, press `w` in arrangement to frame selected clips, a time selection, or selected sections and enable looping. press `w` again on identical bounds to toggle looping while keeping the scope in place.
+- press `command+l` or `command+w` to toggle the existing transport loop while keeping its bounds.
+- `space` starts at the time-selection start or edit cursor. starting before the scope plays into it and loops, while starting after its end plays on. moving or resizing the scope during playback follows the same rule.
+- in the audio and midi clip editors, the clip's loop brace, play start, and clip end have separate controls.
 
 ## resident vs. verified-streaming audio
 
@@ -194,6 +229,9 @@ all native instruments, effects, and midi processors run through hex's unified l
 - **file → save** (`command+s`) writes atomically so interrupted writes never corrupt a good project. **file → save as…** (`command+shift+s`) writes to a new path.
 - **schema migrations**: opening an older supported hex project migrates it in memory without touching the original file on disk. before overwriting an older-format file with a newer schema that older hex versions cannot read, hex warns you and offers **save as…** (recommended), **cancel**, or explicit overwrite.
 - on macos, overwriting a file in place can clear custom file access permissions; use **save as…** when you want to preserve the original file's permissions.
+
+- opening a project shows verification progress and lets you cancel while the project is being checked.
+- choose **file → save as default template** to use the current project as the starting point for new projects. choose **file → reset default template** to start future projects blank again.
 
 ## quitting with work in progress
 
@@ -239,6 +277,8 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 
 hex provides editable color-coded **collections** in the browser sidebar (up to 8 active customizable color/name collections in edit mode). drag samples, native devices, or vst3 plug-ins onto any collection to organize favorites across folders and categories.
 
+hover over the **collections** heading to reveal the edit toggle.
+
 ## browser tagging
 
 > [early / underdeveloped] the browser tagging subsystem is still in an early stage. while a persistent sample catalog (up to 50,000 samples, 32 tags per sample, hierarchical tag taxonomy, multi-selection bulk tagging, right-hand tag editor drawer, collapsible top tag selector, and resizable bottom mini-tags strip) exists, several key capabilities are not yet built:
@@ -254,21 +294,21 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 ## track headers, resizing, and overview mode
 
-- click a track's colored name block to select and focus it; `shift`-click selects a contiguous range, `command`-click toggles individual tracks, and `command+r` renames the focused track.
-- drag any selected track name vertically to reorder the entire selected block in one undo step.
-- with a track header focused, `command+c` copies, `command+x` cuts, `command+v` pastes after the selection, and `command+d` duplicates selected tracks (including mixer, gain automation, device chains with a/b state, and both arrange/console clips). right-click a header for **duplicate tracks without clips** (preserves mixer, automation, and devices while starting empty).
-- drag a header's right edge to widen track names. drag a track header's bottom edge (or main's top edge) to resize row height; hold `option` while dragging to resize all visible ordinary tracks and main together. hold `option` and scroll vertically over a track header to step its height.
-- press `command+h` to toggle **compact track overview** and press `command+h` again to restore custom heights. press `h` (with computer midi keyboard off) to reset track heights.
-- solo (`s` or `shift+s` for additive solo) takes precedence over track mute/deactivation and restores prior mute states when turned off.
+- click a track's colored name block to select it. `shift`-click selects a contiguous range, `command`-click toggles individual tracks, and `command+r` renames the focused track.
+- drag a selected track name vertically to reorder the selected block in one undo step.
+- with a track header focused, `command+c` copies, `command+x` cuts, `command+v` pastes after the selection, and `command+d` duplicates selected tracks with mixer settings, automation, devices, and clips. duplicates and pasted tracks receive unique numbered names when names collide. use **duplicate tracks without clips** in the header menu to start with an empty timeline.
+- drag the header's right edge to widen names or its bottom edge to resize the row. drag the top edge of main to resize main. hold `option` while dragging to resize all visible ordinary tracks and main together, or hold `option` and scroll over a header to step its height.
+- press `command+h` to toggle compact overview and restore custom heights. press `h` with the computer midi keyboard off to reset heights.
+- press `s` to isolate the selected tracks or release their existing isolated solo. use `shift+s` for additive solo, `option+s` to clear regular solos, `shift+option+s` to toggle locked solo, and `\` to toggle mute. violet locked solos persist alongside regular solos and save with the project.
+- a group header's count badge reflects section focus. double-click it to set a visual track-count warning limit. you can still add tracks above that limit, and new tracks inherit the group color when automatic group coloring is enabled.
 
 ## clips, dragging, snap-back, and splitting
 
-- drag a clip header to move it; drag left/right edges within the header to trim, hold `shift` to stretch, or hold `option` on the right header edge to loop/repeat (`option` wins if both are held; looped clips show rounded bottom corners and a first-repeat seam handle).
-- **snap-back to original time**: dragging a clip near its original song position snaps it back to that exact time—even across tracks or with grid snap off. move farther away to follow the grid, or hold `command` to bypass both snap-back and the grid.
-- **splitting (`e`)**: with a time selection, `e` splits clips at both selection edges across selected tracks; without a time selection, `e` splits at the edit cursor.
-- **reversing (`r`)**: select audio or midi clips and press `r` to toggle reverse playback non-destructively (press `r` again to restore). fades retain timeline positions; frame-based audio reverses in frames while warped audio and midi reverse in the clip's beat clock.
-- **contextual activation (`c` or `/`)**: mutes/unmutes selected clips, time spans (splitting clips at span edges), tracks, devices, or events.
-- **visual flavors**: right-click a clip to switch between **accent flavor** and **muted flavor**.
+- drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on the right edge to repeat the clip. the first-repeat seam handle is in the top third of a looped clip.
+- select multiple clips and drag them between tracks together. near the original song position, clips snap back to their exact original time. hold `command` to bypass snap-back and grid snapping.
+- press `e` to split at the edit cursor or both time-selection edges. a vertical cursor drag with `e` splits clips on every track it crosses.
+- press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.
+- use `c` or `/` to toggle activation for the focused selection. muted clips dim their names and note previews. right-click a clip to choose its accent or muted visual flavor.
 
 ## time selection, momentary tool, paste, and zoom
 
@@ -280,16 +320,21 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
   - `command+0` fits the full arrangement extent; `command+=` / `command+-` zoom horizontally; `option+left` / `option+right` pan horizontally; `+` / `-` make the grid coarser/finer; `command+4` toggles grid snapping.
   - `command+option+=` / `command+option+-` / `command+option+0` adjust or reset global vertical waveform zoom across the arranger.
 
+- press `y` to turn the current selection into a time selection. drag an arrangement time selection between tracks to create new tracks for the selected material.
+- press `shift+v` to render the arrangement clipboard as audio at the paste destination. see [fluid bounce workflows](#fluid-bounce-workflows).
+
 ## fades and crossfades
 
 - hold `f` (with computer midi keyboard off) to reveal momentary fade handles on audio clips; edited fades stay visible.
 - drag upper corner squares to adjust fade length, drag the curve diamond to reshape (double-click to straighten an s-curve), `option`-drag fade endpoints to adjust floor gain, hold `shift` for fine drag, and double-click an endpoint to reset fades.
 - **create fades from time selection (`command+f`)**: select a range at the start or end of an audio clip and press `command+f` to create an s-curve fade-in or fade-out. select across a join between two eligible ordinary audio clips and press `command+f` to extend source handles and create a complementary crossfade in one undo step.
 
+- select multiple audio clips before editing a fade to apply the edit across the selected clip instances.
+
 ## arrangement locators and temporary review markers
 
-- **arrangement locators (`i`)**: press `i` at the edit cursor or time selection start to add a persistent locator. click a locator triangle to play from it, drag to move (`command` inverts snapping), double-click or press `command+r` to rename, or press `backspace` to delete. navigate with `command+option+left` and `command+option+right` (seeks live while playing). inside a section, locators inherit the section color and automatic names like `verse.1` and `verse.2`.
-- **temporary review markers (`command+i`)**: while listening in arrangement, press `command+i` to drop a warm review line at the live audible playhead without modifying project history or undo. click either hollow handle at the top or bottom of the timeline to dismiss it once fixed. review markers clear automatically when you close or reopen the project.
+- **arrangement locators (`i`)** are saved with the project. press `i` at the edit cursor or time-selection start, click a locator to play from it, or drag to move it (`command` inverts snapping). double-click or press `command+r` to rename it, and press `backspace` to delete it. use `command+option+left` and `command+option+right` to navigate. locators inside a section inherit its color and automatic names such as `verse.1`.
+- **temporary review bookmarks (`l`)** capture the audible playhead during playback or the play-start position while stopped. click a bookmark to jump to it. hold `l` and click its line or a handle to remove it. bookmarks clear when you close or reopen the project and stay out of undo history.
 
 ## track focal points
 
@@ -319,8 +364,8 @@ in a new project, adding the first arrangement audio or midi clip automatically 
 
 ## section focus and live section launch
 
-- **section focus (`q`)**: press `q` (or set a scope from selected sections with `l`/`w`) to hide tracks that have no unmuted clips inside the selected sections, while keeping parent groups and currently selected empty tracks visible. press `q` again to restore all tracks.
-- **live quantized launch**: click a section's play button (or press `return` when focused) to prepare and launch from that section at the toolbar's launch quantization boundary (`none`, `8 bars` down to `1/32` including triplets; default `1 bar`). hold `l` while clicking a section's play button—or enable **section autoplay and loop** in the toolbar—to launch and loop that section continuously.
+- **section focus (`q`)** hides tracks with no unmuted clips in the focused sections and keeps parent groups and selected empty tracks visible. the border distinguishes a section ready to filter, a changed filter, and a current filter. press `q` again to restore all tracks.
+- **live quantized launch** starts playback from a section at the toolbar's launch quantization boundary. click the section's play button or press `return` with the section focused. hold `w` while clicking the section's play button to launch it in a loop, or use the toolbar's section autoplay and loop controls.
 
 # console (session) view
 
@@ -330,6 +375,8 @@ press `tab` to switch to **console view**, which presents one scene/clip grid ce
 - duplicating a clip in console places the copy in the next empty cell on the same track and adds a scene when needed.
 - the lower clip editor follows the launched cell's live playhead position and loop wrap while that cell owns its track.
 - **current scope**: arrangement view is currently the primary deep-editing surface; some directed-clip transfers (such as reversed midi clips) and live audio recording remain arrangement-only.
+
+- scroll or pan horizontally to reach offscreen console tracks. drag a column edge to resize the track column.
 
 # audio clips, events, warping and pitch
 
@@ -345,6 +392,9 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - press `/` in the audio clip editor to mute or unmute the selected event or active time selection.
 - for nested grouped events, click **`src`** to step into retained source events, use the adjacent left/right arrows to switch source events, up/down arrows to traverse nested levels, and `c` or `/` to toggle activation.
 - drag the vertical **play-start marker** (arrow at top of the ruler) to slip where playback begins inside the clip without moving its arrangement bounds.
+
+- to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live. use plain `g` to keep audio sources editable inside an event container.
+- use the audio editor's loop brace, play-start marker, and clip-end handle to edit those bounds independently.
 
 ## event fades and clip gain
 
@@ -382,6 +432,8 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 - **per-note expression (mpe)**: hex stores per-note pitch, timbre, and pressure on authored notes. when routed to a hosted vst3 instrument declaring per-note tuning or brightness on that midi channel, notes transmit initial expression and live mpe pitch bend / slide (`cc74`) per member channel.
 - **computer midi keyboard (`m`)**: press `m` to toggle qwerty note playback on the selected track's instrument. while enabled, letter keys play notes instead of triggering single-letter editing shortcuts.
 
+- in the piano roll, adjust the loop brace, play-start marker, and clip-end handle independently. moving play start slips where the clip begins playing within its source.
+
 # recording and retrospective capture
 
 ## input quantization
@@ -400,11 +452,11 @@ use **`in 1/16 ▾`** in the transport to select `off`, `1/4`, `1/8`, `1/16` (de
 
 ## recording an audio input
 
-1. click **`in`** in the transport to choose your audio interface or **system default** (matching the project sample rate; grant macos microphone access when prompted).
-2. arm one destination track (`○`). use direct hardware monitoring on your interface or click **`mon`** for software monitoring (not both).
-3. start playback and click **`●a`** to begin recording; click **`●a`** again to finish and commit the new audio clip as one undoable edit. keep recorded media in place for project reopen.
+1. open **hex → settings…** and choose your interface or **system default** under **audio input**. grant macos microphone access if prompted.
+2. choose **software** under **monitoring** to hear the armed input through hex, or choose **hardware** and monitor directly through your interface. arm the destination track.
+3. start playback and use the audio record button in the transport. click it again to finish and commit the take as one undoable edit. keep recorded media in place for project reopen.
 
-> [early / underdeveloped] **comping and take lanes**: hex does not yet provide arrangement take lanes or multi-pass loop comping. recorded audio and midi takes commit directly to clips (or overdub existing midi clips), and the rolling audio recorder stores recent excerpts in its own capture drawer rather than on track comp lanes.
+> [early / underdeveloped] **comping and take lanes**: recorded takes commit directly to clips. arrangement take lanes and multi-pass loop comping are still unavailable.
 
 ## always-on rolling audio recorder
 
@@ -437,6 +489,8 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 > [early / underdeveloped] **automation modes**: classic console **latch** and **write** automation modes are not yet implemented; live automation authoring currently uses touch-style gestures and retrospective capture. host **input gain** and **output gain** lanes are available on native effects across tracks, returns, and main; a few complex internal controls and source-prefix parameters remain non-automatable.
 
+- use the inline re-enable button on an overridden lane to restore that lane in one click. a device's automation indicator shows when its automation is overridden, and a device-level re-enable control restores its overridden automation.
+
 # bouncing, mixing and routing
 
 ## fluid bounce workflows
@@ -455,6 +509,10 @@ with the arrangement timeline focused (and computer midi keyboard off):
 - **automatic release-tail detection**: clip and whole-track bounces retain up to **30 seconds** of instrument/effect release tail (`-80 dbfs` stereo silence threshold with echo lookahead and 50 ms post-tail margin). bounced clips keep the original clip length on the timeline—drag the right edge out to reveal the rendered tail.
 - per-track bounces render 32-bit float audio pre-mixer so mixer automation, sends, returns, and main processing stay live. press `escape` to cancel an in-progress bounce; one undo restores the full operation.
 
+- **merge bounce into a track** — hold `shift+b` before or during a clip or time-selection drag and drop onto the destination track. the destination can be the source track.
+- **paste bounce** — press `shift+v` to render the arrangement clipboard to audio on the destination track at the active time-selection target or snapped edit cursor.
+- hex runs one bounce at a time. the active bounce displays progress and locks the affected clips, ranges, or tracks until it finishes or is cancelled. whole-track bounce in place also works on group children, and merged range bounces stay inside their enclosing group where applicable.
+
 ## track freeze and flatten
 
 > [early / underdeveloped] **track freeze ui**: project commands (`FreezeTrack`, `UnfreezeTrack`) and persistence support exist in hex's engine and storage layers, but **no menu, context menu, or shortcut exposes track freeze in the ui yet**. use the bounce workflows (`b` / `command+b` / **bounce in place**) today for freezing heavy device chains.
@@ -465,6 +523,9 @@ with the arrangement timeline focused (and computer midi keyboard off):
 - tracks can be grouped into hierarchical submix buses with shared group devices, mixer controls, and sends.
 - **multi-output routing**: multi-output instruments and drum racks can expose distinct output buses to separate mixer paths.
 - **sidechain**: `compressor`, `gate`, `filter`, and compatible vst3 effects accept external stereo sidechain keys with dedicated sidechain gain, mix, and eq filtering.
+
+- type in a track input or output dropdown to filter routing choices by fuzzy search. soloed destinations keep their external sidechain keys active, and sidechain routing can be edited while a vst3 instrument plays.
+- use **fx** on a track or on main to bypass its processing while keeping instruments audible and individual device bypass settings intact. use **mono** on main to sum its output to mono. these controls are available in arrangement and console and save with the project.
 
 ## latency and performance indicators
 
@@ -477,11 +538,12 @@ select any track to inspect its device chain in the lower detail strip.
 
 ## inserting, organizing, and bypassing devices
 
-- open the device panel **`+`** picker to insert any of the 8 native instruments, 20 native audio effects, 9 native midi effects, or scanned vst3 plug-ins. you can also drag instruments and audio effects from the left browser onto a track header or chain (header drops accept an instrument only when the instrument slot is empty).
-- **keyboard navigation**: `left`/`right` moves between devices, `command+a` selects the whole chain, `command+c`/`x`/`v` copies/cuts/pastes devices, `d` duplicates selected effects after the selection, and `x` or `backspace` removes them.
-- **drag across tracks**: drag a device header onto another track's arrangement lane or header to move it; hold `option` while dropping to copy it.
-- **bypass (`/`)**: click a device header and press `/` to toggle bypass (even mid-parameter-drag—commits the current value and toggles bypass for instant comparison). latency-bearing native effects keep dry audio aligned when bypassed.
-- **collapse (`-` / `+`)**: double-click a device title—or press `-` / `+` when focused—to collapse or expand selected devices while keeping header controls and audio processing active.
+- click the trailing `+` to open the device picker. the last insertion slot stays visible, and intermediate slots reveal `+` on hover. you can also drag instruments and audio effects from the browser onto a track header or chain. an instrument drop onto a header requires an empty instrument slot.
+- on tracks, groups, returns, and main, use the far-right **out** section to organize output devices separately. collapse or resize it as needed, or pan inside it with the middle mouse button.
+- `left` and `right` move between devices, `command+a` selects the chain, `command+c` / `command+x` / `command+v` copy, cut, and paste, `d` duplicates selected effects, and `x` or `backspace` removes them.
+- drag a device header onto another track to move it, or hold `option` while dropping to copy it.
+- press `/` with device headers selected to toggle bypass together in one edit. latency-bearing native effects keep dry audio aligned when bypassed.
+- double-click a title or press `-` or `+` with the device focused to collapse or expand it while processing stays active.
 
 ## universal a/b compare
 
@@ -490,6 +552,8 @@ every native device and hosted vst3 card supports instant two-slot a/b compariso
 - press **`'`** to toggle between **slot a** and **slot b**.
 - press **`;`** to copy the active slot to the inactive slot (a → b when a is active, b → a when b is active; keeps the current slot active and is undoable with `command+z`).
 - a/b shortcuts stay active even while focusing or dragging non-text controls and graph handles on the device card.
+
+click the a/b control to switch slots, or right-click it to copy the active slot. with the device in focus, `'` toggles slots and `;` copies the active slot to the other slot.
 
 ## user presets and `.hexdevice` packages
 
@@ -578,21 +642,19 @@ hex ships **20 native audio effects**, all available in both the left browser an
 
 ## eq and utility
 
-- **`mix`** (custom ui): gain, stereo balance, stereo width, channel selector, left/right phase invert, mono, mute, mid/side toggle and balance, dc removal, and bass mono (cutoff + audition).
-- **`eq`** (custom ui — sparse dynamic parametric eq, `hex.eq`): up to 64 authored nodes across stereo, l/r, or m/s banks (bell, low/high shelf, low/high cut 12–48 db/oct, notch) plus output gain and live pre/post fft spectrum.
-  - grab and drag the response curve (or hold `command` and drag empty graph space) to create and position a band in one audible gesture — grabbing the left/right sides always creates low/high shelves, the bottom interior creates a notch, and the interior creates a bell. double-click empty graph space on the left/right sides to create low/high cuts (bottom interior creates a notch; elsewhere creates a bell).
-  - drag a marquee rectangle to select multiple nodes (`shift+command` toggles), drag any selected node to move the group, `command`-drag a bell node vertically to adjust its q factor, `command`-click an existing node to delete it, or press `backspace` to delete selected nodes with their automation.
-- **`eq` (fixed 8-band)** (custom ui — `hex.eq8`, zero-latency rbj parametric eq): stereo, l/r, and m/s modes, 8 filter shapes, band audition solo, output gain, live fft spectrum. hold `shift` to draw a marquee, drag to move selected bands together, or press `backspace` to disable selected bands while keeping their fixed slots. *(note: currently shares the display label `eq` with sparse parametric `hex.eq`.)*
-- **`eq three`** (generic parameter rows): 3-band dj isolator eq with flat-sum linkwitz-riley crossovers (`24 db/oct` lr4 / `48 db/oct` lr8), low/mid/high gains (`-60` to `+6 db`), kill switches, and crossover frequencies.
-- **`channel eq`** (generic parameter rows): 3-band musical channel strip with 80 hz high-pass filter, 100 hz low shelf, proportional-q mid bell (`120–7500 hz`), 3.5 khz high shelf, and output trim.
+- **`mix`** (custom ui) provides gain, stereo balance and width, channel selection, phase invert, mono, mute, mid/side balance, dc removal, and bass mono with cutoff and audition.
+- **`eq`** (`hex.eq`) provides up to 64 authored nodes across stereo, l/r, or m/s banks, plus output gain and live pre/post fft. grab and drag the response curve to create a band, or `command`-drag in empty graph space. drag at the left or right side for a shelf, double-click there for a cut, use the lower interior for a notch, or use the center for a bell.
+- on `hex.eq`, drag a marquee to select nodes, use `shift+command` to toggle selection, and drag a selected node to move the group. `command`-drag a bell vertically to adjust q. `command`-click or press `backspace` on selected nodes to delete them and their automation.
+- **`eq` (fixed 8-band)** (`hex.eq8`) provides stereo, l/r, and m/s modes, eight filter shapes, band audition, output gain, and live fft. hold `shift` to draw a marquee. `backspace` disables selected bands while keeping their slots.
+- press `/` in either eq graph to toggle selected nodes or bands on and off.
+- **`eq three`** provides three bands with selectable `24 db/oct` or `48 db/oct` linkwitz-riley crossovers, band gains, kill switches, and adjustable crossover frequencies.
+- **`channel eq`** provides an 80 hz high-pass filter, 100 hz low shelf, proportional-q mid bell, 3.5 khz high shelf, and output trim.
 
 ### live fft spectrum analyzer
 
-every visible `eq` and `eq8` panel (including on returns and main) and the global project spectrum share one calibrated analyzer:
+both eq panels and the global project spectrum use a calibrated analyzer. a full-scale `1 khz` sine reaches `0 dbfs`. the curves use a `4.5 db/octave` tilt around `1 khz`, `1/12`-octave smoothing, immediate attack, and roughly 250 ms release. the project spectrum shows peak hold for main. toggle **spectrum** on an eq card to pause analysis. hidden panels pause automatically.
 
-- a full-scale `1 khz` sine touches `0 dbfs`.
-- curves apply a `4.5 db/octave` tilt around `1 khz` with `1/12`-octave smoothing, immediate attack, and ~250 ms release.
-- a fainter peak-hold line holds recent peaks for 1 second before decaying slowly (main output only on the project spectrum). toggle **spectrum** on any eq card to pause its analyzer; hidden panels automatically pause analysis.
+in the parametric `eq` (`hex.eq`), hover over the live spectrum until it slows and freezes. pull down on a highlighted peak to create a focused bell cut at that frequency, including near the sides of the graph. the spectrum resumes when you grab the peak.
 
 ## dynamics
 
@@ -600,6 +662,8 @@ every visible `eq` and `eq8` panel (including on returns and main) and the globa
 - **`limiter`** (custom ui): lookahead brickwall limiter/maximizer with gain, ceiling, release, auto release, stereo/m-s link, lookahead, routing, mode, maximize, threshold, output, and live gain-reduction meter.
   - *true-peak note*: true-peak mode keeps every sample at or below the ceiling, though an external itu-r bs.1770 meter can read up to ~`0.3 db` higher on heavily gated transients. placing a limiter on a track or return is currently significantly heavier than placing one on main.
 - **`gate`** (custom ui): noise gate and ducker (`flip`) with threshold, return (hysteresis), floor, attack, hold, release, lookahead, live meter, and external stereo sidechain with eq filtering.
+
+- `compressor` and `gate` offer draggable handles in their live displays. `compressor` also has configurable attack and release curves.
 
 ## filter, distortion and lo-fi
 
@@ -648,13 +712,13 @@ hex hosts vst3 instruments and audio effects out-of-process via a native helper 
 - **spacebar transport focus**: **space controls transport in vst3 editors** is enabled by default in settings so plain `space` plays/pauses even when a plug-in window has focus (turn off and restart hex to pass plain `space` to plug-ins).
 - *packaging note*: local `./release` beta builds exclude optional external vst3 helper profiles unless configured; check your package's release notes if vst3 hosting is unavailable in a given build.
 
+- editor popups stay above the floating plug-in window. automation lane edits keep vst3 effect editors open, and moving a vst3 device between chains preserves its live settings.
+
 ## clap and audio units (au) `[early / underdeveloped]`
 
-> [early / underdeveloped] **clap and au plug-in hosting**:
+> [early / underdeveloped] on macos apple silicon, clap bundles can be scanned and their descriptors appear in the plug-ins browser. the release includes work on clap processing and editor support behind the scenes. browser insertion remains limited to vst3.
 >
-> - **clap**: hex includes an offline/controlled clap bundle scanner (`hex-clap-scan`) for discovery and static metadata inspection only. **clap audio and midi plug-in hosting is not yet implemented.**
-> - **audio units (au)**: au plug-in hosting is **not implemented** (coreaudio/auhal is used strictly for macos hardware audio i/o).
-> - **vst3 limitations**: vst3 hosting is macos arm64 only, and vst3 instruments do not yet expose a device-local modulator panel.
+> audio units plug-in hosting is not implemented. hex uses coreaudio and auhal for macos hardware audio i/o.
 
 # microtonal tuning and mts-esp
 
@@ -686,12 +750,12 @@ select the time range to render and press **`command+shift+e`** (or choose **fil
 
 # audio, midi and application settings
 
-open settings via **hex → settings…** or **`command+,`**.
+open **hex → settings…** or press `command+,`.
 
-- **audio output settings**: choose your macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). if the toolbar reports unavailable output, check macos device connections, click the sample-rate / `offline` pill in the toolbar, and choose **restart audio engine**.
-- **audio input selection**: choose your physical recording input device via **`in`** in the transport (multi-channel arbitrary i/o pair routing beyond stereo is not yet generally configurable).
-- **midi input & mpe**: select a midi input port and channel (also accessible from the status bar midi pill), use **refresh** to rediscover devices, or choose **off** to disconnect. unavailable saved ports never silently switch to another device. for mpe controllers, match lower/upper zone, member channels, and pitch-bend range to your hardware.
-- **vst3 & workflow preferences**: toggle **space controls transport in vst3 editors** (restart required) and automation-with-record preferences.
+- **audio output** — choose the macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). for output recovery, open the toolbar's sample-rate or **offline** pill and choose **restart audio engine**.
+- **audio input and monitoring** — select an input device or **system default** under **audio input**, refresh the device list if needed, and choose **hardware** or **software** monitoring. finish recording before changing these settings.
+- **midi input and mpe** — select a port and channel in settings or from the status-bar midi control. choose **refresh** to rediscover ports or **off** to disconnect. match the mpe zone, member channels, and pitch-bend range to your controller.
+- **vst3 and recording preferences** — configure **space controls transport in vst3 editors** and automation recording with transport record. restart hex after changing the vst3 editor preference.
 
 # keyboard shortcut reference
 
@@ -739,38 +803,42 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | --- | --- |
 | add track / add midi track / add midi clip | `t` / `command+shift+t` / `command+shift+m` |
 | rename selected track or locator | `command+r` |
-| solo / additive solo selected track(s) (primary global hotkey) | `s` / `shift+s` |
-| mute / unmute selected track(s) (primary global hotkey) | `\` |
-| split clip or section at selection edges / cursor | `e` |
-| group selected clips (or extract event) | `g` |
+| isolate selected tracks / toggle additive solo | `s` / `shift+s` |
+| clear regular solos / toggle locked solo | `option+s` / `shift+option+s` |
+| mute or unmute selected tracks | `\` |
+| split at selection edges or cursor / split across touched tracks | `e` / vertical cursor drag with `e` |
+| group clips or extract an audio event / consolidate in arrangement | `g` / `command+g` or `option+g` |
 | independent duplicate / linked alias duplicate | `d` / `command+d` |
 | make linked alias unique | `shift+i` |
-| reverse selected clips | `r` |
-| toggle active (mute/unmute clips, tracks, events, audio selection) | `c` or `/` |
-| delete selected clips / tracks / devices | `x` or `backspace` |
+| reverse clips | `r` |
+| toggle activation for the focused selection | `c` or `/` |
+| delete selected clips, tracks, or devices | `x` or `backspace` |
+| convert selection to time selection / momentary time-selection tool | `y` / hold `2` |
 | quantized paste in place | `v` |
 | copy / cut / paste selection | `command+c` / `command+x` / `command+v` |
-| copy / cut / paste / duplicate / delete song-wide time | `command+shift+c` / `x` / `v` / `d` / `backspace` |
-| momentary time-selection tool | hold `2` |
-| momentary fade handles / create fades or crossfade | hold `f` / `command+f` |
-| set scope from selection & loop / toggle transport loop | `l` or `w` / `command+l` or `command+w` |
-| add arrangement locator / previous & next locator | `i` / `command+option+left` & `right` |
-| drop temporary review marker at live playhead | `command+i` |
-| toggle track focal point / delete focal mark | `8` / hold `8` + click |
+| copy / cut / ripple-paste / duplicate / delete song-wide time | `command+shift+c` / `command+shift+x` / `command+shift+v` / `command+shift+d` / `command+shift+backspace` |
+| show fade handles / create fades or crossfade | hold `f` / `command+f` |
+| set scope and loop / toggle existing transport loop | `w` / `command+l` or `command+w` |
+| launch a section in a loop | hold `w` and click the section's play button |
+| add locator / navigate to previous or next locator | `i` / `command+option+left` or `command+option+right` |
+| place or remove a temporary review bookmark | tap `l` / hold `l` and click the bookmark |
+| toggle track focal point / delete focal mark | `8` / hold `8` and click |
 | delete section marker only | `option+command+backspace` |
 
 ## bouncing, devices, browser, and midi editor
 
 | action | shortcut |
 | --- | --- |
-| bounce and deactivate sources / bounce keeping originals | `b` / `command+b` |
-| mixed-range bounce and deactivate / keep originals | `shift+b` / `command+shift+b` |
-| drag-drop bounce at destination | hold `b` while releasing clip drag |
-| previous / next device / select all devices in chain | `left` / `right` / `command+a` |
-| bypass device / collapse or expand device | `/` / `-` or `+` |
-| device a/b compare (`a` / `b` / copy active / copy `a→b` / copy `b→a`) | `,` / `.` / `;` / `option+,` / `option+.` |
-| browser navigate / preview / collapse / random / activate | `up` & `down` / `right` / `left` / `r` / `return` |
-| midi editor: toggle draw mode / select all / octave up & down | `b` / `command+a` / `shift+up` & `shift+down` |
+| bounce and deactivate sources / keep originals | `b` / `command+b` |
+| mixed-range bounce and deactivate sources / keep originals | `shift+b` / `command+shift+b` |
+| drag-drop bounce / merge bounce into destination track | hold `b` / hold `shift+b` while dropping |
+| paste arrangement clipboard as bounced audio | `shift+v` |
+| previous / next device / select all devices | `left` / `right` / `command+a` |
+| bypass selected devices / collapse or expand device | `/` / `-` or `+` |
+| toggle device a/b / copy active slot to other slot | `'` / `;` |
+| toggle selected eq nodes / adjust bell q in parametric eq | `/` / `command`-drag a bell vertically |
+| browser navigate / preview / collapse / random / activate | `up` and `down` / `right` / `left` / `r` / `return` |
+| midi editor draw mode / select all / octave up or down | `b` / `command+a` / `shift+up` or `shift+down` |
 
 # development maturity, known limitations and roadmap gaps
 
@@ -800,6 +868,8 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 - **performance claims**: headless benchmark measurements on one apple silicon machine do not guarantee physical device deadlines on your hardware; long 100-track live sessions have not yet completed soak qualification.
 - **native testing**: automated unit and headless checks do not substitute for human interaction, listening, and physical hardware testing.
 
+clap remains `[early / underdeveloped]`. scanned descriptors are visible in the plug-ins browser, and the hosting foundations in this release are still behind the scenes. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au).
+
 # diagnostics, logs and reporting issues
 
 ## in-app issue reporter (`command+shift+r`)
@@ -819,4 +889,4 @@ click the **log** button beside the version label to open the diagnostic log vie
 
 ## in-app changelog (`command+shift+l`)
 
-press **`command+shift+l`** inside hex to open the offline, build-embedded changelog for your installed version. for repository-built test packages, `TESTING.md` lists the finite human verification checklist for that build.
+click the changelog icon or press `command+shift+l` to see the installed hex version and its offline release notes. for repository-built test packages, `TESTING.md` lists the human verification checklist for that build.

@@ -2556,7 +2556,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hex-audio"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocation-counter",
  "cpal",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "hex-clap-scan"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-scan-supervisor",
  "rustix 1.1.5",
@@ -2593,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "hex-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-devices",
  "hex-engine",
@@ -2606,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "hex-desktop"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocation-counter",
  "fs2",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "hex-device-packages"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-device-abi",
  "hex-lattice",
@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "hex-devices"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-dsp",
  "hex-lattice",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "hex-diagnostics"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "flate2",
  "rustix 1.1.5",
@@ -2673,11 +2673,11 @@ dependencies = [
 
 [[package]]
 name = "hex-dsp"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-editor-backend"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-audio",
  "hex-engine",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "hex-engine"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-devices",
  "hex-lattice",
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "hex-export"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-devices",
  "hex-dsp",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "hex-lattice"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-dsp",
  "hex-lattice-contract",
@@ -2728,11 +2728,11 @@ dependencies = [
 
 [[package]]
 name = "hex-lattice-contract"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-library"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-pcm",
  "rustix 1.1.5",
@@ -2740,11 +2740,11 @@ dependencies = [
 
 [[package]]
 name = "hex-live-input"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-media"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-pcm",
  "hex-project",
@@ -2755,14 +2755,14 @@ dependencies = [
 
 [[package]]
 name = "hex-midi"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "coremidi",
 ]
 
 [[package]]
 name = "hex-mts"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-tuning",
  "mts-esp-master-adapter",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "hex-native-audio"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocation-counter",
  "hex-audio",
@@ -2794,11 +2794,11 @@ dependencies = [
 
 [[package]]
 name = "hex-pcm"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-plugin-catalog"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fs2",
  "hex-clap-scan",
@@ -2810,7 +2810,7 @@ dependencies = [
 
 [[package]]
 name = "hex-plugin-host"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocation-counter",
  "hex-lattice-contract",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "hex-plugin-scan"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-scan-supervisor",
  "rustix 1.1.5",
@@ -2834,14 +2834,14 @@ dependencies = [
 
 [[package]]
 name = "hex-plugin-state"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-lattice-contract",
 ]
 
 [[package]]
 name = "hex-plugin-worker"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-scan-supervisor",
  "serde",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "hex-preferences"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-diagnostics",
  "libc",
@@ -2861,7 +2861,7 @@ dependencies = [
 
 [[package]]
 name = "hex-project"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-lattice-contract",
  "hex-plugin-state",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "hex-report"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "flate2",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "hex-sandbox"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gpui",
  "hex-devices",
@@ -2897,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "hex-scan-supervisor"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rustix 1.1.5",
  "serde",
@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "hex-session"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-devices",
  "hex-engine",
@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "hex-storage"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "fs2",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "hex-stream"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocation-counter",
  "hex-devices",
@@ -2969,15 +2969,15 @@ dependencies = [
 
 [[package]]
 name = "hex-text"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-tuning"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "hex-ui"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fastrand 2.5.0",
  "gpui",
@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "hex-ui-kit"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gpui",
  "hex-preferences",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "hex-ui-model"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-devices",
  "hex-project",
@@ -3030,14 +3030,14 @@ dependencies = [
 
 [[package]]
 name = "hex-warp"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex-dsp",
 ]
 
 [[package]]
 name = "hex-widgets"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gpui",
  "lyon",

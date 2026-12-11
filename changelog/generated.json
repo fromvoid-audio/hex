@@ -212,6 +212,92 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-11T11:19:53.799690+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "5fc9f2110f21aa3323cba8fb9c3cfe5b2ed7ad0c",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "f03a5e210ad07693848e0b67e1291bdc29b4d1eedda4082b958d49f1d5f64a40",
+        "source": "73d5c1a2f9a4ed8a009e067eef1d97d5885b6cea",
+        "version": "0.1.3"
+      },
+      "input_sha256": "d8a526082e318efb1e89276d8c462ee8f91c92a483fb9bde828ea37ece1301d5",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "save the current project as your default template for new projects, or reset the template to start blank again."
+          },
+          {
+            "category": "features",
+            "text": "tap l to place a temporary review bookmark at the play point. click to jump to it, or hold l and click to remove it. use w to loop the selection and hold w while clicking a section's play button to loop that section."
+          },
+          {
+            "category": "features",
+            "text": "press shift+v to paste the arrangement clipboard as bounced audio. hold shift+b while dragging clips or a time range to merge the bounce into the destination track, including its source track."
+          },
+          {
+            "category": "features",
+            "text": "use fx to bypass processing on a track or on main while keeping instruments audible. use mono on main to sum its output to mono. both controls save with the project."
+          },
+          {
+            "category": "features",
+            "text": "hover over the parametric eq's spectrum to slow and freeze it, then pull down on a peak to make a focused bell cut. drag near the graph sides for shelves, double-click there for cuts, or press / to toggle selected bands in either eq."
+          },
+          {
+            "category": "features",
+            "text": "adjust controls directly in the compressor and gate live displays. the compressor also offers configurable attack and release curves."
+          },
+          {
+            "category": "features",
+            "text": "press ' to switch device a/b slots and ; to copy the active slot. the trailing device + stays visible, and a collapsible, resizable out section gives output devices their own space."
+          },
+          {
+            "category": "improvements",
+            "text": "drag selected clips between tracks or drag a time selection between tracks to create new tracks. use y to turn a selection into a time selection and drag vertically with e to split across the tracks you cross."
+          },
+          {
+            "category": "improvements",
+            "text": "use command+g or option+g to consolidate audio or midi in place. audio and midi clip editors now have separate loop, play-start, and clip-end controls. fade edits can apply across selected audio clips."
+          },
+          {
+            "category": "improvements",
+            "text": "use s for isolated solo, shift+s for additive solo, option+s to clear regular solos, shift+option+s for locked solo, and \\ to mute tracks. locked solos are violet and save with the project."
+          },
+          {
+            "category": "improvements",
+            "text": "resize and pan across console columns, search track routing menus by typing, and double-click a group count badge to set a visual track-count warning."
+          },
+          {
+            "category": "improvements",
+            "text": "restore overridden automation from its inline re-enable controls. hover over the collections heading to reveal its edit toggle."
+          },
+          {
+            "category": "improvements",
+            "text": "choose input and monitoring in settings. open output recovery from the toolbar's sample-rate pill and find the installed version in the changelog."
+          },
+          {
+            "category": "fixes",
+            "text": "opening a project now shows verification progress and lets you cancel. file-backed media checks run in parallel, and audio imports preserve track and group rename focus."
+          },
+          {
+            "category": "fixes",
+            "text": "active bounces show progress and lock the affected clips or ranges. hex runs one bounce at a time, avoids unnecessary vst3 tail waits, and keeps grouped tracks together when adopting rendered audio."
+          },
+          {
+            "category": "fixes",
+            "text": "fixed clicks, dropouts, and timing drift on quantized section jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes."
+          },
+          {
+            "category": "fixes",
+            "text": "vst3 popups stay above the floating editor, plug-in settings survive device moves, and lane-only automation edits keep effect editors open. soloed destinations retain their sidechain keys, and the metronome keeps its enabled state across playback starts."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
