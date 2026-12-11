@@ -72,7 +72,6 @@ enum HeaderEditKind {
 struct NameEdit {
     target: Target,
     generation: u64,
-    revision: u64,
     original: String,
     kind: HeaderEditKind,
     input: Entity<TextInput>,
@@ -341,9 +340,10 @@ impl EditorView {
             && ((matches!(edit.kind, HeaderEditKind::Name)
                 && !edit.target.name_editing_supported(self.mode))
                 || edit.generation != self.project_generation
-                || !self.state.as_ref().is_some_and(|state| {
-                    state.revision == edit.revision && edit.matches(&state.project)
-                }))
+                || !self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| edit.matches(&state.project)))
         {
             let focused = edit.input.read(cx).focus_handle().is_focused(window);
             self.tracks.name.edit = None;
@@ -429,6 +429,16 @@ impl EditorView {
     fn begin_name_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_header_text(target, HeaderEditMode::Name, window, cx);
     }
+    fn background_import_active(&self) -> bool {
+        self.persistence.import_display.is_some() || self.persistence.audio_batch.is_some()
+    }
+
+    fn track_name_edit_blocked(&self) -> bool {
+        self.edit_blocked_outside_request_queue()
+            || (!self.background_import_active()
+                && (self.worker_requests_pending != 0 || !self.pending_requests.is_empty()))
+    }
+
     fn begin_header_text(
         &mut self,
         target: Target,
@@ -450,7 +460,7 @@ impl EditorView {
             return;
         }
         if (mode == HeaderEditMode::Name && !target.name_editing_supported(self.mode))
-            || self.edit_pending()
+            || self.track_name_edit_blocked()
             || self.tracks.name.edit.is_some()
             || self.interaction.clip_name_edit.is_some()
             || self.interaction.active_clip_drag.is_some()
@@ -501,7 +511,6 @@ impl EditorView {
                 (HeaderEditKind::GroupTrackLimit(limit), original)
             }
         };
-        let revision = state.revision;
         let input = cx.new(|cx| match mode {
             HeaderEditMode::Name => browser_input::name(original.clone(), cx),
             HeaderEditMode::Tags => browser_input::tags(original.clone(), cx),
@@ -526,7 +535,6 @@ impl EditorView {
         self.tracks.name.edit = Some(NameEdit {
             target,
             generation: self.project_generation,
-            revision,
             original,
             kind,
             input,
@@ -541,10 +549,11 @@ impl EditorView {
         };
         let text = edit.input.read(cx).text().to_owned();
         if edit.generation == self.project_generation
-            && !self.edit_pending()
-            && self.state.as_ref().is_some_and(|state| {
-                state.revision == edit.revision && edit.matches(&state.project)
-            })
+            && !self.edit_blocked_outside_request_queue()
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| edit.matches(&state.project))
             && text != edit.original
         {
             match &edit.kind {
@@ -606,9 +615,10 @@ impl EditorView {
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
             || edit.generation != self.project_generation
-            || !self.state.as_ref().is_some_and(|state| {
-                state.revision == edit.revision && edit.matches(&state.project)
-            })
+            || !self
+                .state
+                .as_ref()
+                .is_some_and(|state| edit.matches(&state.project))
             || match &edit.kind {
                 HeaderEditKind::Tags(_) => parse_tags(name).is_err(),
                 HeaderEditKind::GroupTrackLimit(_) => parse_group_track_limit(name).is_err(),

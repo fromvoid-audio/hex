@@ -715,3 +715,141 @@ fn interrupted_stem_import_keeps_only_acknowledged_tracks_and_one_undo(cx: &mut 
         });
     }
 }
+
+#[gpui::test]
+fn group_rename_keeps_focus_and_commits_while_external_audio_tracks_finish_importing(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let files = BatchFiles::new();
+    let paths = vec![
+        files.wav("stem1.wav", 48_000, 128),
+        files.wav("stem2.wav", 48_000, 128),
+        files.wav("stem3.wav", 48_000, 128),
+    ];
+    let (handle, editor) = editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    receive_worker(&editor, cx, true);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    // Start a 3-file stacked external audio import.
+    let position = visual.debug_bounds("arrangement-content").unwrap().center();
+    visual.simulate_mouse_move(
+        position,
+        None,
+        Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    visual.update(|w, cx| {
+        editor.update(cx, |view, cx| view.drop_external_audio_paths(&paths, w, cx))
+    });
+
+    // Wait for stem1 to finish importing while stem2 and stem3 remain in flight.
+    first_part(&editor, cx, false);
+    visual.run_until_parked();
+    let stem1 = editor.read_with(&visual, |view, _| {
+        let tracks = view.state.as_ref().unwrap().project.tracks();
+        assert_eq!(tracks.len(), 1);
+        tracks[0].id()
+    });
+
+    // Group stem1 while the remaining tracks are still importing.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[stem1]).unwrap(),
+                name: "group".into(),
+            }),
+        )));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let group = loop {
+        visual.run_until_parked();
+        if let Some(group) = editor.update(&mut visual, |view, cx| {
+            if let Ok(event) = view.service.try_event() {
+                view.receive(event);
+                cx.notify();
+            }
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .tracks()
+                .iter()
+                .find(|t| t.is_group())
+                .map(|t| t.id())
+        }) {
+            break group;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "group creation timed out"
+        );
+        std::thread::yield_now();
+    };
+    visual.run_until_parked();
+
+    // Start renaming the group and type the first half of the name.
+    let name_area = visual
+        .debug_bounds(Box::leak(
+            format!("track-name-area-{}", group.value()).into_boxed_str(),
+        ))
+        .expect("group name area");
+    visual.simulate_click(
+        point(
+            name_area.right() - gpui::px(6.0),
+            name_area.bottom() - gpui::px(4.0),
+        ),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("track-name-input").is_some(),
+        "cmd-r must open inline rename while background import is active"
+    );
+    visual.simulate_input("found");
+    visual.run_until_parked();
+
+    // Let stem2 finish importing while the user is actively typing the group name.
+    first_part(&editor, cx, false);
+    visual.run_until_parked();
+
+    // Rename draft, window focus, and selection must all remain intact.
+    assert!(
+        visual.debug_bounds("track-name-input").is_some(),
+        "inline rename input must remain open after an imported track lands"
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(view.tracks.name.is_editing());
+        assert_eq!(
+            view.selected_track,
+            Some(group),
+            "background import completion must not steal selection while renaming"
+        );
+        assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 3);
+    });
+
+    // Continue typing without re-focusing, then press Enter while stem3 is still importing.
+    visual.simulate_input("ation");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+
+    // Drain remaining import and queued rename commit.
+    receive_worker(&editor, cx, false);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(!view.tracks.name.is_editing());
+        assert_eq!(project.track(group).unwrap().name(), "foundation");
+        assert_eq!(project.tracks().len(), 4);
+    });
+}
