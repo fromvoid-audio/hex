@@ -71,7 +71,7 @@ pub(super) struct TimeRangeMoveGesture {
     preview: Option<TimeRangeMovePreview>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ui-test-support"))]
 impl TimeRangeMoveGesture {
     pub(super) fn preview_existing_tracks(&self) -> Option<(TrackId, TrackId)> {
         match self.preview.as_ref()?.destination {

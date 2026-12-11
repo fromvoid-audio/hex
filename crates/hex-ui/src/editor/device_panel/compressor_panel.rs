@@ -430,16 +430,11 @@ fn ballistics_curve_card(
                 }),
         )
         .child(
-            div()
+            hex_widgets::device_compact_section(style, hex_widgets::DeviceSectionSurface::Display)
                 .debug_selector(move || plot_id.clone())
                 .w_full()
                 .flex_1()
                 .min_h(px(28.0))
-                .bg(rgb(style.background))
-                .border_1()
-                .border_color(rgb(style.border))
-                .rounded(px(2.0))
-                .overflow_hidden()
                 .child(
                     canvas(
                         |_, _, _| (),

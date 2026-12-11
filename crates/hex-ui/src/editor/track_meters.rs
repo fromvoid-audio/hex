@@ -304,7 +304,7 @@ enum MeterId {
     Track(u64),
     Return(u64),
     Main,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ui-test-support"))]
     Static(&'static str),
 }
 
@@ -337,7 +337,7 @@ fn cached_meter_ids(key: MeterId) -> [gpui::SharedString; 3] {
                 gpui::SharedString::new_static("main-output-meter-left"),
                 gpui::SharedString::new_static("main-output-meter-right"),
             ],
-            #[cfg(test)]
+            #[cfg(all(test, feature = "ui-test-support"))]
             MeterId::Static(s) => [
                 gpui::SharedString::new_static(s),
                 format!("{s}-left").into(),

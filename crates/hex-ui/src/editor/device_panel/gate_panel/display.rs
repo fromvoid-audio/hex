@@ -10,7 +10,7 @@ use crate::{editor::EditorView, theme};
 use gpui::{
     Bounds, Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Subscription, Window, canvas, div, point, prelude::*,
-    px, relative, rgb, rgba,
+    px, relative, rgb,
 };
 use hex_project::DeviceId;
 use hex_widgets::{ControlStyle, LevelMeterStyle, MeterColors, MeterLevel};
@@ -158,10 +158,6 @@ fn amplitude_to_gate_fraction(amplitude: f32) -> f32 {
     }
     let db = 20.0 * amplitude.log10();
     db_to_fraction(db, ACTIVITY_MIN_DB, ACTIVITY_MAX_DB)
-}
-
-fn rgba_with_alpha(color: u32, alpha: u32) -> u32 {
-    (color << 8) | (alpha & 0xFF)
 }
 
 fn right_triangle_handle(color: u32, emphasized: bool) -> Div {
@@ -783,7 +779,7 @@ impl gpui::Render for GateDisplayView {
                                 Bounds::from_corners(position(0.0, y_thresh), position(1.0, y_ret));
                             window.paint_quad(gpui::fill(
                                 band_bounds,
-                                rgba(rgba_with_alpha(thresh_color, 0x22)),
+                                gpui::Hsla::from(rgb(thresh_color)).opacity(2.0 / 15.0),
                             ));
                         }
                         // Subtle shaded floor zone below Floor level.
@@ -792,7 +788,7 @@ impl gpui::Render for GateDisplayView {
                                 Bounds::from_corners(position(0.0, y_floor), position(1.0, 1.0));
                             window.paint_quad(gpui::fill(
                                 floor_bounds,
-                                rgba(rgba_with_alpha(style.rail, 0x44)),
+                                gpui::Hsla::from(rgb(style.rail)).opacity(4.0 / 15.0),
                             ));
                         }
 
