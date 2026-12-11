@@ -157,6 +157,20 @@ impl EditorView {
             button(active_theme, "missing-media-search", "search folders…")
                 .on_click(cx.listener(|view, _, _, cx| view.missing_media_search(cx)))
         };
+        let locate_project = (panel.search.is_none()
+            && panel.rows.iter().any(|row| {
+                row.media.project_relative_path.is_some()
+                    && !matches!(row.resolution, Resolution::Found(..))
+            }))
+        .then(|| {
+            button(
+                active_theme,
+                "missing-media-locate-project-folder",
+                "locate project folder…",
+            )
+            .debug_selector(|| "missing-media-locate-project-folder".into())
+            .on_click(cx.listener(|view, _, _, cx| view.missing_media_locate_project_folder(cx)))
+        });
         let relinking = matches!(panel.target, Target::Relink);
         let catalog_button = panel.catalog.as_ref().and_then(|offer| {
             let (unique, several) = offer.counts(&panel.rows);
@@ -264,7 +278,9 @@ impl EditorView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
+                                .flex_wrap()
                                 .children(catalog_button)
+                                .children(locate_project)
                                 .children([search_button])
                                 .child(
                                     div()

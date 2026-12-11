@@ -60,6 +60,12 @@ impl Drop for Search {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SearchKind {
+    ProjectFolder,
+    Folders,
+}
+
 /// What the panel resolves files for.
 enum Target {
     /// Before opening a saved project.
@@ -482,7 +488,15 @@ impl EditorView {
         .detach();
     }
 
+    pub(super) fn missing_media_locate_project_folder(&mut self, cx: &mut Context<Self>) {
+        self.missing_media_scan(SearchKind::ProjectFolder, cx);
+    }
+
     pub(super) fn missing_media_search(&mut self, cx: &mut Context<Self>) {
+        self.missing_media_scan(SearchKind::Folders, cx);
+    }
+
+    fn missing_media_scan(&mut self, kind: SearchKind, cx: &mut Context<Self>) {
         let Some(panel) = self
             .settings
             .missing_media
@@ -495,8 +509,11 @@ impl EditorView {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
-            multiple: true,
-            prompt: Some(theme::text("search folders")),
+            multiple: matches!(kind, SearchKind::Folders),
+            prompt: Some(theme::text(match kind {
+                SearchKind::ProjectFolder => "locate project folder",
+                SearchKind::Folders => "search folders",
+            })),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(roots))) = prompt.await else {
@@ -533,13 +550,25 @@ impl EditorView {
             let worker_cancel = Arc::clone(&cancel);
             let worker_progress = Arc::clone(&progress);
             let search = cx.background_executor().spawn(async move {
-                missing_media::search_folders(
-                    &missing,
-                    &roots,
-                    missing_media::SearchLimits::default(),
-                    &worker_cancel,
-                    &worker_progress,
-                )
+                match kind {
+                    SearchKind::ProjectFolder => {
+                        roots.first().map_or_else(SearchOutcome::default, |root| {
+                            missing_media::locate_project_folder(
+                                &missing,
+                                root,
+                                &worker_cancel,
+                                &worker_progress,
+                            )
+                        })
+                    }
+                    SearchKind::Folders => missing_media::search_folders(
+                        &missing,
+                        &roots,
+                        missing_media::SearchLimits::default(),
+                        &worker_cancel,
+                        &worker_progress,
+                    ),
+                }
             });
             // The panel owns the token polled by both the traversal and its progress timer.
             let timer = cx.background_executor().clone();
