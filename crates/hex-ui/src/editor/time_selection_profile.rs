@@ -94,71 +94,75 @@ pub(crate) fn open(
 ) -> Result<(), String> {
     super::window_lifecycle::configure_editor_app(cx)?;
     let service = Service::new(48_000, 8, 8_000_000).map_err(|error| error.to_string())?;
-    cx.open_window(super::editor_window_options(cx), move |window, cx| {
-        let editor = cx.new(|cx| {
-            EditorView::new_with_browser_preferences_path(
-                window,
-                cx,
-                service,
-                Err("offline profiling".into()),
-                settings.join("browser.json"),
-                settings.join("recent.json"),
-                settings.join("theme.json"),
-            )
-        });
-        cx.new(|cx: &mut Context<Profile>| {
-            let observation = cx.observe(&editor, |_, _, cx| cx.notify());
-            let activation = cx.observe_window_activation(window, |profile, window, _| {
-                if !window.is_window_active() && profile.probe.is_some() {
-                    profile.failure =
-                        Some("profiling window lost activation during a measured probe".into());
-                }
+    cx.open_window(
+        super::window_lifecycle::editor_window_options(cx),
+        move |window, cx| {
+            let editor = cx.new(|cx| {
+                EditorView::new_with_browser_preferences_path(
+                    window,
+                    cx,
+                    service,
+                    Err("offline profiling".into()),
+                    settings.join("browser.json"),
+                    settings.join("recent.json"),
+                    settings.join("theme.json"),
+                )
             });
-            let profile = Profile {
-                editor,
-                _observation: observation,
-                _activation: activation,
-                directory,
-                result: Some(result),
-                index: 0,
-                stage: 0,
-                stage_started: Instant::now(),
-                delay_until: Instant::now(),
-                paint_sequence: 0,
-                setup_paint: 0,
-                generation: 0,
-                probe: None,
-                sample: Sample::default(),
-                rows: Vec::with_capacity((WARMUPS + MEASURED) * CASES),
-                failure: None,
-            };
-            cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(3))
-                        .await;
-                    match this.update_in(cx, |view, window, cx| view.step(window, cx)) {
-                        Ok(true) => {}
-                        Ok(false) => break,
-                        Err(_) => {
-                            // A closed/lost root drops its result sender; desktop
-                            // publishes a failed report before terminating.
-                            break;
+            cx.new(|cx: &mut Context<Profile>| {
+                let observation = cx.observe(&editor, |_, _, cx| cx.notify());
+                let activation = cx.observe_window_activation(window, |profile, window, _| {
+                    if !window.is_window_active() && profile.probe.is_some() {
+                        profile.failure =
+                            Some("profiling window lost activation during a measured probe".into());
+                    }
+                });
+                let profile = Profile {
+                    editor,
+                    _observation: observation,
+                    _activation: activation,
+                    directory,
+                    result: Some(result),
+                    index: 0,
+                    stage: 0,
+                    stage_started: Instant::now(),
+                    delay_until: Instant::now(),
+                    paint_sequence: 0,
+                    setup_paint: 0,
+                    generation: 0,
+                    probe: None,
+                    sample: Sample::default(),
+                    rows: Vec::with_capacity((WARMUPS + MEASURED) * CASES),
+                    failure: None,
+                };
+                cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(3))
+                            .await;
+                        match this.update_in(cx, |view, window, cx| view.step(window, cx)) {
+                            Ok(true) => {}
+                            Ok(false) => break,
+                            Err(_) => {
+                                // A closed/lost root drops its result sender; desktop
+                                // publishes a failed report before terminating.
+                                break;
+                            }
                         }
                     }
-                }
-            })
-            .detach();
-            let close_profile = cx.entity().downgrade();
-            window.on_window_should_close(cx, move |_, cx| {
-                let _ = close_profile.update(cx, |profile, cx| {
-                    profile.finish(Some("profiling window closed before completion".into()), cx);
+                })
+                .detach();
+                let close_profile = cx.entity().downgrade();
+                window.on_window_should_close(cx, move |_, cx| {
+                    let _ = close_profile.update(cx, |profile, cx| {
+                        profile
+                            .finish(Some("profiling window closed before completion".into()), cx);
+                    });
+                    false
                 });
-                false
-            });
-            profile
-        })
-    })
+                profile
+            })
+        },
+    )
     .map_err(|error| format!("could not open profiling window: {error}"))?;
     cx.activate(true);
     Ok(())
