@@ -187,6 +187,15 @@ fn cancellation_and_late_collision_retain_staging_and_preserve_destination() {
     }
     let dir = TestDir::new();
     let path = dir.0.join("cancelled.wav");
+    #[cfg(unix)]
+    {
+        let error = crate::staging::publish_bounce(&path, 48_000, 0, 257, || {
+            Ok(BoundaryRenderer { collision: None })
+        })
+        .unwrap_err();
+        assert!(matches!(error, ExportError::Cancelled));
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
     let (_, cause) = retained(
         publish_new(&path, 48_000, 0, 257, || {
             Ok(BoundaryRenderer { collision: None })

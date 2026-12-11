@@ -117,6 +117,24 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
             None,
         )
         .unwrap();
+    let bounce_root = folder.0.canonicalize().unwrap();
+    let expected_tracks = ordinary_tracks.iter().copied().chain([group]);
+    let mut published = std::collections::BTreeSet::new();
+    for track in expected_tracks {
+        let row = session.project().track(track).unwrap();
+        let asset = session.project().asset(row.clips()[0].asset()).unwrap();
+        assert_eq!(asset.path().parent(), Some(bounce_root.as_path()));
+        assert!(
+            asset
+                .path()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(row.name())
+        );
+        assert!(published.insert(asset.path()));
+    }
     assert_eq!(control.bounce_fraction(), 1.0);
     // Every planned item reached Done with full authored-span fill and captured audible peaks.
     for index in 0..5 {
@@ -357,6 +375,8 @@ fn parallel_bounce_backpressure_throttles_concurrency_and_still_succeeds() {
 #[test]
 fn parallel_bounce_cancellation_cleans_up_published_files_and_preserves_project() {
     let folder = Folder::new();
+    let unrelated = folder.0.join("existing.wav");
+    fs::write(&unrelated, b"existing audio").unwrap();
     let mut session = Session::new(8_000, 32, 4_000_000).unwrap();
     let mut tracks = Vec::new();
     for i in 0..6 {
@@ -419,8 +439,9 @@ fn parallel_bounce_cancellation_cleans_up_published_files_and_preserves_project(
     );
     assert!(result.is_err());
     assert_eq!(session.project().snapshot(), before);
-    // All published files and the job folder must be cleaned up.
-    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+    // All outputs from the cancelled batch are gone. Earlier files survived.
+    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert_eq!(fs::read(unrelated).unwrap(), b"existing audio");
 }
 
 #[test]

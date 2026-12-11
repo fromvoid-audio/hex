@@ -142,8 +142,14 @@ fn track_clipboard_stale_cut_preserves_previous_copy_and_replacement_clears_it()
         &service,
         request(&refused, TrackClipboardAction::Paste { before: None }),
     );
-    assert_eq!(pasted.state.project.tracks().len(), 3);
-    assert_eq!(pasted.state.project.tracks()[2].name(), "copied");
+    let names: Vec<_> = pasted
+        .state
+        .project
+        .tracks()
+        .iter()
+        .map(hex_project::Track::name)
+        .collect();
+    assert_eq!(names, ["copied", "keep", "copied 2"]);
     let new = run(
         &service,
         Request::NewWithAudioMode {

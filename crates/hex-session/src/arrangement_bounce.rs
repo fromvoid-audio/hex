@@ -8,6 +8,7 @@ use hex_project::{BounceTarget, BounceTrack};
 #[cfg(test)]
 use std::fs;
 use std::path::Path;
+#[cfg(test)]
 use std::sync::atomic::AtomicU64;
 #[cfg(test)]
 use std::sync::atomic::Ordering;
@@ -30,6 +31,7 @@ pub(crate) use isolate::isolated;
 pub(crate) use parallel::{PrepareBounceError, PreparedBounceMedia, PreparedBounceWork};
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 
+#[cfg(test)]
 static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
 /// Complete options for [`Session::bounce_arrangement_with_options`].

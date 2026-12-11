@@ -68,6 +68,7 @@ pub(crate) fn new_track(
     if parent_group.is_some_and(|id| !project.track(id).is_some_and(Track::is_group)) {
         return Err(Invalid("track parent must be an existing group"));
     }
+    let name = project.allocate_track_name(name, None);
     let id = TrackId(project.allocate_id()?);
     let color = crate::appearance::new_track_color(project);
     Ok(Track::from_data(crate::TrackData {
@@ -349,6 +350,7 @@ impl Project {
             }
             TrackCommand::RenameTrack { track, name } => {
                 name_valid(&name)?;
+                let name = self.allocate_track_name(name, Some(crate::RoutingOwner::Track(track)));
                 let target = self.track_mut(track)?;
                 target.name = name;
                 target.automatic_name = false;

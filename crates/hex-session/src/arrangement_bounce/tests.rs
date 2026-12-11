@@ -70,6 +70,76 @@ fn pcm(revision: Arc<hex_engine::PreparedRevision>, frames: usize) -> Vec<hex_en
 }
 
 #[test]
+fn repeated_bounces_publish_flat_track_named_files() {
+    let folder = Folder::new();
+    let root = folder.0.canonicalize().unwrap();
+    let (mut session, track, clip) = fixture_at_rate(8_000);
+    session
+        .command(Command::from(hex_project::TrackCommand::RenameTrack {
+            track,
+            name: "Lead/Keys".into(),
+        }))
+        .unwrap();
+
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        session
+            .bounce_arrangement(
+                BounceTarget::Clips(vec![clip]),
+                false,
+                &root,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap();
+        let path = session
+            .project()
+            .snapshot()
+            .assets
+            .last()
+            .unwrap()
+            .path
+            .clone();
+        assert_eq!(path.parent(), Some(root.as_path()));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("Lead_Keys-")
+        );
+        assert!(path.is_file());
+        assert!(!paths.contains(&path));
+        paths.push(path);
+    }
+
+    session.bounce_midi_clip(clip, &root, None).unwrap();
+    let path = session
+        .project()
+        .snapshot()
+        .assets
+        .last()
+        .unwrap()
+        .path
+        .clone();
+    assert_eq!(path.parent(), Some(root.as_path()));
+    assert!(
+        path.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("Lead_Keys-")
+    );
+    assert!(path.is_file());
+    assert!(!paths.contains(&path));
+    assert!(
+        fs::read_dir(root)
+            .unwrap()
+            .all(|entry| entry.unwrap().path().is_file())
+    );
+}
+
+#[test]
 fn isolated_bounce_retains_selected_alias_notes_and_excludes_console_members() {
     let (mut session, track, clip) = fixture();
     session

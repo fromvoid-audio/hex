@@ -1,16 +1,11 @@
 //! Finite source bounce preparation off UI/audio threads. Commit only after the
 //! durable file, decoded media, waveform and replacement revision are prepared.
 use super::*;
+use crate::bounce_path::BouncePaths;
 use hex_project::{ClipId, SessionCellContent, TrackContentSnapshot};
-use std::{
-    fs,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::Path};
 
 const MAX_BOUNCE_FRAMES: u64 = hex_engine::session_playback::MAX_FINITE_BOUNCE_FRAMES;
-static NEXT_BOUNCE: AtomicU64 = AtomicU64::new(0);
 
 impl Session {
     /// Bounce only this clip's instrument, before retained track effects/mix
@@ -104,26 +99,15 @@ impl Session {
         }
         let (project, track, source_gain) = isolated_source(self.project(), clip)?;
         let revision = prepare(self, &project)?;
-        fs::create_dir_all(directory)
-            .map_err(|e| format!("could not create bounce folder: {e}"))?;
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
-        let directory = fs::canonicalize(directory)
-            .map_err(|e| format!("could not resolve bounce folder: {e}"))?;
-        let folder = directory.join(format!(
-            "bounce-{}-{nonce}-{}",
-            std::process::id(),
-            NEXT_BOUNCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&folder).map_err(|e| format!("could not reserve bounce folder: {e}"))?;
-        let path = folder.join("audio.wav");
-        if let Err(error) = render(&path, revision, start, frames, source_gain) {
-            // Publication errors may leave a durable recovery file. Never remove it.
-            let _ = fs::remove_dir(&folder);
-            return Err(error.to_string());
-        }
+        let track_name = self
+            .project()
+            .track(track)
+            .ok_or("clip track no longer exists")?
+            .name();
+        let path = BouncePaths::new(directory)?.wav(track_name, 0);
+        // Publication errors may leave a durable recovery file, which stays
+        // with the exporter. Only clean up a WAV after successful publication.
+        render(&path, revision, start, frames, source_gain)?;
         let result = (|| {
             let decoded = hex_media::decode_wav_file(
                 &path,
@@ -135,7 +119,6 @@ impl Session {
         })();
         if result.is_err() {
             let _ = fs::remove_file(&path);
-            let _ = fs::remove_dir(&folder);
         }
         result
     }

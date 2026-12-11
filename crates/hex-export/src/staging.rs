@@ -77,6 +77,32 @@ pub(crate) fn publish_encoded<R: BlockRenderer>(
         },
         publication,
         true,
+        false,
+        prepare_renderer,
+    )
+}
+
+/// Create a project-owned bounce, discarding the owned stage on explicit
+/// cancellation. Publication and other failures retain their recovery data.
+pub(crate) fn publish_bounce<R: BlockRenderer>(
+    path: &Path,
+    sample_rate: u32,
+    start: u64,
+    frames: u64,
+    prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
+) -> Result<ExportReport, ExportError> {
+    publish_encoded_inner(
+        path,
+        StagedRenderSpec {
+            sample_rate,
+            start,
+            frames,
+            encoding: ExportFormat::Float32,
+            applied_gain: AppliedGain::UNITY,
+        },
+        &Publication::CreateNew,
+        true,
+        true,
         prepare_renderer,
     )
 }
@@ -124,7 +150,7 @@ pub(crate) fn publish_encoded_preflighted_with_gain<R: BlockRenderer>(
     publication: &Publication,
     prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
 ) -> Result<ExportReport, ExportError> {
-    publish_encoded_inner(path, spec, publication, false, prepare_renderer)
+    publish_encoded_inner(path, spec, publication, false, false, prepare_renderer)
 }
 
 fn publish_encoded_inner<R: BlockRenderer>(
@@ -132,6 +158,7 @@ fn publish_encoded_inner<R: BlockRenderer>(
     spec: StagedRenderSpec,
     publication: &Publication,
     run_preflight: bool,
+    discard_cancelled: bool,
     prepare_renderer: impl FnOnce() -> Result<R, ExportError>,
 ) -> Result<ExportReport, ExportError> {
     let StagedRenderSpec {
@@ -245,7 +272,15 @@ fn publish_encoded_inner<R: BlockRenderer>(
     })();
     let (clipped_samples, data_bytes, rendered) = match write_result {
         Ok(result) => result,
-        Err(error) => return Err(retained_stage(temporary_path, error)),
+        Err(error) => {
+            if discard_cancelled
+                && matches!(error, ExportError::Cancelled)
+                && discard_owned_stage(&publish_handle, &temporary_path)
+            {
+                return Err(error);
+            }
+            return Err(retained_stage(temporary_path, error));
+        }
     };
 
     let (staging_remains, recovery_path) = match publication {
@@ -315,6 +350,23 @@ fn publish_encoded_inner<R: BlockRenderer>(
         applied_gain_linear: applied_gain.linear,
         applied_gain_db: applied_gain.db,
     })
+}
+
+/// Remove only a stage that still matches the open writer's identity.
+/// If the platform cannot identify the inode or deletion fails, retain it.
+pub(crate) fn discard_owned_stage(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let (Ok(owned), Ok(current)) = (file.metadata(), fs::symlink_metadata(path)) else {
+            return false;
+        };
+        publication::unchanged_metadata(&owned, &current) && fs::remove_file(path).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        false
+    }
 }
 
 pub(crate) fn retained_stage(path: PathBuf, cause: ExportError) -> ExportError {

@@ -15,22 +15,57 @@
 //! stays automatic afterwards, so a later instrument load renames it again,
 //! following the device only while the name remains device-derived.
 //! Effects never rename, and removing an instrument keeps the
-//! current name. Duplicated or pasted tracks preserve the origin flag and
-//! receive a unique name (incrementing any trailing space-separated number, or
-//! appending ` 2`, ` 3`, ...) whenever the source name already exists.
+//! current name. New, pasted and renamed tracks and returns share one
+//! case-insensitive namespace. Name collisions receive a numeric suffix.
+//! Pasted tracks preserve their origin flag.
 
-use crate::{Command, Created, DeviceId, Invalid, Project, TrackDeviceSlot, TrackId};
+use crate::{Command, Created, DeviceId, Invalid, Project, RoutingOwner, TrackDeviceSlot, TrackId};
 use std::collections::HashSet;
 
 impl Project {
+    pub(crate) fn track_name_keys(&self, except: Option<RoutingOwner>) -> HashSet<String> {
+        self.tracks
+            .iter()
+            .filter(|track| except != Some(RoutingOwner::Track(track.id())))
+            .map(|track| track.name())
+            .chain(
+                self.returns
+                    .iter()
+                    .filter(|track| except != Some(RoutingOwner::Return(track.id())))
+                    .map(|track| track.name()),
+            )
+            .map(str::to_lowercase)
+            .collect()
+    }
+
+    pub(crate) fn allocate_track_name(&self, name: String, except: Option<RoutingOwner>) -> String {
+        unique_track_name(&name, &mut self.track_name_keys(except))
+    }
+
+    /// Keep the first use of each saved name. Reserve all original names so
+    /// numbering earlier duplicates never renames an unrelated track later.
+    pub(crate) fn resolve_saved_track_names(&mut self) {
+        let mut reserved = self.track_name_keys(None);
+        if reserved.len() == self.tracks.len() + self.returns.len() {
+            return;
+        }
+        let mut seen = HashSet::new();
+        for name in self
+            .tracks
+            .iter_mut()
+            .map(|track| &mut track.name)
+            .chain(self.returns.iter_mut().map(|track| &mut track.name))
+        {
+            if !seen.insert(name.to_lowercase()) {
+                *name = unique_track_name(name, &mut reserved);
+            }
+        }
+    }
+
     /// The automatic label for the next empty track after any still-pending births,
     /// skipping any existing track names that would collide case-insensitively.
     pub fn next_default_track_name(&self, pending_tracks: usize) -> String {
-        let used: HashSet<String> = self
-            .tracks
-            .iter()
-            .map(|track| track.name().to_lowercase())
-            .collect();
+        let used = self.track_name_keys(None);
         let mut number = self.tracks.len().saturating_add(1);
         let mut remaining_skip = pending_tracks;
         loop {
@@ -60,7 +95,7 @@ fn split_trailing_space_number(name: &str) -> Option<(&str, u64, usize)> {
     Some((stem, number, pad_width))
 }
 
-fn format_numbered_track_name(stem: &str, number: u64, pad_width: usize) -> String {
+fn format_numbered_track_name(stem: &str, number: u128, pad_width: usize) -> String {
     let suffix = if pad_width > 0 {
         format!(" {number:0pad_width$}")
     } else {
@@ -100,7 +135,7 @@ pub(crate) fn unique_track_name(source: &str, used_lowercase: &mut HashSet<Strin
     }
     let trimmed = source.trim_end();
     let (stem, mut number, pad_width) = match split_trailing_space_number(trimmed) {
-        Some((stem, current, pad_width)) => (stem, current.saturating_add(1), pad_width),
+        Some((stem, current, pad_width)) => (stem, u128::from(current) + 1, pad_width),
         None => (trimmed, 2, 0),
     };
     loop {
@@ -110,7 +145,7 @@ pub(crate) fn unique_track_name(source: &str, used_lowercase: &mut HashSet<Strin
             used_lowercase.insert(lower);
             return candidate;
         }
-        number = number.saturating_add(1);
+        number += 1;
     }
 }
 
@@ -156,11 +191,11 @@ pub(crate) fn load_instrument(
     device_name: String,
 ) -> Result<Created, Invalid> {
     crate::edit::name_valid(&device_name)?;
-    let current = project
+    let target = project
         .track(track)
-        .ok_or(Invalid("track no longer exists"))?
-        .instrument()
-        .map(crate::Device::id);
+        .ok_or(Invalid("track no longer exists"))?;
+    let automatic_name = target.automatic_name;
+    let current = target.instrument().map(crate::Device::id);
     if current != replacing {
         return Err(Invalid("instrument replacement target changed"));
     }
@@ -174,9 +209,9 @@ pub(crate) fn load_instrument(
             state,
         }))?,
     };
-    let target = project.track_mut(track)?;
-    if target.automatic_name {
-        target.name = device_name;
+    if automatic_name {
+        let name = project.allocate_track_name(device_name, Some(RoutingOwner::Track(track)));
+        project.track_mut(track)?.name = name;
     }
     Ok(created)
 }
@@ -185,6 +220,61 @@ pub(crate) fn load_instrument(
 mod tests {
     use super::*;
     use crate::Editor;
+
+    #[test]
+    fn track_names_are_unique_across_edits_and_reopening() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(first) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "Lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track expected")
+        };
+        let Created::Track(second) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track expected")
+        };
+        let Created::ReturnTrack(bus) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "Lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("return expected")
+        };
+        assert_eq!(editor.project().track(second).unwrap().name(), "lead 2");
+        assert_eq!(editor.project().return_tracks()[0].name(), "Lead 3");
+
+        editor
+            .execute(Command::from(crate::TrackCommand::RenameTrack {
+                track: second,
+                name: "LEAD".into(),
+            }))
+            .unwrap();
+        assert_eq!(editor.project().track(second).unwrap().name(), "LEAD 2");
+        assert!(editor.undo());
+        assert_eq!(editor.project().track(second).unwrap().name(), "lead 2");
+        assert!(editor.redo());
+        assert_eq!(editor.project().track(first).unwrap().name(), "Lead");
+        assert_eq!(editor.project().track(second).unwrap().name(), "LEAD 2");
+
+        let mut old = editor.project().snapshot();
+        old.tracks[1].name = "lead".into();
+        let reopened = Project::from_snapshot(old).unwrap();
+        assert_eq!(reopened.track(second).unwrap().name(), "lead 2");
+        assert_eq!(reopened.return_tracks()[0].id(), bus);
+        assert_eq!(reopened.return_tracks()[0].name(), "Lead 3");
+        assert_eq!(
+            Project::from_snapshot(reopened.snapshot()).unwrap(),
+            reopened
+        );
+    }
 
     #[test]
     fn default_track_names_increment_and_mark_automatic_origin() {

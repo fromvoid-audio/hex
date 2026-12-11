@@ -117,7 +117,10 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let bounced = bounce(&service, clip, imported.state.revision);
     let original = bounced.state.project.assets().last().unwrap().path();
-    assert!(original.starts_with(files.0.join("app/media/bounces")));
+    assert_eq!(
+        original.parent(),
+        Some(files.0.join("app/media/bounces").as_path())
+    );
     let original_bytes = fs::read(original).unwrap();
 
     let root = files.0.join("Song");
@@ -130,7 +133,10 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     let on_disk = hex_storage::load(&saved).unwrap();
     let samples: Vec<_> = on_disk.assets().map(|asset| asset.path()).collect();
     assert_eq!(samples[0], external);
-    assert!(samples[1].starts_with("samples/bounces"));
+    assert_eq!(
+        samples[1].parent(),
+        Some(std::path::Path::new("samples/bounces"))
+    );
     assert_eq!(fs::read(root.join(samples[1])).unwrap(), original_bytes);
 
     let collected = root.join(samples[1]);
@@ -185,7 +191,10 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
 
     let bounced_again = bounce(&service, clip, first.state.revision);
     let new_source = bounced_again.state.project.assets().last().unwrap().path();
-    assert!(new_source.starts_with(root.join("samples/bounces")));
+    assert_eq!(
+        new_source.parent(),
+        Some(root.join("samples/bounces").as_path())
+    );
     let recorded = super::sample_take_root(Some(&saved)).unwrap();
     assert_eq!(recorded, root.join("samples/recorded"));
     let take = recorded.join("take.wav");

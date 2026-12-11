@@ -18,7 +18,7 @@ use hex_project::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -361,8 +361,8 @@ pub(super) fn isolate_merge_sources(
         .map_err(|e| e.to_string())
 }
 
-struct TempFileGuard(Vec<PathBuf>);
-impl Drop for TempFileGuard {
+struct MergeScratch<'a>(Vec<&'a Path>);
+impl Drop for MergeScratch<'_> {
     fn drop(&mut self) {
         for path in &self.0 {
             let _ = fs::remove_file(path);
@@ -399,7 +399,7 @@ fn mix_wav_files_streaming(
     let mut scratch = vec![[0.0_f32; 2]; MIX_CHUNK_FRAMES];
     let mut cursor = 0_u64;
     let cancel_flag = AtomicBool::new(false);
-    let report = hex_export::write_float_wav_new(
+    let report = hex_export::write_float_bounce_wav_new(
         dest_path,
         sample_rate,
         total_frames,
@@ -524,12 +524,13 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         );
     };
 
-    let folder = dest_path
-        .parent()
-        .ok_or("merge bounce output has no parent directory")?;
-    let source_wav = folder.join("merge-source.wav");
-    let target_wav = folder.join("merge-target.wav");
-    let _temp_guard = TempFileGuard(vec![source_wav.clone(), target_wav.clone()]);
+    let basename = dest_path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or("merge bounce output has no valid filename")?;
+    let source_wav = dest_path.with_file_name(format!(".merge-source-{basename}"));
+    let target_wav = dest_path.with_file_name(format!(".merge-target-{basename}"));
+    let mut scratch = MergeScratch(Vec::new());
 
     if cancelled() {
         return Err("bounce cancelled".into());
@@ -544,6 +545,7 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         source_tails,
         item_control,
     )?;
+    scratch.0.push(&source_wav);
 
     if cancelled() {
         return Err("bounce cancelled".into());
@@ -571,6 +573,7 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         true,
         item_control,
     )?;
+    scratch.0.push(&target_wav);
 
     if cancelled() {
         return Err("bounce cancelled".into());
