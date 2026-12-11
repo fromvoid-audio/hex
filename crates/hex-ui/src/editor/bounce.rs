@@ -658,6 +658,7 @@ impl EditorView {
         };
         control.cancel();
         self.clear_active_bounce_display();
+        self.browser.collecting_samples = false;
         if let Some(drop) = self.persistence.pending_bounce_drop.take() {
             drop.drag.retire();
         }

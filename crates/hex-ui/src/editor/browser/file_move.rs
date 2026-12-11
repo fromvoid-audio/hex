@@ -1,6 +1,6 @@
-//! Browser folders accept browser file moves and copies of Arrangement samples.
+//! Browser folders accept browser file moves and bounces of Arrangement clips.
 use super::*;
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 /// Files without an audio-placement gesture use this browser-only payload.
 #[derive(Clone)]
@@ -31,7 +31,7 @@ impl EditorView {
         let copy_target = directory.clone();
         row.can_drop(move |payload, window, cx| {
             let view = entity.read(cx);
-            if view.browser.file_transfer_pending {
+            if view.browser.file_transfer_pending || view.browser.collecting_samples {
                 return false;
             }
             if let Some(clip) = payload.downcast_ref::<drag::ClipDrag>() {
@@ -85,6 +85,7 @@ impl EditorView {
 
     fn can_collect_arrangement_sample(&self, clip: &drag::ClipDrag) -> bool {
         self.mode == EditorMode::Arrangement
+            && self.persistence.bounce_control.is_none()
             && matches!(clip.position, drag::ClipPosition::Audio { .. })
             && self
                 .interaction
@@ -109,81 +110,53 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let project_folder = state.document_path.as_deref().and_then(Path::parent);
-        let sources: BTreeSet<_> = clip
+        let revision = state.revision;
+        let clips: Vec<_> = clip
             .group
             .borrow()
             .ids
             .iter()
-            .filter_map(|&id| {
-                let sample = state.project.clip(id)?;
-                let path = state.project.asset(sample.asset())?.path();
-                if path.is_absolute() {
-                    Some(path.to_owned())
-                } else {
-                    Some(project_folder?.join(path))
-                }
-            })
+            .copied()
+            .filter(|&id| state.project.clip(id).is_some())
             .collect();
         self.retire_active_clip_drag();
-        if sources.is_empty() {
-            self.browser.tree.status = Some("sample source is unavailable".into());
-            cx.notify();
+        if clips.is_empty() {
             return;
         }
 
-        self.browser.file_transfer_pending = true;
-        let directory = directory.to_owned();
-        #[cfg(test)]
-        let environment = Arc::clone(&self.test_environment);
-        cx.spawn(async move |this, cx| {
-            let (copied, failure) = cx
-                .background_executor()
-                .spawn(async move {
-                    #[cfg(test)]
-                    let _environment = environment;
-                    let mut copied = 0;
-                    let mut failure = None;
-                    for source in sources {
-                        match hex_library::file_copy::copy_sample(&source, &directory) {
-                            Ok(_) => copied += 1,
-                            Err(error) => {
-                                failure.get_or_insert_with(|| {
-                                    format!(
-                                        "{} · {}",
-                                        hex_session::service::text::verbatim(
-                                            source
-                                                .file_name()
-                                                .unwrap_or_default()
-                                                .to_string_lossy(),
-                                        ),
-                                        error.to_string().to_lowercase()
-                                    )
-                                });
-                            }
-                        }
-                    }
-                    (copied, failure)
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.browser.file_transfer_pending = false;
-                if copied > 0 {
-                    view.refresh_browser_tree(cx);
-                    view.status = if copied == 1 {
-                        "copied 1 sample".into()
-                    } else {
-                        format!("copied {copied} samples")
-                    };
-                }
-                if let Some(reason) = failure {
-                    view.browser.tree.status = Some(format!("could not copy sample · {reason}"));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let control = hex_session::service::ExportControl::default();
+        if self.enqueue(hex_session::service::Request::CollectBouncedSamples {
+            project_generation: self.project_generation,
+            revision,
+            clips,
+            directory: directory.to_owned(),
+            control: control.clone(),
+        }) {
+            self.persistence.bounce_fraction = 0.0;
+            self.persistence.bounce_progress_revision = 0;
+            self.persistence.bounce_control = Some(control);
+            self.browser.collecting_samples = true;
+            self.status = "bouncing samples".into();
+            self.error = None;
+        }
         cx.notify();
+    }
+
+    pub(in crate::editor) fn finish_browser_sample_bounce(
+        &mut self,
+        completed: &hex_session::service::ExportControl,
+        cx: &mut Context<Self>,
+    ) {
+        if self.browser.collecting_samples
+            && self
+                .persistence
+                .bounce_control
+                .as_ref()
+                .is_some_and(|job| job.same_job(completed))
+        {
+            self.browser.collecting_samples = false;
+            self.refresh_browser_tree(cx);
+        }
     }
 
     fn browser_has_drop_directory(

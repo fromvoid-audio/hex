@@ -258,7 +258,8 @@ impl Service {
                     ..
                 },
             ..
-        } = &request
+        }
+        | Request::CollectBouncedSamples { clips: ids, .. } = &request
             && (ids.is_empty()
                 || ids.len() > hex_project::MAX_CLIPS
                 || ids.capacity() > hex_project::MAX_CLIPS)

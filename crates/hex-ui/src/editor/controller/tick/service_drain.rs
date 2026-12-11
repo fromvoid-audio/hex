@@ -109,6 +109,9 @@ impl EditorView {
                     let install = crate::diagnostics::actions_enabled(cx)
                         .then(|| (event.state.revision, std::time::Instant::now()));
                     let target_gain_before = self.active_target_gain_db().map(f32::to_bits);
+                    if let Some(completed) = &event.bounce_complete {
+                        self.finish_browser_sample_bounce(completed, cx);
+                    }
                     let opened = self.receive(event);
                     if self.active_target_gain_db().map(f32::to_bits) != target_gain_before {
                         self.sync_all_meter_targets(cx);

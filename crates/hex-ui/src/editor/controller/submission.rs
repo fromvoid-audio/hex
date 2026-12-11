@@ -517,8 +517,9 @@ impl EditorView {
             visible |= self.cancel_new_preparation();
         }
         self.retire_unsubmitted_export(request);
-        if let Request::BounceArrangement { control, .. } | Request::PasteBounce { control, .. } =
-            request
+        if let Request::BounceArrangement { control, .. }
+        | Request::CollectBouncedSamples { control, .. }
+        | Request::PasteBounce { control, .. } = request
             && self
                 .persistence
                 .bounce_control

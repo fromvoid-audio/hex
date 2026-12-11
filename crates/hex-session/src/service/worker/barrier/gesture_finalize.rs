@@ -86,6 +86,12 @@ impl WorkerLoop {
                 control,
                 ..
             }
+            | Request::CollectBouncedSamples {
+                project_generation: captured,
+                revision: captured_revision,
+                control,
+                ..
+            }
             | Request::PasteBounce {
                 project_generation: captured,
                 revision: captured_revision,

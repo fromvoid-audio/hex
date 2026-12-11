@@ -208,6 +208,28 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             );
         }
 
+        Request::CollectBouncedSamples {
+            project_generation,
+            revision,
+            clips,
+            directory,
+            control,
+        } => {
+            let spec = crate::arrangement_bounce::SampleCollection {
+                clips: &clips,
+                directory: &directory,
+                control: &control,
+            };
+            match collect_bounced_samples(ctx, project_generation, revision, spec) {
+                Ok(1) => ctx.outcome.status = Some("bounced 1 sample".into()),
+                Ok(count) => ctx.outcome.status = Some(format!("bounced {count} samples")),
+                Err(reason) => {
+                    control.cancel();
+                    ctx.outcome.error = Some(reason);
+                }
+            }
+        }
+
         Request::ConvertClip {
             project_generation: expected_generation,
             revision: expected_revision,
@@ -522,4 +544,59 @@ fn execute_arrangement_bounce(
             ctx.outcome.error = Some(reason);
         }
     }
+}
+
+fn collect_bounced_samples(
+    ctx: &mut WorkerDispatch<'_>,
+    generation: u64,
+    revision: u64,
+    spec: crate::arrangement_bounce::SampleCollection<'_>,
+) -> Result<usize, String> {
+    let doc = &ctx.worker.doc;
+    if generation != doc.project_generation || revision != doc.revision {
+        return Err("bounce cancelled · project changed".into());
+    }
+    let cancellation = RequestCancellation::new(
+        Arc::clone(&doc.session.shutdown),
+        Arc::clone(&doc.document_intent),
+        ctx.meta.request_document_intent,
+    )
+    .with_bounce(spec.control);
+    if cancellation.is_cancelled() {
+        return Err("bounce cancelled".into());
+    }
+    let Some(sink) = ctx.worker.io.events.resident_audio() else {
+        return doc
+            .session
+            .collect_samples(spec, ctx.worker.io.events.streamed_bouncer(), || {
+                cancellation.is_cancelled()
+            });
+    };
+    let media = &ctx.worker.media;
+    let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+        media.compiled.as_ref().map(|(_, prepared)| {
+            hex_engine::native_device_resources::ControlSamplerSelection {
+                sources: media.current_sources.as_ref(),
+                prepared: Some(prepared),
+            }
+        }),
+        media.resident_seek.as_ref(),
+        media.resident_preview.as_ref(),
+    );
+    let preparation = resident_audio::ResidentBouncePreparation {
+        control: spec.control,
+        cancellation: &cancellation,
+        context: hex_engine::AudioSourceContext {
+            project_generation: generation,
+            editor_revision: revision.saturating_add(1),
+        },
+        admission,
+    };
+    resident_audio::collect_samples(
+        &doc.session,
+        spec,
+        preparation,
+        sink,
+        media.resident_snapshot.as_ref(),
+    )
 }

@@ -19,7 +19,6 @@ mod taxonomy_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fingerprint::open_sample_file;
 pub use fingerprint::{FINGERPRINT_BLOCK, Fingerprint};
 pub use hex_pcm::header::{AudioCodec, AudioHeaderMetadata, parse_audio_header};
 pub use lookup::{CatalogMatch, MAX_CANDIDATES, MatchKind, MissingSample};

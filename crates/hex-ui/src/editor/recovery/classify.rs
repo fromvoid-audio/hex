@@ -198,6 +198,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SetAutomationRecordTracks { .. }
         | Request::ArmGainRecording { .. }
         | Request::Export(_)
+        | Request::CollectBouncedSamples { .. }
         | Request::ExportRange { .. } => false,
     }
 }

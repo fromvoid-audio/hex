@@ -7,10 +7,11 @@
 //! borrows native output, catalog or readiness custody, so a bounce never waits on
 //! or blocks the playing transport. Without a bouncer a streamed source refuses
 //! explicitly (the renderer has no pages) and adoption never starts.
-use crate::{AssetId, VerifiedAudioFile};
+use super::{PrepareBounceError, PreparedBounceWork};
+use crate::{AssetId, Session, VerifiedAudioFile};
 use hex_engine::{PreparedRevision, native_device_resources::PreparedDeviceResources};
 use hex_export::ForeignBounceRenderer;
-use hex_project::Project;
+use hex_project::{BounceTrack, Project};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// Stateless host capability: render one isolated bounce item to `path` with
@@ -242,4 +243,53 @@ pub(crate) fn render_item(
     hex_export::render_arrangement_bounce_new(spec)
         .map(|report| report.frames)
         .map_err(|e| e.to_string())
+}
+
+pub(super) fn prepare_headless_item(
+    session: &Session,
+    project: &Project,
+) -> Result<PreparedBounceWork<BounceRevision>, PrepareBounceError> {
+    let waveforms = std::cell::RefCell::new(
+        session
+            .audio_clip_waveforms()
+            .map_err(|error| PrepareBounceError::Fatal(error.to_string()))?,
+    );
+    crate::prepare_with_waveforms(
+        project,
+        &session.media_bank(),
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &waveforms,
+    )
+    .map(|prepared| PreparedBounceWork {
+        runtime: BounceRevision::capture(Arc::new(prepared), &session.verified_sources),
+        runtime_bytes: 0,
+    })
+    .map_err(|error| PrepareBounceError::Fatal(error.to_string()))
+}
+
+pub(super) fn render_headless_item(
+    path: &Path,
+    revision: BounceRevision,
+    project: &Project,
+    item: &BounceTrack,
+    include_tails: bool,
+    control: &hex_export::ExportControl,
+    bouncer: Option<StreamedBouncer>,
+) -> Result<u64, String> {
+    render_item(
+        BounceRenderInput {
+            path,
+            revision,
+            isolated_project: Some(project),
+            resources: None,
+            start: item.start,
+            frames: item.end - item.start,
+            include_tails,
+            control,
+            bouncer,
+        },
+        None,
+    )
 }

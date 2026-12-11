@@ -34,25 +34,52 @@ impl BouncePaths {
     }
 
     pub(crate) fn wav(&self, track_name: &str, index: usize) -> PathBuf {
-        let mut label = String::new();
-        for c in track_name.chars() {
-            let safe = if c.is_control()
-                || matches!(
-                    c,
-                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.'
-                ) {
-                '_'
-            } else {
-                c
-            };
-            if label.len() + safe.len_utf8() > 64 {
-                break;
-            }
-            label.push(safe);
-        }
-        let label = label.trim_matches([' ', '-', '_']);
-        let label = if label.is_empty() { "track" } else { label };
+        let label = wav_label(track_name);
         self.directory
             .join(format!("{label}-{}-{}.wav", self.job, index + 1))
+    }
+}
+
+/// Prefer the authored name and make room for repeated collections. The
+/// exporter still enforces create-new publication if another writer races.
+pub(crate) fn sample_wav(directory: &Path, name: &str) -> Result<PathBuf, String> {
+    let label = wav_label(name);
+    for number in 1..=1_000 {
+        let path = if number == 1 {
+            directory.join(format!("{label}.wav"))
+        } else {
+            directory.join(format!("{label} {number}.wav"))
+        };
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error.to_string()),
+            Ok(_) => {}
+        }
+    }
+    Err("no available sample name".into())
+}
+
+fn wav_label(name: &str) -> String {
+    let mut label = String::new();
+    for c in name.chars() {
+        let safe = if c.is_control()
+            || matches!(
+                c,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.'
+            ) {
+            '_'
+        } else {
+            c
+        };
+        if label.len() + safe.len_utf8() > 64 {
+            break;
+        }
+        label.push(safe);
+    }
+    let label = label.trim_matches([' ', '-', '_']);
+    if label.is_empty() {
+        "track".into()
+    } else {
+        label.into()
     }
 }

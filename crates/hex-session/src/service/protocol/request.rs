@@ -613,6 +613,15 @@ pub enum Request {
         adoption: hex_project::BounceAdoption,
         control: hex_export::ExportControl,
     },
+    /// Render individual Arrangement audio clips to an existing browser folder.
+    /// This job publishes WAV files without adopting project media.
+    CollectBouncedSamples {
+        project_generation: u64,
+        revision: u64,
+        clips: Vec<hex_project::ClipId>,
+        directory: PathBuf,
+        control: hex_export::ExportControl,
+    },
     /// Bounce the exact selected MIDI clip; stale actions and audio-to-MIDI refuse.
     ConvertClip {
         project_generation: u64,
