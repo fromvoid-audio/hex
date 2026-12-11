@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 hex-pcm = { path = "../hex-pcm" }
+tempfile = "=3.27.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "=1.1.5", features = ["fs"] }

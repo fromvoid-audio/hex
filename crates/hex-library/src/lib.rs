@@ -12,6 +12,7 @@
 
 pub mod boundary;
 pub mod catalog;
+pub mod file_copy;
 pub mod file_move;
 
 use std::{

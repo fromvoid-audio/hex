@@ -25,7 +25,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 pub struct Fingerprint(u64);
 
 /// Keep the opened file and its metadata together for cache validation and hashing.
-pub(super) fn open_sample_file(path: &Path) -> io::Result<(File, std::fs::Metadata)> {
+pub(crate) fn open_sample_file(path: &Path) -> io::Result<(File, std::fs::Metadata)> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         open_sample_at(rustix::fs::CWD, path, rustix::fs::OFlags::empty())
