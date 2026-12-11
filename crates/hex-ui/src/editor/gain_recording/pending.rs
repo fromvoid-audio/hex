@@ -74,6 +74,20 @@ impl SealedTake {
     pub(super) fn project_generation(&self) -> u64 {
         self.target.project_generation
     }
+    pub(super) fn gain_preview_end(
+        &self,
+        generation: u64,
+        revision: u64,
+        track: TrackId,
+    ) -> Option<GainTakeEnd> {
+        (self.target.control == hex_engine::MixerRecordingControl::Gain
+            && self.target.track_id == track.value()
+            && self.target.project_generation == generation
+            && (self.target.canonical_revision == revision || self.deferred_for_normal_record)
+            && (self.awaiting_commit() || self.deferred_for_normal_record))
+            .then_some(self.end)
+            .flatten()
+    }
     pub(super) fn is_deferred_for_normal_record(&self) -> bool {
         self.deferred_for_normal_record
     }

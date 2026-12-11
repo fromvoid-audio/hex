@@ -430,8 +430,48 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, target, track) = draft_window(cx);
-    let terminal = editor.update(&mut visual, |view, _| {
-        view.seal_gain_take(target, end());
+    let selector =
+        Box::leak(format!("arrangement-automation-plot-{}", track.value()).into_boxed_str());
+    let recording_fill = gpui::Background::from(gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Recording,
+    )));
+    let has_recording_tip = |visual: &mut VisualTestContext| {
+        assert!(visual.debug_bounds(selector).is_some());
+        visual
+            .rendered_filled_quads(selector)
+            .iter()
+            .any(|(_, background)| *background == recording_fill)
+    };
+    editor.update(&mut visual, |view, cx| {
+        view.recording.gain.mode = Mode::Idle;
+        assert!(view.toggle_automation_view(cx));
+        view.tracks.gain_lane.track = Some(track);
+        view.viewport = Some(super::super::viewport::Viewport::fit(48_000));
+        view.recording.gain.target = Some(target);
+        view.recording.gain.mode = Mode::Touching;
+        view.gain_receipt(Receipt::Applied {
+            target,
+            sequence: 2,
+            performance_frame: 12_000,
+            content_frame: 12_000,
+            loop_pass: 0,
+            gain: 0.75,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        has_recording_tip(&mut visual),
+        "live receipt was not painted"
+    );
+    let terminal = editor.update(&mut visual, |view, cx| {
+        view.gain_receipt(Receipt::Finished {
+            target,
+            performance_frame: end().performance_frame,
+            content_frame: end().content_frame,
+            loop_pass: end().loop_pass,
+        });
         assert!(view.recording.gain.has_retained_take());
         assert_eq!(view.worker_requests_pending, 1);
         let terminal = next(&view.service);
@@ -440,18 +480,23 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
         view.retry_gain_take();
         view.discard_gain_take();
         assert_eq!(view.worker_requests_pending, pending);
-        assert_eq!(view.recording.gain.events.len(), 1);
+        assert_eq!(view.recording.gain.events.len(), 2);
+        cx.notify();
         terminal
     });
     for _ in 0..2 {
         visual.run_until_parked();
+        assert!(
+            has_recording_tip(&mut visual),
+            "trace disappeared before install"
+        );
         editor.update(&mut visual, |view, cx| {
-            assert_eq!(view.recording.gain.events.len(), 1);
+            assert_eq!(view.recording.gain.events.len(), 2);
             assert!(view.recording.gain.has_retained_take());
             cx.notify();
         });
     }
-    editor.update(&mut visual, |view, _| {
+    editor.update(&mut visual, |view, cx| {
         view.receive(terminal);
         assert!(!view.recording.gain.has_retained_take());
         assert!(view.recording.gain.events.is_empty());
@@ -467,6 +512,14 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
                 .len(),
             1
         );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        !has_recording_tip(&mut visual),
+        "completed take left a live trace"
+    );
+    editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Undo));
         let undone = next(&view.service);
         assert!(undone.error.is_none());
