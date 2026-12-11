@@ -193,7 +193,10 @@ impl Render for EditorView {
         };
         let mut key_context = gpui::KeyContext::parse(key_context).unwrap_or_default();
         if !self.update_preparing() {
-            if self.has_arrangement_sections() {
+            if self.has_arrangement_sections()
+                && !self.midi_editor.focus.is_focused(window)
+                && !self.audio_detail.focus.is_focused(window)
+            {
                 key_context.add("hex_arrangement_sections");
             }
             if self.interaction.focal_delete.is_picker_open() {

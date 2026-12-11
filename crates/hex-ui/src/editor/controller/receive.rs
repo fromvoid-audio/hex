@@ -117,6 +117,7 @@ impl EditorView {
         if event.project_replaced {
             self.interaction.time_selection_key_held = false;
             self.timeline_nav.section_loop_key = Default::default();
+            self.timeline_nav.locators.clear_review_key();
             self.cancel_focal_on_mode_change();
             self.clear_device_confirmation_on_project_replace();
             self.device_panel.pending_plugin_effect.take();

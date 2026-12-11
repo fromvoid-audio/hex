@@ -1,4 +1,4 @@
-//! Launch a section with the quantized seek worker. L-click enables the
+//! Launch a section with the quantized seek worker. W-click enables the
 //! canonical Arrangement loop. A plain launch disables an enabled loop in
 //! place and continues through the Arrangement from the section start.
 //! A refused live loop handoff can still launch from the worker's committed
@@ -51,20 +51,29 @@ impl EditorView {
                 .is_some_and(|state| !state.project.arrangement_sections().is_empty())
     }
 
-    /// Delay the ordinary L shortcut until release so a section click can
+    /// Delay the ordinary W shortcut until release so a section click can
     /// consume the held key without first looping the current selection.
     pub(super) fn section_loop_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &gpui::Window,
     ) -> bool {
-        if event.keystroke.key != "l" || event.keystroke.modifiers != gpui::Modifiers::default() {
+        if event.keystroke.key != "w" || event.keystroke.modifiers != gpui::Modifiers::default() {
             return false;
+        }
+        if self.timeline_nav.section_loop_key == SectionLoopKey::ForwardedToMidi
+            && !self.recording.computer_keyboard.enabled
+        {
+            self.timeline_nav.section_loop_key = SectionLoopKey::Up;
         }
         if self.timeline_nav.section_loop_key != SectionLoopKey::Up {
             return self.timeline_nav.section_loop_key != SectionLoopKey::ForwardedToMidi;
         }
-        if event.is_held || !self.has_arrangement_sections() {
+        if event.is_held
+            || !self.has_arrangement_sections()
+            || self.midi_editor.focus.is_focused(window)
+            || self.audio_detail.focus.is_focused(window)
+        {
             return false;
         }
         let context = window.context_stack();
@@ -81,7 +90,7 @@ impl EditorView {
             let position = window.mouse_position();
             if !self.pointer_hits_section_launch(position.x.into(), position.y.into()) {
                 // Preserve the musical key and its note-off while allowing the
-                // user to move the pointer to a section before releasing L.
+                // user to move the pointer to a section before releasing W.
                 self.timeline_nav.section_loop_key = SectionLoopKey::ForwardedToMidi;
                 return false;
             }
@@ -96,7 +105,7 @@ impl EditorView {
         window: &gpui::Window,
         cx: &gpui::Context<Self>,
     ) -> bool {
-        if event.keystroke.key != "l" {
+        if event.keystroke.key != "w" {
             return false;
         }
         let prior = std::mem::take(&mut self.timeline_nav.section_loop_key);
@@ -331,7 +340,7 @@ pub(super) use geometry::{ACTION_LEFT, ACTION_SIZE, ACTION_TOP, action_bounds};
 
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) fn test_section_loop_key(visual: &mut gpui::VisualTestContext, down: bool) {
-    let keystroke = gpui::Keystroke::parse("l").unwrap();
+    let keystroke = gpui::Keystroke::parse("w").unwrap();
     if down {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke,
@@ -351,7 +360,7 @@ pub(in crate::editor) fn test_tap_loop_key(visual: &mut gpui::VisualTestContext)
 
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) fn test_tap_loop_shortcut(visual: &mut gpui::VisualTestContext, key: &str) {
-    if key == "l" {
+    if key == "w" {
         test_tap_loop_key(visual);
     } else {
         visual.simulate_keystrokes(key);

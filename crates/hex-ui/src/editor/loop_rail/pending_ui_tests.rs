@@ -180,7 +180,7 @@ fn toggles_display_the_requested_state_while_the_real_response_is_held(cx: &mut 
                     ..Modifiers::default()
                 },
             ),
-            _ => visual.simulate_keystrokes("l"),
+            _ => visual.simulate_keystrokes("w"),
         }
         let response = hold_real_response(&editor, &mut visual);
         assert!(response.request_complete && response.error.is_none());

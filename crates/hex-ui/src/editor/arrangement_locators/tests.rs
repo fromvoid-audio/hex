@@ -1877,9 +1877,10 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its_mark(
+fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click(
     cx: &mut TestAppContext,
 ) {
+    use super::review_markers::{test_review_marker_key, test_tap_review_marker_key};
     use std::sync::atomic::Ordering::Relaxed;
 
     cx.update(super::super::bind_editor_keys);
@@ -1911,7 +1912,11 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
     });
     visual.run_until_parked();
     let original = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().clone());
-    visual.simulate_keystrokes("cmd-i cmd-i");
+
+    // First tap places immediately at the audible playhead; repeated tap at the same
+    // position is a no-op without project edits or interrupting playback.
+    test_tap_review_marker_key(&mut visual);
+    test_tap_review_marker_key(&mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.timeline_nav
@@ -1927,8 +1932,9 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
             .audible_position
             .store(48_000, Relaxed);
     });
+    // OS key-repeat while held must not create a bookmark.
     visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("cmd-i").unwrap(),
+        keystroke: gpui::Keystroke::parse("l").unwrap(),
         is_held: true,
     });
     assert_eq!(
@@ -1939,8 +1945,29 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
             .len()),
         1
     );
-    visual.simulate_keystrokes("cmd-i");
+    // Second tap captures the key-down playhead (48_000) and commits on release,
+    // even if playback advances before release.
+    test_review_marker_key(&mut visual, true);
+    editor.read_with(&visual, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .audible_position
+            .store(50_000, Relaxed);
+    });
+    test_review_marker_key(&mut visual, false);
     visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.timeline_nav
+                .locators
+                .review_frames
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [24_000, 48_000]
+        );
+    });
+
     let top = visual.debug_bounds("review-marker-top-24000").unwrap();
     let bottom = visual.debug_bounds("review-marker-bottom-24000").unwrap();
     let permanent = original.project.arrangement_locators()[0].id();
@@ -1948,30 +1975,86 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
     assert!((top.center().x - line.center().x).abs() <= px(1.0));
     assert_eq!(top.center().x, bottom.center().x);
     assert!(top.bottom() < bottom.top());
+    // Without holding L, the vertical line strip is non-interactive so track edits are unobstructed.
+    assert!(visual.debug_bounds("review-marker-line-24000").is_none());
+
+    // Plain click (without holding L) jumps to the bookmark instead of deleting it.
+    editor.update(&mut visual, |view, cx| {
+        view.audio_status().unwrap().playing.store(false, Relaxed);
+        cx.notify();
+    });
+    visual.run_until_parked();
     visual.simulate_click(top.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("review-marker-bottom-24000").is_none());
-    let second = visual
-        .debug_bounds("review-marker-bottom-48000")
-        .unwrap()
-        .center();
-    visual.simulate_click(second, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.playback_start_frame(),
+            24_000,
+            "plain click on bookmark must jump play start to bookmark frame"
+        );
+        assert_eq!(
+            view.timeline_nav.locators.review_frames.len(),
+            2,
+            "plain click without holding L must not remove the bookmark"
+        );
+    });
+
+    // While stopped, tapping L bookmarks the play-start position (e.g. 60_000).
+    editor.update(&mut visual, |view, cx| {
+        view.place_locator_play_start(60_000);
+        cx.notify();
+    });
     visual.run_until_parked();
+    test_tap_review_marker_key(&mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.timeline_nav
+                .locators
+                .review_frames
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [24_000, 48_000, 60_000]
+        );
+    });
+
+    // Holding L enters remove mode: clicking top handle, bottom handle, or vertical line
+    // removes only the clicked bookmarks, and releasing L does NOT place a new bookmark.
+    editor.update(&mut visual, |view, cx| {
+        view.place_locator_play_start(72_000);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    test_review_marker_key(&mut visual, true);
+    visual.run_until_parked();
+    let top_24 = visual.debug_bounds("review-marker-top-24000").unwrap();
+    let line_48 = visual
+        .debug_bounds("review-marker-line-48000")
+        .expect("vertical line remove strip must be active while holding L");
+    let bottom_60 = visual.debug_bounds("review-marker-bottom-60000").unwrap();
+    visual.simulate_click(top_24.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-bottom-24000").is_none());
+    visual.simulate_click(line_48.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-top-48000").is_none());
+    visual.simulate_click(bottom_60.center(), Modifiers::default());
+    visual.run_until_parked();
+    test_review_marker_key(&mut visual, false);
+    visual.run_until_parked();
+
     let surface = visual.debug_bounds("arrangement-surface").unwrap();
     editor.read_with(&visual, |view, _| {
         assert!(
             view.timeline_nav.locators.review_frames.is_empty(),
-            "remaining {:?} after clicks at {:?} and {:?} on {:?}",
+            "remaining {:?} after hold-L removal clicks on {:?}",
             view.timeline_nav.locators.review_frames,
-            top.center(),
-            second,
             surface
         );
         assert_eq!(view.state.as_ref().unwrap().revision, original.revision);
         assert_eq!(view.state.as_ref().unwrap().project, original.project);
         assert!(view.pending_requests.is_empty());
-        assert!(view.audio_status().unwrap().playing.load(Relaxed));
-        assert_eq!(view.playback_start_frame(), 4_000);
+        assert_eq!(view.playback_start_frame(), 72_000);
     });
     drop(visual);
     fixture.finish(cx);

@@ -38,7 +38,7 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: "play from section · hold l to loop".into(),
+                    description: "play from section · hold w to loop".into(),
                 })
                 .into()
             })

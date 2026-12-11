@@ -980,7 +980,7 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
     visual.simulate_mouse_down(chorus, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(chorus, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    for (key, start, end) in [("l", 192_000, 288_000), ("w", 0, 288_000)] {
+    for (start, end) in [(192_000, 288_000), (0, 288_000)] {
         if start == 0 {
             let intro = editor.read_with(cx, |v, _| position(v, 2));
             let shift = Modifiers {
@@ -999,11 +999,7 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
             );
             v.state.as_ref().unwrap().project.clone()
         });
-        if key == "l" {
-            crate::editor::section_launch::test_tap_loop_key(&mut visual);
-        } else {
-            visual.simulate_keystrokes(key);
-        }
+        crate::editor::section_launch::test_tap_loop_key(&mut visual);
         editor.read_with(cx, |v, _| {
             assert!(
                 matches!((v.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(),
@@ -1141,14 +1137,14 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
     editor.update(cx, |v, _| {
         assert!(
             v.test_probes.last_enqueued_edit.is_none(),
-            "L retains computer MIDI priority"
+            "W retains computer MIDI priority"
         );
         v.recording.computer_keyboard.enabled = false;
     });
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     editor.read_with(cx, |v, _| assert!(v.timeline_nav.sections.naming()));
-    visual.simulate_keystrokes("l cmd-l");
+    visual.simulate_keystrokes("w cmd-l");
     editor.read_with(cx, |v, _| {
         assert!(v.test_probes.last_enqueued_edit.is_none())
     });

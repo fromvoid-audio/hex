@@ -194,12 +194,17 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             BounceMixedRange,
             Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
         ),
+        // `l` is handled directly in `capture_key_down`/`capture_key_up`
+        // (`arrangement_locators::review_markers`) for temporary review bookmarks:
+        // tap `l` to bookmark the play point, hold `l` + click a bookmark to remove it.
+        // `w` is intercepted by `section_loop_key_down` when `hex_arrangement_sections`
+        // is active (hold `w` + click section loops it; tap `w` loops the selection),
+        // and fires here directly in clip/MIDI editors or when no sections exist.
         KeyBinding::new(
-            "l",
+            "w",
             LoopSelection,
             Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_arrangement_sections"),
         ),
-        KeyBinding::new("w", LoopSelection, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new(
             "[",
             SetScopeStart,
