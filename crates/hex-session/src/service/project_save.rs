@@ -5,13 +5,15 @@
 use super::{DocumentHandle, RequestCancellation, SaveCurrentCommit, recovery, save_document_as};
 use hex_project::Project;
 use hex_storage::project_folder::{self, Destination, SAMPLES};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub(super) fn save_as(
     path: PathBuf,
     extension_added: bool,
     project: Arc<Project>,
+    source_document: Option<&DocumentHandle>,
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
@@ -30,13 +32,21 @@ pub(super) fn save_as(
             hex_storage::text::verbatim(name)
         ));
     }
-    publish_as(path, exists, project, recovery_path, cancellation)
+    publish_as(
+        path,
+        exists,
+        project,
+        source_document,
+        recovery_path,
+        cancellation,
+    )
 }
 
 /// Publish a desktop project copy without permission to replace any file.
 pub(super) fn save_copy(
     path: PathBuf,
     project: Arc<Project>,
+    source_document: Option<&DocumentHandle>,
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
 ) -> Result<PathBuf, String> {
@@ -46,7 +56,14 @@ pub(super) fn save_copy(
     {
         return Err("copy destination exists · choose a new filename".into());
     }
-    let (handle, commit) = publish_as(path, false, project, recovery_path, cancellation)?;
+    let (handle, commit) = publish_as(
+        path,
+        false,
+        project,
+        source_document,
+        recovery_path,
+        cancellation,
+    )?;
     match commit.error {
         Some(error) => Err(error),
         None => Ok(handle.path),
@@ -57,25 +74,28 @@ pub(super) fn publish_as(
     path: PathBuf,
     replace_existing: bool,
     project: Arc<Project>,
+    source_document: Option<&DocumentHandle>,
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
     let destination = Destination::prepare(path, replace_existing).map_err(display)?;
     match destination {
         Destination::File(path) => {
-            let image = Image::for_document(project, &path, recovery_path)?;
+            let image = Image::for_document(project, &path, source_document, recovery_path)?;
             image.collect(cancellation)?;
-            if replace_existing {
-                save_document_as(path, &image.project)
+            let (mut handle, commit) = if replace_existing {
+                save_document_as(path, &image.project)?
             } else {
-                hex_storage::save_new_with_outcome(path, &image.project)
-                    .map(|outcome| super::bind_new_save(outcome, &image.project))
-                    .map_err(display)
-            }
+                let outcome =
+                    hex_storage::save_new_with_outcome(path, &image.project).map_err(display)?;
+                super::bind_new_save(outcome, &image.project)
+            };
+            handle.relocated_media = image.relocated_media;
+            Ok((handle, commit))
         }
         Destination::Folder(folder) => {
             let image = (|| {
-                let image = Image::new(project, Some(folder.root()), recovery_path)?;
+                let image = Image::new(project, Some(folder.root()), source_document, recovery_path)?;
                 image.collect_into_folder(&folder, cancellation)?;
                 Ok::<_, String>(image)
             })()
@@ -88,63 +108,121 @@ pub(super) fn publish_as(
             let outcome = folder
                 .publish(&image.project, || cancellation.is_cancelled())
                 .map_err(display)?;
-            Ok(super::bind_new_save(outcome, &image.project))
+            let (mut handle, commit) = super::bind_new_save(outcome, &image.project);
+            handle.relocated_media = image.relocated_media;
+            Ok((handle, commit))
         }
     }
 }
+
+/// Live media paths keep their original owners and history. This save-only
+/// map follows the sources that moved with a recognized project folder.
+pub(crate) type RelocatedMedia = BTreeMap<PathBuf, PathBuf>;
 
 pub(super) struct Image {
     pub(super) project: Arc<Project>,
     root: Option<PathBuf>,
     samples: Vec<(PathBuf, PathBuf)>,
+    pub(super) relocated_media: RelocatedMedia,
 }
 
 impl Image {
     pub(super) fn for_document(
         project: Arc<Project>,
         path: &Path,
+        source_document: Option<&DocumentHandle>,
         recovery_path: Option<&Path>,
     ) -> Result<Self, String> {
         let root = project_folder::root_for_document(path).map_err(display)?;
-        Self::new(project, root, recovery_path)
+        Self::new(project, root, source_document, recovery_path)
     }
 
     fn new(
         project: Arc<Project>,
         root: Option<&Path>,
+        source_document: Option<&DocumentHandle>,
         recovery_path: Option<&Path>,
     ) -> Result<Self, String> {
         let mut samples = Vec::new();
-        let project = if let Some(root) = root {
-            let mut generated = GeneratedRoots::new(recovery_path);
-            let mut paths = Vec::new();
-            for asset in project.assets() {
-                let Some(relative) = generated.relative(asset.path())? else {
+        let mut relocated_media = source_document
+            .map(|document| document.relocated_media.clone())
+            .unwrap_or_default();
+        let mut generated = GeneratedRoots::new(recovery_path);
+        let mut paths = Vec::new();
+        if let (Some(document), Some(new_root)) = (source_document, root)
+            && let (Some(old_root), Some(identity)) =
+                (document.path.parent(), document.root_identity.as_ref())
+            && old_root != new_root
+            && identity.matches(new_root).map_err(display)?
+        {
+            for target in relocated_media
+                .values_mut()
+                .filter(|target| *target == old_root)
+            {
+                *target = new_root.to_path_buf();
+            }
+            relocated_media.remove(new_root);
+            relocated_media.insert(old_root.to_path_buf(), new_root.to_path_buf());
+        }
+        for asset in project.assets() {
+            let original = asset.path();
+            let moved_source = relocated_media
+                .iter()
+                .filter_map(|(old, new)| Some((old, new, relative_inside(original, old)?)))
+                .max_by_key(|(old, _, _)| old.as_os_str().len())
+                .map(|(_, new, relative)| new.join(relative));
+            let source = moved_source.as_deref().unwrap_or(original);
+            if source != original
+                && original.try_exists().map_err(display)?
+                && !hex_storage::same_existing_file(original, source)
+            {
+                return Err(format!(
+                    "project media exists at both its old and moved locations · reopen before saving {}",
+                    hex_storage::text::verbatim(original.display())
+                ));
+            }
+            if source != original
+                && !project.asset_offline(asset.id())
+                && !source.try_exists().map_err(display)?
+            {
+                return Err(format!(
+                    "moved project media is missing · locate {} before saving",
+                    hex_storage::text::verbatim(source.display())
+                ));
+            }
+            if let Some(root) = root {
+                if let Some(relative) = generated.relative(source)? {
+                    let path = Path::new(SAMPLES).join(&relative);
+                    // Keep the relative reference when media was explicitly opened offline.
+                    if !project.asset_offline(asset.id()) || source != root.join(&path) {
+                        samples.push((source.to_path_buf(), relative));
+                    }
+                    paths.push((asset.id(), path));
                     continue;
-                };
-                let path = Path::new(SAMPLES).join(&relative);
-                // Keep the local reference when media was explicitly opened offline.
-                if !project.asset_offline(asset.id()) || asset.path() != root.join(&path) {
-                    samples.push((asset.path().to_path_buf(), relative));
                 }
-                paths.push((asset.id(), path));
+                if let Some(relative) = relative_inside(source, root) {
+                    paths.push((asset.id(), relative.to_path_buf()));
+                    continue;
+                }
             }
-            if paths.is_empty() {
-                project
-            } else {
-                Arc::new(
-                    Arc::unwrap_or_clone(project)
-                        .with_asset_paths(paths)
-                        .map_err(display)?,
-                )
+            if source != original {
+                paths.push((asset.id(), source.to_path_buf()));
             }
-        } else {
+        }
+        let project = if paths.is_empty() {
             project
+        } else {
+            Arc::new(
+                Arc::unwrap_or_clone(project)
+                    .with_asset_paths(paths)
+                    .map_err(display)?,
+            )
         };
         Ok(Self {
             project,
             root: root.map(Path::to_path_buf),
             samples,
+            relocated_media,
         })
     }
 
@@ -190,6 +268,15 @@ impl Image {
         }
         Ok(())
     }
+}
+
+fn relative_inside<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    let relative = path.strip_prefix(root).ok()?;
+    (!relative.as_os_str().is_empty()
+        && relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))))
+    .then_some(relative)
 }
 
 struct GeneratedRoots {

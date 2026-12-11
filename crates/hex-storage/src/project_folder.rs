@@ -123,6 +123,54 @@ pub fn is_root(root: &Path) -> io::Result<bool> {
     }
 }
 
+/// Identity of the marked folder containing an open document. Keep the
+/// directory handle across renames so saving can recognize the same folder
+/// even after the document and its original path have both been renamed.
+pub struct RootIdentity {
+    #[cfg(unix)]
+    directory: fs::File,
+    #[cfg(windows)]
+    directory: same_file::Handle,
+}
+
+impl RootIdentity {
+    pub fn for_document(path: &Path) -> io::Result<Option<Self>> {
+        let Some(root) = root_for_document(path)? else {
+            return Ok(None);
+        };
+        #[cfg(unix)]
+        return fs::File::open(root).map(|directory| Some(Self { directory }));
+        #[cfg(windows)]
+        return same_file::Handle::from_path(root).map(|directory| Some(Self { directory }));
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = root;
+            Ok(None)
+        }
+    }
+
+    pub fn matches(&self, root: &Path) -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let original = self.directory.metadata()?;
+            let candidate = fs::metadata(root)?;
+            Ok(candidate.is_dir()
+                && original.dev() == candidate.dev()
+                && original.ino() == candidate.ino())
+        }
+        #[cfg(windows)]
+        {
+            Ok(self.directory == same_file::Handle::from_path(root)?)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = root;
+            Ok(false)
+        }
+    }
+}
+
 pub enum Destination {
     File(PathBuf),
     Folder(NewFolder),

@@ -97,6 +97,7 @@ pub(crate) fn save(
             templates_dir.join(file_name),
             false,
             project,
+            None,
             recovery_path,
             cancellation,
         )?
@@ -117,6 +118,7 @@ pub(crate) fn save(
             template_path.to_path_buf(),
             file_exists,
             project,
+            None,
             recovery_path,
             cancellation,
         )?
