@@ -514,6 +514,7 @@ struct PendingStoppedRestoreSink {
     inner: OfflineSink,
     ready: Arc<AtomicBool>,
     cancelled: Arc<AtomicUsize>,
+    reopening: bool,
 }
 
 impl WorkerAudioSink for PendingStoppedRestoreSink {
@@ -543,6 +544,9 @@ impl WorkerAudioSink for PendingStoppedRestoreSink {
         _: hex_engine::AudioSourceContext,
     ) -> Result<Option<bool>, String> {
         Ok(Some(self.ready.load(Ordering::Acquire)))
+    }
+    fn plugin_state_restore_pending(&self, _: hex_engine::AudioSourceContext) -> bool {
+        self.reopening
     }
     fn stopped_playback_restore_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
@@ -582,6 +586,35 @@ fn pending_stopped_restore_service(sink: PendingStoppedRestoreSink) -> Service {
 }
 
 #[test]
+fn stopped_restore_yields_to_pending_plugin_reopen() {
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let service = pending_stopped_restore_service(PendingStoppedRestoreSink {
+        inner: OfflineSink {
+            observed: Arc::default(),
+            pending: None,
+        },
+        ready: Arc::default(),
+        cancelled: Arc::clone(&cancelled),
+        reopening: true,
+    });
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .expect("worker event")
+    };
+    let initial = receive();
+    assert!(initial.error.is_none());
+    service.submit(Request::RestoreStoppedPlayback).unwrap();
+    let terminal = receive();
+    assert!(terminal.error.is_none(), "{:?}", terminal.error);
+    assert!(terminal.stopped_playback_restore_complete);
+    assert!(terminal.stopped_playback_restore_cancelled);
+    assert_eq!(terminal.state.revision, initial.state.revision);
+    assert_eq!(cancelled.load(Ordering::Acquire), 0);
+}
+
+#[test]
 fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
     let observed = Arc::new(Observed::default());
     let ready = Arc::new(AtomicBool::new(false));
@@ -593,6 +626,7 @@ fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
         },
         ready: Arc::clone(&ready),
         cancelled: Arc::clone(&cancelled),
+        reopening: false,
     };
     let service = pending_stopped_restore_service(sink);
     let receive = || {
@@ -617,6 +651,10 @@ fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
     service.submit(Request::RestoreStoppedPlayback).unwrap();
     let pending = receive();
     assert!(pending.error.is_none());
+    assert_eq!(
+        pending.status.as_deref(),
+        Some("restoring stopped playback")
+    );
     assert!(!pending.stopped_playback_restore_complete);
     assert!(!pending.stopped_playback_restore_cancelled);
 
@@ -663,6 +701,10 @@ fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
     ready.store(true, Ordering::Release);
     let restored = receive();
     assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(
+        restored.status.is_none(),
+        "late completion must not put the editor back in restoring"
+    );
     assert!(restored.stopped_playback_restore_complete);
     assert!(!restored.stopped_playback_restore_cancelled);
     assert_eq!(cancelled.load(Ordering::Acquire), 0);
@@ -682,6 +724,7 @@ fn cancelled_pending_stopped_restore_reports_cancellation_without_error() {
         },
         ready,
         cancelled: Arc::clone(&cancelled),
+        reopening: false,
     };
     let service = pending_stopped_restore_service(sink);
     let receive = || {

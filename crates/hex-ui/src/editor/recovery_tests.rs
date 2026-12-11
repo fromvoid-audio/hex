@@ -18,7 +18,7 @@ use std::sync::{
 use std::time::Instant;
 
 #[gpui::test]
-fn stop_during_fresh_vst3_recovery_cancels_play_without_revoking_sources(
+fn stop_before_first_vst3_graph_cancels_play_without_revoking_sources(
     cx: &mut gpui::TestAppContext,
 ) {
     use hex_audio::audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags};
@@ -26,6 +26,20 @@ fn stop_during_fresh_vst3_recovery_cancels_play_without_revoking_sources(
     let _output_serial = hex_audio::worker_fixture::serial_output();
     let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    output
+        .publication
+        .control()
+        .unwrap()
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 8,
+                handle_rows: 8,
+                root_rows: 4,
+                max_retained_bytes: 4096,
+                max_construction_peak_bytes: 8192,
+            },
+        )
+        .unwrap();
     let client = output.take_client().unwrap();
     client.set_audio_diagnostics(AudioDiagnosticsFlags::TRANSPORT);
     let mut project =
@@ -57,6 +71,29 @@ fn stop_during_fresh_vst3_recovery_cancels_play_without_revoking_sources(
             mode: hex_session::DocumentAudioMode::Resident,
         });
         view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        // The outgoing output can still report an audio revision after the
+        // editor has installed a replacement with no applied project revision.
+        view.project_generation = 1;
+        view.audio_status()
+            .unwrap()
+            .applied_revision
+            .store(1, Release);
+        view.defer_toggle_play_with_retries(120, crate::editor::TogglePlayTarget::Publication, 0);
+        view.stop();
+        assert!(view.audio_pub.deferred_toggle_play.is_none());
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+        backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let control = &mut view.audio.as_mut().unwrap().control;
+        assert!(
+            !std::iter::from_fn(|| control.take_audio_diagnostic())
+                .any(|event| matches!(event.kind, AudioDiagnosticKind::PriorityStop { .. })),
+            "stop must not revoke the document's first VST3 graph"
+        );
+
+        view.audio_status()
+            .unwrap()
+            .applied_revision
+            .store(0, Release);
         let generation = view.audio_pub.recovery.begin(120).unwrap();
         assert!(view.audio_pub.recovery.opened(generation));
         view.audio_pub.pending_recovery_generation = Some(generation);

@@ -330,16 +330,11 @@ fn native_effect_saved_state_restores_fresh_instance_and_nondefault_pcm() {
         assert!(h.submitted.is_none());
     }
     h.service.submit(Request::RestoreStoppedPlayback).unwrap();
-    let refused = h.next();
-    assert!(
-        refused
-            .error
-            .as_ref()
-            .is_some_and(|error| error.contains("vst3 state restoration owns publication")),
-        "{:?}",
-        refused.error
-    );
-    assert_eq!(refused.state.project, opened.state.project);
+    let superseded = h.next();
+    assert!(superseded.error.is_none(), "{:?}", superseded.error);
+    assert!(superseded.stopped_playback_restore_complete);
+    assert!(superseded.stopped_playback_restore_cancelled);
+    assert_eq!(superseded.state.project, opened.state.project);
     // The first graph applied to this fresh output must already contain the
     // restored source. Installing a dry placeholder first fails this oracle.
     let (_, metadata) = h.applied(0);

@@ -2614,6 +2614,7 @@ dependencies = [
  "hex-audio",
  "hex-devices",
  "hex-diagnostics",
+ "hex-editor-backend",
  "hex-engine",
  "hex-export",
  "hex-live-input",

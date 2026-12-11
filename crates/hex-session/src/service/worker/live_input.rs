@@ -416,6 +416,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .events
                         .resident_audio()
                         .ok_or(SessionError::Invalid("native restore output unavailable"))?;
+                    if sink.plugin_state_restore_pending(context) {
+                        // Reopen already owns the fresh stopped graph for this
+                        // document. A competing restore can disturb its endpoints.
+                        ctx.worker.devices.pending_stopped_restore = None;
+                        ctx.outcome.async_lanes.stopped_playback_restore_cancelled = true;
+                        return Ok(());
+                    }
                     match sink
                         .prepare_stopped_playback_restore(context)
                         .map_err(SessionError::NativeAudio)?
@@ -485,7 +492,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Ok(())
                 })();
                 match result {
-                    Ok(_) => ctx.outcome.status = Some("restoring stopped playback".into()),
+                    Ok(()) if !ctx.outcome.async_lanes.stopped_playback_restore_complete => {
+                        ctx.outcome.status = Some("restoring stopped playback".into());
+                    }
+                    Ok(()) => {}
                     Err(reason) => {
                         ctx.worker.devices.pending_stopped_restore = None;
                         if let Some(sink) = ctx.worker.io.events.resident_audio() {
