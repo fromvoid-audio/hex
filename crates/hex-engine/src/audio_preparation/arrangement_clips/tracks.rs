@@ -414,30 +414,21 @@ impl TrackAssembly {
                 .and_then(|source| source.receiver())
                 .and_then(|id| project.tracks().iter().position(|track| track.id() == id));
             r.source_audio_receiver = t.receives_source_audio();
-            r.solo_muted_key_source = solo.sidechain_key_only(ordinal).map_err(invalid)?;
-            r.source_input_enabled = !t.muted()
-                && (!solo.any
-                    || solo.selected(ordinal).map_err(invalid)?
-                    || r.solo_muted_key_source);
+            let input_muted = solo.muted(ordinal, t).map_err(invalid)?;
+            r.solo_muted_key_source =
+                input_muted && solo.sidechain_key_only(ordinal).map_err(invalid)?;
+            r.source_input_enabled = !input_muted || r.solo_muted_key_source;
             r.audio_content_enabled = r.source_input_enabled;
             r.meter_disposal = Disposal::Unstarted;
             r.chain_disposal = Disposal::Unstarted;
-            r.mix = Some(
-                PreparedTrackMix::new(
-                    t.gain(),
-                    t.balance(),
-                    solo.muted(ordinal, t).map_err(invalid)?,
-                )
-                .map_err(invalid)?,
-            );
+            r.mix =
+                Some(PreparedTrackMix::new(t.gain(), t.balance(), input_muted).map_err(invalid)?);
             r.source_mix = r.mix;
             reserve(&mut r.clips, t.clips().len(), &mut self.growth)?;
             reserve(&mut r.clip_index, t.clips().len(), &mut self.growth)?;
             reserve(&mut r.pairs, t.clips().len(), &mut self.growth)?;
             reserve(&mut r.sends, t.sends().len(), &mut self.growth)?;
-            let neutral =
-                PreparedTrackMix::new(1.0, t.balance(), solo.muted(ordinal, t).map_err(invalid)?)
-                    .map_err(invalid)?;
+            let neutral = PreparedTrackMix::new(1.0, t.balance(), input_muted).map_err(invalid)?;
             r.gain
                 .reserve(t.gain_envelope(), project.tempo_map(), neutral, t.gain())
                 .map_err(gain_error)?;
