@@ -7,10 +7,10 @@
 //! command frame plus `F`, the audible end. Stop keeps its reset to frame
 //! zero; its audible end is reported only by the completed fade outcome
 //! (`TransportFadeCompletion`), never as the transport position. The paused
-//! or stopped output that
-//! follows (release tails, monitoring) ramps back in over `F` frames, as does
-//! Play from a paused, nonzero position. Play from frame zero keeps its first
-//! transient.
+//! or stopped output that follows (release tails, monitoring) ramps back in
+//! over `F` frames, as does Play from a paused, nonzero position or PlayFrom
+//! from a stopped, nonzero position. Play or PlayFrom from frame zero keeps
+//! its first transient.
 //!
 //! A declicked Seek (transport or Session) or PlayFrom while playing fades out
 //! at the old position, applies the original action at the fade end and ramps
@@ -70,12 +70,15 @@ pub(crate) fn pauses(action: PlaybackAction) -> bool {
     )
 }
 
-/// Play actions that resume an existing transport position.
-pub(crate) fn resumes(action: PlaybackAction) -> bool {
+/// Play actions that start or resume playback at an arrangement position.
+pub(crate) fn starts_at_position(action: PlaybackAction) -> bool {
     matches!(
         action,
-        PlaybackAction::Transport(PlaybackCommand::Play)
-            | PlaybackAction::Session(crate::SessionPlaybackCommand::Play)
+        PlaybackAction::Transport(
+            PlaybackCommand::Play
+                | PlaybackCommand::PlayFrom(_)
+                | PlaybackCommand::PlayFromWithNoteChase { .. }
+        ) | PlaybackAction::Session(crate::SessionPlaybackCommand::Play)
     )
 }
 

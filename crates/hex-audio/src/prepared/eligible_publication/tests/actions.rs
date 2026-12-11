@@ -2622,3 +2622,178 @@ fn streamed_to_resident_and_resident_to_streamed_seeks_declick() {
         std::thread::yield_now();
     }
 }
+
+#[test]
+fn streamed_stopped_play_from_nonzero_ramps_in_while_frame_zero_keeps_transient() {
+    let _serial = serial();
+    if !hex_engine::audio_storage_constructor_layout_supported() {
+        return;
+    }
+    const F: f32 = 128.0;
+    let project = readiness::project_with_frames(12_288);
+    let asset = project.assets().next().unwrap().id();
+    let wav =
+        stream_fixture::Wav::with_samples(
+            12_288,
+            |frame| {
+                if frame < 4096 { 32_767 } else { -32_768 }
+            },
+        );
+    let definition = wav.definition(asset, 11);
+    let mut owner = stream_fixture::owner_with_context(
+        &project,
+        definition.metadata.clone(),
+        Some(hex_engine::AudioSourceContext {
+            project_generation: 0,
+            editor_revision: 1,
+        }),
+    );
+    let limits = reservation(&mut owner);
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    let mut reader = control
+        .enable_action_outcomes_on_control(&mut callback)
+        .unwrap();
+    let root = control.native_candidate_root();
+    let (mut data, errors, terminals, mut client, mut publication) =
+        crate::native_callback_owner::reserve_native_worker(control, callback, None);
+    let mut retirement =
+        crate::native_callback_owner::NativeRetirement::new(terminals, root.clone());
+    let control = publication.control().unwrap();
+    control.enable_native_custody().unwrap();
+    control
+        .configure_audio_candidate_publication(limits)
+        .unwrap();
+    control.configure_audio_candidate_streaming(3).unwrap();
+    let domain = control
+        .register_audio_candidate_domain_with_readiness(
+            stream_fixture::pair(definition),
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: 3,
+            },
+        )
+        .ok()
+        .unwrap();
+    data.owner_mut().unwrap().run(|c, _| c.begin_block());
+    let _ticket = control
+        .stage_eligible_audio_candidate(owner, vec![domain], PublicationPolicy::InheritRuntime, 0)
+        .ok()
+        .unwrap();
+    client.activate();
+    let mut chunk = [[0.0; 2]; 64];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while client.status().unwrap().applied_revision.load(Acquire) == 0 {
+        zero(allocation_counter::measure(|| {
+            data.owner_mut().unwrap().run(|c, _| {
+                c.begin_block();
+                c.render(&mut chunk).unwrap();
+            })
+        }));
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+
+    // 1. Stopped PlayFrom(4096) on a streamed page ramps in smoothly from silence.
+    let from_mid = client
+        .command_with_ticket(PlaybackCommand::PlayFrom(4096))
+        .unwrap();
+    let mut history = vec![[0.0; 2]];
+    let mut applied = false;
+    let mut post = 0usize;
+    while !applied || post < 256 {
+        zero(allocation_counter::measure(|| {
+            data.owner_mut().unwrap().run(|c, _| {
+                c.begin_block();
+                c.render(&mut chunk).unwrap();
+            })
+        }));
+        history.extend_from_slice(&chunk);
+        if !applied {
+            if let Some(receipt) = reader.try_take() {
+                assert_eq!(
+                    receipt,
+                    ActionOutcomeReceipt {
+                        ticket: from_mid,
+                        outcome: ActionOutcome::Applied,
+                    }
+                );
+                applied = true;
+            }
+        } else {
+            post += chunk.len();
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!((history.last().unwrap()[0] + 1.0).abs() < 1e-3);
+    let step = max_adjacent_step(&history);
+    assert!(
+        step <= 1.0 / F + 1e-4,
+        "stopped streamed PlayFrom(4096) step {step} exceeded 1/F"
+    );
+
+    // 2. Stop immediately, then stopped PlayFrom(0) preserves frame 0's transient.
+    client.stop();
+    zero(allocation_counter::measure(|| {
+        data.owner_mut().unwrap().run(|c, _| {
+            c.begin_block();
+            c.render(&mut chunk).unwrap();
+        })
+    }));
+    let from_zero = client
+        .command_with_ticket(PlaybackCommand::PlayFrom(0))
+        .unwrap();
+    let mut first_audio = None;
+    while first_audio.is_none() {
+        zero(allocation_counter::measure(|| {
+            data.owner_mut().unwrap().run(|c, _| {
+                c.begin_block();
+                c.render(&mut chunk).unwrap();
+            })
+        }));
+        if let Some(receipt) = reader.try_take() {
+            assert_eq!(
+                receipt,
+                ActionOutcomeReceipt {
+                    ticket: from_zero,
+                    outcome: ActionOutcome::Applied,
+                }
+            );
+            first_audio = Some(chunk[0]);
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        (first_audio.unwrap()[0] - 1.0).abs() < 1e-3,
+        "stopped streamed PlayFrom(0) must keep its first transient, got {:?}",
+        first_audio
+    );
+
+    client.stop();
+    zero(allocation_counter::measure(|| {
+        data.owner_mut().unwrap().run(|c, _| {
+            c.begin_block();
+            c.render(&mut chunk).unwrap();
+        })
+    }));
+    let mut backend = Some(());
+    let mut dispose_pending = false;
+    let mut disposed = false;
+    crate::lifecycle::test_dispose_backend(
+        &mut backend,
+        &mut dispose_pending,
+        &mut disposed,
+        &mut retirement,
+        |_| Ok(()),
+    )
+    .unwrap();
+    drop(data);
+    drop(errors);
+    drop(client);
+    drop(publication);
+    finish(&mut retirement);
+    while !root.test_eligible_complete() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
