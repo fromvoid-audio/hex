@@ -35,6 +35,136 @@ impl ClipClipboard {
             .iter()
             .any(|captured| matches!(captured.content, Content::Midi(_)))
     }
+
+    /// Original source tracks captured in this clip clipboard, in canonical order.
+    pub fn source_tracks(&self) -> &[TrackId] {
+        &self.tracks
+    }
+
+    /// Validate clipboard compatibility with `project` and return the finite
+    /// rendered frame span `[start, start + span)` for a paste-bounce at `start`.
+    pub fn bounce_span(&self, project: &Project, start: u64) -> Result<u64, Invalid> {
+        if self.clips.is_empty() {
+            return Err(Invalid("clip clipboard is empty"));
+        }
+        if self.clock.sample_rate() != project.sample_rate() {
+            return Err(Invalid("clip clipboard belongs to another sample rate"));
+        }
+        for (id, expected) in &self.assets {
+            if project.asset(*id) != Some(expected) {
+                return Err(Invalid("copied media no longer matches the project"));
+            }
+        }
+        let anchor_beat = if project.tempo_map().beat_to_frame(self.origin_beat) == Ok(start) {
+            self.origin_beat
+        } else {
+            project.tempo_map().frame_to_beat(start)?
+        };
+        let mut end = start;
+        for original in &self.clips {
+            match &original.content {
+                Content::Audio(clip) => {
+                    let clip_start = start
+                        .checked_add(original.offset)
+                        .ok_or(Invalid("paste bounce start overflow"))?;
+                    let clip_end = clip_start
+                        .checked_add(clip.duration())
+                        .ok_or(Invalid("paste bounce end overflow"))?;
+                    end = end.max(clip_end);
+                }
+                Content::Midi(clip) => {
+                    if project.track(original.track).is_none() {
+                        return Err(Invalid(
+                            "paste bounce refused · copied midi source track no longer exists",
+                        ));
+                    }
+                    let raw_start = anchor_beat
+                        .raw()
+                        .checked_add(original.offset)
+                        .ok_or(Invalid("paste bounce start overflow"))?;
+                    let raw_end = raw_start
+                        .checked_add(clip.length().raw())
+                        .ok_or(Invalid("paste bounce end overflow"))?;
+                    let clip_end = project
+                        .tempo_map()
+                        .beat_to_frame(BeatTime::from_raw(raw_end))?;
+                    end = end.max(clip_end);
+                }
+            }
+        }
+        end.checked_sub(start)
+            .filter(|&span| span > 0)
+            .ok_or(Invalid("paste bounce span is empty"))
+    }
+
+    /// Materialize the captured clips onto their original source tracks inside
+    /// an isolated bounce project at `start`. Audio clips whose original track
+    /// was deleted since copy render on a fresh dry unity track.
+    pub fn materialize_for_bounce(
+        &self,
+        isolated: &mut Project,
+        start: u64,
+    ) -> Result<(), Invalid> {
+        let _ = self.bounce_span(isolated, start)?;
+        let anchor_beat = if isolated.tempo_map().beat_to_frame(self.origin_beat) == Ok(start) {
+            self.origin_beat
+        } else {
+            isolated.tempo_map().frame_to_beat(start)?
+        };
+        let mut fallback_tracks = std::collections::BTreeMap::new();
+        let mut incoming = Vec::new();
+        incoming
+            .try_reserve_exact(self.clips.len())
+            .map_err(|_| Invalid("could not reserve clipboard bounce placement"))?;
+        for original in &self.clips {
+            let track = if isolated.track(original.track).is_some() {
+                original.track
+            } else if matches!(original.content, Content::Audio(_)) {
+                match fallback_tracks.get(&original.track).copied() {
+                    Some(id) => id,
+                    None => {
+                        let track = crate::edit::new_track(
+                            isolated,
+                            "clipboard".into(),
+                            crate::TrackKind::Ordinary,
+                            None,
+                        )?;
+                        let id = track.id();
+                        isolated.tracks.push(track);
+                        fallback_tracks.insert(original.track, id);
+                        id
+                    }
+                }
+            } else {
+                return Err(Invalid(
+                    "paste bounce refused · copied midi source track no longer exists",
+                ));
+            };
+            let content = match &original.content {
+                Content::Audio(clip) => {
+                    let mut placed = clip.clone();
+                    let clip_start = start
+                        .checked_add(original.offset)
+                        .ok_or(Invalid("paste bounce start overflow"))?;
+                    self.clock.place_audio(&mut placed, clip_start, isolated)?;
+                    crate::ClipGroupContent::Audio(placed)
+                }
+                Content::Midi(clip) => {
+                    let mut placed = clip.clone();
+                    let raw = anchor_beat
+                        .raw()
+                        .checked_add(original.offset)
+                        .ok_or(Invalid("paste bounce start overflow"))?;
+                    placed.start = BeatTime::from_raw(raw);
+                    crate::ClipGroupContent::Midi(placed)
+                }
+            };
+            incoming.push(crate::ClipGroupPreview { track, content });
+        }
+        crate::clip_group::place_batch(isolated, incoming, &[])?;
+        crate::clip_group::validate_replacement(isolated)?;
+        Ok(())
+    }
 }
 struct Prepared<'a> {
     track: TrackId,

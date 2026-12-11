@@ -1364,3 +1364,158 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
     backend.close();
     drop(output);
 }
+
+#[gpui::test]
+fn shift_v_paste_bounce_renders_copied_clip_onto_selected_track_and_blocks_group_target(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::bind_editor_keys);
+    let files = super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("paste-bounce-src.wav", 48_000, 12_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let imported = next(&service);
+    let source = imported.state.project.tracks()[0].id();
+    let first = imported.state.project.tracks()[0].clips()[0].id();
+
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
+        .unwrap();
+    let added = next(&service);
+    let target = added.state.project.tracks()[1].id();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track: target,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        )))
+        .unwrap();
+    let styled = next(&service);
+    let target_device_id = styled.state.project.track(target).unwrap().devices()[0].id();
+
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(styled.state.clone());
+                view.timeline_nav.snap_grid = SnapGrid::Off;
+                view.selected_track = Some(source);
+                view.focus.focus(window);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    // Copy source clip via Cmd+C.
+    click(
+        &mut visual,
+        Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+
+    // Click destination lane to set edit cursor on `target`, then press Shift+V.
+    let paste_frame = destination(&editor, &mut visual, target, 0.25);
+    visual.simulate_keystrokes("shift-v");
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.error.is_none(),
+            "unexpected UI error: {:?}",
+            view.error
+        );
+        assert!(
+            view.persistence.bounce_control.is_none(),
+            "bounce_control should clear once PasteBounce completes"
+        );
+        assert!(
+            view.persistence.bounce_lock.is_none(),
+            "bounce_lock should clear once PasteBounce completes"
+        );
+        let project = &view.state.as_ref().unwrap().project;
+        let dest = project.track(target).unwrap();
+        assert_eq!(dest.clips().len(), 1);
+        assert_eq!(dest.clips()[0].start(), paste_frame);
+        assert_eq!(dest.clips()[0].duration(), 12_000);
+        assert_eq!(dest.devices().len(), 1);
+        assert_eq!(dest.devices()[0].id(), target_device_id);
+        // The pasted clip uses a fresh bounced WAV asset, not the original asset.
+        let src_asset = project.clip(first).unwrap().asset();
+        assert_ne!(dest.clips()[0].asset(), src_asset);
+        // The newly pasted bounced clip is automatically selected.
+        assert_eq!(view.selected_clip, Some(dest.clips()[0].id()));
+    });
+
+    // While a bounce is already active, pressing Shift+V must be refused by the single-bounce guard.
+    editor.update(&mut visual, |view, _| {
+        view.persistence.bounce_control = Some(hex_session::service::ExportControl::default());
+    });
+    visual.simulate_keystrokes("shift-v");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some(super::bounce_lock::BOUNCE_ALREADY_ACTIVE_ERROR)
+        );
+    });
+    editor.update(&mut visual, |view, _| {
+        view.persistence.bounce_control = None;
+        view.error = None;
+    });
+
+    // Targeting a group track must be refused cleanly without launching a bounce.
+    editor.update(&mut visual, |view, cx| {
+        let grouped = view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[target]).unwrap(),
+                name: "bus".into(),
+            },
+        )));
+        assert!(grouped);
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    let group_track = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.is_group())
+            .unwrap()
+            .id()
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.edit_cursor = None;
+        view.interaction.time_selection = None;
+        view.selected_track = Some(group_track);
+        view.error = None;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("shift-v");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some("paste bounce requires an ordinary track")
+        );
+        assert!(view.persistence.bounce_control.is_none());
+    });
+}

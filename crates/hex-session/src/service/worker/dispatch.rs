@@ -252,6 +252,7 @@ impl WorkerLoop {
             let flow = match request {
                 req @ (Request::ArmGainRecording { .. }
                 | Request::BounceArrangement { .. }
+                | Request::PasteBounce { .. }
                 | Request::CommitMidiTake { .. }
                 | Request::ConvertClip { .. }
                 | Request::RemoveClipSilence { .. }
@@ -482,7 +483,9 @@ pub(super) fn refuse_request(
     if let Request::PrepareLiveExpression { input, .. } = request {
         input.cancel();
     }
-    if let Request::BounceArrangement { control, .. } = request {
+    if let Request::BounceArrangement { control, .. } | Request::PasteBounce { control, .. } =
+        request
+    {
         control.cancel();
     }
     if let Request::RestorePlayback { generation } = request {

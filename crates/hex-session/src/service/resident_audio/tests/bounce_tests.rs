@@ -1251,3 +1251,216 @@ fn bounce_arrangement_respects_auto_color_group_tracks_setting() {
         );
     }
 }
+
+#[test]
+fn paste_bounce_renders_copied_clips_and_ranges_onto_target_track_keeping_target_devices() {
+    let files = sampler_export::tests::Files::new(true);
+    let root = files.source().parent().unwrap();
+    let service = Service::with_recovery(
+        48_000,
+        16,
+        2_000_000,
+        root.join("recovery/paste-bounce.hex-journal"),
+    )
+    .unwrap();
+    let recv_event = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let submit = |request: Request| {
+        service.submit(request).unwrap();
+        let event = recv_event();
+        assert!(event.error.is_none(), "unexpected error: {:?}", event.error);
+        event
+    };
+    let _ = recv_event();
+
+    // Empty clipboard refusal returns a clean lowercase error without altering revision.
+    let empty_track = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "dest".into(),
+        },
+    )));
+    let dest = empty_track.state.project.tracks()[0].id();
+    service
+        .submit(Request::PasteBounce {
+            project_generation: 0,
+            revision: empty_track.state.revision,
+            track: dest,
+            frame: 0,
+            control: hex_export::ExportControl::default(),
+        })
+        .unwrap();
+    let refused = recv_event();
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("clipboard is empty")),
+        "expected empty clipboard refusal, got {:?}",
+        refused.error
+    );
+
+    // Import an audio source track and add a Gain device on it (+6 dB => 2x amplitude),
+    // plus a second instrument track with a MIDI note, and keep a device + exterior clip on `dest`.
+    let imported = submit(Request::Import(files.source().to_path_buf()));
+    let src_audio = imported.state.project.tracks()[1].id();
+    let src_clip = imported.state.project.track(src_audio).unwrap().clips()[0].id();
+    let clip_len = imported.state.project.clip(src_clip).unwrap().duration();
+
+    // Put a Gain device on `dest` and an exterior clip far to the right so we verify both stay intact.
+    let dest_asset = imported.state.project.clip(src_clip).unwrap().asset();
+    submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: dest,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    )));
+    let dest_setup = submit(Request::Edit(Command::from(
+        hex_project::ClipCommand::PlaceClip {
+            track: dest,
+            asset: dest_asset,
+            start: 48_000 * 2,
+            duration: clip_len,
+            source_offset: 0,
+            source_length: clip_len,
+            looping: false,
+        },
+    )));
+    let dest_device_id = dest_setup.state.project.track(dest).unwrap().devices()[0].id();
+    let dest_exterior_id = dest_setup.state.project.track(dest).unwrap().clips()[0].id();
+
+    // Add a second source track with a MIDI clip and native instrument so we test
+    // single-clip MIDI paste-bounce and multi-track range merge paste-bounce.
+    let midi_track_ev = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "synth".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    )));
+    let src_midi = midi_track_ev.state.project.tracks().last().unwrap().id();
+    let midi_clip_ev = submit(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: src_midi,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        },
+    )));
+    let Some(Created::Clip(midi_clip_id)) = midi_clip_ev.created else {
+        panic!("expected midi clip");
+    };
+    let with_note = submit(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip: midi_clip_id,
+            pitch: 60,
+            channel: 0,
+            start: hex_project::BeatTime::ZERO,
+            duration: hex_project::BeatTime::ONE,
+            velocity: 100,
+        },
+    )));
+
+    // 1. Copy the MIDI clip and paste-bounce it onto `dest` at frame 0.
+    let copied = submit(Request::CopyClips(vec![midi_clip_id]));
+    let pasted = submit(Request::PasteBounce {
+        project_generation: 0,
+        revision: copied.state.revision,
+        track: dest,
+        frame: 0,
+        control: hex_export::ExportControl::default(),
+    });
+    assert!(pasted.bounce_complete.is_some());
+    let Some(Created::Clip(bounced_midi_clip)) = pasted.created else {
+        panic!(
+            "expected Created::Clip from PasteBounce, got {:?}",
+            pasted.created
+        );
+    };
+    let dest_track = pasted.state.project.track(dest).unwrap();
+    assert_eq!(dest_track.devices().len(), 1);
+    assert_eq!(dest_track.devices()[0].id(), dest_device_id);
+    assert!(
+        dest_track
+            .clips()
+            .iter()
+            .any(|c| c.id() == dest_exterior_id),
+        "exterior clip on target track must stay intact"
+    );
+    let bounced_clip = pasted.state.project.clip(bounced_midi_clip).unwrap();
+    assert_eq!(bounced_clip.start(), 0);
+    let bounced_asset = pasted.state.project.asset(bounced_clip.asset()).unwrap();
+    let rendered = hex_media::decode_audio_file(
+        bounced_asset.path(),
+        hex_media::Limits::new(64 * 1024 * 1024, 2_000_000),
+    )
+    .unwrap();
+    assert!(
+        rendered
+            .audio()
+            .frames()
+            .iter()
+            .any(|[l, r]| l.abs().max(r.abs()) > 1e-4),
+        "pasted MIDI bounce must render audible instrument output"
+    );
+    // Original MIDI clip remains active and untouched.
+    assert!(pasted.state.project.midi_clip(midi_clip_id).is_some());
+
+    // Undo removes the pasted bounced clip in one step.
+    let undone = submit(Request::Undo);
+    assert_eq!(undone.state.project.track(dest).unwrap().clips().len(), 1);
+    assert_eq!(
+        undone.state.project.track(dest).unwrap().clips()[0].id(),
+        dest_exterior_id
+    );
+    let _ = with_note;
+
+    // 2. Copy a multi-track time range across [src_audio, src_midi] and paste-bounce onto `dest`.
+    let range_span = clip_len.min(12_000);
+    let range = hex_project::TimeRange::new(vec![src_audio, src_midi], 0, range_span).unwrap();
+    let copied_range = submit(Request::CopyTimeRange(range));
+    let pasted_range = submit(Request::PasteBounce {
+        project_generation: 0,
+        revision: copied_range.state.revision,
+        track: dest,
+        frame: range_span,
+        control: hex_export::ExportControl::default(),
+    });
+    assert!(pasted_range.bounce_complete.is_some());
+    let Some(Created::Clip(merged_clip_id)) = pasted_range.created else {
+        panic!("expected Created::Clip from range PasteBounce");
+    };
+    let merged_clip = pasted_range.state.project.clip(merged_clip_id).unwrap();
+    assert_eq!(
+        (merged_clip.start(), merged_clip.duration()),
+        (range_span, range_span)
+    );
+    let merged_asset = pasted_range
+        .state
+        .project
+        .asset(merged_clip.asset())
+        .unwrap();
+    let merged_audio = hex_media::decode_audio_file(
+        merged_asset.path(),
+        hex_media::Limits::new(64 * 1024 * 1024, 2_000_000),
+    )
+    .unwrap();
+    assert!(
+        merged_audio
+            .audio()
+            .frames()
+            .iter()
+            .any(|[l, r]| l.abs().max(r.abs()) > 1e-4),
+        "multi-track range paste bounce must render merged wet audio"
+    );
+    let dest_after_range = pasted_range.state.project.track(dest).unwrap();
+    assert_eq!(dest_after_range.devices().len(), 1);
+    assert_eq!(dest_after_range.devices()[0].id(), dest_device_id);
+}

@@ -706,6 +706,15 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::PasteTimeRange { track, frame } => {
             describe!("paste_time_range"; ["track" => track.value(), "frame" => frame]; omitted="")
         }
+        Request::PasteBounce {
+            project_generation,
+            revision,
+            track,
+            frame,
+            ..
+        } => {
+            describe!("paste_bounce"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "frame" => frame]; omitted="control")
+        }
         Request::PasteInPlace {
             track,
             frame,

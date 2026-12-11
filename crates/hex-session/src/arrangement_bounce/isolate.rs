@@ -118,6 +118,9 @@ pub(crate) fn isolated(
     item: &BounceTrack,
     in_place: bool,
 ) -> Result<Project, String> {
+    if let BounceTarget::PasteClipboard { source, start, .. } = target {
+        return super::paste_clipboard::isolate_paste_clipboard(project, source, *start);
+    }
     let redirected;
     let target = if let BounceTarget::MergeInto { target: dest, .. } = target {
         redirected = BounceTarget::Track(*dest);
@@ -161,7 +164,9 @@ pub(crate) fn isolated(
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
             BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
-            BounceTarget::MergedRange { .. } | BounceTarget::MergeInto { .. } => false,
+            BounceTarget::MergedRange { .. }
+            | BounceTarget::MergeInto { .. }
+            | BounceTarget::PasteClipboard { .. } => false,
         };
     let mut snapshot = if single_track {
         project

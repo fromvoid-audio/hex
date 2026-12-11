@@ -123,8 +123,31 @@ impl BounceLock {
                     }
                 }
             }
+            BounceTarget::PasteClipboard { track, .. } => {
+                lock.add_owner_with_ancestors(project, *track);
+            }
         }
 
+        lock
+    }
+
+    /// Lock the target ordinary track (and its enclosing groups) while a
+    /// `Shift+V` paste bounce is rendering.
+    pub(in crate::editor) fn for_paste_target(
+        project_generation: u64,
+        project: &Project,
+        track: TrackId,
+    ) -> Self {
+        let mut lock = Self {
+            project_generation,
+            clips: BTreeSet::new(),
+            range: None,
+            owner_tracks: BTreeSet::new(),
+            whole_tracks: BTreeSet::new(),
+            track_spans: BTreeMap::new(),
+        };
+        lock.add_owner_with_ancestors(project, track);
+        lock.whole_tracks.insert(track);
         lock
     }
 
@@ -345,7 +368,9 @@ impl BounceLock {
         request: &Request,
     ) -> Option<&'static str> {
         match request {
-            Request::BounceArrangement { .. } => Some(BOUNCE_ALREADY_ACTIVE_ERROR),
+            Request::BounceArrangement { .. } | Request::PasteBounce { .. } => {
+                Some(BOUNCE_ALREADY_ACTIVE_ERROR)
+            }
             Request::Undo | Request::Redo => Some(BOUNCE_LOCKED_HISTORY_ERROR),
             Request::ChangeProjectSampleRate { .. } => Some(BOUNCE_LOCKED_TIMELINE_ERROR),
             Request::EditArrangementSection { .. } => Some(BOUNCE_LOCKED_TIMELINE_ERROR),

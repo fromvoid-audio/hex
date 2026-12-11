@@ -514,6 +514,7 @@ actions!(
         CutTimeSelection,
         PasteTimeSelection,
         PasteInPlace,
+        PasteBounce,
         InsertTimeSelection,
         CopyArrangementTime,
         CutArrangementTime,

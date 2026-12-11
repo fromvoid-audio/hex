@@ -20,6 +20,7 @@ mod isolate;
 mod media;
 mod merge_into;
 pub(crate) mod parallel;
+mod paste_clipboard;
 pub(crate) mod streamed;
 
 pub(crate) use adopt::BounceAdoptionInput;

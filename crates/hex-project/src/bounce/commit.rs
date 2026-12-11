@@ -75,13 +75,20 @@ pub(super) fn commit_planned(
             || file.frames > MAX_ARRANGEMENT_BOUNCE_FRAMES
             || file.start.checked_add(file.frames).is_none()
             || match target {
-                BounceTarget::Range(_) | BounceTarget::MergedRange { .. } => {
-                    file.frames != item.end - item.start
-                }
+                BounceTarget::Range(_)
+                | BounceTarget::MergedRange { .. }
+                | BounceTarget::PasteClipboard {
+                    source: BouncePasteSource::Range(_),
+                    ..
+                } => file.frames != item.end - item.start,
                 BounceTarget::Clips(_)
                 | BounceTarget::Track(_)
                 | BounceTarget::Tracks(_)
-                | BounceTarget::MergeInto { .. } => file.frames < item.end - item.start,
+                | BounceTarget::MergeInto { .. }
+                | BounceTarget::PasteClipboard {
+                    source: BouncePasteSource::Clips(_),
+                    ..
+                } => file.frames < item.end - item.start,
                 BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
             }
         {
@@ -131,7 +138,18 @@ pub(super) fn commit_planned(
             }
         }
         let span = item.end - item.start;
-        let (destination, start) = if let Some(placements) = &placements {
+        let (destination, start) = if matches!(target, BounceTarget::PasteClipboard { .. }) {
+            let track = item.track;
+            let start = item.start;
+            project.apply(Command::from(
+                crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
+                    crate::ClipCommand::DeleteTimeRange {
+                        range: TimeRange::new(vec![track], start, start + span)?,
+                    },
+                ))),
+            ))?;
+            (track, start)
+        } else if let Some(placements) = &placements {
             let (track, start) = placements[index];
             project.apply(Command::from(
                 crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
@@ -168,7 +186,8 @@ pub(super) fn commit_planned(
                 }
                 BounceTarget::AudioGroup { .. }
                 | BounceTarget::Consolidate { .. }
-                | BounceTarget::MergedRange { .. } => {
+                | BounceTarget::MergedRange { .. }
+                | BounceTarget::PasteClipboard { .. } => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
             }
@@ -249,7 +268,11 @@ pub(super) fn commit_planned(
         // bounce with a release tail (`file.frames > span`) never overwrites
         // clips past `start + span`, while the full rendered tail stays in the
         // registered asset for later right-edge extension.
-        let visible_frames = if !in_place && matches!(target, BounceTarget::Clips(_)) {
+        let visible_frames = if !in_place
+            && matches!(
+                target,
+                BounceTarget::Clips(_) | BounceTarget::PasteClipboard { .. }
+            ) {
             span
         } else {
             file.frames
@@ -334,7 +357,8 @@ pub(super) fn commit_planned(
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
             | BounceTarget::Consolidate { .. }
-            | BounceTarget::MergeInto { .. } => {
+            | BounceTarget::MergeInto { .. }
+            | BounceTarget::PasteClipboard { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
         };
@@ -402,6 +426,9 @@ pub(super) fn commit_planned(
         return Err(Invalid("project mixer automation point limit reached"));
     }
     match (first, last) {
+        (Some(first), Some(last)) if target.is_paste_clipboard() && first == last => {
+            Ok(Created::Clip(first))
+        }
         (Some(first), Some(last)) => Ok(Created::Clips { first, last }),
         (None, None) if target.is_whole_track() && in_place && !whole_track_ids.is_empty() => {
             Ok(Created::None)

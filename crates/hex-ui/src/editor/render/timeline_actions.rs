@@ -530,6 +530,13 @@ impl EditorView {
                 }
             }),
         )
+        .on_action(cx.trace(|view, _: &super::super::PasteBounce, window, cx| {
+            if view.paste_bounce(window, cx) {
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.trace(|view, _: &FitTimeline, _, cx| {
             view.fit_timeline();
             cx.notify();

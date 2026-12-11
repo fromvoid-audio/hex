@@ -146,6 +146,49 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::PasteBounce {
+            project_generation: captured_generation,
+            revision: captured_revision,
+            track,
+            frame,
+            control,
+        } => {
+            let target = match &ctx.worker.doc.range_clipboard {
+                Some(ArrangementClipboard::Clips(clipboard)) => {
+                    Ok(hex_project::BounceTarget::PasteClipboard {
+                        source: hex_project::BouncePasteSource::Clips(Arc::clone(clipboard)),
+                        track,
+                        start: frame,
+                    })
+                }
+                Some(ArrangementClipboard::Range(clipboard)) => {
+                    Ok(hex_project::BounceTarget::PasteClipboard {
+                        source: hex_project::BouncePasteSource::Range(Arc::clone(clipboard)),
+                        track,
+                        start: frame,
+                    })
+                }
+                None => Err("time clipboard is empty · copy a selection first".to_owned()),
+            };
+            match target {
+                Ok(target) => execute_arrangement_bounce(
+                    ctx,
+                    captured_generation,
+                    captured_revision,
+                    target,
+                    false,
+                    hex_project::BounceAdoption::NewTracks,
+                    control,
+                ),
+                Err(reason) => {
+                    if !control.is_finished() {
+                        control.cancel();
+                    }
+                    ctx.outcome.error = Some(reason);
+                }
+            }
+        }
+
         Request::BounceArrangement {
             project_generation: captured_generation,
             revision: captured_revision,
@@ -154,114 +197,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             adoption,
             control,
         } => {
-            let grouping = target.is_clip_render();
-            let result = if captured_generation != ctx.worker.doc.project_generation
-                || captured_revision != ctx.worker.doc.revision
-            {
-                Err("bounce cancelled · project changed".into())
-            } else if grouping
-                && (ctx.worker.devices.pending_sampler_parameter.is_some()
-                    || ctx.worker.devices.device_gesture.snapshot().is_some()
-                    || ctx.worker.devices.tuning_gesture.snapshot().is_some())
-            {
-                Err("finish or cancel the active gesture before grouping clips".into())
-            } else if control.is_cancelled()
-                || ctx.worker.doc.session.shutdown.load(Ordering::Acquire)
-                || ctx.worker.doc.document_intent.load(Ordering::Acquire)
-                    != ctx.meta.request_document_intent
-            {
-                control.cancel();
-                Err("bounce cancelled".into())
-            } else {
-                project_save::bounce_directory(
-                    ctx.worker.doc.document.as_ref(),
-                    ctx.worker.doc.recovery.as_deref(),
-                )
-                .and_then(|root| {
-                    let auto_color_group_tracks = ctx
-                        .worker
-                        .doc
-                        .auto_color_group_tracks
-                        .load(Ordering::Acquire);
-                    if let Some(sink) = ctx.worker.io.events.resident_audio() {
-                        let context = hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.doc.project_generation,
-                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
-                        };
-                        let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
-                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                                hex_engine::native_device_resources::ControlSamplerSelection {
-                                    sources: ctx.worker.media.current_sources.as_ref(),
-                                    prepared: Some(prepared),
-                                }
-                            }),
-                            ctx.worker.media.resident_seek.as_ref(),
-                            ctx.worker.media.resident_preview.as_ref(),
-                        );
-                        let cancellation = RequestCancellation::new(
-                            Arc::clone(&ctx.worker.doc.session.shutdown),
-                            Arc::clone(&ctx.worker.doc.document_intent),
-                            ctx.meta.request_document_intent,
-                        )
-                        .with_bounce(&control);
-                        resident_audio::bounce_arrangement(
-                            &mut ctx.worker.doc.session,
-                            resident_audio::ResidentBounceContext {
-                                target,
-                                in_place,
-                                adoption,
-                                directory: &root,
-                                control: &control,
-                                cancellation: &cancellation,
-                                context,
-                                admission,
-                                auto_color_group_tracks,
-                            },
-                            sink,
-                            &mut ctx.worker.media.resident_snapshot,
-                        )
-                    } else {
-                        ctx.worker.doc.session.bounce_arrangement_with_options(
-                            crate::arrangement_bounce::BounceArrangementOptions {
-                                target,
-                                in_place,
-                                adoption,
-                                directory: &root,
-                                control: &control,
-                                previous: ctx
-                                    .worker
-                                    .media
-                                    .compiled
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_ref()),
-                                streamed: ctx.worker.io.events.streamed_bouncer(),
-                                auto_color_group_tracks,
-                            },
-                        )
-                    }
-                })
-            };
-            match result {
-                Ok((result, prepared)) => {
-                    ctx.worker.doc.unsaved = true;
-                    ctx.outcome.canonical.replacement_revision = Some(prepared);
-                    ctx.outcome.canonical.created = Some(result);
-                    ctx.outcome.status = Some(
-                        if grouping {
-                            "audio grouped into one clip"
-                        } else {
-                            "arrangement bounced to audio"
-                        }
-                        .into(),
-                    );
-                }
-                Err(reason) => {
-                    if !control.is_finished() {
-                        control.cancel();
-                    }
-                    ctx.outcome.error = Some(reason);
-                }
-            }
+            execute_arrangement_bounce(
+                ctx,
+                captured_generation,
+                captured_revision,
+                target,
+                in_place,
+                adoption,
+                control,
+            );
         }
 
         Request::ConvertClip {
@@ -461,4 +405,121 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
     }
     ControlFlow::Continue(())
+}
+
+fn execute_arrangement_bounce(
+    ctx: &mut WorkerDispatch<'_>,
+    captured_generation: u64,
+    captured_revision: u64,
+    target: hex_project::BounceTarget,
+    in_place: bool,
+    adoption: hex_project::BounceAdoption,
+    control: hex_export::ExportControl,
+) {
+    let grouping = target.is_clip_render();
+    let paste_bounce = target.is_paste_clipboard();
+    let result = if captured_generation != ctx.worker.doc.project_generation
+        || captured_revision != ctx.worker.doc.revision
+    {
+        Err("bounce cancelled · project changed".into())
+    } else if grouping
+        && (ctx.worker.devices.pending_sampler_parameter.is_some()
+            || ctx.worker.devices.device_gesture.snapshot().is_some()
+            || ctx.worker.devices.tuning_gesture.snapshot().is_some())
+    {
+        Err("finish or cancel the active gesture before grouping clips".into())
+    } else if control.is_cancelled()
+        || ctx.worker.doc.session.shutdown.load(Ordering::Acquire)
+        || ctx.worker.doc.document_intent.load(Ordering::Acquire)
+            != ctx.meta.request_document_intent
+    {
+        control.cancel();
+        Err("bounce cancelled".into())
+    } else {
+        project_save::bounce_directory(
+            ctx.worker.doc.document.as_ref(),
+            ctx.worker.doc.recovery.as_deref(),
+        )
+        .and_then(|root| {
+            let auto_color_group_tracks = ctx
+                .worker
+                .doc
+                .auto_color_group_tracks
+                .load(Ordering::Acquire);
+            if let Some(sink) = ctx.worker.io.events.resident_audio() {
+                let context = hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                };
+                let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(prepared),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                );
+                let cancellation = RequestCancellation::new(
+                    Arc::clone(&ctx.worker.doc.session.shutdown),
+                    Arc::clone(&ctx.worker.doc.document_intent),
+                    ctx.meta.request_document_intent,
+                )
+                .with_bounce(&control);
+                resident_audio::bounce_arrangement(
+                    &mut ctx.worker.doc.session,
+                    resident_audio::ResidentBounceContext {
+                        target,
+                        in_place,
+                        adoption,
+                        directory: &root,
+                        control: &control,
+                        cancellation: &cancellation,
+                        context,
+                        admission,
+                        auto_color_group_tracks,
+                    },
+                    sink,
+                    &mut ctx.worker.media.resident_snapshot,
+                )
+            } else {
+                ctx.worker.doc.session.bounce_arrangement_with_options(
+                    crate::arrangement_bounce::BounceArrangementOptions {
+                        target,
+                        in_place,
+                        adoption,
+                        directory: &root,
+                        control: &control,
+                        previous: ctx.worker.media.compiled.as_ref().map(|(_, p)| p.as_ref()),
+                        streamed: ctx.worker.io.events.streamed_bouncer(),
+                        auto_color_group_tracks,
+                    },
+                )
+            }
+        })
+    };
+    match result {
+        Ok((result, prepared)) => {
+            ctx.worker.doc.unsaved = true;
+            ctx.outcome.canonical.replacement_revision = Some(prepared);
+            ctx.outcome.canonical.created = Some(result);
+            ctx.outcome.status = Some(
+                if grouping {
+                    "audio grouped into one clip"
+                } else if paste_bounce {
+                    "pasted bounced audio"
+                } else {
+                    "arrangement bounced to audio"
+                }
+                .into(),
+            );
+        }
+        Err(reason) => {
+            if !control.is_finished() {
+                control.cancel();
+            }
+            ctx.outcome.error = Some(reason);
+        }
+    }
 }
