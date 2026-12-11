@@ -53,7 +53,7 @@ pub(super) fn save_copy(
     }
 }
 
-fn publish_as(
+pub(super) fn publish_as(
     path: PathBuf,
     replace_existing: bool,
     project: Arc<Project>,

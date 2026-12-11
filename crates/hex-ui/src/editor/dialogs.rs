@@ -93,6 +93,14 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
             cx,
         );
     });
+    register::<super::SaveAsDefaultTemplate>(cx, |view, _, cx| {
+        view.save_as_default_template(cx);
+        cx.notify();
+    });
+    register::<super::ResetDefaultTemplate>(cx, |view, _, cx| {
+        view.reset_default_template(cx);
+        cx.notify();
+    });
 }
 
 impl EditorView {

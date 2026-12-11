@@ -4,8 +4,9 @@ use super::{
     ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject,
     OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, Quit,
     RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
-    RemoveTrack, SaveAndRestartForUpdate, SaveAsProject, SaveProject, SplitClip, Undo,
-    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate, SaveAsDefaultTemplate,
+    SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn, WaveformZoomOut,
+    WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -73,6 +74,11 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(theme::text("save"), SaveProject),
                 MenuItem::action(theme::text("save as…"), SaveAsProject),
+                MenuItem::action(
+                    theme::text("save as default template"),
+                    SaveAsDefaultTemplate,
+                ),
+                MenuItem::action(theme::text("reset default template"), ResetDefaultTemplate),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("import audio…"), ImportAudio),
                 MenuItem::action(theme::text("export wav…"), ExportProject),
@@ -224,6 +230,12 @@ mod tests {
         }));
         assert!(has_action("file", &|a| a.as_any().is::<ImportAudio>()));
         assert!(has_action("file", &|a| a.as_any().is::<ExportProject>()));
+        assert!(has_action("file", &|a| {
+            a.as_any().is::<SaveAsDefaultTemplate>()
+        }));
+        assert!(has_action("file", &|a| {
+            a.as_any().is::<ResetDefaultTemplate>()
+        }));
         assert!(has_action("edit", &|a| a.as_any().is::<Undo>()));
         assert!(has_action("edit", &|a| a.as_any().is::<Redo>()));
         assert!(has_action("edit", &|a| a.as_any().is::<SplitClip>()));

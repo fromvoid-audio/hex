@@ -154,6 +154,7 @@ pub(super) struct ServiceStartConfig {
     pub(super) history_capacity: usize,
     pub(super) max_resident_frames: u64,
     pub(super) recovery: Option<PathBuf>,
+    pub(super) default_template: Option<PathBuf>,
     pub(super) exporter: Exporter,
     pub(super) audio: Option<Box<dyn WorkerAudioSink>>,
     pub(super) native: Option<crate::ResidentNativeReservation>,
@@ -200,6 +201,28 @@ impl Service {
             Some(untitled_path),
             canonical_exporter(),
         )
+    }
+
+    /// Start a session service bound to an explicit default-template path
+    /// (typically isolated in tests so `$HOME` templates stay untouched).
+    pub fn with_default_template(
+        sample_rate: u32,
+        history_capacity: usize,
+        max_resident_frames: u64,
+        default_template_path: PathBuf,
+    ) -> Result<Self, ServiceError> {
+        Self::start_configured_in_overview_domain(ServiceStartConfig {
+            sample_rate,
+            history_capacity,
+            max_resident_frames,
+            recovery: None,
+            default_template: Some(default_template_path),
+            exporter: canonical_exporter(),
+            audio: None,
+            native: None,
+            overview_budget: crate::source_overview::OverviewBudget::standard()
+                .map_err(ServiceError::Session)?,
+        })
     }
 
     #[cfg(test)]
@@ -265,13 +288,18 @@ impl Service {
         audio: Box<dyn WorkerAudioSink>,
         native: crate::ResidentNativeReservation,
     ) -> Result<Self, ServiceError> {
-        let mut service = Self::with_audio_sink_and_native_reservation(
+        let mut service = Self::start_configured_in_overview_domain(ServiceStartConfig {
+            sample_rate: 48_000,
             history_capacity,
             max_resident_frames,
-            Some(recovery.path().to_path_buf()),
-            audio,
-            native,
-        )?;
+            recovery: Some(recovery.path().to_path_buf()),
+            default_template: worker::default_template_path().ok(),
+            exporter: canonical_exporter(),
+            audio: Some(audio),
+            native: Some(native),
+            overview_budget: crate::source_overview::OverviewBudget::standard()
+                .map_err(ServiceError::Session)?,
+        })?;
         service._recovery_claim = Some(recovery);
         Ok(service)
     }
@@ -343,6 +371,7 @@ impl Service {
             history_capacity,
             max_resident_frames,
             recovery,
+            default_template: None,
             exporter,
             audio,
             native,
@@ -359,6 +388,7 @@ impl Service {
             history_capacity,
             max_resident_frames,
             recovery,
+            default_template,
             exporter,
             audio,
             native,
@@ -571,6 +601,7 @@ impl Service {
                     export_lane,
                     export_events: actor_export_events,
                     recovery,
+                    default_template,
                     resident_seek,
                     track_switch_views: track_switch_view_tx,
                     arrangement_edit_views: arrangement_edit_view_tx,

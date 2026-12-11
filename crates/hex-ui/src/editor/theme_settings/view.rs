@@ -148,6 +148,7 @@ impl EditorView {
         let start_playback_on_record = self.start_playback_on_record_settings_row(cx);
         let settings = self.audio_import_settings_row(cx);
         let track_defaults = self.track_defaults_row(cx);
+        let default_template = self.default_template_settings_row(cx);
         let waveform_threshold = self.waveform_threshold_row(cx);
         let silence_removal = self.silence_removal_settings_row(cx);
         let controls = div()
@@ -164,6 +165,7 @@ impl EditorView {
                 start_playback_on_record,
                 settings,
                 track_defaults,
+                default_template,
                 waveform_threshold,
             ])
             .child(self.controller_input_settings(cx));
@@ -264,6 +266,66 @@ impl EditorView {
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
+    }
+
+    fn default_template_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let style = crate::theme::control_style(theme::ActiveTheme::get(cx));
+        let exists = self.persistence.default_template_exists;
+        let state_label = if exists {
+            "custom template saved"
+        } else {
+            "blank project"
+        };
+        let mut reset_button = self.theme_button(
+            "reset",
+            "reset default template",
+            |view, _, cx| {
+                if view.persistence.default_template_exists {
+                    view.reset_default_template(cx);
+                    cx.notify();
+                }
+            },
+            cx,
+        );
+        if !exists {
+            reset_button = reset_button.opacity(0.45);
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(div().text_xs().child(theme::text("default template")))
+                    .child(
+                        div()
+                            .id("default template state")
+                            .debug_selector(|| "default template state".into())
+                            .text_xs()
+                            .text_color(rgb(style.muted))
+                            .child(theme::text(state_label)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(self.theme_button(
+                        "save current as default",
+                        "save default template",
+                        |view, _, cx| {
+                            view.save_as_default_template(cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(reset_button),
+            )
     }
 
     fn theme_button(

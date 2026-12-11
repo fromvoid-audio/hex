@@ -2465,6 +2465,7 @@ mod tests {
                 tuning_gesture_request: false,
                 active_tuning_gesture: None,
                 tuning_library: None,
+                default_template_exists: None,
                 gesture_ack: None,
                 gesture_protocol_ack: false,
                 gesture_request: false,

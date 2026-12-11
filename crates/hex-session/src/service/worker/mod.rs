@@ -19,6 +19,7 @@ pub(crate) use clip_ops::import;
 #[cfg(test)]
 pub(crate) use device_ops::arrangement_device_command;
 pub(crate) use device_ops::{device_track_command, native_device_name};
+pub(crate) use document_ops::default_template::default_template_path;
 use document_ops::tuning_library_directory;
 pub(crate) use document_ops::{DocumentHandle, SaveCurrentCommit, bind_new_save, save_document_as};
 #[cfg(test)]
@@ -171,6 +172,7 @@ pub(super) enum LiveInputOutcome {
 pub(super) enum DocumentOutcome {
     OpenComplete,
     Save { confirmation_required: bool },
+    DefaultTemplate { exists: bool },
     ExportJob(Box<ExportJob>),
     ExportCompletion(ExportEvent),
     TuningLibrary(TuningLibraryResult),
@@ -290,6 +292,7 @@ pub(super) struct CoreDocumentState {
     pub(super) document: Option<DocumentHandle>,
     pub(super) media_base: Option<PathBuf>,
     pub(super) recovery: Option<PathBuf>,
+    pub(super) default_template: Option<PathBuf>,
     pub(super) journal: Option<hex_storage::Journal>,
     pub(super) recovery_tracker: recovery::RecoveryTracker,
     pub(super) range_clipboard: Option<ArrangementClipboard>,
@@ -403,6 +406,7 @@ pub(super) struct WorkerInit {
     pub(super) export_lane: ExportLane,
     pub(super) export_events: SyncSender<ExportEvent>,
     pub(super) recovery: Option<PathBuf>,
+    pub(super) default_template: Option<PathBuf>,
     pub(super) resident_seek: Option<resident_seek::Lane>,
     pub(super) track_switch_views: track_switch_views::Sender,
     pub(super) arrangement_edit_views: arrangement_edit_views::Sender,

@@ -632,6 +632,7 @@ impl WorkerLoop {
             tuning_gesture_request,
             active_tuning_gesture,
             tuning_library: None,
+            default_template_exists: None,
         };
         apply_outcome_payload(&mut event, payload, save_correlation);
         let outcome = events.capture_outcome(event);
@@ -686,6 +687,7 @@ impl WorkerLoop {
                     tuning_gesture_request: false,
                     active_tuning_gesture,
                     tuning_library: None,
+                    default_template_exists: None,
                 })
             })
             .collect();

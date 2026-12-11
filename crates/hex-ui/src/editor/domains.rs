@@ -272,6 +272,7 @@ pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) export_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::editor) export_dialog_open: bool,
     pub(in crate::editor) saving_project: bool,
+    pub(in crate::editor) default_template_exists: bool,
     pub(in crate::editor) update_flow: update_flow::State,
     pub(in crate::editor) save_dialog_open: bool,
     pub(in crate::editor) document_format_upgrade_required: bool,

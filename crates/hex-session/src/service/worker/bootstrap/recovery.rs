@@ -87,6 +87,7 @@ impl WorkerLoop {
             tuning_gesture_request: false,
             active_tuning_gesture: core.devices.tuning_gesture.snapshot(),
             tuning_library: None,
+            default_template_exists: None,
         };
         events.send_with_control_poll(event, |audio| core.poll_control_during_send(audio))
     }

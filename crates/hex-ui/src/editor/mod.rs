@@ -484,6 +484,8 @@ actions!(
         CancelTuningName,
         SaveProject,
         SaveAsProject,
+        SaveAsDefaultTemplate,
+        ResetDefaultTemplate,
         InstallUpdateOnQuit,
         SaveAndRestartForUpdate,
         CancelUpdate,

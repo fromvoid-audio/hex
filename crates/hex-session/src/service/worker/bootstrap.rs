@@ -15,6 +15,7 @@ impl WorkerLoop {
             export_lane,
             export_events,
             recovery,
+            default_template,
             resident_seek,
             track_switch_views,
             arrangement_edit_views,
@@ -58,6 +59,7 @@ impl WorkerLoop {
                     document: None,
                     media_base: None,
                     recovery,
+                    default_template,
                     journal: None,
                     recovery_tracker: crate::service::recovery::RecoveryTracker::default(),
                     range_clipboard: None,
@@ -109,10 +111,13 @@ impl WorkerLoop {
             doc:
                 CoreDocumentState {
                     session,
+                    history_capacity,
                     revision,
                     unsaved,
                     project_generation,
                     state,
+                    media_base,
+                    default_template,
                     ..
                 },
             media:
@@ -131,6 +136,50 @@ impl WorkerLoop {
         let revision = *revision;
         let unsaved = *unsaved;
         let project_generation = *project_generation;
+        let has_default_template = default_template
+            .as_deref()
+            .is_some_and(document_ops::default_template::exists);
+        let mut loaded_from_template = false;
+        let mut template_warning: Option<String> = None;
+        if has_default_template && let Some(template_path) = default_template.as_ref() {
+            let source = ProjectSource::Template(template_path.clone());
+            let relinks = BTreeMap::new();
+            let reservation = events.ordinary_source_reservation();
+            let admission = export_lane.admission_with_resident_owners(None, None, None);
+            match resident_audio::open_document(
+                session,
+                resident_audio::OpenDocumentSpec {
+                    history_capacity: *history_capacity,
+                    source: &source,
+                    relinks: &relinks,
+                    mode: DocumentAudioMode::Resident,
+                    reservation,
+                    progress: None,
+                    deferred_cache: None,
+                },
+                resident_audio::ResidentWorkerContext { events, admission },
+                None,
+            ) {
+                Ok((candidate, base, _document, _dirty)) => {
+                    *session = candidate;
+                    *media_base = Some(base);
+                    *state = view_state(
+                        session,
+                        Arc::clone(midi_preview),
+                        revision,
+                        project_generation,
+                        unsaved,
+                        None,
+                    );
+                    loaded_from_template = true;
+                }
+                Err(reason) => {
+                    template_warning = Some(format!(
+                        "could not load default template ({reason}) · opened blank project"
+                    ));
+                }
+            }
+        }
         if events.resident_publication_enabled()
             && let Some(source) = state.canonical_audio_source.as_ref()
         {
@@ -184,7 +233,14 @@ impl WorkerLoop {
                     state: Arc::clone(state),
                     playback: (!events.resident_publication_enabled())
                         .then(|| native_playback(prepared)),
-                    status: Some("project ready".into()),
+                    status: Some(
+                        if loaded_from_template {
+                            "project ready · default template"
+                        } else {
+                            "project ready"
+                        }
+                        .into(),
+                    ),
                     error: None,
                     resident_edit_source_unavailable: None,
                     recovery_failure: None,
@@ -229,6 +285,7 @@ impl WorkerLoop {
                     tuning_gesture_request: false,
                     active_tuning_gesture: None,
                     tuning_library: None,
+                    default_template_exists: Some(has_default_template),
                 }
             }
             Err(error) => Event {
@@ -279,11 +336,15 @@ impl WorkerLoop {
                 tuning_gesture_request: false,
                 active_tuning_gesture: None,
                 tuning_library: None,
+                default_template_exists: Some(has_default_template),
             },
         };
         let audio_error = events.take_startup_error();
         if audio_error.is_some() && initial.error.is_none() {
             initial.error = audio_error;
+        }
+        if template_warning.is_some() && initial.error.is_none() {
+            initial.error = template_warning;
         }
         events.send_with_control_poll(initial, |mut audio| {
             if let Some(seek) = resident_seek.as_mut() {

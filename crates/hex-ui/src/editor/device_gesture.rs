@@ -87,6 +87,7 @@ pub(super) fn retire_failed_finalize_barriers(
             | Request::SaveDeviceDefault { .. }
             | Request::SaveDeviceUnitPreset { .. }
             | Request::SaveDeviceUnitDefault { .. }
+            | Request::SaveDefaultTemplate
             | Request::LoadDevicePreset { .. } => {}
             request => kept.push_back(request),
         }

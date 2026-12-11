@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub enum ProjectSource {
     Saved(PathBuf),
+    /// User-saved default project template; opens as a clean untitled project
+    /// without adopting an overwrite association to the template file.
+    Template(PathBuf),
     Journal(PathBuf),
     SavedJournal(PathBuf),
     PreviousSave(PathBuf),
