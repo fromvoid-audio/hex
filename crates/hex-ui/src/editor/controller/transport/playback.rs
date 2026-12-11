@@ -191,11 +191,40 @@ impl EditorView {
 
     pub(in crate::editor) fn toggle_metronome(&mut self) {
         if !self.metronome_pending() {
-            self.queue_playback_action(
-                PlaybackAction::SetMetronome(!self.metronome_enabled()),
-                None,
-            );
+            let target = !self.metronome_enabled();
+            if self.audio.is_some() {
+                self.audio_pub.desired_metronome = Some(target);
+            }
+            self.queue_playback_action(PlaybackAction::SetMetronome(target), None);
         }
+    }
+
+    /// Re-apply the user's explicit metronome toggle if a fresh runtime
+    /// replacement, priority stop, or output recovery brought the audio output
+    /// up with a different metronome state.
+    pub(in crate::editor) fn tick_desired_metronome(&mut self) -> bool {
+        let Some(desired) = self.audio_pub.desired_metronome else {
+            return false;
+        };
+        if self.metronome_enabled() == desired
+            || self.metronome_pending()
+            || self.audio.is_none()
+            || self.audio_publication_pending()
+            || self.audio_pub.stopped_playback_restore.is_some()
+            || self.audio_pub.recovery.generation().is_some()
+            || !self.audio_pub.pending_audio_commands.is_empty()
+            || self.section_install_pending()
+            || self.audio_status().is_none_or(|status| {
+                status.applied_revision.load(Acquire) == 0
+                    || status.device_fault.load(Acquire)
+                    || status.render_fault.load(Acquire)
+                    || status.shutdown_complete.load(Acquire)
+            })
+        {
+            return false;
+        }
+        self.queue_playback_action(PlaybackAction::SetMetronome(desired), None);
+        true
     }
 
     /// Starts only on the source that actually accepted this committed copy.

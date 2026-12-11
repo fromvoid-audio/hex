@@ -74,6 +74,12 @@ impl EditorView {
             return false;
         };
         if generation == self.project_generation {
+            if let Some(desired) = self.audio_pub.desired_metronome
+                && self.metronome_enabled() != desired
+                && !self.metronome_pending()
+            {
+                self.queue_playback_action(PlaybackAction::SetMetronome(desired), None);
+            }
             self.queue_playback_action(action, revision);
         }
         true

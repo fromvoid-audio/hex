@@ -192,6 +192,44 @@ fn metronome_rejected_fresh_seek_keeps_active_toggle_and_position() {
     }
 }
 
+#[test]
+fn metronome_survives_stopped_arrangement_edit_install_in_same_context() {
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    let first = control
+        .publish_with_policy_and_context_generation(
+            metronome_graph(),
+            PublicationPolicy::InstallFreshRuntime,
+            7,
+        )
+        .unwrap();
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    callback.begin_block();
+    assert!(control.status.metronome_enabled.load(Relaxed));
+
+    let fence = control.request_arrangement_edit_fence(7, first).unwrap();
+    callback.begin_block();
+    let fresh = metronome_graph();
+    assert!(!fresh.metronome_enabled());
+    let revision = control
+        .publish_with_policy_and_context_generation(
+            fresh,
+            PublicationPolicy::InstallUnderStoppedArrangement(fence),
+            7,
+        )
+        .unwrap();
+    callback.begin_block();
+    assert_eq!(control.status.applied_revision.load(Acquire), revision);
+    assert!(
+        control.status.metronome_enabled.load(Relaxed),
+        "same-context stopped arrangement install must keep metronome enabled"
+    );
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}
+
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_callback() {

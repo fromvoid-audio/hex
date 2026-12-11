@@ -236,6 +236,7 @@ impl EditorView {
         visible_change |= self.tick_paused_republish();
         visible_change |= self.tick_paused_vst3_buffer_reset(frame.as_ref());
         visible_change |= self.tick_sampler_edit_resume();
+        visible_change |= self.tick_desired_metronome();
         visible_change |= self.tick_deferred_play();
         visible_change |= self.tick_deferred_toggle_play_and_metadata_seek();
         self.observe_audio_frame_for_tick(frame, visible_change, track_meters_changed, now, cx)

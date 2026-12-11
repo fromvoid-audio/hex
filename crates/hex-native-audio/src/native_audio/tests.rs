@@ -2939,3 +2939,162 @@ fn verified_mixed_owner_routing_transitions_combined_output_and_preserves_verifi
     sink.close();
     drop(backend);
 }
+
+#[test]
+fn resident_install_fresh_runtime_preserves_enabled_metronome_for_same_document() {
+    use hex_session::service::{
+        ResidentPublicationAcceptance, ResidentPublicationMetadata, ResidentPublicationPolicy,
+    };
+    use std::sync::atomic::Ordering;
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    output
+        .publication
+        .control()
+        .unwrap()
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    let mut client = output.take_client().unwrap();
+    let output_identity = client.output_identity().unwrap();
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 1,
+        editor_revision: 1,
+    };
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &hex_project::Project::new(48_000).unwrap(),
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let view =
+        Arc::new(hex_engine::PreparedPlaybackObservation::prepare_on_control(&prepared).unwrap());
+    let make_graph = || {
+        hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(&prepared))
+            .unwrap()
+    };
+    let metadata = ResidentPublicationMetadata {
+        source_origin: hex_session::service::ResidentSourceOrigin::CanonicalCandidate,
+        clip_preview: None,
+        context,
+        device_preview: None,
+        tuning_preview: None,
+        seek_request: None,
+        stopped_restore: false,
+        computer_keyboard_request: None,
+        gain_recording_track: None,
+        requires_preroll: false,
+    };
+    let (events, _receiver) = mpsc::sync_channel(8);
+    let mut sink = NativeAudioSink::new(events);
+    sink.output = Some(output);
+    sink.lifecycle.output_identity = Some(output_identity);
+    sink.lifecycle.output_generation = Some(context.project_generation);
+    let mut admit = |_: &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>]| Ok(());
+
+    let ResidentPublicationAcceptance::Submitted {
+        audio_revision: first,
+        ..
+    } = sink
+        .publish_resident_graph(
+            resident::ResidentGraphPublication {
+                playback: make_graph(),
+                resources: None,
+                observation: Arc::clone(&view),
+                metadata,
+                policy: ResidentPublicationPolicy::InheritRuntime,
+                metadata_limit: 0,
+                file_sources: None,
+                tempo_edit: None,
+                device_insert_control: None,
+            },
+            &mut admit,
+        )
+        .unwrap()
+    else {
+        panic!("first publication")
+    };
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    assert_eq!(
+        client
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Ordering::Acquire),
+        first
+    );
+
+    client
+        .action_with_ticket(hex_engine::PlaybackAction::SetMetronome(true))
+        .unwrap();
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    assert!(
+        client
+            .status()
+            .unwrap()
+            .metronome_enabled
+            .load(Ordering::Acquire)
+    );
+
+    // Same-document InstallFreshRuntime (e.g. RestoreStoppedPlayback before Play)
+    // must keep the active output's metronome enabled instead of turning it off.
+    let fresh = make_graph();
+    assert!(!fresh.metronome_enabled());
+    let ResidentPublicationAcceptance::Submitted {
+        audio_revision: second,
+        ..
+    } = sink
+        .publish_resident_graph(
+            resident::ResidentGraphPublication {
+                playback: fresh,
+                resources: None,
+                observation: Arc::clone(&view),
+                metadata: ResidentPublicationMetadata {
+                    stopped_restore: true,
+                    ..metadata
+                },
+                policy: ResidentPublicationPolicy::InstallFreshRuntime,
+                metadata_limit: 0,
+                file_sources: None,
+                tempo_edit: None,
+                device_insert_control: None,
+            },
+            &mut admit,
+        )
+        .unwrap()
+    else {
+        panic!("fresh restore publication")
+    };
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    assert_eq!(
+        client
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Ordering::Acquire),
+        second
+    );
+    assert!(
+        client
+            .status()
+            .unwrap()
+            .metronome_enabled
+            .load(Ordering::Acquire),
+        "same-document InstallFreshRuntime must preserve enabled metronome"
+    );
+
+    client.close();
+    sink.close();
+    drop(backend);
+}

@@ -348,6 +348,28 @@ impl NativeAudioSink {
                 },
             );
             let mut retained_playback = playback;
+            // Fresh runtime replacements for the same document (such as stopped
+            // VST3 buffer resets before Play, plugin-state restores, stopped
+            // arrangement edits, and fresh seeks) construct a brand-new
+            // `Playback` whose metronome defaults to off. Carry the active
+            // output's metronome toggle forward so pressing Play never turns
+            // the metronome off on its own.
+            if !replacing_document
+                && matches!(
+                    policy,
+                    hex_audio::prepared::PublicationPolicy::InstallFreshRuntime
+                        | hex_audio::prepared::PublicationPolicy::InstallUnderStoppedArrangement(_)
+                        | hex_audio::prepared::PublicationPolicy::InstallUnderNativeEpoch(_)
+                        | hex_audio::prepared::PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
+                        | hex_audio::prepared::PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+                )
+                && control
+                    .status
+                    .metronome_enabled
+                    .load(std::sync::atomic::Ordering::Acquire)
+            {
+                retained_playback.inherit_metronome_toggle(true);
+            }
             const NATIVE_GRAPH_BUSY_TIMEOUT: std::time::Duration =
                 std::time::Duration::from_secs(5);
             let busy_deadline = replacement_deadline
