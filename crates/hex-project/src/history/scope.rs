@@ -50,6 +50,8 @@ pub(super) fn command_validation_scope(
             | TrackCommand::ClearAllSolos
             | TrackCommand::ToggleSoloLock { .. }
             | TrackCommand::ToggleSoloLockTracks { .. }
+            | TrackCommand::ToggleProcessingBypass { .. }
+            | TrackCommand::ToggleMainProcessingBypass
             | TrackCommand::ReturnGain { .. }
             | TrackCommand::ReturnMute { .. } => CommandValidationScope::PureMixer,
             // Only a level change on an existing send preserves routing topology.
@@ -188,8 +190,12 @@ pub(super) fn pure_mixer_changed(before: &Project, after: &Project) -> bool {
                 || a.muted() != b.muted()
                 || a.soloed() != b.soloed()
                 || a.solo_locked() != b.solo_locked()
+                || a.processing_bypassed() != b.processing_bypassed()
                 || a.sends() != b.sends())
     }) {
+        return true;
+    }
+    if before.main_processing_bypassed() != after.main_processing_bypassed() {
         return true;
     }
     before

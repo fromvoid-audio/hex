@@ -58,6 +58,9 @@ impl Project {
             std::mem::take(&mut snapshot.device_chain_out_sections);
         let group_track_limit_entries = std::mem::take(&mut snapshot.group_track_limits);
         let solo_locked_track_entries = std::mem::take(&mut snapshot.solo_locked_tracks);
+        let processing_bypassed_track_entries =
+            std::mem::take(&mut snapshot.processing_bypassed_tracks);
+        let main_processing_bypassed = snapshot.main_processing_bypassed;
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
         if solo_locked_track_entries.len() > MAX_TRACKS
             || solo_locked_track_entries
@@ -70,6 +73,17 @@ impl Project {
         }
         let mut solo_locked_tracks_set: BTreeSet<u64> =
             solo_locked_track_entries.into_iter().collect();
+        if processing_bypassed_track_entries.len() > MAX_TRACKS
+            || processing_bypassed_track_entries
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(Invalid(
+                "processing bypassed tracks must have unique ascending track ids",
+            ));
+        }
+        let mut processing_bypassed_tracks_set: BTreeSet<u64> =
+            processing_bypassed_track_entries.into_iter().collect();
         if group_track_limit_entries.len() > MAX_TRACKS
             || group_track_limit_entries
                 .windows(2)
@@ -467,6 +481,9 @@ impl Project {
             if solo_locked_tracks_set.remove(&track.id.value()) {
                 track.solo_locked = true;
             }
+            if processing_bypassed_tracks_set.remove(&track.id.value()) {
+                track.processing_bypassed = true;
+            }
         }
         if !track_out_device_counts.is_empty() {
             return Err(Invalid("track out section owner is missing"));
@@ -477,6 +494,10 @@ impl Project {
         if !solo_locked_tracks_set.is_empty() {
             return Err(Invalid("solo locked track owner is missing"));
         }
+        if !processing_bypassed_tracks_set.is_empty() {
+            return Err(Invalid("processing bypassed track owner is missing"));
+        }
+        project.main_processing_bypassed = main_processing_bypassed;
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;

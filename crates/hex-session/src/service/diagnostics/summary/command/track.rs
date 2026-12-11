@@ -206,6 +206,12 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::ToggleSoloLockTracks { tracks } => {
             describe!("toggle_solo_lock_tracks"; ["tracks_count" => tracks.ids().len(), "tracks_first_ids" => FirstIds(tracks.ids())]; omitted="")
         }
+        TrackCommand::ToggleProcessingBypass { track } => {
+            describe!("toggle_processing_bypass"; ["track" => track.value()]; omitted="")
+        }
+        TrackCommand::ToggleMainProcessingBypass => {
+            describe!("toggle_main_processing_bypass"; []; omitted="")
+        }
         TrackCommand::ToggleSolo { track, exclusive } => {
             describe!("toggle_solo"; ["track" => track.value(), "exclusive" => exclusive]; omitted="")
         }

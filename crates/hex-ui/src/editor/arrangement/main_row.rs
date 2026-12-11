@@ -215,6 +215,7 @@ impl EditorView {
                         crate::editor::track_latency::Owner::Main,
                     ))
                     .child(self.routing_toggle_button(routing_open, cx))
+                    .child(self.main_processing_bypass_button(active_theme, 18.0, false, cx))
                     .child(self.sample_arm_button(crate::editor::sample_recorder::Arm::Main, cx))
                     .children(
                         (self.main_track_height()

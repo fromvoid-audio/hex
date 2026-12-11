@@ -35,6 +35,8 @@ struct HeaderKey {
     branch_ends_mask: u64,
     own_branch_ends: bool,
     muted_soloed: (bool, bool, bool),
+    processing_bypassed: bool,
+    has_processing: bool,
     audio_armed: bool,
     sample_armed: bool,
     resident_layout: bool,
@@ -306,6 +308,8 @@ impl EditorView {
             branch_ends_mask,
             own_branch_ends,
             muted_soloed: self.displayed_track_switches(track),
+            processing_bypassed: track.processing_bypassed(),
+            has_processing: track.has_processing_devices(),
             audio_armed: self.is_track_armed(track_id),
             sample_armed: self
                 .device_panel

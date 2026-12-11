@@ -36,6 +36,7 @@ pub(crate) struct EffectPower<'a> {
     cursor: usize,
     ancestors: [Option<AncestorPower<'a>>; MAX_SERIAL_DEVICE_DEPTH],
     depth: usize,
+    chain_bypassed: bool,
 }
 impl<'a> EffectPower<'a> {
     pub(crate) fn new(devices: &'a [Device]) -> Result<Self, Invalid> {
@@ -47,7 +48,16 @@ impl<'a> EffectPower<'a> {
             cursor: 0,
             ancestors: [None; MAX_SERIAL_DEVICE_DEPTH],
             depth: 0,
+            chain_bypassed: false,
         })
+    }
+
+    /// Force every device in this chain into static bypass (e.g. when a track
+    /// or Main has processing bypass enabled) without mutating authored device
+    /// power states.
+    pub(crate) fn with_chain_bypass(mut self, bypassed: bool) -> Self {
+        self.chain_bypassed = bypassed;
+        self
     }
 
     /// Seed the suffix with the omitted instrument. A root sibling still
@@ -109,7 +119,7 @@ impl<'a> EffectPower<'a> {
             .automation_target(DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading());
         let own_static = device.bypassed() && own_lane.is_none();
-        let node_static = inherited_static || own_static;
+        let node_static = self.chain_bypassed || inherited_static || own_static;
         *slot = Some(AncestorPower {
             id: device.id(),
             static_suppressed: node_static,
@@ -118,7 +128,7 @@ impl<'a> EffectPower<'a> {
         });
         self.depth = depth + 1;
 
-        if inherited_static {
+        if self.chain_bypassed || inherited_static {
             return Some(Ok((
                 device,
                 true,
@@ -566,5 +576,156 @@ mod tests {
         assert_eq!(merged_bypassed.value_at(BeatTime::ZERO).unwrap().get(), 1.0);
         assert_eq!(merged_bypassed.value_at(beat4).unwrap().get(), 0.0);
         assert_eq!(merged_bypassed.value_at(beat8).unwrap().get(), 1.0);
+    }
+
+    #[test]
+    fn processing_bypass_disables_track_and_main_effects_while_preserving_instruments() {
+        use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+        use hex_lattice_contract::{ParameterId, ParameterValue};
+        use hex_project::{Command, Created, Editor, Project, TrackCommand};
+        use std::{collections::BTreeMap, sync::Arc};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                pitch: 60,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(1).unwrap(),
+                velocity: 100,
+                channel: 0,
+            }))
+            .unwrap();
+
+        let render_revision = |revision: Arc<PreparedRevision>| {
+            let mut playback = SessionPlayback::new(revision).unwrap();
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            let mut frames = [[0.0_f32; 2]; 256];
+            playback.render(&mut frames).unwrap();
+            frames
+        };
+        let prepare_full = |project: &Project| {
+            Arc::new(
+                PreparedRevision::prepare(
+                    project,
+                    &BTreeMap::new(),
+                    Arc::new(SineTable::new()),
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+
+        let dry = render_revision(prepare_full(editor.project()));
+        assert!(dry.iter().flatten().any(|s| s.abs() > 1e-3));
+
+        let half_gain = hex_devices::utility::UTILITY_DEFINITION
+            .patch_parameter(
+                &hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+                ParameterId::from_static(1),
+                ParameterValue::Float(0.5),
+            )
+            .unwrap();
+        let Created::Device(track_fx) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: half_gain.clone(),
+            }))
+            .unwrap()
+        else {
+            panic!("track fx");
+        };
+        let Created::Device(main_fx) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: half_gain,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("main fx");
+        };
+
+        // Both active: 0.5 * 0.5 = 0.25x dry signal.
+        let before_bypass_project = editor.project().clone();
+        let before_bypass_rev = prepare_full(&before_bypass_project);
+        let both_wet = render_revision(Arc::clone(&before_bypass_rev));
+        for (wet, dry_sample) in both_wet.iter().zip(dry.iter()) {
+            assert!((wet[0] - dry_sample[0] * 0.25).abs() < 1e-4);
+        }
+
+        // Bypass track processing: track effect is disabled (instrument stays active),
+        // leaving only Main's 0.5x effect; incremental prepare matches full compile.
+        editor
+            .execute(Command::from(TrackCommand::ToggleProcessingBypass {
+                track,
+            }))
+            .unwrap();
+        assert!(!editor.project().device(track_fx).unwrap().bypassed());
+        let track_bypassed_inc = Arc::new(
+            PreparedRevision::try_prepare_incremental(
+                &before_bypass_project,
+                editor.project(),
+                &before_bypass_rev,
+            )
+            .unwrap()
+            .expect("native track processing bypass should prepare incrementally"),
+        );
+        let track_bypassed_full = prepare_full(editor.project());
+        let track_dry_inc = render_revision(Arc::clone(&track_bypassed_inc));
+        let track_dry_full = render_revision(track_bypassed_full);
+        assert_eq!(track_dry_inc, track_dry_full);
+        for (sample, dry_sample) in track_dry_inc.iter().zip(dry.iter()) {
+            assert!((sample[0] - dry_sample[0] * 0.5).abs() < 1e-4);
+        }
+
+        // Also bypass Main processing: output equals exact dry instrument PCM while
+        // authored individual device bypass flags remain false.
+        let prev_project = editor.project().clone();
+        editor
+            .execute(Command::from(TrackCommand::ToggleMainProcessingBypass))
+            .unwrap();
+        assert!(!editor.project().device(main_fx).unwrap().bypassed());
+        let both_bypassed_inc = Arc::new(
+            PreparedRevision::try_prepare_incremental(
+                &prev_project,
+                editor.project(),
+                &track_bypassed_inc,
+            )
+            .unwrap()
+            .expect("native Main processing bypass should prepare incrementally"),
+        );
+        let all_dry = render_revision(both_bypassed_inc);
+        assert_eq!(all_dry, dry);
+
+        // Re-enabling both via Undo restores exact wet PCM.
+        assert!(editor.undo());
+        assert!(editor.undo());
+        assert_eq!(render_revision(prepare_full(editor.project())), both_wet);
     }
 }

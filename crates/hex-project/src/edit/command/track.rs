@@ -264,6 +264,15 @@ pub enum TrackCommand {
     ToggleSoloLockTracks {
         tracks: crate::TrackSelectionIds,
     },
+    /// Toggle processing bypass on one track, disabling all non-instrument
+    /// devices (audio effects and MIDI processor) while preserving individual
+    /// device switches.
+    ToggleProcessingBypass {
+        track: TrackId,
+    },
+    /// Toggle processing bypass on the Main track, disabling all Main devices
+    /// while preserving individual device switches.
+    ToggleMainProcessingBypass,
     SetLoopRegion {
         start: u64,
         end: u64,

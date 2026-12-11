@@ -551,7 +551,8 @@ impl EditorView {
                 .child(self.sample_arm_button(
                     super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(id)),
                     cx,
-                ));
+                ))
+                .child(self.track_processing_bypass_button(active_theme, track, 16.0, true, cx));
             let left_col = div()
                 .flex_1()
                 .min_w_0()
@@ -651,112 +652,124 @@ impl EditorView {
         let main_peak =
             self.peak_readout_slot_or_inline(PeakReadoutTarget::Main, 32.0, active_theme);
         let main_fader = self.main_volume_fader(cx);
-        let main_col =
-            div()
-                .debug_selector(|| "console-main-mixer-column".into())
-                .w(px(scene_width))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .border_l_1()
-                .border_color(rgb(border))
-                .bg(rgb(surface))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .px(px(3.0))
-                        .pt(px(FADER_SECTION_TOP_PAD))
-                        .pb(px(FADER_SECTION_BOTTOM_PAD))
-                        .flex()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .w(px(32.0))
-                                .h_full()
-                                .flex_shrink_0()
-                                .flex()
-                                .flex_col()
-                                .justify_between()
-                                .items_center()
-                                .child(main_peak)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .gap(px(3.0))
-                                        .child(
-                                            div()
-                                                .w(px(30.0))
-                                                .h(px(15.0))
-                                                .rounded(px(2.0))
-                                                .border_1()
-                                                .border_color(rgb(border))
-                                                .bg(rgb(theme::color_in(
-                                                    active_theme,
-                                                    theme::PaletteRole::Raised,
-                                                )))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(8.0))
-                                                .text_color(rgb(theme::color_in(
-                                                    active_theme,
-                                                    theme::PaletteRole::Text,
-                                                )))
-                                                .child(theme::text("main")),
-                                        )
-                                        .child(self.sample_arm_button(
-                                            super::sample_recorder::Arm::Main,
-                                            cx,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .h_full()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_start()
-                                .gap(px(1.0))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "main-track-controls".into())
-                                        .h_full()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .child(main_fader),
-                                )
-                                .child(
-                                    div()
-                                        .pt(px(meter_top_offset()))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(1.0))
-                                        .child(self.meter_slot_or_inline(
-                                            MeterTarget::ConsoleMain {
-                                                height: meter_height,
-                                            },
-                                            active_theme,
-                                        ))
-                                        .child(db_scale_ruler(active_theme, meter_height, 14.0)),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(BOTTOM_COLOR_BAR_HEIGHT))
-                        .flex_shrink_0()
-                        .bg(rgb(theme::color_in(
-                            active_theme,
-                            theme::PaletteRole::Primary,
-                        ))),
-                );
+        let main_col = div()
+            .debug_selector(|| "console-main-mixer-column".into())
+            .w(px(scene_width))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(rgb(border))
+            .bg(rgb(surface))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(3.0))
+                    .pt(px(FADER_SECTION_TOP_PAD))
+                    .pb(px(FADER_SECTION_BOTTOM_PAD))
+                    .flex()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .w(px(32.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .items_center()
+                            .child(main_peak)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .w(px(30.0))
+                                            .h(px(15.0))
+                                            .rounded(px(2.0))
+                                            .border_1()
+                                            .border_color(rgb(border))
+                                            .bg(rgb(theme::color_in(
+                                                active_theme,
+                                                theme::PaletteRole::Raised,
+                                            )))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(8.0))
+                                            .text_color(rgb(theme::color_in(
+                                                active_theme,
+                                                theme::PaletteRole::Text,
+                                            )))
+                                            .child(theme::text("main")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(2.0))
+                                            .child(self.main_processing_bypass_button(
+                                                active_theme,
+                                                16.0,
+                                                true,
+                                                cx,
+                                            ))
+                                            .child(self.sample_arm_button(
+                                                super::sample_recorder::Arm::Main,
+                                                cx,
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_start()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .debug_selector(|| "main-track-controls".into())
+                                    .h_full()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .child(main_fader),
+                            )
+                            .child(
+                                div()
+                                    .pt(px(meter_top_offset()))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(1.0))
+                                    .child(self.meter_slot_or_inline(
+                                        MeterTarget::ConsoleMain {
+                                            height: meter_height,
+                                        },
+                                        active_theme,
+                                    ))
+                                    .child(db_scale_ruler(active_theme, meter_height, 14.0)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(BOTTOM_COLOR_BAR_HEIGHT))
+                    .flex_shrink_0()
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Primary,
+                    ))),
+            );
 
         container.child(super::console_columns::pinned_row(
             fader_tracks.child(div().flex_1().min_w(px(12.0)).bg(rgb(background))),

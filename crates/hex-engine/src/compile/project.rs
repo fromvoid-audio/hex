@@ -518,7 +518,8 @@ pub(super) fn compile_project_inner<'a>(
         });
     }
     let main_plan = compile_effect_devices(
-        EffectPower::new(snapshot.main_devices())?,
+        EffectPower::new(snapshot.main_devices())?
+            .with_chain_bypass(snapshot.main_processing_bypassed()),
         hex_lattice::ProcessorChainOwner::Main,
         snapshot,
         &device_context,

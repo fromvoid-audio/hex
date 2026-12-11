@@ -309,6 +309,16 @@ impl Project {
                 ids.sort_unstable();
                 ids
             },
+            processing_bypassed_tracks: {
+                let mut ids: Vec<_> = tracks
+                    .iter()
+                    .filter(|track| track.processing_bypassed())
+                    .map(|track| track.id.value())
+                    .collect();
+                ids.sort_unstable();
+                ids
+            },
+            main_processing_bypassed: self.main_processing_bypassed,
             mark_types: self
                 .mark_types()
                 .iter()

@@ -2685,6 +2685,92 @@ fn schema145_solo_lock_roundtrip_migration_and_downgrade_refusal() {
 }
 
 #[test]
+fn schema146_processing_bypass_roundtrip_migration_and_downgrade_refusal() {
+    // Historical schema 145 fixture without processing_bypass fields migrates cleanly.
+    let empty = Project::new(48_000).unwrap();
+    let mut legacy_doc: Value =
+        serde_json::from_slice(&crate::encode_capability_manifest(&empty).unwrap()).unwrap();
+    legacy_doc["version"] = serde_json::json!(crate::SOLO_LOCK_SCHEMA_VERSION);
+    let migrated = crate::decode(&serde_json::to_vec(&legacy_doc).unwrap()).unwrap();
+    assert!(!migrated.has_processing_bypass());
+    assert!(crate::schema_version_for(&migrated) < crate::PROCESSING_BYPASS_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(lead) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Track(pad) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "pad".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    assert!(crate::schema_version_for(editor.project()) < crate::PROCESSING_BYPASS_SCHEMA_VERSION);
+
+    // Enabling track processing bypass upgrades saved schema to 146 with `processing_bypass`.
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleProcessingBypass { track: lead },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleMainProcessingBypass,
+        ))
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::PROCESSING_BYPASS_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(editor.project()).unwrap();
+    let doc: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        doc["version"],
+        serde_json::json!(crate::PROCESSING_BYPASS_SCHEMA_VERSION)
+    );
+    assert!(
+        doc["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("processing_bypass"))
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert!(decoded.track(lead).unwrap().processing_bypassed());
+    assert!(!decoded.track(pad).unwrap().processing_bypassed());
+    assert!(decoded.main_processing_bypassed());
+
+    // Schema 145 must refuse processing_bypass fields cleanly even if capability header is stripped.
+    let mut downgraded = doc.clone();
+    downgraded["version"] = serde_json::json!(crate::SOLO_LOCK_SCHEMA_VERSION);
+    downgraded["capabilities"] = serde_json::json!([]);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Disabling both track and Main bypass drops saved schema back below 146.
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleProcessingBypass { track: lead },
+        ))
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::PROCESSING_BYPASS_SCHEMA_VERSION
+    );
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleMainProcessingBypass,
+        ))
+        .unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::PROCESSING_BYPASS_SCHEMA_VERSION);
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1
@@ -2743,6 +2829,11 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
     );
     check_bounded(
         "solo_locked_tracks",
+        serde_json::json!(1),
+        hex_project::MAX_TRACKS,
+    );
+    check_bounded(
+        "processing_bypassed_tracks",
         serde_json::json!(1),
         hex_project::MAX_TRACKS,
     );

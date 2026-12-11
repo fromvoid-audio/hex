@@ -609,6 +609,10 @@ pub(crate) fn isolated(
     snapshot.track_focal_ranges.clear();
     snapshot.group_track_limits.clear();
     snapshot.solo_locked_tracks.clear();
+    snapshot
+        .processing_bypassed_tracks
+        .retain(|track| kept.contains(track));
+    snapshot.main_processing_bypassed = false;
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
     if key_only.is_empty() {

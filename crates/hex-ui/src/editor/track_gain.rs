@@ -350,6 +350,37 @@ pub(super) fn solo_button_colors(
     }
 }
 
+/// Resolve `(background, foreground, border)` for a track or Main processing
+/// bypass (`fx`) toggle button.
+///
+/// When `bypassed` is true, highlights with a distinct amber fill so bypassed
+/// chains stand out immediately; when active (`bypassed == false`), stays
+/// neutral and subtly differentiates tracks that have processing devices.
+pub(super) fn processing_bypass_button_colors(
+    theme: impl theme::ThemeSource,
+    bypassed: bool,
+    has_processing: bool,
+) -> (u32, u32, u32) {
+    let theme = theme.active_theme();
+    let default_border = theme::control_style(theme).border;
+    if bypassed {
+        let bg = theme::element_colors(theme, hex_project::ElementColor::Amber).accent;
+        let fg = theme::readable_text(bg, theme::color_in(theme, theme::PaletteRole::Surface));
+        (bg, fg, bg)
+    } else {
+        let bg = theme::color_in(theme, theme::PaletteRole::Raised);
+        let fg = theme::color_in(
+            theme,
+            if has_processing {
+                theme::PaletteRole::Text
+            } else {
+                theme::PaletteRole::Muted
+            },
+        );
+        (bg, fg, default_border)
+    }
+}
+
 fn automated(track: &Track) -> bool {
     !track.gain_envelope().is_empty() || !track.gain_lane().spans().is_empty()
 }

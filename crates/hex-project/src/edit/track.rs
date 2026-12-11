@@ -93,6 +93,7 @@ pub(crate) fn new_track(
         muted: false,
         soloed: false,
         solo_locked: false,
+        processing_bypassed: false,
         devices: Vec::new(),
         out_device_count: 0,
         midi_processor: None,
@@ -481,6 +482,15 @@ impl Project {
                         }
                     }
                 }
+                Ok(Created::None)
+            }
+            TrackCommand::ToggleProcessingBypass { track } => {
+                let target = self.track_mut(track)?;
+                target.processing_bypassed = !target.processing_bypassed;
+                Ok(Created::None)
+            }
+            TrackCommand::ToggleMainProcessingBypass => {
+                self.main_processing_bypassed = !self.main_processing_bypassed;
                 Ok(Created::None)
             }
             TrackCommand::SetLoopRegion {
@@ -1040,5 +1050,68 @@ mod tests {
         assert!(editor.project().track(pad).unwrap().solo_locked());
         assert!(editor.redo());
         assert!(!editor.project().has_solo_locked_tracks());
+    }
+
+    #[test]
+    fn toggle_processing_bypass_and_main_bypass_roundtrip_and_undo() {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(lead) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Track(pad) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "pad".into() }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        assert!(!editor.project().has_processing_bypass());
+        assert!(!editor.project().track(lead).unwrap().processing_bypassed());
+        assert!(!editor.project().main_processing_bypassed());
+
+        editor
+            .execute(Command::from(TrackCommand::ToggleProcessingBypass {
+                track: lead,
+            }))
+            .unwrap();
+        assert!(editor.project().has_processing_bypass());
+        assert!(editor.project().track(lead).unwrap().processing_bypassed());
+        assert!(!editor.project().track(pad).unwrap().processing_bypassed());
+
+        editor
+            .execute(Command::from(TrackCommand::ToggleMainProcessingBypass))
+            .unwrap();
+        assert!(editor.project().main_processing_bypassed());
+
+        let snapshot = editor.project().snapshot();
+        assert_eq!(snapshot.processing_bypassed_tracks, vec![lead.value()]);
+        assert!(snapshot.main_processing_bypassed);
+        let restored = Project::from_snapshot(snapshot.clone()).unwrap();
+        assert!(restored.track(lead).unwrap().processing_bypassed());
+        assert!(!restored.track(pad).unwrap().processing_bypassed());
+        assert!(restored.main_processing_bypassed());
+
+        let mut duplicate = snapshot.clone();
+        duplicate.processing_bypassed_tracks.push(lead.value());
+        assert!(Project::from_snapshot(duplicate).is_err());
+
+        let mut missing = snapshot;
+        missing.processing_bypassed_tracks = vec![999_999];
+        assert!(Project::from_snapshot(missing).is_err());
+
+        // Undo/Redo restores both Main and track processing bypass states.
+        assert!(editor.undo());
+        assert!(!editor.project().main_processing_bypassed());
+        assert!(editor.project().track(lead).unwrap().processing_bypassed());
+        assert!(editor.undo());
+        assert!(!editor.project().has_processing_bypass());
+        assert!(editor.redo());
+        assert!(editor.project().track(lead).unwrap().processing_bypassed());
+        assert!(editor.redo());
+        assert!(editor.project().main_processing_bypassed());
     }
 }

@@ -254,11 +254,14 @@ impl PreparedSessionInventory {
                     .map_err(|_| {
                         crate::Invalid("track midi processor state is unsupported or malformed")
                     })?;
-                let bypass_automation =
-                    crate::device_automation::prepare_host_bypass_only(midi_device)?;
+                let bypass_automation = if track.processing_bypassed() {
+                    None
+                } else {
+                    crate::device_automation::prepare_host_bypass_only(midi_device)?
+                };
                 Some(PreparedTrackMidiProcessor {
                     identity,
-                    bypassed: midi_device.bypassed(),
+                    bypassed: midi_device.bypassed() || track.processing_bypassed(),
                     bypass_automation,
                     factory,
                 })

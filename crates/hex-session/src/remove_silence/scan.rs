@@ -462,6 +462,8 @@ pub(super) fn isolated_single_clip_project(
         device_chain_out_sections: Vec::new(),
         group_track_limits: Vec::new(),
         solo_locked_tracks: Vec::new(),
+        processing_bypassed_tracks: Vec::new(),
+        main_processing_bypassed: false,
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         audio_feeds: Vec::new(),

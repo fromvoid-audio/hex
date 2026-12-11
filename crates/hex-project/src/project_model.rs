@@ -49,6 +49,9 @@ pub struct Project {
     pub(crate) main_devices: CowContent<Vec<Device>>,
     /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
     pub(crate) main_out_device_count: usize,
+    /// When true, all devices on the Main track are bypassed while preserving
+    /// each device's individual bypass switch for dry master auditioning.
+    pub(crate) main_processing_bypassed: bool,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: Arc<MeterMap>,
     /// Assets whose media was missing when the project opened. This is runtime
@@ -88,6 +91,7 @@ impl Project {
             target_gain_db: None,
             main_devices: CowContent::default(),
             main_out_device_count: 0,
+            main_processing_bypassed: false,
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: Arc::new(MeterMap::common_time()),
             offline_assets: Default::default(),
@@ -127,6 +131,7 @@ impl Project {
             target_gain_db,
             main_devices,
             main_out_device_count,
+            main_processing_bypassed,
             tempo_map,
             meter_map,
             offline_assets,
@@ -153,6 +158,7 @@ impl Project {
             && loop_region == &other.loop_region
             && main_devices == &other.main_devices
             && main_out_device_count == &other.main_out_device_count
+            && main_processing_bypassed == &other.main_processing_bypassed
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && tempo_map == &other.tempo_map
@@ -329,6 +335,16 @@ impl Project {
     /// True when any track carries a locked solo.
     pub fn has_solo_locked_tracks(&self) -> bool {
         self.tracks.iter().any(|t| t.solo_locked())
+    }
+
+    /// True when all devices on the Main track are bypassed for dry auditioning.
+    pub fn main_processing_bypassed(&self) -> bool {
+        self.main_processing_bypassed
+    }
+
+    /// True when any track or the Main track has processing bypassed.
+    pub fn has_processing_bypass(&self) -> bool {
+        self.main_processing_bypassed || self.tracks.iter().any(|t| t.processing_bypassed())
     }
 
     /// True when any track, return track, or Main chain holds at least one `out` device.

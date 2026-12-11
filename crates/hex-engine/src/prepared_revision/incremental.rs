@@ -197,12 +197,28 @@ fn classify_delta(
         if old_track.midi_clips() != new_track.midi_clips() {
             midi_changed_tracks.push(index);
         }
-        if old_track.devices() != new_track.devices()
+        let processing_bypass_changed =
+            old_track.processing_bypassed() != new_track.processing_bypassed();
+        if processing_bypass_changed {
+            let has_source_post_effects = project.native_sources().iter().any(|source| {
+                source.receiver() == Some(new_track.id())
+                    && !source.post_instrument_effects().is_empty()
+            });
+            if new_track.is_frozen()
+                || new_track.midi_processor().is_some()
+                || has_source_post_effects
+                || !chain_supports_incremental_bypass_toggle(new_track.devices())
+            {
+                return None;
+            }
+        }
+        if (old_track.devices() != new_track.devices() || processing_bypass_changed)
             && (new_track.is_frozen()
-                || !native_effect_states_or_automation_changed(
-                    old_track.devices(),
-                    new_track.devices(),
-                )
+                || (old_track.devices() != new_track.devices()
+                    && !native_effect_states_or_automation_changed(
+                        old_track.devices(),
+                        new_track.devices(),
+                    ))
                 || effect_target
                     .replace(EffectChainTarget::Track(index))
                     .is_some())
@@ -234,11 +250,20 @@ fn classify_delta(
         }
     }
 
-    if previous.main_devices() != project.main_devices()
-        && (!native_effect_states_or_automation_changed(
-            previous.main_devices(),
-            project.main_devices(),
-        ) || effect_target.replace(EffectChainTarget::Main).is_some())
+    let main_processing_bypass_changed =
+        previous.main_processing_bypassed() != project.main_processing_bypassed();
+    if main_processing_bypass_changed
+        && !chain_supports_incremental_bypass_toggle(project.main_devices())
+    {
+        return None;
+    }
+    if (previous.main_devices() != project.main_devices() || main_processing_bypass_changed)
+        && ((previous.main_devices() != project.main_devices()
+            && !native_effect_states_or_automation_changed(
+                previous.main_devices(),
+                project.main_devices(),
+            ))
+            || effect_target.replace(EffectChainTarget::Main).is_some())
     {
         return None;
     }
@@ -255,6 +280,18 @@ fn classify_delta(
         (false, false, Some(target)) => Some(IncrementalDelta::SingleEffectChain(target)),
         _ => None,
     }
+}
+
+/// True when a chain contains only asset-free native devices so toggling
+/// track/Main processing bypass can recompile that single chain incrementally
+/// using `EMPTY_DEVICE_RESOURCES`.
+fn chain_supports_incremental_bypass_toggle(devices: &[Device]) -> bool {
+    devices.iter().all(|device| {
+        !matches!(
+            device.state().type_id(),
+            VST3_DEVICE_TYPE_ID | CLAP_DEVICE_TYPE_ID
+        ) && device.state().asset_references().is_empty()
+    })
 }
 
 /// True when two effect chains have identical topology, IDs, parents, types,
