@@ -240,6 +240,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
                 "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection",
             ),
         ),
+        KeyBinding::new(
+            "shift-v",
+            PasteBounce,
+            Some(
+                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection",
+            ),
+        ),
         KeyBinding::new("alt-left", PanTimelineLeft, Some("hex_editor")),
         KeyBinding::new("alt-right", PanTimelineRight, Some("hex_editor")),
         KeyBinding::new("cmd-q", Quit, None),

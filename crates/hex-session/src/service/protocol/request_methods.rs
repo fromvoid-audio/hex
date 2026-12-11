@@ -131,6 +131,7 @@ impl Request {
                 | Request::Export(_)
                 | Request::ExportRange { .. }
                 | Request::BounceArrangement { .. }
+                | Request::PasteBounce { .. }
                 | Request::ConvertClip { .. }
                 | Request::RemoveClipSilence { .. }
                 | Request::TuningLibrary {

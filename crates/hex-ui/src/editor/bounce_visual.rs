@@ -234,7 +234,9 @@ impl BounceTargetDisplay {
                     }),
                 })
             }
-            BounceTarget::Track(_) | BounceTarget::Tracks(_) => None,
+            BounceTarget::Track(_)
+            | BounceTarget::Tracks(_)
+            | BounceTarget::PasteClipboard { .. } => None,
         }
     }
 }

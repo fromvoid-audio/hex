@@ -127,6 +127,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::ImportToSession { .. }
         | Request::ChangeProjectSampleRate { .. }
         | Request::BounceArrangement { .. }
+        | Request::PasteBounce { .. }
         | Request::ConvertClip { .. }
         | Request::RemoveClipSilence { .. } => true,
 
@@ -468,6 +469,11 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::BounceArrangement {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::PasteBounce {
             project_generation,
             revision,
             ..

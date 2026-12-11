@@ -52,6 +52,37 @@ pub enum BounceMergeSource {
         start: u64,
     },
 }
+/// Captured Arrangement clipboard material rendered into one stereo bounced
+/// audio clip and pasted onto an existing ordinary target track (`Shift+V`).
+#[derive(Clone, Debug)]
+pub enum BouncePasteSource {
+    Clips(std::sync::Arc<crate::ClipClipboard>),
+    Range(std::sync::Arc<crate::RangeClipboard>),
+}
+impl BouncePasteSource {
+    pub fn source_tracks(&self) -> &[TrackId] {
+        match self {
+            Self::Clips(clipboard) => clipboard.source_tracks(),
+            Self::Range(clipboard) => clipboard.source_tracks(),
+        }
+    }
+    pub fn bounce_span(&self, project: &Project, start: u64) -> Result<u64, Invalid> {
+        match self {
+            Self::Clips(clipboard) => clipboard.bounce_span(project, start),
+            Self::Range(clipboard) => clipboard.bounce_span(project, start),
+        }
+    }
+    pub fn materialize_for_bounce(
+        &self,
+        isolated: &mut Project,
+        start: u64,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Clips(clipboard) => clipboard.materialize_for_bounce(isolated, start),
+            Self::Range(clipboard) => clipboard.materialize_for_bounce(isolated, start),
+        }
+    }
+}
 /// Stable output identity; Console cycles refer to the rendered file's frames,
 /// not to the original source clock. Outputs are adopted in captured plan order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +143,16 @@ pub enum BounceTarget {
         source: BounceMergeSource,
         target: TrackId,
     },
+    /// Render captured Arrangement clipboard material through its source
+    /// track(s) (merging multi-track sources into one stereo WAV) and paste
+    /// the bounced audio clip onto an existing ordinary target track at
+    /// `start`, overwriting `[start, start + span)` while keeping the target
+    /// track's devices, mixer, automation, and exterior clips intact.
+    PasteClipboard {
+        source: BouncePasteSource,
+        track: TrackId,
+        start: u64,
+    },
 }
 impl BounceTarget {
     pub fn is_audio_group(&self) -> bool {
@@ -128,11 +169,23 @@ impl BounceTarget {
     pub fn is_merge_into(&self) -> bool {
         matches!(self, Self::MergeInto { .. })
     }
-    /// Clip, whole-track, and merge-into bakes include releases; ranges and grouping do not.
+    /// True for clipboard paste-bounce onto an existing track (`Shift+V`).
+    pub fn is_paste_clipboard(&self) -> bool {
+        matches!(self, Self::PasteClipboard { .. })
+    }
+    /// Clip, whole-track, merge-into, and clip-clipboard paste bakes include
+    /// releases; explicit ranges and grouping do not.
     pub fn includes_tails(&self) -> bool {
         matches!(
             self,
-            Self::Clips(_) | Self::Track(_) | Self::Tracks(_) | Self::MergeInto { .. }
+            Self::Clips(_)
+                | Self::Track(_)
+                | Self::Tracks(_)
+                | Self::MergeInto { .. }
+                | Self::PasteClipboard {
+                    source: BouncePasteSource::Clips(_),
+                    ..
+                }
         )
     }
     /// True for single- or multi-track whole-track in-place bakes.

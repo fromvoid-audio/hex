@@ -50,7 +50,7 @@ impl PendingBounceDrop {
 }
 
 impl EditorView {
-    fn active_bounce_busy_error(&self) -> Option<&'static str> {
+    pub(super) fn active_bounce_busy_error(&self) -> Option<&'static str> {
         self.persistence.bounce_control.as_ref().map(|control| {
             if control.is_cancelled() {
                 "wait for bounce cancellation to finish"

@@ -641,6 +641,16 @@ pub enum Request {
         track: hex_project::TrackId,
         frame: u64,
     },
+    /// Render the worker clipboard through its source track(s) into one stereo
+    /// bounced audio clip and paste it onto `track` at `frame` (`Shift+V`),
+    /// overwriting `[frame, frame + span)` while keeping `track`'s devices live.
+    PasteBounce {
+        project_generation: u64,
+        revision: u64,
+        track: hex_project::TrackId,
+        frame: u64,
+        control: hex_export::ExportControl,
+    },
     /// Paste the worker clipboard at the live playhead (`'v'`). When playing in
     /// `DocumentAudioMode::Resident`, `audition_timing` arms live onset audition
     /// on the newly pasted resident audio clip so worker latency, backward grid

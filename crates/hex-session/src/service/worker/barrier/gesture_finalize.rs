@@ -85,6 +85,12 @@ impl WorkerLoop {
                 revision: captured_revision,
                 control,
                 ..
+            }
+            | Request::PasteBounce {
+                project_generation: captured,
+                revision: captured_revision,
+                control,
+                ..
             } => {
                 if *captured != project_generation
                     || *captured_revision != revision

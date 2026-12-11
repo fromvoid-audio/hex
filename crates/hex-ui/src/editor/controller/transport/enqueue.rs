@@ -176,6 +176,7 @@ impl EditorView {
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::BounceArrangement { .. }
+                | Request::PasteBounce { .. }
                 | Request::ConvertClip { .. }
                 | Request::RemoveClipSilence { .. }
                 | Request::Undo
@@ -648,6 +649,7 @@ impl EditorView {
                 | Request::Edit(_)
                 | Request::ChangeProjectSampleRate { .. }
                 | Request::BounceArrangement { .. }
+                | Request::PasteBounce { .. }
                 | Request::ConvertClip { .. }
                 | Request::RemoveClipSilence { .. }
                 | Request::Undo

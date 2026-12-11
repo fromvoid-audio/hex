@@ -641,6 +641,14 @@ impl Project {
             }
             return Ok(());
         }
+        if matches!(target, BounceTarget::PasteClipboard { .. }) {
+            if in_place || adoption != BounceAdoption::NewTracks {
+                return Err(Invalid(
+                    "paste bounce places bounced audio onto the target track",
+                ));
+            }
+            return Ok(());
+        }
         match adoption {
             BounceAdoption::NewTracks => Ok(()),
             BounceAdoption::NewTracksMutingSources
@@ -756,6 +764,45 @@ impl Project {
             }
             return crate::clip_consolidate::render::plan_consolidate(self, clips, range.as_ref());
         }
+        if let BounceTarget::PasteClipboard {
+            source,
+            track,
+            start,
+        } = target
+        {
+            if in_place {
+                return Err(Invalid(
+                    "paste bounce places bounced audio onto the target track",
+                ));
+            }
+            let owner = self
+                .track(*track)
+                .ok_or(Invalid("paste target track no longer exists"))?;
+            if owner.is_group() {
+                return Err(Invalid("paste bounce requires an ordinary track"));
+            }
+            let span = source.bounce_span(self, *start)?;
+            if span > MAX_ARRANGEMENT_BOUNCE_FRAMES {
+                return Err(Invalid("paste bounce exceeds its maximum frame length"));
+            }
+            let end = start
+                .checked_add(span)
+                .ok_or(Invalid("paste bounce end overflows"))?;
+            let surviving: BTreeSet<TrackId> = source
+                .source_tracks()
+                .iter()
+                .copied()
+                .filter(|id| self.track(*id).is_some())
+                .collect();
+            self.validate_bounce_incoming_routing(|id| surviving.contains(&id))?;
+            return Ok(vec![BounceTrack {
+                source: BounceSource::Arrangement,
+                track: *track,
+                start: *start,
+                end,
+                clips: Vec::new(),
+            }]);
+        }
         if let BounceTarget::MergeInto { source, target } = target {
             if !in_place {
                 return Err(Invalid("merge bounce bakes the target track in place"));
@@ -829,7 +876,8 @@ impl Project {
             | BounceTarget::AudioGroup { .. }
             | BounceTarget::Consolidate { .. }
             | BounceTarget::MergedRange { .. }
-            | BounceTarget::MergeInto { .. } => {
+            | BounceTarget::MergeInto { .. }
+            | BounceTarget::PasteClipboard { .. } => {
                 return Err(Invalid("special bounce plan was not resolved"));
             }
         };

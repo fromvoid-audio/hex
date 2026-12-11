@@ -23,6 +23,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::ArmGainRecording { .. }
         | Request::GainLane { .. }
         | Request::BounceArrangement { .. }
+        | Request::PasteBounce { .. }
         | Request::ConvertClip { .. }
         | Request::RemoveClipSilence { .. }
         | Request::EditArrangementSection { .. } => audio_clip_ops::handle(ctx, request),

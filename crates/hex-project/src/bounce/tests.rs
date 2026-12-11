@@ -4153,3 +4153,221 @@ fn merge_into_clips_and_range_plan_commit_bake_target_mute_sources_and_undo() {
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }
+
+#[test]
+fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_undoes_atomically() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::Asset(asset) = editor
+        .execute(Command::from(crate::ClipCommand::AddAsset {
+            path: "src.wav".into(),
+            sample_rate: 48_000,
+            frames: 800,
+        }))
+        .unwrap()
+    else {
+        panic!("asset");
+    };
+    let Created::Track(src_a) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "src a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("src_a");
+    };
+    let Created::Track(src_b) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "src b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("src_b");
+    };
+    let Created::Track(dest) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "dest".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("dest");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[src_b]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: dest,
+            before: None,
+            state: default_instrument_state().unwrap(),
+        }))
+        .unwrap();
+    let Created::Clip(clip_a) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: src_a,
+            asset,
+            start: 0,
+            duration: 200,
+            source_offset: 0,
+            source_length: 200,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("clip_a");
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: src_b,
+            asset,
+            start: 100,
+            duration: 200,
+            source_offset: 0,
+            source_length: 200,
+            looping: false,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: dest,
+            asset,
+            start: 0,
+            duration: 600,
+            source_offset: 0,
+            source_length: 600,
+            looping: false,
+        }))
+        .unwrap();
+
+    // 1. ClipClipboard paste-bounce: refuses group target, in_place, and muting adoption.
+    let clip_clipboard = std::sync::Arc::new(editor.project().capture_clips(&[clip_a]).unwrap());
+    let group_target = BounceTarget::PasteClipboard {
+        source: crate::BouncePasteSource::Clips(clip_clipboard.clone()),
+        track: group,
+        start: 200,
+    };
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&group_target, false)
+            .is_err()
+    );
+
+    let clips_target = BounceTarget::PasteClipboard {
+        source: crate::BouncePasteSource::Clips(clip_clipboard),
+        track: dest,
+        start: 200,
+    };
+    assert!(clips_target.includes_tails());
+    assert!(
+        editor
+            .project()
+            .validate_bounce_adoption(&clips_target, true, BounceAdoption::NewTracks)
+            .is_err()
+    );
+    assert!(
+        editor
+            .project()
+            .validate_bounce_adoption(&clips_target, false, BounceAdoption::NewTracksMutingSources,)
+            .is_err()
+    );
+
+    let before = editor.project().snapshot();
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&clips_target, false)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].track, dest);
+    assert_eq!((plan[0].start, plan[0].end), (200, 400));
+    let dest_device_id = editor.project().track(dest).unwrap().devices()[0].id();
+
+    let Created::Clip(pasted_clip) = editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: clips_target,
+            in_place: false,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 260, // 200 span + 60-frame release tail
+                path: "paste-bounce-clips.wav".into(),
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("expected Created::Clip");
+    };
+    let dest_after = editor.project().track(dest).unwrap();
+    assert_eq!(dest_after.devices().len(), 1);
+    assert_eq!(dest_after.devices()[0].id(), dest_device_id);
+    assert!(editor.project().clip(clip_a).unwrap().active());
+    let mut spans: Vec<(u64, u64)> = dest_after
+        .clips()
+        .iter()
+        .map(|c| (c.start(), c.duration()))
+        .collect();
+    spans.sort();
+    assert_eq!(
+        spans,
+        vec![(0, 200), (200, 200), (400, 200)],
+        "paste-bounce overwrites [200, 400) while keeping exterior segments and tail in asset"
+    );
+    let pasted = editor.project().clip(pasted_clip).unwrap();
+    assert_eq!((pasted.start(), pasted.duration()), (200, 200));
+    assert_eq!(
+        editor.project().asset(pasted.asset()).unwrap().frames(),
+        260
+    );
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+    assert!(editor.redo());
+    assert_eq!(editor.project().track(dest).unwrap().clips().len(), 3);
+    assert!(editor.undo());
+
+    // 2. RangeClipboard paste-bounce across [src_a, src_b] [50, 250) pasted at start=100.
+    let range = TimeRange::new(vec![src_a, src_b], 50, 250).unwrap();
+    let range_clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
+    let range_target = BounceTarget::PasteClipboard {
+        source: crate::BouncePasteSource::Range(range_clipboard),
+        track: dest,
+        start: 100,
+    };
+    assert!(!range_target.includes_tails());
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&range_target, false)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].start, plan[0].end), (100, 300));
+    let Created::Clip(range_clip) = editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: range_target,
+            in_place: false,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 200,
+                path: "paste-bounce-range.wav".into(),
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("expected Created::Clip");
+    };
+    let dest_after_range = editor.project().track(dest).unwrap();
+    assert_eq!(dest_after_range.devices().len(), 1);
+    assert_eq!(dest_after_range.devices()[0].id(), dest_device_id);
+    assert_eq!(editor.project().clip(range_clip).unwrap().duration(), 200);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+}

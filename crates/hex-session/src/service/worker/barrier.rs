@@ -343,7 +343,9 @@ impl WorkerLoop {
             }));
         }
         let bounce_complete = match &request {
-            Request::BounceArrangement { control, .. } => Some(control.clone()),
+            Request::BounceArrangement { control, .. } | Request::PasteBounce { control, .. } => {
+                Some(control.clone())
+            }
             _ => None,
         };
         let rate_transition = match &request {

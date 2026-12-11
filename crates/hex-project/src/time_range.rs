@@ -107,6 +107,78 @@ impl RangeClipboard {
     pub fn contains_midi(&self) -> bool {
         !self.midi.is_empty()
     }
+    /// Original source tracks captured in this range clipboard.
+    pub fn source_tracks(&self) -> &[TrackId] {
+        &self.source_tracks
+    }
+    /// Validate clipboard compatibility with `project` and return its finite
+    /// rendered frame span for a paste-bounce at `start`.
+    pub fn bounce_span(&self, project: &Project, start: u64) -> Result<u64, Invalid> {
+        if self.duration == 0 || self.rows == 0 {
+            return Err(Invalid("time clipboard is empty"));
+        }
+        if self.clock.sample_rate() != project.sample_rate() {
+            return Err(Invalid("time clipboard belongs to another sample rate"));
+        }
+        for (id, expected) in &self.assets {
+            if project.asset(*id) != Some(expected) {
+                return Err(Invalid("copied media no longer matches the project"));
+            }
+        }
+        start
+            .checked_add(self.duration)
+            .ok_or(Invalid("paste bounce end overflow"))?;
+        for fragment in &self.midi {
+            let source_track = self
+                .source_tracks
+                .get(fragment.row)
+                .copied()
+                .ok_or(Invalid("copied midi source track no longer exists"))?;
+            if project.track(source_track).is_none() {
+                return Err(Invalid(
+                    "paste bounce refused · copied midi source track no longer exists",
+                ));
+            }
+        }
+        Ok(self.duration)
+    }
+    /// Materialize the captured range (audio clips, MIDI fragments, and
+    /// automation) onto its original source tracks inside an isolated bounce
+    /// project at `start`. Audio-only rows whose original track was deleted
+    /// render on a fresh dry unity track.
+    pub fn materialize_for_bounce(
+        &self,
+        isolated: &mut Project,
+        start: u64,
+    ) -> Result<(), Invalid> {
+        let _ = self.bounce_span(isolated, start)?;
+        let mut rows = Vec::with_capacity(self.rows);
+        for row in 0..self.rows {
+            let source_track = self.source_tracks.get(row).copied();
+            let target = match source_track {
+                Some(id) if isolated.track(id).is_some() => id,
+                _ => {
+                    if self.midi.iter().any(|fragment| fragment.row == row) {
+                        return Err(Invalid(
+                            "paste bounce refused · copied midi source track no longer exists",
+                        ));
+                    }
+                    let track = crate::edit::new_track(
+                        isolated,
+                        "clipboard".into(),
+                        crate::TrackKind::Ordinary,
+                        None,
+                    )?;
+                    let id = track.id();
+                    isolated.tracks.push(track);
+                    id
+                }
+            };
+            rows.push(target);
+        }
+        paste_rows_with_policy(isolated, self, &rows, start, AutomationPolicy::Follow)?;
+        Ok(())
+    }
 }
 #[derive(Debug, Clone)]
 struct MidiFragment {

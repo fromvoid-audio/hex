@@ -4,7 +4,7 @@ use super::*;
 use crate::editor::EditorMode;
 use gpui::{Context, Window};
 use hex_project::Command;
-use hex_session::service::Request;
+use hex_session::service::{ExportControl, Request};
 use std::sync::atomic::Ordering;
 
 impl EditorView {
@@ -59,7 +59,7 @@ impl EditorView {
         self.paste_or_insert_time_selection(true, window);
     }
 
-    pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+    fn paste_shortcut_allowed(&self, window: &Window, cx: &Context<Self>) -> bool {
         if self.recording.computer_keyboard.enabled
             || self.tracks.automation_view.enabled
             || self.tracks.name.is_editing()
@@ -81,10 +81,13 @@ impl EditorView {
         {
             return false;
         }
-        if self.midi_editor.focus.is_focused(window)
+        !(self.midi_editor.focus.is_focused(window)
             || self.audio_detail.focus.is_focused(window)
-            || !(self.focus.is_focused(window) || self.track_header_focused(window))
-        {
+            || !(self.focus.is_focused(window) || self.track_header_focused(window)))
+    }
+
+    pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+        if !self.paste_shortcut_allowed(window, cx) {
             return false;
         }
         if self.mode != EditorMode::Arrangement {
@@ -149,6 +152,98 @@ impl EditorView {
             frame,
             audition_timing,
         });
+        true
+    }
+
+    pub(in super::super) fn paste_bounce(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+        if !self.paste_shortcut_allowed(window, cx) {
+            return false;
+        }
+        if self.mode != EditorMode::Arrangement {
+            self.error = Some("paste bounce refused · select an arrangement track".into());
+            return true;
+        }
+        if let Some(error) = self.active_bounce_busy_error() {
+            self.error = Some(error.into());
+            return true;
+        }
+        if self.edit_pending()
+            || self.track_resize_active()
+            || self.track_reorder_active()
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.recording.audio.pending_commit_path.is_some()
+        {
+            self.error = Some("finish or cancel the current edit before bouncing".into());
+            return true;
+        }
+        let Some(state) = self.state.as_ref() else {
+            self.error = Some("paste bounce refused · no project".into());
+            return true;
+        };
+        let (track, frame) = if let Some((track, frame)) = self.time_selection_paste_target() {
+            (track, frame)
+        } else {
+            let Some(track) = self
+                .selected_track
+                .filter(|id| state.project.track(*id).is_some())
+            else {
+                self.error = Some("paste bounce refused · select an arrangement track".into());
+                return true;
+            };
+            let grid = match self.resolve_input_grid() {
+                Ok(grid) => grid,
+                Err(error) => {
+                    self.error = Some(error.into());
+                    return true;
+                }
+            };
+            let frame = match grid.snap_frame(state.project.tempo_map(), self.cursor_position()) {
+                Ok(frame) => frame,
+                Err(_) => {
+                    self.error = Some("paste bounce refused · cannot resolve input grid".into());
+                    return true;
+                }
+            };
+            (track, frame)
+        };
+        let Some(owner) = state.project.track(track) else {
+            self.error = Some("paste bounce refused · select an arrangement track".into());
+            return true;
+        };
+        if owner.is_group() {
+            self.error = Some("paste bounce requires an ordinary track".into());
+            return true;
+        }
+        let revision = state.revision;
+        let lock = super::super::bounce_lock::BounceLock::for_paste_target(
+            self.project_generation,
+            &state.project,
+            track,
+        );
+        let control = ExportControl::default();
+        self.error = None;
+        if self.enqueue(Request::PasteBounce {
+            project_generation: self.project_generation,
+            revision,
+            track,
+            frame,
+            control: control.clone(),
+        }) {
+            self.persistence.bounce_fraction = 0.0;
+            self.persistence.bounce_progress_revision = 0;
+            self.persistence.in_place_bounce = None;
+            self.persistence.bounce_target = None;
+            self.persistence.bounce_lock = Some(lock);
+            self.persistence.bounce_control = Some(control);
+            self.status = "bouncing pasted audio".into();
+        }
         true
     }
 
