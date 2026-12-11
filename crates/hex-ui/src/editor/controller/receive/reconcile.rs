@@ -388,6 +388,7 @@ impl EditorView {
                 self.reconcile_arrangement_focus();
             }
         } else if let Some(hex_project::Created::Track(track)) = event.created
+            && !self.tracks.name.is_editing()
             && clip_drop.as_ref().is_none_or(|(cursor, moved)| {
                 moved.is_none()
                     || cursor.track != track
@@ -430,6 +431,7 @@ impl EditorView {
             }
         } else if let Some(hex_project::Created::Tracks { first, last }) = event.created
             && !track_clipboard_handled
+            && !self.tracks.name.is_editing()
         {
             let ids: Vec<_> = self
                 .state
@@ -455,7 +457,9 @@ impl EditorView {
                     .reveal_created_tracks(&ids);
                 self.reconcile_arrangement_focus();
             }
-        } else if let Some(hex_project::Created::Clip(clip)) = event.created {
+        } else if let Some(hex_project::Created::Clip(clip)) = event.created
+            && !self.tracks.name.is_editing()
+        {
             let track = self.state.as_ref().and_then(|state| {
                 state
                     .project
@@ -477,7 +481,9 @@ impl EditorView {
                 self.midi_editor.hit_cycle = None;
                 self.midi_editor.selection.clear();
             }
-        } else if let Some(hex_project::Created::SessionClip(clip)) = event.created {
+        } else if let Some(hex_project::Created::SessionClip(clip)) = event.created
+            && !self.tracks.name.is_editing()
+        {
             let owner = self.state.as_ref().and_then(|state| {
                 state.project.session_cells().iter().find_map(|cell| {
                     let is_midi = matches!(
