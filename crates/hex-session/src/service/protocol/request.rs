@@ -684,6 +684,11 @@ pub enum Request {
         project_generation: u64,
         path: PathBuf,
     },
+    /// Save the current project as Hex's default template without rebinding the
+    /// active document path or clearing its unsaved state.
+    SaveDefaultTemplate,
+    /// Remove the saved default template so future new projects start blank.
+    ResetDefaultTemplate,
     RestorePlayback {
         generation: u64,
     },

@@ -131,6 +131,7 @@ impl WorkerLoop {
                     | Request::SaveCommittedParameterCopy { .. }
                     | Request::SaveCurrent
                     | Request::SaveCurrentWithFormatUpgrade { .. }
+                    | Request::SaveDefaultTemplate
                     | Request::Export(_)
                     | Request::ExportRange { .. }
                     | Request::NewWithAudioMode { .. }
@@ -359,6 +360,8 @@ impl WorkerLoop {
                 | Request::RestartRecovery(..)
                 | Request::SaveCurrent
                 | Request::SaveCurrentWithFormatUpgrade { .. }
+                | Request::SaveDefaultTemplate
+                | Request::ResetDefaultTemplate
                 | Request::SaveCommittedParameterCopy { .. }
                 | Request::SaveNew(..)
                 | Request::SaveProjectAs { .. }

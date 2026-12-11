@@ -121,6 +121,7 @@ impl Request {
                 | Request::SaveProjectAs { .. }
                 | Request::SaveCurrent
                 | Request::SaveCurrentWithFormatUpgrade { .. }
+                | Request::SaveDefaultTemplate
                 | Request::SaveDevicePreset { .. }
                 | Request::SaveDeviceDefault { .. }
                 | Request::SaveDeviceUnitPreset { .. }

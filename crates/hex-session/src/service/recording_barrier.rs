@@ -97,6 +97,7 @@ impl State {
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCurrent
                     | Request::SaveCurrentWithFormatUpgrade { .. }
+                    | Request::SaveDefaultTemplate
                     | Request::Undo
                     | Request::Redo
                     | Request::Export(_)

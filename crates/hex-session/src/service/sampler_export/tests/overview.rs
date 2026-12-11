@@ -14,6 +14,7 @@ fn actual_worker_old_view_survives_new_open_remains_charged_until_last_reference
             history_capacity: 16,
             max_resident_frames: 1024,
             recovery: None,
+            default_template: None,
             exporter: canonical_exporter(),
             audio: None,
             native: Some(reservation()),

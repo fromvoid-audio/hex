@@ -13,6 +13,11 @@ pub(in crate::service) fn read_source(
             let document = DocumentHandle::bound(absolute_document_path(path)?, token, &project);
             (project, path, Some(document))
         }
+        ProjectSource::Template(path) => {
+            let (project, _token) =
+                hex_storage::load_with_token(path).map_err(|e| e.to_string())?;
+            (project, path, None)
+        }
         ProjectSource::Journal(path) => (
             hex_storage::load_journal(path).map_err(|e| e.to_string())?,
             path,
@@ -116,7 +121,8 @@ pub(in crate::service) fn open_source_with_file_backing(
     options: OpenSourceOptions<'_>,
 ) -> Result<OpenCandidate, String> {
     let (mut project, project_dir, document) = read_source(source)?;
-    let dirty = document.is_none() || !relinks.is_empty();
+    let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
+        || !relinks.is_empty();
     if !relinks.is_empty() {
         if relinks.keys().any(|id| project.asset(*id).is_none()) {
             return Err("relink refers to an unknown asset".into());

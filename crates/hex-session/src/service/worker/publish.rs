@@ -127,6 +127,9 @@ fn apply_outcome_payload(
             event.save_correlation = save_correlation;
             event.save_confirmation_required = confirmation_required;
         }
+        OutcomePayload::Document(DocumentOutcome::DefaultTemplate { exists }) => {
+            event.default_template_exists = Some(exists);
+        }
         OutcomePayload::Document(
             DocumentOutcome::ExportJob(_) | DocumentOutcome::ExportCompletion(_),
         ) => {}

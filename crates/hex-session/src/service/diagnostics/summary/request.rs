@@ -746,6 +746,8 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("save_current_with_format_upgrade"; ["project_generation" => project_generation, "path_redacted_bytes" => path.as_os_str().len()]; omitted="")
         }
+        Request::SaveDefaultTemplate => describe!("save_default_template"; []; omitted=""),
+        Request::ResetDefaultTemplate => describe!("reset_default_template"; []; omitted=""),
         Request::RestorePlayback { generation } => {
             describe!("restore_playback"; ["generation" => generation]; omitted="")
         }

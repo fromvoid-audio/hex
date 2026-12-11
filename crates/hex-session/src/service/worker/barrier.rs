@@ -24,6 +24,7 @@ fn requires_recovery_flush(request: &Request, session: &Session) -> bool {
         | Request::SaveProjectAs { .. }
         | Request::SaveCurrent
         | Request::SaveCurrentWithFormatUpgrade { .. }
+        | Request::SaveDefaultTemplate
         | Request::RestartRecovery(_) => true,
         other => other.is_project_open() || is_rate_replacement(other, session),
     }
@@ -104,6 +105,7 @@ impl WorkerLoop {
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCurrent
                     | Request::SaveCurrentWithFormatUpgrade { .. }
+                    | Request::SaveDefaultTemplate
                     | Request::Undo
                     | Request::Redo
                     | Request::Export(_)

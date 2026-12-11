@@ -4,8 +4,8 @@ use super::super::{
     CancelDragOrStop, EditorView, ImportAudio, NewProject, NewStreamingProject,
     OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
     OpenStreamingProject, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
-    RecoverUntitledProject, Redo, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop,
-    ToggleMetronome, ToggleMidiDrawMode, TogglePlay, Undo,
+    RecoverUntitledProject, Redo, ResetDefaultTemplate, SaveAsDefaultTemplate, SaveAsProject,
+    SaveProject, SelectAllMidiNotes, Stop, ToggleMetronome, ToggleMidiDrawMode, TogglePlay, Undo,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -374,6 +374,14 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &SaveAsProject, _, cx| {
             view.save_as_dialog(cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &SaveAsDefaultTemplate, _, cx| {
+            view.save_as_default_template(cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ResetDefaultTemplate, _, cx| {
+            view.reset_default_template(cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &Undo, _, cx| {

@@ -243,6 +243,9 @@ impl EditorView {
         if event.save_complete {
             self.persistence.saving_project = false;
         }
+        if let Some(exists) = event.default_template_exists {
+            self.persistence.default_template_exists = exists;
+        }
         if event.request_complete && !event.plugin_parameter_observation {
             self.worker_requests_pending = self.worker_requests_pending.saturating_sub(1);
             self.complete_direct_capture(

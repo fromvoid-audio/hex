@@ -98,6 +98,57 @@ impl EditorView {
         }
     }
 
+    fn default_template_dialog_blocked(&self) -> bool {
+        self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.saving_project
+            || self.persistence.save_dialog_open
+            || self.persistence.project_open.busy()
+            || self.persistence.pending_open_path.is_some()
+    }
+
+    pub(super) fn save_as_default_template(&mut self, cx: &mut Context<Self>) {
+        if !super::device_panel::finalize_controls(self, cx) {
+            return;
+        }
+        if self.state.is_none() {
+            self.error = Some("project is still loading".into());
+            return;
+        }
+        if self.default_template_dialog_blocked() {
+            self.error =
+                Some("finish the current dialog before saving the default template".into());
+            return;
+        }
+        if self.any_recording_blocks_edits() {
+            self.error = Some("finish recording before saving the default template".into());
+            return;
+        }
+        if self.enqueue_device_barrier(Request::SaveDefaultTemplate) {
+            self.status = "saving default template".into();
+            self.error = None;
+        }
+    }
+
+    pub(super) fn reset_default_template(&mut self, cx: &mut Context<Self>) {
+        if !super::device_panel::finalize_controls(self, cx) {
+            return;
+        }
+        if self.default_template_dialog_blocked() {
+            self.error =
+                Some("finish the current dialog before resetting the default template".into());
+            return;
+        }
+        if self.any_recording_blocks_edits() {
+            self.error = Some("finish recording before resetting the default template".into());
+            return;
+        }
+        if self.enqueue(Request::ResetDefaultTemplate) {
+            self.status = "resetting default template".into();
+            self.error = None;
+        }
+    }
+
     pub(super) fn queue_save_confirmation(&mut self) {
         if let Some(path) = self
             .state

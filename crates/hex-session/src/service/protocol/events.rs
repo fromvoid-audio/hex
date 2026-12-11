@@ -120,6 +120,9 @@ pub struct Event {
     pub tuning_gesture_request: bool,
     pub active_tuning_gesture: Option<TuningGestureSnapshot>,
     pub tuning_library: Option<TuningLibraryResult>,
+    /// Current availability of a saved default project template, emitted on
+    /// startup and after `SaveDefaultTemplate` / `ResetDefaultTemplate`.
+    pub default_template_exists: Option<bool>,
 }
 
 /// Best-effort display observation after a track mute or solo edit commits and before its

@@ -1257,6 +1257,7 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
             tuning_gesture_request: false,
             active_tuning_gesture: None,
             tuning_library: None,
+            default_template_exists: None,
         }
     };
     let (tx, rx) = mpsc::sync_channel(1);

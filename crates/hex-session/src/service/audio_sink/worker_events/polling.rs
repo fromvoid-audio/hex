@@ -114,6 +114,7 @@ impl WorkerEvents {
                 | Request::SaveProjectAs { .. }
                 | Request::SaveCurrent
                 | Request::SaveCurrentWithFormatUpgrade { .. }
+                | Request::SaveDefaultTemplate
                 | Request::QueryPluginParameters(_)
                 | Request::ContinuePluginParameters
                 | Request::QueryPluginParameterConversion(_)

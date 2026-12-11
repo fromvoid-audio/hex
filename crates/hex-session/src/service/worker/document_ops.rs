@@ -4,6 +4,7 @@ use super::*;
 use std::ops::ControlFlow;
 
 mod committed_copy;
+pub(in crate::service) mod default_template;
 mod lifecycle;
 mod open_project;
 mod save;
@@ -47,6 +48,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::SaveCurrentWithFormatUpgrade { .. }
         | Request::Export(_)
         | Request::ExportRange { .. } => save::handle(ctx, request),
+        Request::SaveDefaultTemplate | Request::ResetDefaultTemplate => {
+            default_template::handle(ctx, request)
+        }
         _ => {
             ctx.outcome.error = Some("unexpected worker dispatch route".into());
             ControlFlow::Continue(())
