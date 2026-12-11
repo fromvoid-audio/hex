@@ -857,4 +857,146 @@ mod tests {
                 .is_empty()
         );
     }
+
+    #[test]
+    fn merge_into_same_track_copies_and_sums_sections_with_exact_pcm_for_clips_and_range() {
+        let dir = TempDir::new();
+        let mut session = Session::new(8_000, 16, 40_000).unwrap();
+        let track = add_audio_track(&mut session, &dir.0, "sec1", 0, [0.25, -0.10], 100);
+        let clip1 = session.project().track(track).unwrap().clips()[0].id();
+        let sec2_path = dir.0.join("sec2.wav");
+        write_wav(&sec2_path, 8_000, &vec![[0.15, 0.20]; 100]);
+        let decoded_sec2 =
+            hex_media::decode_wav_file(&sec2_path, hex_media::Limits::new(64_000, 4_000)).unwrap();
+        session
+            .import_prepared_audio_clip_revision(
+                PreparedImport::new(decoded_sec2).unwrap(),
+                track,
+                200,
+                None,
+            )
+            .unwrap();
+        session
+            .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility_gain_db(6.0),
+            }))
+            .unwrap();
+        session
+            .command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
+            .unwrap();
+
+        let gain = 10.0_f32.powf(6.0 / 20.0);
+        let before = session.project().snapshot();
+
+        // 1. Same-track clip merge: drag clip1 [0, 100) onto frame 200 of the same track.
+        let clip_target = BounceTarget::MergeInto {
+            source: BounceMergeSource::Clips {
+                clips: vec![clip1],
+                anchor: clip1,
+                position: hex_project::ClipGroupPosition::Audio(200),
+            },
+            target: track,
+        };
+        let (Created::Clips { first, .. }, _) = session
+            .bounce_arrangement(
+                clip_target,
+                true,
+                &dir.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("expected same-track merged clip");
+        };
+        let baked = session.project().track(track).unwrap();
+        assert!(baked.devices().is_empty());
+        assert_eq!(baked.gain(), 0.5);
+        assert_eq!(baked.clips().len(), 1);
+        let clip = session.project().clip(first).unwrap();
+        assert!(clip.active());
+        assert_eq!((clip.start(), clip.duration()), (0, 300));
+        let wav = session.project().asset(clip.asset()).unwrap();
+        let decoded =
+            hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
+        let frames = decoded.audio().frames();
+        assert_eq!(frames.len(), 300);
+        // [0, 100): original section 1 preserved (copied).
+        for f in &frames[0..100] {
+            assert!((f[0] - 0.25 * gain).abs() < 1e-3, "sec1 L: {}", f[0]);
+            assert!((f[1] + 0.10 * gain).abs() < 1e-3, "sec1 R: {}", f[1]);
+        }
+        // [100, 200): untouched gap stays silent.
+        for f in &frames[100..200] {
+            assert!(f[0].abs() < 1e-5 && f[1].abs() < 1e-5, "gap: {f:?}");
+        }
+        // [200, 300): copied section 1 summed with section 2.
+        for f in &frames[200..300] {
+            assert!(
+                (f[0] - (0.25 + 0.15) * gain).abs() < 1e-3,
+                "sum L: {}",
+                f[0]
+            );
+            assert!(
+                (f[1] - (-0.10 + 0.20) * gain).abs() < 1e-3,
+                "sum R: {}",
+                f[1]
+            );
+        }
+
+        assert!(session.undo());
+        assert_eq!(session.project().snapshot().tracks, before.tracks);
+
+        // 2. Same-track time-range merge: drag [0, 100) onto frame 200 of the same track.
+        let range = TimeRange::new(vec![track], 0, 100).unwrap();
+        let range_target = BounceTarget::MergeInto {
+            source: BounceMergeSource::Range {
+                range,
+                expand_groups: true,
+                start: 200,
+            },
+            target: track,
+        };
+        let (Created::Clips { first, .. }, _) = session
+            .bounce_arrangement(
+                range_target,
+                true,
+                &dir.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("expected same-track range merged clip");
+        };
+        let baked_range = session.project().track(track).unwrap();
+        assert!(baked_range.devices().is_empty());
+        assert_eq!(baked_range.clips().len(), 1);
+        let range_clip = session.project().clip(first).unwrap();
+        assert!(
+            range_clip.active(),
+            "same-track range merge must keep the baked clip active across [0, 100)"
+        );
+        assert_eq!((range_clip.start(), range_clip.duration()), (0, 300));
+        let wav = session.project().asset(range_clip.asset()).unwrap();
+        let decoded =
+            hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
+        let frames = decoded.audio().frames();
+        assert_eq!(frames.len(), 300);
+        for f in &frames[0..100] {
+            assert!((f[0] - 0.25 * gain).abs() < 1e-3);
+            assert!((f[1] + 0.10 * gain).abs() < 1e-3);
+        }
+        for f in &frames[200..300] {
+            assert!((f[0] - (0.25 + 0.15) * gain).abs() < 1e-3);
+            assert!((f[1] - (-0.10 + 0.20) * gain).abs() < 1e-3);
+        }
+        assert!(session.undo());
+        assert_eq!(session.project().snapshot().tracks, before.tracks);
+    }
 }

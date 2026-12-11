@@ -138,7 +138,9 @@ pub enum BounceTarget {
     /// Arrangement material, bakes the target track in place (removing its
     /// devices, instrument, MIDI processor, and freeze, and baking any Console
     /// cells), keeps the target track's live mixer, sends, automation, and
-    /// parent group, and mutes the dragged sources in one atomic history step.
+    /// parent group, and mutes dragged sources from other tracks while keeping
+    /// same-track sources copied in their original position in one atomic
+    /// history step.
     MergeInto {
         source: BounceMergeSource,
         target: TrackId,

@@ -387,6 +387,11 @@ impl Project {
             return Err(Invalid("merge bounce requires an ordinary target track"));
         }
         self.validate_ordinary_whole_track(target, target_track)?;
+        let TrackArrangementExtent {
+            span: target_span,
+            clips: target_clips,
+        } = self.ordinary_track_arrangement_extent(target_track)?;
+        let target_clip_ids: BTreeSet<ClipId> = target_clips.iter().copied().collect();
         let (source_start, source_end, source_shifted_start, source_tracks) = match source {
             BounceMergeSource::Clips {
                 clips,
@@ -449,11 +454,6 @@ impl Project {
                 }
                 let anchor_start =
                     anchor_start.ok_or(Invalid("merge bounce anchor no longer exists"))?;
-                if source_tracks.contains(&target) {
-                    return Err(Invalid(
-                        "merge bounce target must be a different track from the dragged sources",
-                    ));
-                }
                 let drop_start = match *position {
                     crate::ClipGroupPosition::Audio(frame) => frame,
                     crate::ClipGroupPosition::Midi(beat) => self.tempo_map().beat_to_frame(beat)?,
@@ -484,7 +484,14 @@ impl Project {
                         }
                     }
                 }
-                self.validate_frozen_bounce_mutes(&BounceTarget::Clips(clips.clone()))?;
+                let external_clips: Vec<ClipId> = clips
+                    .iter()
+                    .copied()
+                    .filter(|id| !target_clip_ids.contains(id))
+                    .collect();
+                if !external_clips.is_empty() {
+                    self.validate_frozen_bounce_mutes(&BounceTarget::Clips(external_clips))?;
+                }
                 (
                     source_start,
                     source_end,
@@ -505,11 +512,6 @@ impl Project {
                     .ok_or(Invalid("merge bounce end overflows"))?;
                 let expanded = self.merged_bounce_tracks(range, *expand_groups)?;
                 let tracks = expanded.tracks();
-                if tracks.contains(&target) {
-                    return Err(Invalid(
-                        "merge bounce target must be a different track from the dragged sources",
-                    ));
-                }
                 self.validate_bounce_incoming_routing(|id| tracks.contains(&id))?;
                 for &id in tracks {
                     let track = self.track(id).ok_or(Invalid("bounce track changed"))?;
@@ -541,17 +543,19 @@ impl Project {
                         ));
                     }
                 }
-                self.validate_frozen_bounce_mutes(&BounceTarget::MergedRange {
-                    range: range.clone(),
-                    expand_groups: *expand_groups,
-                })?;
+                let external_tracks: Vec<TrackId> =
+                    tracks.iter().copied().filter(|&id| id != target).collect();
+                if !external_tracks.is_empty() {
+                    let external_range =
+                        TimeRange::new(external_tracks, range.start(), range.end())?;
+                    self.validate_frozen_bounce_mutes(&BounceTarget::MergedRange {
+                        range: external_range,
+                        expand_groups: false,
+                    })?;
+                }
                 (range.start(), range.end(), *start, tracks.to_vec())
             }
         };
-        let TrackArrangementExtent {
-            span: target_span,
-            clips: target_clips,
-        } = self.ordinary_track_arrangement_extent(target_track)?;
         let source_shifted_end = source_shifted_start
             .checked_add(source_end - source_start)
             .ok_or(Invalid("merge bounce end overflows"))?;
