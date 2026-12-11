@@ -892,6 +892,139 @@ static void check_plugin_cannot_steal_transport_space() {
     view->release();
 }
 
+@interface HexFixturePopupWindow : NSWindow {
+@public
+    int order_front_calls;
+}
+@end
+@implementation HexFixturePopupWindow
+- (void)orderFront:(id)sender {
+    ++order_front_calls;
+    [super orderFront:sender];
+}
+@end
+
+static void check_plugin_popup_elevation() {
+    class PopupHostView final : public IPlugView {
+        std::atomic<uint32> refs{1};
+    public:
+        NSWindow* host_window=nil;
+        tresult PLUGIN_API queryInterface(const TUID,void** out) override {
+            if(out) *out=nullptr;
+            return kNoInterface;
+        }
+        uint32 PLUGIN_API addRef() override { return ++refs; }
+        uint32 PLUGIN_API release() override {
+            const auto left=--refs;
+            if(!left) delete this;
+            return left;
+        }
+        tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+            return type && !std::strcmp(type,kPlatformTypeNSView)?kResultOk:kResultFalse;
+        }
+        tresult PLUGIN_API attached(void* parent,FIDString) override {
+            host_window=[static_cast<NSView*>(parent) window];
+            return kResultOk;
+        }
+        tresult PLUGIN_API removed() override { return kResultOk; }
+        tresult PLUGIN_API onWheel(float) override { return kNotImplemented; }
+        tresult PLUGIN_API onKeyDown(char16,int16,int16) override { return kResultFalse; }
+        tresult PLUGIN_API onKeyUp(char16,int16,int16) override { return kResultFalse; }
+        tresult PLUGIN_API getSize(ViewRect* rect) override {
+            if(!rect) return kInvalidArgument;
+            *rect=ViewRect(0,0,320,200);
+            return kResultOk;
+        }
+        tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+        tresult PLUGIN_API setFrame(IPlugFrame*) override { return kResultOk; }
+        tresult PLUGIN_API canResize() override { return kResultFalse; }
+        tresult PLUGIN_API checkSizeConstraint(ViewRect*) override { return kResultFalse; }
+        tresult PLUGIN_API onSize(ViewRect*) override { return kResultOk; }
+    };
+
+    EditorWindow editor(0);
+    auto* view=new PopupHostView();
+    view->addRef();
+    const auto opened=editor.open(view,false);
+    assert(opened && *opened==EditorState::Open);
+    assert(view->host_window!=nil && [view->host_window isKindOfClass:[HexVSTEditorPanel class]]);
+    auto* panel=static_cast<HexVSTEditorPanel*>(view->host_window);
+    auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
+    assert(app->editor_panel==panel);
+    assert([panel level]==NSFloatingWindowLevel);
+    assert(!has_visible_plugin_popup(panel));
+
+    // 1. Borderless popup created at NSNormalWindowLevel (0) is raised above the floating panel.
+    auto* normal_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(20,20,160,120)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [normal_popup setLevel:NSNormalWindowLevel];
+    [normal_popup orderFrontRegardless];
+    assert([normal_popup isVisible] && normal_popup->order_front_calls==0);
+    assert(has_visible_plugin_popup(panel));
+    assert(editor.pump(false,[] {}));
+    assert([normal_popup level]==NSPopUpMenuWindowLevel);
+    assert(normal_popup->order_front_calls==1);
+
+    // 2. Borderless popup created at NSFloatingWindowLevel (3, JUCE always-on-top style)
+    // is elevated to NSPopUpMenuWindowLevel without reordering an already-elevated parent menu.
+    auto* submenu_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(180,20,140,90)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [submenu_popup setLevel:NSFloatingWindowLevel];
+    [submenu_popup orderFrontRegardless];
+    assert(submenu_popup->order_front_calls==0);
+    // Simulate a nested modal loop polling nextEventMatchingMask:.
+    (void)[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
+                                inMode:NSDefaultRunLoopMode dequeue:YES];
+    assert([submenu_popup level]==NSPopUpMenuWindowLevel);
+    assert(submenu_popup->order_front_calls==1);
+    assert(normal_popup->order_front_calls==1);
+
+    // 3. Ordering the editor panel front keeps a newly shown popup elevated above it.
+    auto* late_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(40,40,120,80)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [late_popup setLevel:NSFloatingWindowLevel];
+    [late_popup orderFrontRegardless];
+    [panel orderFront:nil];
+    assert([late_popup level]==NSPopUpMenuWindowLevel);
+    assert(late_popup->order_front_calls==1);
+
+    // 4. Titled auxiliary dialogs below the floating panel are raised to panel_level + 1
+    // (above the panel, beneath popup menus), while hidden/tiny/NSSavePanel windows are untouched.
+    auto* aux_dialog=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(60,60,260,160)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable
+          backing:NSBackingStoreBuffered defer:NO];
+    [aux_dialog setLevel:NSNormalWindowLevel];
+    [aux_dialog orderFrontRegardless];
+    auto* hidden_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(10,10,100,80)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [hidden_popup setLevel:NSNormalWindowLevel];
+    auto* tiny_window=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(0,0,1,1)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [tiny_window setLevel:NSNormalWindowLevel];
+    [tiny_window orderFrontRegardless];
+    auto* save_panel=[NSSavePanel savePanel];
+    const auto save_level=[save_panel level];
+    elevate_plugin_popups(panel);
+    assert([aux_dialog level]==[panel level]+1 && [aux_dialog level]<NSPopUpMenuWindowLevel);
+    assert(aux_dialog->order_front_calls==1);
+    assert([hidden_popup level]==NSNormalWindowLevel && hidden_popup->order_front_calls==0);
+    assert([tiny_window level]==NSNormalWindowLevel && tiny_window->order_front_calls==0);
+    assert([save_panel level]==save_level);
+
+    [tiny_window orderOut:nil];[tiny_window release];
+    [hidden_popup release];
+    [aux_dialog orderOut:nil];[aux_dialog release];
+    [late_popup orderOut:nil];[late_popup release];
+    [submenu_popup orderOut:nil];[submenu_popup release];
+    [normal_popup orderOut:nil];[normal_popup release];
+    assert(!has_visible_plugin_popup(panel));
+
+    // 5. Closing the editor detaches editor_panel from HexVSTEditorApplication.
+    assert(editor.close());
+    assert(app->editor_panel==nil);
+    view->release();
+}
+
 int main() {
     @autoreleasepool {
         [HexFixtureApp sharedApplication];
@@ -911,6 +1044,7 @@ int main() {
         check_printable_keys();
         check_reentrant_keys();
         check_plugin_cannot_steal_transport_space();
+        check_plugin_popup_elevation();
         auto* window=[[NSWindow alloc] initWithContentRect:NSMakeRect(40,60,320,240)
             styleMask:style
             backing:NSBackingStoreBuffered defer:NO];

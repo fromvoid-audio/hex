@@ -25,6 +25,7 @@ public:
     EditorWindow(const EditorWindow&)=delete;
     EditorWindow& operator=(const EditorWindow&)=delete;
     ~EditorWindow() {
+        detach_application_panel();
         uninstall_transport_space_interception();
         remove_focus_observer();
     }
@@ -40,6 +41,7 @@ public:
     void quarantine() { quarantined=true; }
     bool close() {
         nonactivating_focus_guard_until.reset();
+        detach_application_panel();
         if(quarantined) return false;
         uninstall_transport_space_interception();
         remove_focus_observer();
@@ -106,6 +108,7 @@ public:
         if(!window) return unavailable();
         window->suppress_activation=!activate;
         EditorPanelVisibility::configure(window);
+        attach_application_panel();
         [window setReleasedWhenClosed:NO];
         [window setTitle:@"vst3 editor"];
         if(!placement) [window center];
@@ -159,26 +162,36 @@ public:
     bool pump(bool reserve_space,TransportPress send_transport_press) {
         if(!window) return true;
         @autoreleasepool {
+            elevate_plugin_popups(window);
             // Bound AppKit event work before the next control/cancellation check.
-            for(int n=0;n<8 && is_open();++n) {
+            int pumped=0;
+            for(int n=0;n<32 && is_open();++n) {
                 NSEvent* event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
                     inMode:NSDefaultRunLoopMode dequeue:YES];
                 if(!event) break;
+                ++pumped;
                 const auto type=[event type];
-                if(type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown ||
-                   type==NSEventTypeOtherMouseDown)
+                if(is_mouse_down(type)) {
                     nonactivating_focus_guard_until.reset();
+                    if([event window]!=nil) activate_for_mouse_down();
+                }
                 bool transport_press=false;
                 const bool reserved_space=reserve_space && frame &&
                     frame->try_reserve_transport_space(event,&transport_press,false);
                 if(!reserved_space &&
                    (!frame || !frame->handle_key_event(event,reserve_space?&transport_press:nullptr)))
                     [NSApp sendEvent:event];
+                elevate_plugin_popups(window);
                 if(transport_press) send_transport_press();
+            }
+            if(pumped>0) {
+                [NSApp updateWindows];
+                elevate_plugin_popups(window);
             }
             if(nonactivating_focus_guard_until && is_open() && owner>0) {
                 if(std::chrono::steady_clock::now()>=*nonactivating_focus_guard_until ||
-                   [NSEvent pressedMouseButtons]!=0) {
+                   [NSEvent pressedMouseButtons]!=0 ||
+                   has_visible_plugin_popup(window)) {
                     nonactivating_focus_guard_until.reset();
                 } else if([NSApp isActive] || [window isKeyWindow]) {
                     if([window isKeyWindow]) [window resignKeyWindow];
@@ -191,15 +204,55 @@ public:
                 if(now>=next_application_check) {
                     next_application_check=now+std::chrono::milliseconds(100);
                     auto* active=[[NSWorkspace sharedWorkspace] frontmostApplication];
-                    if(active && [active processIdentifier]>0)
+                    if(active && [active processIdentifier]>0) {
                         visibility.sync(window,is_editor_foreground_group(
                             [active processIdentifier],::getpid(),owner,[active bundleIdentifier]));
+                        elevate_plugin_popups(window);
+                    }
                 }
             }
         }
         return is_open() || close();
     }
 private:
+    void attach_application_panel() {
+        if(window && NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]])
+            static_cast<HexVSTEditorApplication*>(NSApp)->editor_panel=window;
+    }
+    void detach_application_panel() {
+        if(NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
+            auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
+            if(app->editor_panel==window) app->editor_panel=nil;
+        }
+    }
+    // A floating NSPanel in an Accessory helper can receive mouse-down while
+    // [NSApp isActive] is still NO (e.g. after non-activating open or clicking
+    // from Hex). Activate the helper and drain AppKit activation events before
+    // dispatching mouse-down so plug-in popups (JUCE PopupMenu / NSMenu) see an
+    // active foreground process and are not dismissed by delayed activation.
+    void activate_for_mouse_down() {
+        if([NSApp isActive]) return;
+        [NSApp activateIgnoringOtherApps:YES];
+        if(owner<=0) {
+            for(int n=0;n<8 && ![NSApp isActive];++n) {
+                NSEvent* appkit=[NSApp nextEventMatchingMask:NSEventMaskAppKitDefined
+                                                   untilDate:[NSDate distantPast]
+                                                      inMode:NSDefaultRunLoopMode
+                                                     dequeue:YES];
+                if(!appkit) break;
+                [NSApp sendEvent:appkit];
+            }
+            return;
+        }
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(40);
+        while(![NSApp isActive] && std::chrono::steady_clock::now()<deadline) {
+            NSEvent* appkit=[NSApp nextEventMatchingMask:NSEventMaskAppKitDefined
+                                               untilDate:[NSDate dateWithTimeIntervalSinceNow:0.004]
+                                                  inMode:NSDefaultRunLoopMode
+                                                 dequeue:YES];
+            if(appkit) [NSApp sendEvent:appkit];
+        }
+    }
     static bool intercept_transport_space(void* context,NSEvent* event) {
         auto* self=static_cast<EditorWindow*>(context);
         if(!self || !self->reserve_transport_space || !self->frame || !self->is_open())
