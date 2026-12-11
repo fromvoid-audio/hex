@@ -395,6 +395,7 @@ impl EditorView {
             delivered_sequence: 0,
             in_flight: Some((request, Submission::Begin)),
             batch: Vec::with_capacity(RETAINED_BATCH_CAPACITY),
+            trace: Trace::new(&state.project, input),
             terminal: None,
             retired: None,
             retired_batch: None,
@@ -474,7 +475,7 @@ impl EditorView {
         if self.recording.native_automation.deferred_in_flight == Some(completion.request_id) {
             self.recording.native_automation.deferred_in_flight = None;
             if completion.progress != Progress::Pending {
-                self.recording.native_automation.deferred_scopes.pop_front();
+                self.recording.native_automation.deferred_takes.pop_front();
             }
             if let Progress::Retained(path) = &completion.progress
                 && event.error.is_none()
@@ -527,6 +528,9 @@ impl EditorView {
             (Submission::Append, Progress::Backpressured) => {}
             (Submission::Append, _) => touch.retain_after_refusal(),
             (Submission::Terminal, Progress::Sealing) => {
+                if !matches!(touch.terminal, Some(Action::Finish(_))) {
+                    touch.trace.discard();
+                }
                 touch.terminal = None;
                 touch.phase = Phase::Sealing;
             }
@@ -535,8 +539,11 @@ impl EditorView {
             (Submission::Poll, Progress::Deferred) => {
                 self.recording
                     .native_automation
-                    .deferred_scopes
-                    .push_back(touch.scope);
+                    .deferred_takes
+                    .push_back(DeferredTake {
+                        scope: touch.scope,
+                        trace: touch.trace,
+                    });
                 self.status = "device automation captured · commits when recording ends".into();
                 return;
             }
@@ -598,7 +605,7 @@ impl EditorView {
         if self.recording.native_automation.deferred_in_flight == Some(*request_id) {
             self.recording.native_automation.deferred_in_flight = None;
             if worker_closed {
-                self.recording.native_automation.deferred_scopes.clear();
+                self.recording.native_automation.deferred_takes.clear();
             }
             return;
         }
@@ -628,8 +635,8 @@ impl EditorView {
         let mut changed = self.tick_plugin_editor_recording();
         self.recording
             .native_automation
-            .deferred_scopes
-            .retain(|scope| scope.stamp.project_generation == self.project_generation);
+            .deferred_takes
+            .retain(|take| take.scope.stamp.project_generation == self.project_generation);
         let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
             || self.recording.audio.capture_active_on_audio();
         let Some(mut touch) = self.recording.native_automation.touch.take() else {
@@ -647,7 +654,12 @@ impl EditorView {
                 && !self.persistence.close_prompt_open
                 && self.device_panel.gesture.snapshot().is_none()
                 && !self.recording.gain.blocks_edits()
-                && let Some(&scope) = self.recording.native_automation.deferred_scopes.front()
+                && let Some(scope) = self
+                    .recording
+                    .native_automation
+                    .deferred_takes
+                    .front()
+                    .map(|take| take.scope)
                 && let Some(id) = self.recording.native_automation.request.checked_add(1)
             {
                 self.recording.native_automation.request = id;
@@ -665,6 +677,7 @@ impl EditorView {
             return changed;
         };
         if matches!(touch.phase, Phase::Delivering | Phase::Orphaned) {
+            let before = (touch.delivered_sequence, touch.terminal.is_some());
             let client = self
                 .audio
                 .as_mut()
@@ -687,6 +700,7 @@ impl EditorView {
             } else {
                 touch.drain(None);
             }
+            changed |= before != (touch.delivered_sequence, touch.terminal.is_some());
         }
         if touch.phase == Phase::Orphaned && touch.terminal.is_some() {
             touch.phase = Phase::Retained;

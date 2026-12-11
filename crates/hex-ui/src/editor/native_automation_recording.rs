@@ -28,6 +28,8 @@ use hex_widgets::NumericEventPhase;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 mod editor_input;
 use editor_input::{EditorArm, EditorCapture, EditorGroupSelection};
+mod preview;
+use preview::{DeferredTake, Trace};
 mod view;
 
 // A refused writer batch can coexist with an entire endpoint window. Reserve
@@ -61,7 +63,7 @@ enum ArmTarget {
 pub(super) struct Recorder {
     arm: Option<Arm>,
     touch: Option<Touch>,
-    deferred_scopes: std::collections::VecDeque<DeviceAutomationTakeScope>,
+    deferred_takes: std::collections::VecDeque<DeferredTake>,
     deferred_in_flight: Option<u64>,
     serial: u64,
     request: u64,
@@ -81,7 +83,7 @@ impl Recorder {
             || self.editor_take.is_some();
         self.arm = None;
         self.touch = None;
-        self.deferred_scopes.clear();
+        self.deferred_takes.clear();
         self.deferred_in_flight = None;
         self.plugin_take = None;
         self.editor_arm = None;
@@ -127,6 +129,7 @@ struct Touch {
     delivered_sequence: u64,
     in_flight: Option<(u64, Submission)>,
     batch: Vec<(u64, NativeParameterApplication)>,
+    trace: Trace,
     terminal: Option<Action>,
     retired: Option<RetiredScalarReceipts>,
     retired_batch: Option<Box<RetiredScalarReceiptBatch>>,
@@ -152,13 +155,16 @@ impl Touch {
                 ..
             } => {
                 self.delivered_sequence = self.delivered_sequence.max(sequence);
+                self.trace.applied(application);
                 self.batch.push((sequence, application));
             }
             Receipt::Superseded { .. } => {}
             Receipt::Finished { application, .. } => {
+                self.trace.finish(application);
                 self.terminal = Some(Action::Finish(application))
             }
             Receipt::Aborted { reason, .. } => {
+                self.trace.discard();
                 self.terminal = Some(Action::Abort(abort_reason(reason)))
             }
         }
@@ -435,7 +441,7 @@ impl Recorder {
     }
 
     pub(super) fn has_deferred(&self) -> bool {
-        !self.deferred_scopes.is_empty() || self.deferred_in_flight.is_some()
+        !self.deferred_takes.is_empty() || self.deferred_in_flight.is_some()
     }
 
     pub(super) fn has_deferred_or_busy(&self) -> bool {
@@ -525,6 +531,7 @@ fn touch() -> Touch {
         delivered_sequence: 0,
         in_flight: Some((1, Submission::Begin)),
         batch: Vec::with_capacity(RETAINED_BATCH_CAPACITY),
+        trace: Trace::new(editor.project(), input),
         terminal: None,
         retired: None,
         retired_batch: None,
@@ -552,6 +559,145 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
+    }
+
+    #[gpui::test]
+    fn delivered_native_automation_paints_through_exact_commit(cx: &mut gpui::TestAppContext) {
+        use super::super::device_automation::host_tests::{Slot, header_assign, window_with_gain};
+        let (mut visual, editor, owner, _, device) =
+            window_with_gain(cx, "hex.utility", Slot::Track, false, None);
+        let kind = DeviceAutomationTarget::HostOutputGain;
+        header_assign(&mut visual, &editor, owner, kind);
+        let selector: &'static str = Box::leak(
+            format!("automation-plot-{}-host-output-false", device.value()).into_boxed_str(),
+        );
+        let recording = gpui::Background::from(gpui::rgb(crate::theme::color_in(
+            &visual,
+            crate::theme::PaletteRole::Recording,
+        )));
+        let shows_trace = |visual: &mut gpui::VisualTestContext| {
+            assert!(visual.debug_bounds(selector).is_some());
+            visual
+                .rendered_filled_quads(selector)
+                .iter()
+                .any(|(_, background)| *background == recording)
+        };
+        editor.update(&mut visual, |view, cx| {
+            let state = view.state.as_ref().unwrap();
+            let input =
+                hex_engine::native_parameter_input_target(&state.project, device, kind).unwrap();
+            let mut capture = touch();
+            capture.audio.input = input;
+            capture.scope.target = input.into();
+            capture.scope.stamp.project_generation = view.project_generation;
+            capture.scope.stamp.editor_revision = state.revision;
+            capture.trace = Trace::new(&state.project, input);
+            capture.phase = Phase::Delivering;
+            capture.in_flight = Some((2, Submission::Append));
+            for (sequence, frame, db) in [(1, 4_800, -12.0), (2, 9_600, -4.0)] {
+                capture.receipt(Receipt::Applied {
+                    target: capture.audio,
+                    sequence,
+                    application: NativeParameterApplication {
+                        identity: input.identity(),
+                        operation: NativeTransientOperation::Set(
+                            NativeTransientValue::HostOutputGain(HostGain::from_db(db).unwrap()),
+                        ),
+                        arrangement_frame: frame,
+                        performance_frame: frame,
+                        loop_pass: 0,
+                        remaining_latency_frames: 0,
+                    },
+                });
+            }
+            view.recording.native_automation.touch = Some(capture);
+            view.viewport = Some(super::super::viewport::Viewport::fit(48_000));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            shows_trace(&mut visual),
+            "confirmed values should be visible"
+        );
+        editor.update(&mut visual, |view, cx| {
+            let mut completion = super::super::arrangement_main_track_ui_test::completed_event(
+                view.state.as_ref().unwrap(),
+            );
+            completion.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
+                request_id: 2,
+                progress: Progress::Appended,
+            });
+            view.native_automation_take_completion(&completion);
+            let recorder = &mut view.recording.native_automation;
+            let capture = recorder.touch.as_mut().unwrap();
+            assert!(capture.batch.is_empty());
+            capture.phase = Phase::Sealing;
+            capture.in_flight = Some((3, Submission::Poll));
+            completion.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
+                request_id: 99,
+                progress: Progress::Committed,
+            });
+            view.native_automation_take_completion(&completion);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            shows_trace(&mut visual),
+            "append or unrelated completion retired the trace"
+        );
+        editor.update(&mut visual, |view, cx| {
+            let state = view.state.as_ref().unwrap();
+            let tempo = state.project.tempo_map();
+            let start = tempo.frame_to_beat(4_800).unwrap();
+            let end = tempo.frame_to_beat(12_000).unwrap();
+            view.service
+                .submit(Request::Edit(Command::from(
+                    hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                        vst3_class: None,
+                        device,
+                        target: kind,
+                        spans: vec![hex_project::DeviceAutomationTouchSpan {
+                            start,
+                            end,
+                            steps: vec![hex_project::DeviceAutomationTouchStep {
+                                beat: start,
+                                value: hex_project::AutomationValue::new(0.5).unwrap(),
+                            }],
+                        }],
+                    },
+                )))
+                .unwrap();
+            let deadline = crate::test_wait::hang_deadline();
+            let mut completion = loop {
+                if let Ok(event) = view.service.try_event() {
+                    break event;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            assert!(completion.error.is_none());
+            completion.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
+                request_id: 3,
+                progress: Progress::Committed,
+            });
+            view.receive(completion);
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .automation_target(kind)
+                    .is_some()
+            );
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            !shows_trace(&mut visual),
+            "the red trace outlived canonical install"
+        );
     }
 
     #[gpui::test]
@@ -799,8 +945,12 @@ mod tests {
             );
             assert!(view.recording.native_automation.has_deferred());
             assert_eq!(
-                view.recording.native_automation.deferred_scopes.front(),
-                Some(&scope)
+                view.recording
+                    .native_automation
+                    .deferred_takes
+                    .front()
+                    .map(|take| take.scope),
+                Some(scope)
             );
 
             // Once audio capture ends and pending requests clear, CommitDeferred is submitted

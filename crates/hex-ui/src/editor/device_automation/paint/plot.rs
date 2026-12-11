@@ -276,6 +276,37 @@ pub(super) fn plot(
                             },
                         );
                     }
+                    let mut trace = PathBuilder::stroke(px(1.5));
+                    let mut has_segments = false;
+                    let end = viewport.end().unwrap_or(viewport.start);
+                    let tip = entity.read(cx).visit_native_automation_preview(
+                        target,
+                        revision,
+                        &project,
+                        |(start, start_value), (finish, end_value)| {
+                            if start <= finish && finish >= viewport.start && start <= end {
+                                let from = point(px(x(start.max(viewport.start))), px(y(start_value)));
+                                let to = point(px(x(finish.min(end))), px(y(end_value)));
+                                if from != to {
+                                    trace.move_to(from);
+                                    trace.line_to(to);
+                                    has_segments = true;
+                                }
+                            }
+                        },
+                    );
+                    let recording = rgb(active_theme.color(theme::PaletteRole::Recording));
+                    if has_segments && let Ok(path) = trace.build() {
+                        window.paint_path(path, recording);
+                    }
+                    if let Some((frame, value)) =
+                        tip.filter(|(frame, _)| viewport.fraction(*frame).is_some())
+                    {
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(point(px(x(frame) - 2.0), px(y(value) - 2.0)), size(px(4.0), px(4.0))),
+                            recording,
+                        ));
+                    }
                     {
                         let view = entity.read(cx);
                         let marquee =
