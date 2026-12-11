@@ -98,6 +98,25 @@ impl Waveform {
                 .is_some_and(|samples| samples.shares_pcm_with(audio))
     }
 
+    /// Retained PCM allocation identity for control-side O(1) cache indexing.
+    /// Callers must keep the owning `Waveform` alive and confirm matches with
+    /// `shares_audio_with` or `shares_repeat_with`.
+    pub fn retained_pcm_identity(&self) -> Option<usize> {
+        self.samples
+            .as_ref()
+            .map(|samples| Arc::as_ptr(samples.shared_data()) as usize)
+    }
+
+    /// Loop geometry when this summary was built via `summarize_repeated`.
+    pub fn repeat(&self) -> Option<Repeat> {
+        self.repeat
+    }
+
+    /// True when this summary wraps a sparse frame map rather than contiguous PCM.
+    pub fn is_sparse(&self) -> bool {
+        self.sparse.is_some()
+    }
+
     /// Exact extrema of retained PCM over a nonempty summary range.
     pub(super) fn exact_range(&self, start: usize, end: usize) -> Option<[Peak; 2]> {
         if start >= end {

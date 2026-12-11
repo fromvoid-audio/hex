@@ -37,8 +37,13 @@ enum IncrementalDelta {
     /// Only scalar mixer values, mute/solo flags, track gain/balance/mute
     /// automation lanes, send gains, or return feed gains changed.
     MixerOnly,
-    /// Only Arrangement `midi_clips()` changed on the listed track indices.
-    ArrangementMidi { changed_tracks: Vec<usize> },
+    /// Only Arrangement `midi_clips()` changed on the listed track indices,
+    /// optionally alongside scalar mixer / track mixer-automation deltas
+    /// (for example duplicating a MIDI time selection with following automation).
+    ArrangementMidi {
+        changed_tracks: Vec<usize>,
+        mixer_changed: bool,
+    },
     /// Only non-VST3 native effect state payloads or automation lanes changed on
     /// one chain with identical topology.
     SingleEffectChain(EffectChainTarget),
@@ -78,12 +83,25 @@ impl PreparedRevision {
             IncrementalDelta::MixerOnly => {
                 prepare_mixer_only(previous_project, project, previous_revision).map(Some)
             }
-            IncrementalDelta::ArrangementMidi { changed_tracks } => prepare_arrangement_midi(
-                previous_project,
-                project,
-                previous_revision,
-                &changed_tracks,
-            ),
+            IncrementalDelta::ArrangementMidi {
+                changed_tracks,
+                mixer_changed,
+            } => {
+                let Some(midi_updated) = prepare_arrangement_midi(
+                    previous_project,
+                    project,
+                    previous_revision,
+                    &changed_tracks,
+                )?
+                else {
+                    return Ok(None);
+                };
+                if mixer_changed {
+                    prepare_mixer_only(previous_project, project, &midi_updated).map(Some)
+                } else {
+                    Ok(Some(midi_updated))
+                }
+            }
             IncrementalDelta::SingleEffectChain(target) => {
                 prepare_single_effect_chain(previous_project, project, previous_revision, target)
             }
@@ -276,8 +294,9 @@ fn classify_delta(
         effect_target,
     ) {
         (_, false, None) => Some(IncrementalDelta::MixerOnly),
-        (false, true, None) => Some(IncrementalDelta::ArrangementMidi {
+        (mixer_changed, true, None) => Some(IncrementalDelta::ArrangementMidi {
             changed_tracks: midi_changed_tracks,
+            mixer_changed,
         }),
         (false, false, Some(target)) => Some(IncrementalDelta::SingleEffectChain(target)),
         _ => None,
@@ -1851,6 +1870,121 @@ mod tests {
             render_revision(inc_a, 512),
             render_revision(full_a, 512),
             "incremental A/B switch must render audio identical to full compile"
+        );
+    }
+
+    #[test]
+    fn midi_time_range_duplicate_with_gain_automation_uses_incremental_fast_path() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(midi_track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "synth".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi track");
+        };
+        let Created::Track(_) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("other track");
+        };
+        let Created::Clip(midi_clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track: midi_track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi clip");
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip: midi_clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(1).unwrap(),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track: midi_track,
+                    points: vec![
+                        hex_project::GainPoint {
+                            beat: BeatTime::ZERO,
+                            gain: 0.4,
+                            incoming_gain: None,
+                            outgoing: hex_project::GainInterpolation::Linear,
+                        },
+                        hex_project::GainPoint {
+                            beat: BeatTime::from_quarters(1).unwrap(),
+                            gain: 0.9,
+                            incoming_gain: None,
+                            outgoing: hex_project::GainInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
+            .unwrap();
+
+        let empty = std::collections::BTreeMap::new();
+        let table = Arc::new(SineTable::new());
+        let before = editor.project_arc();
+        let prev_rev =
+            Arc::new(PreparedRevision::prepare(&before, &empty, Arc::clone(&table), None).unwrap());
+
+        let range = hex_project::TimeRange::new(vec![midi_track], 0, 48_000).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+                range,
+                track: midi_track,
+                frame: 48_000,
+            }))
+            .unwrap();
+        let after = editor.project_arc();
+        assert_ne!(
+            before.track(midi_track).unwrap().gain_lane(),
+            after.track(midi_track).unwrap().gain_lane(),
+            "test precondition: duplicating time range must copy gain automation"
+        );
+        assert_ne!(
+            before.track(midi_track).unwrap().midi_clips(),
+            after.track(midi_track).unwrap().midi_clips(),
+            "test precondition: duplicating time range must copy MIDI clip"
+        );
+
+        let inc = Arc::new(
+            PreparedRevision::try_prepare_incremental(&before, &after, &prev_rev)
+                .unwrap()
+                .expect("MIDI time-range duplicate with gain automation must use incremental path"),
+        );
+        let full =
+            Arc::new(PreparedRevision::prepare(&after, &empty, Arc::clone(&table), None).unwrap());
+        assert!(Arc::ptr_eq(inc.session(), prev_rev.session()));
+        if let (Some(g_inc), Some(g_prev)) = (
+            inc.arrangement().signal_graph.as_ref(),
+            prev_rev.arrangement().signal_graph.as_ref(),
+        ) {
+            assert!(Arc::ptr_eq(g_inc, g_prev), "SignalGraph must be reused");
+        }
+        assert!(
+            Arc::ptr_eq(
+                &inc.arrangement().tracks()[1].device_chain,
+                &prev_rev.arrangement().tracks()[1].device_chain,
+            ),
+            "unrelated track chain must be reused"
+        );
+        assert_eq!(
+            render_revision(inc, 4_096),
+            render_revision(full, 4_096),
+            "incremental MIDI+mixer time-range duplicate must match full compile"
         );
     }
 }

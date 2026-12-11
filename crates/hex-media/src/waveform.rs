@@ -65,7 +65,7 @@ pub struct Waveform {
 }
 
 /// Loop geometry over retained samples, for clips that repeat one shared root.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Repeat {
     pub offset: usize,
     pub period: usize,
