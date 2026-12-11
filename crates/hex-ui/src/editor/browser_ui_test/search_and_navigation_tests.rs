@@ -1081,6 +1081,16 @@ fn command_f_device_highlight_waits_for_result_focus(cx: &mut TestAppContext) {
     visual.simulate_input("mix");
     visual.run_until_parked();
     let selector = "browser-device-effect-hex.utility";
+    let controls = visual
+        .debug_bounds("browser-tag-selector")
+        .or_else(|| visual.debug_bounds("browser-folder-context"))
+        .unwrap();
+    let result = visual.debug_bounds(selector).unwrap();
+    assert_eq!(
+        result.top(),
+        controls.bottom(),
+        "the first result should sit directly below the search controls"
+    );
     assert_eq!(
         visual.rendered_background(selector),
         Some(gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Surface)).into())
