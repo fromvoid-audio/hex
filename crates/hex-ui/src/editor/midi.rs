@@ -1,5 +1,6 @@
 //! Canonical MIDI clip authoring commands and note parameter edits.
 mod editing;
+mod quantize;
 use super::EditorView;
 pub(super) use editing::NoteField;
 use hex_project::{BeatTime, ClipId, Command, MidiSource, NoteId};

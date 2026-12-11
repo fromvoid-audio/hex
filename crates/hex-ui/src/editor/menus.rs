@@ -2,11 +2,11 @@
 use super::{
     AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ConvertToTimeSelection, ExportProject,
     ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject,
-    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, Quit,
-    RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
-    RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate, SaveAsDefaultTemplate,
-    SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn, WaveformZoomOut,
-    WaveformZoomReset, ZoomIn, ZoomOut,
+    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight,
+    QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
+    RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
+    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn,
+    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -33,7 +33,7 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 ),
                 MenuItem::action(theme::text("cancel update"), CancelUpdate),
                 MenuItem::separator(),
-                MenuItem::action(theme::text("quit hex"), Quit),
+                MenuItem::action(theme::text("quit hex"), QuitFromMenu),
             ],
         },
         Menu {

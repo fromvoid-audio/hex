@@ -255,7 +255,10 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("alt-left", PanTimelineLeft, Some("hex_editor")),
         KeyBinding::new("alt-right", PanTimelineRight, Some("hex_editor")),
-        KeyBinding::new("cmd-q", Quit, None),
+        // The native menu has a separate action so it cannot claim the
+        // key equivalent before the focused GPUI note editor sees it.
+        KeyBinding::new("cmd-q", Quit, Some("!hex_midi")),
+        KeyBinding::new("cmd-q", QuantizeMidiNotes, Some("hex_midi")),
         #[cfg(target_os = "windows")]
         KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_midi")),

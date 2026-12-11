@@ -556,12 +556,14 @@ actions!(
         RemoveHeaderTracks,
         SelectAllHeaderTracks,
         SelectAllMidiNotes,
+        QuantizeMidiNotes,
         ToggleMidiDrawMode,
         CaptureMidi,
         CaptureAutomation,
         MidiOctaveUp,
         MidiOctaveDown,
-        Quit
+        Quit,
+        QuitFromMenu
     ]
 );
 
