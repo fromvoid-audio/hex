@@ -417,7 +417,7 @@ impl EditorView {
                     .text_color(rgb(selection_ink(
                         active_theme,
                         selected,
-                        theme::PaletteRole::SecondaryText,
+                        theme::PaletteRole::Muted,
                     )))
                     .child(theme::text(
                         if class == hex_engine::NativeDeviceClass::Instrument {

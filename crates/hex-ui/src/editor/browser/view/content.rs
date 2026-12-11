@@ -185,10 +185,13 @@ impl EditorView {
                     div()
                         .h(px(24.0))
                         .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                         .px_1()
                         .flex()
                         .items_center()
                         .gap_1()
+                        .debug_selector(|| "browser-folder-context".into())
                         .child(div().flex_1().min_w_0().overflow_hidden().text_xs().child(
                             theme::text(if section == BrowserSection::All {
                                 std::borrow::Cow::Borrowed("all folders")
@@ -204,15 +207,6 @@ impl EditorView {
                 );
         }
         panel = panel.child(self.browser_tag_selector(cx));
-        panel = panel.child(
-            div()
-                .h(px(22.0))
-                .flex_shrink_0()
-                .px_2()
-                .bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
-                .text_xs()
-                .child(theme::text("name")),
-        );
         if section == BrowserSection::All {
             if self.browser.error_permission_denied {
                 panel = panel.child(self.browser_folder_permission_card(&path, cx));
