@@ -9,8 +9,8 @@ use super::super::{
     GroupSelection, InsertArrangementTime, InsertTimeSelection, IsolateSolo,
     KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
     NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
-    RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop, ToggleMute,
-    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
+    QuitFromMenu, RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop,
+    ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
     WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
@@ -677,6 +677,9 @@ impl EditorView {
             },
         ))
         .on_action(cx.trace(|view, _: &Quit, window, cx| {
+            view.request_quit(window, cx);
+        }))
+        .on_action(cx.trace(|view, _: &QuitFromMenu, window, cx| {
             view.request_quit(window, cx);
         }))
         .on_action(
