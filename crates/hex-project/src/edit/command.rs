@@ -8,7 +8,7 @@ mod section;
 mod track;
 
 pub use automation::AutomationCommand;
-pub use clip::ClipCommand;
+pub use clip::{ClipCommand, SplitTarget};
 pub use device::DeviceCommand;
 pub use midi::MidiCommand;
 pub use routing::RoutingCommand;

@@ -18,6 +18,79 @@ pub(crate) fn split(
     split_clip_at_tempo(original, frame, right_id, tempo)
 }
 
+pub(crate) fn milliseconds_to_frames(milliseconds: u16, rate: u32) -> Result<u64, Invalid> {
+    if !(1..=100).contains(&milliseconds) {
+        return Err(Invalid("default fade length must be 1 to 100 ms"));
+    }
+    Ok((u64::from(milliseconds) * u64::from(rate) + 500)
+        .div_euclid(1_000)
+        .max(1))
+}
+
+/// Supply only the newly cut edge. Preserve any fade already needed by an
+/// overlapping neighbour and leave the uncut edge's shape and endpoint alone.
+pub(crate) fn fade_cut_edge(
+    clip: &Clip,
+    incoming: bool,
+    frames: u64,
+    tempo: &TempoMap,
+) -> Result<Clip, Invalid> {
+    let shape = clip.visible_corner_fade(tempo)?;
+    let (existing, floor, opposite) = if incoming {
+        (shape.fade_in(), shape.in_floor(), shape.fade_out())
+    } else {
+        (shape.fade_out(), shape.out_floor(), shape.fade_in())
+    };
+    let length = frames.min(clip.duration().saturating_sub(opposite));
+    if existing > 0 || floor > 0 || length == 0 {
+        return Ok(clip.clone());
+    }
+    let (fade_in, fade_out) = if incoming {
+        (length, opposite)
+    } else {
+        (opposite, length)
+    };
+    let next = crate::ClipFade::new(clip.duration(), 0, fade_in, fade_out)?
+        .with_shape(0, 0, shape.in_curve(), shape.out_curve())?
+        .with_curve_positions(shape.in_position(), shape.out_position())?
+        .with_endpoint_floors(shape.in_floor(), shape.out_floor())?
+        .with_curve_laws(shape.curve_laws());
+    clip.with_authored_outer_fade(tempo, next)
+}
+
+pub(crate) fn fade_unfaded(
+    project: &mut crate::Project,
+    ids: &[ClipId],
+    milliseconds: u16,
+) -> Result<crate::Created, Invalid> {
+    if ids.len() > crate::MAX_CLIPS {
+        return Err(Invalid("fade selection exceeds the clip limit"));
+    }
+    let frames = milliseconds_to_frames(milliseconds, project.sample_rate())?;
+    let mut prepared = Vec::new();
+    for &id in ids {
+        let clip = project
+            .clip(id)
+            .ok_or(Invalid("audio clip no longer exists"))?;
+        if !clip.retained_fade().is_neutral() {
+            continue;
+        }
+        let length = frames.min(clip.duration() / 2);
+        if length == 0 {
+            continue;
+        }
+        let fade = crate::ClipFade::new(clip.duration(), 0, length, length)?;
+        let clip = clip.with_authored_outer_fade(project.tempo_map(), fade)?;
+        crate::audio_edit::validate_clip(project, &clip)?;
+        prepared.push(clip);
+    }
+    for clip in prepared {
+        let id = clip.id();
+        *project.clip_mut(id)? = clip;
+    }
+    Ok(crate::Created::None)
+}
+
 #[cfg(test)]
 #[path = "clip_fade_split_tests.rs"]
 mod tests;

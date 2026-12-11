@@ -551,3 +551,74 @@ fn visible_corner_fade_omits_hidden_ramps_on_retained_section_fragments() {
         );
     }
 }
+
+#[test]
+fn split_auto_fades_new_edges_and_preserves_outer_shapes_in_one_undo() {
+    let outer = ClipFade::new(1_000, 0, 100, 140)
+        .unwrap()
+        .with_shape(0, 0, 300, -300)
+        .unwrap();
+    let (mut editor, clip) = imported(1_000, outer);
+    let Created::Clip(right) = editor
+        .execute(Command::from(crate::ClipCommand::SplitWithAutoFade {
+            target: crate::SplitTarget::Clip { clip, frame: 400 },
+            milliseconds: 5,
+        }))
+        .unwrap()
+    else {
+        panic!("split")
+    };
+    let left = editor.project().clip(clip).unwrap().fade();
+    let right_fade = editor.project().clip(right).unwrap().fade();
+    assert_eq!(
+        (left.fade_in(), left.fade_out(), left.in_curve()),
+        (100, 240, 300)
+    );
+    assert_eq!(
+        (
+            right_fade.fade_in(),
+            right_fade.fade_out(),
+            right_fade.out_curve()
+        ),
+        (240, 140, -300)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().clip(clip).unwrap().fade(), outer);
+    assert!(editor.project().clip(right).is_none());
+}
+
+#[test]
+fn range_auto_fades_both_corners_of_short_middle_and_manual_skips_existing_fades() {
+    let (mut editor, clip) = imported(2_000, ClipFade::neutral(2_000).unwrap());
+    let track = editor.project().tracks()[0].id();
+    let range = crate::TimeRange::new(vec![track], 800, 900).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::SplitWithAutoFade {
+            target: crate::SplitTarget::Range(range),
+            milliseconds: 5,
+        }))
+        .unwrap();
+    let clips = editor.project().track(track).unwrap().clips();
+    let middle = clips.iter().find(|c| c.start() == 800).unwrap();
+    assert_eq!(
+        (middle.fade().fade_in(), middle.fade().fade_out()),
+        (50, 50)
+    );
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::FadeUnfadedClips {
+            clips: vec![clip, middle.id()],
+            milliseconds: 20,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.undo());
+    editor
+        .execute(Command::from(crate::ClipCommand::FadeUnfadedClips {
+            clips: vec![clip],
+            milliseconds: 5,
+        }))
+        .unwrap();
+    let fade = editor.project().clip(clip).unwrap().fade();
+    assert_eq!((fade.fade_in(), fade.fade_out()), (240, 240));
+}

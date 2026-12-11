@@ -2,7 +2,7 @@
 
 use crate::editor::{EditorMode, EditorView};
 use gpui::{Context, Window};
-use hex_project::{BeatTime, ClipId, Command, Track, TrackId};
+use hex_project::{BeatTime, ClipCommand, ClipId, Command, SplitTarget, Track, TrackId};
 use hex_session::service::Request;
 
 fn track_has_crossing_clip(track: &Track, frame: u64, beat: Option<BeatTime>) -> bool {
@@ -25,6 +25,25 @@ fn track_has_crossing_clip(track: &Track, frame: u64, beat: Option<BeatTime>) ->
 }
 
 impl EditorView {
+    fn arrangement_split_command(&self, target: SplitTarget) -> Command {
+        let command = if let Some(milliseconds) = self.settings.track_defaults.auto_split_fade_ms()
+        {
+            ClipCommand::SplitWithAutoFade {
+                target,
+                milliseconds,
+            }
+        } else {
+            match target {
+                SplitTarget::Clip { clip, frame } => ClipCommand::SplitClip { clip, frame },
+                SplitTarget::Tracks { tracks, frame } => {
+                    ClipCommand::SplitTracksAtFrame { tracks, frame }
+                }
+                SplitTarget::Range(range) => ClipCommand::SplitTimeRange { range },
+            }
+        };
+        Command::from(command)
+    }
+
     pub(in crate::editor) fn split_arrangement_clips(
         &mut self,
         window: &Window,
@@ -54,9 +73,9 @@ impl EditorView {
                 return;
             };
             self.cancel_duplicate_chain();
-            self.enqueue(Request::Edit(Command::from(
-                hex_project::ClipCommand::SplitTimeRange { range },
-            )));
+            self.enqueue(Request::Edit(
+                self.arrangement_split_command(SplitTarget::Range(range)),
+            ));
             return;
         }
         let Some(cursor) = self
@@ -106,8 +125,8 @@ impl EditorView {
                 return;
             }
             self.cancel_duplicate_chain();
-            if self.enqueue(Request::Edit(Command::from(
-                hex_project::ClipCommand::SplitTracksAtFrame {
+            if self.enqueue(Request::Edit(self.arrangement_split_command(
+                SplitTarget::Tracks {
                     tracks,
                     frame: cursor.frame,
                 },
@@ -146,7 +165,7 @@ impl EditorView {
             .map(|clip| {
                 (
                     clip.id(),
-                    Command::from(hex_project::ClipCommand::SplitClip {
+                    self.arrangement_split_command(SplitTarget::Clip {
                         clip: clip.id(),
                         frame: cursor.frame,
                     }),

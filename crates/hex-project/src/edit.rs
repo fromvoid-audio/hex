@@ -12,7 +12,7 @@ pub use command::{
     AutomationCommand, CapturedNoteBatch, ClipCommand, Command, Created, DeviceCommand,
     InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement, MidiCommand,
     MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, RoutingCommand, SectionCommand,
-    TrackCommand, TrackDeviceSlot,
+    SplitTarget, TrackCommand, TrackDeviceSlot,
 };
 pub(crate) use track::{insert_track_before, insert_track_before_with_gain, name_valid, new_track};
 

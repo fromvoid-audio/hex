@@ -443,6 +443,7 @@ actions!(
         ToggleBrowser,
         ToggleTrackPerformance,
         SearchBrowser,
+        ApplyDefaultClipFades,
         CreateSelectionFades,
         ToggleSnapGrid,
         CoarserGrid,

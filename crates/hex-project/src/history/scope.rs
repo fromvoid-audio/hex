@@ -111,6 +111,11 @@ pub(super) fn command_validation_scope(
             | ClipCommand::SetClipLooping { .. }
             | ClipCommand::SetClipSourcePhase { .. }
             | ClipCommand::SplitClip { .. }
+            | ClipCommand::SplitWithAutoFade {
+                target: crate::SplitTarget::Clip { .. },
+                ..
+            }
+            | ClipCommand::FadeUnfadedClips { .. }
             | ClipCommand::RemoveClip(_)
                 if project.auto_first_section() == crate::AutoFirstSection::Manual =>
             {

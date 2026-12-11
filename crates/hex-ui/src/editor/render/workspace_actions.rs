@@ -28,6 +28,15 @@ impl EditorView {
                 cx.stop_propagation();
             }),
         )
+        .capture_action(cx.trace(
+            |view, _: &super::super::ApplyDefaultClipFades, window, cx| {
+                if !view.has_blocking_overlay() {
+                    view.apply_default_clip_fades(window, cx);
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            },
+        ))
         .capture_action(
             cx.trace(|view, _: &super::super::CreateSelectionFades, window, cx| {
                 if view.has_blocking_overlay() {

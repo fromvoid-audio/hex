@@ -313,6 +313,16 @@ pub enum ClipCommand {
     SplitTimeRange {
         range: crate::TimeRange,
     },
+    /// Cut Arrangement material and taper the new audio edges in one edit.
+    SplitWithAutoFade {
+        target: SplitTarget,
+        milliseconds: u16,
+    },
+    /// Add paired corner fades to selected audio clips with neutral fades.
+    FadeUnfadedClips {
+        clips: Vec<ClipId>,
+        milliseconds: u16,
+    },
     /// Trim an absolute timeline edge, clamping to the nearest valid clip region.
     TrimClipEdge {
         clip: ClipId,
@@ -584,4 +594,12 @@ pub enum ClipCommand {
         clip: ClipId,
         name: String,
     },
+}
+
+/// Arrangement split scopes supported by the optional cut-edge fade.
+#[derive(Clone, Debug)]
+pub enum SplitTarget {
+    Clip { clip: ClipId, frame: u64 },
+    Tracks { tracks: Vec<TrackId>, frame: u64 },
+    Range(crate::TimeRange),
 }

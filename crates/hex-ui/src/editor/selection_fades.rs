@@ -1,12 +1,47 @@
 //! Contextual Command-Option-F fade dispatch. Canonical project commands own
-//! fade fitting, source-handle eligibility and atomic history; Command-F is
-//! reserved globally for browser search.
+//! fade fitting, source-handle eligibility and atomic history. Option-F
+//! applies the default edge fades to selected Arrangement audio clips.
 use super::{EditorMode, EditorView};
 use gpui::{Context, Window};
 use hex_project::Command;
 use hex_session::service::Request;
 
 impl EditorView {
+    /// Handle the shortcut only when an ordinary Arrangement clip selection
+    /// owns focus.
+    pub(super) fn apply_default_clip_fades(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.mode != EditorMode::Arrangement
+            || self.tracks.automation_view.enabled
+            || self
+                .interaction
+                .time_selection
+                .is_some_and(|selection| selection.anchor_frame != selection.end_frame)
+            || !(self.focus.is_focused(window) || self.track_header_focused(window))
+        {
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let clips: Vec<_> = self
+            .selected_clip_ids()
+            .into_iter()
+            .filter(|&id| state.project.clip(id).is_some())
+            .collect();
+        if clips.is_empty() {
+            return;
+        }
+        if self.arrangement_view_change_available(cx) && !self.device_panel.has_pending_draft(cx) {
+            self.cancel_duplicate_chain();
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::FadeUnfadedClips {
+                    clips,
+                    milliseconds: self.settings.track_defaults.split_fade_ms(),
+                },
+            )));
+        }
+    }
+
     pub(super) fn create_selection_fades(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if self.mode != EditorMode::Arrangement {
             return false;

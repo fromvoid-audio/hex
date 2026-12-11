@@ -105,6 +105,10 @@ impl Command {
                 }
                 ClipCommand::ConvertMidiClipToAudio { clip, .. }
                 | ClipCommand::SplitClip { clip, .. }
+                | ClipCommand::SplitWithAutoFade {
+                    target: crate::SplitTarget::Clip { clip, .. },
+                    ..
+                }
                 | ClipCommand::TrimClipEdge { clip, .. }
                 | ClipCommand::TrimClipFadeEdge { clip, .. }
                 | ClipCommand::MoveClip { clip, .. }
@@ -144,6 +148,8 @@ impl Command {
                 | ClipCommand::MoveTimeRangeToNewTracks { .. }
                 | ClipCommand::CopyTimeRangeToNewTracks { .. }
                 | ClipCommand::SplitTracksAtFrame { .. }
+                | ClipCommand::SplitWithAutoFade { .. }
+                | ClipCommand::FadeUnfadedClips { .. }
                 | ClipCommand::SplitTimeRange { .. }
                 | ClipCommand::CreateArrangementFades { .. }
                 | ClipCommand::MoveClipsWithOverwrite { .. }
