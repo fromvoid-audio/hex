@@ -302,6 +302,16 @@ impl EditorView {
     }
 
     pub(super) fn pump_device_gesture(&mut self) -> bool {
+        // Yield live preview Change publications while a Spacebar play-start is
+        // landing so continuous knob drags do not starve PlayFrom with
+        // StreamActionBusy. Begin/Commit/Cancel still proceed, and pointer moves
+        // keep coalescing in `latest_change`.
+        if self.play_start_in_flight()
+            && self.device_panel.gesture.next_request_phase() == Some(GesturePhase::Change)
+        {
+            self.wake_poll();
+            return false;
+        }
         let Some(gesture) = self.device_panel.gesture.next_request() else {
             return false;
         };

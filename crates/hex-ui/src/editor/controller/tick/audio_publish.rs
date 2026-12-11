@@ -94,6 +94,7 @@ impl EditorView {
     }
 
     pub(super) fn submit_pending_resident_publication_for_tick(&mut self) -> bool {
+        let play_start_in_flight = self.play_start_in_flight();
         let Some(audio) = self.audio.as_mut() else {
             return false;
         };
@@ -104,7 +105,17 @@ impl EditorView {
                 crate::editor::arrangement_seek::SeekStage::Published { .. }
             )
         });
+        let hold_live_preview_for_play_start = play_start_in_flight
+            && self
+                .audio_pub
+                .pending_playback
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.device_preview_identity.is_some()
+                        || pending.tuning_preview_identity.is_some()
+                });
         if !seek_publication_inflight
+            && !hold_live_preview_for_play_start
             && self.audio_pub.pending_resident_publication.is_none()
             && self.audio_pub.playback_candidates.len() < crate::editor::PLAYBACK_CANDIDATE_CAPACITY
             && let Some(pending) = self.audio_pub.pending_playback.take()

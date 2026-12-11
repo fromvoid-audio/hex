@@ -651,6 +651,24 @@ impl GestureClient {
             .map(|request| (request.phase(), request.sequence()))
     }
 
+    /// Whether a protocol request is currently in flight with the session worker.
+    pub fn has_submitted_request(&self) -> bool {
+        self.submitted
+    }
+
+    /// Peek the phase of the next unsubmitted protocol request without reserving it.
+    pub fn next_request_phase(&self) -> Option<GesturePhase> {
+        if self.submitted {
+            return None;
+        }
+        self.in_flight
+            .as_ref()
+            .or(self.pending_begin.as_ref())
+            .or(self.terminal.as_ref())
+            .or(self.latest_change.as_ref())
+            .map(GestureRequest::phase)
+    }
+
     pub fn has_pending_terminal(&self) -> bool {
         self.terminal.is_some()
             || self.in_flight.as_ref().is_some_and(|request| {

@@ -4574,6 +4574,186 @@ fn toggle_play_defers_while_audio_publication_pending_and_retries_stream_action_
 }
 
 #[gpui::test]
+fn toggle_play_pauses_device_gesture_change_previews_until_play_start_lands(
+    cx: &mut gpui::TestAppContext,
+) {
+    use hex_lattice_contract::ParameterValue;
+    use hex_session::device_gesture::{GestureAck, GesturePhase, GestureTarget};
+
+    let mut editor_doc =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+    let hex_project::Created::Track(track) = editor_doc
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "lead".into(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        editor_doc.project().clone(),
+        std::sync::Arc::default(),
+    );
+    let (project_generation, editor_revision) = editor.update(cx, |v, _| {
+        let initial = next_service_event(&v.service).state;
+        let rev = initial.revision;
+        let generation = v.project_generation;
+        v.state = Some(Arc::clone(&initial));
+        (generation, rev)
+    });
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let initial_playback = Playback::new(hex_engine::Project::new(48_000, Vec::new()).unwrap());
+    let control = output.publication.control().unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    control
+        .publish_with_admission_and_source_on_control(
+            initial_playback,
+            hex_audio::prepared::PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation,
+                editor_revision,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    let mut client = output.take_client().unwrap();
+    client.bind_resident_transport(project_generation);
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    let audio = EditorAudio {
+        control: client,
+        sample_rate: 48_000,
+        label: "gesture play-start fixture".into(),
+        spectrum_error: None,
+        mode: hex_session::DocumentAudioMode::Resident,
+    };
+    let guard = FixtureOutputGuard {
+        backend: Some(backend),
+        output: Some(output),
+    };
+
+    editor.update(cx, |v, _| {
+        v.audio = Some(audio);
+        v.settings.playback.loading = false;
+        v.audio_pub.stopped_playback_restore = None;
+        assert!(v.normal_start_source().is_some());
+        let key = v
+            .device_panel
+            .gesture
+            .begin(
+                v.project_generation,
+                GestureTarget::TrackGain { track },
+                ParameterValue::Float(1.0),
+            )
+            .unwrap();
+        let begin_req = v.device_panel.gesture.next_request().unwrap();
+        assert_eq!(begin_req.phase(), GesturePhase::Begin);
+        v.device_panel.gesture.mark_submitted();
+        assert!(v.device_panel.gesture.acknowledge(&GestureAck {
+            key,
+            sequence: begin_req.sequence(),
+            phase: GesturePhase::Begin,
+            accepted: true,
+            preview_retained: false,
+            source_lost: false,
+            reason: None,
+        }));
+
+        // Submit one Change preview so the gesture has a live worker request in flight.
+        v.device_panel
+            .gesture
+            .change(ParameterValue::Float(0.6))
+            .unwrap();
+        let change_1 = v.device_panel.gesture.next_request().unwrap();
+        assert_eq!(change_1.phase(), GesturePhase::Change);
+        v.device_panel.gesture.mark_submitted();
+        assert!(v.device_panel.gesture.has_submitted_request());
+
+        // Pressing Spacebar while a gesture preview is in flight defers instead
+        // of racing PlayFrom against the worker's upcoming preview publication.
+        v.toggle_play();
+        assert!(
+            v.audio_pub.deferred_toggle_play.is_some(),
+            "play start must defer while a gesture preview request is in flight"
+        );
+        assert!(v.audio_pub.pending_seek_ticket.is_none());
+
+        // Acknowledging change_1 frees the gesture slot, while newer pointer
+        // changes keep coalescing without being submitted ahead of PlayFrom.
+        v.device_panel
+            .gesture
+            .change(ParameterValue::Float(0.7))
+            .unwrap();
+        assert!(v.device_panel.gesture.acknowledge(&GestureAck {
+            key,
+            sequence: change_1.sequence(),
+            phase: GesturePhase::Change,
+            accepted: true,
+            preview_retained: false,
+            source_lost: false,
+            reason: None,
+        }));
+        assert!(!v.device_panel.gesture.has_submitted_request());
+        assert!(
+            !v.pump_device_gesture(),
+            "Change previews must pause while deferred_toggle_play is active"
+        );
+        assert!(!v.device_panel.gesture.has_submitted_request());
+
+        // Further pointer moves still coalesce cleanly in latest_change.
+        v.device_panel
+            .gesture
+            .change(ParameterValue::Float(0.8))
+            .unwrap();
+        assert!(!v.pump_device_gesture());
+
+        // Tick dispatches PlayFrom once no publication or submitted gesture is in flight.
+        assert!(v.tick_deferred_toggle_play_and_metadata_seek());
+        let play_ticket = v
+            .audio_pub
+            .pending_seek_ticket
+            .expect("deferred play start must dispatch PlayFrom");
+        assert!(v.audio_pub.pending_play_start_retry.is_some());
+        assert!(
+            !v.pump_device_gesture(),
+            "Change previews must stay held while PlayFrom ticket is in flight"
+        );
+
+        // Once PlayFrom applies, the coalesced Change(0.8) resumes immediately.
+        let mut applied_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
+        applied_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
+            ticket: play_ticket,
+            outcome: hex_audio::prepared::ActionOutcome::Applied,
+        });
+        v.reconcile_audio_outcomes_for_tick(false, None, true, applied_batch, None);
+        assert!(v.audio_pub.pending_play_start_retry.is_none());
+        assert!(
+            v.device_panel.gesture.has_submitted_request(),
+            "held coalesced Change preview must resume once PlayFrom applies"
+        );
+        assert_eq!(
+            v.device_panel.gesture.snapshot().map(|s| s.value),
+            Some(ParameterValue::Float(0.8))
+        );
+        v.audio = None;
+    });
+    drop(guard);
+}
+
+#[gpui::test]
 fn native_latency_rebuild_waits_for_stopped_edit_fence_before_resuming_or_seeking(
     cx: &mut gpui::TestAppContext,
 ) {

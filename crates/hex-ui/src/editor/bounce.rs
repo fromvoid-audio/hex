@@ -579,6 +579,7 @@ impl EditorView {
             self.persistence.bounce_lock = Some(planned.lock);
             self.persistence.bounce_control = Some(control);
             self.status = self.active_bounce_status();
+            self.error = None;
             true
         } else {
             false
@@ -3083,6 +3084,28 @@ mod tests {
                 v.state.as_ref().unwrap().project.snapshot().tracks,
                 before.tracks
             );
+        });
+    }
+
+    #[gpui::test]
+    fn starting_bounce_clears_stale_prior_error(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, false);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        editor.update_in(&mut visual, |view, window, cx| {
+            let clip = view.state.as_ref().unwrap().project.tracks()[0].clips()[0].id();
+            view.selected_clip = Some(clip);
+            view.error = Some("finish or cancel the current edit before bouncing".into());
+            view.bounce_arrangement_selection(window, true, false);
+            assert!(
+                view.persistence.bounce_control.is_some(),
+                "bounce job should start"
+            );
+            assert!(
+                view.error.is_none(),
+                "starting a bounce must clear stale error banner: {:?}",
+                view.error
+            );
+            cx.notify();
         });
     }
 }

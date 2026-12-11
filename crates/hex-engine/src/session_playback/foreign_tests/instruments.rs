@@ -5552,3 +5552,448 @@ fn live_compressor_sidechain_with_playing_vst3_instrument_succeeds_without_stop(
         .try_inherit_state_at_device_insert_cut(&mut running)
         .expect("confirmed sidechain cut with held VST3 instrument must succeed");
 }
+
+#[test]
+fn visual_track_reorder_preserves_compensated_playback_and_playing_vst3_instrument() {
+    let (mut editor, identity) = fixture();
+    let synth_track = editor.project().tracks()[0].id();
+
+    let Created::Imported {
+        track: kick_track,
+        asset: kick_asset,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "kick".into(),
+                path: "kick.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 2_048,
+                playback_frames: 2_048,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("kick track");
+    };
+    let Created::Imported {
+        track: pad_track,
+        asset: pad_asset,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "pad".into(),
+                path: "pad.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 2_048,
+                playback_frames: 2_048,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("pad track");
+    };
+    let Created::Track(_group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[pad_track]).unwrap(),
+            name: "pads".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    let mut media = std::collections::BTreeMap::new();
+    media.insert(
+        kick_asset,
+        crate::Audio::new(48_000, vec![[0.4, -0.2]; 2_048]).unwrap(),
+    );
+    media.insert(
+        pad_asset,
+        crate::Audio::new(48_000, vec![[0.15, 0.25]; 2_048]).unwrap(),
+    );
+
+    // Add a latency-bearing Limiter + sidechained Compressor on synth_track so
+    // latency compensation, group routing, and sidechain routes are all active.
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: synth_track,
+            before: None,
+            state: hex_devices::limiter::LimiterDefinition
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap();
+    let Created::Device(compressor) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: synth_track,
+            before: None,
+            state: hex_devices::compressor::COMPRESSOR_DEFINITION
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("compressor");
+    };
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device: compressor,
+            source: Some(kick_track),
+        }))
+        .unwrap();
+
+    let prepare_rev = |editor: &Editor| {
+        let definition = InstrumentDefinition {
+            identity,
+            second: None,
+            paired_move_timing: false,
+            instrument_profile: true,
+            epoch: 1,
+        };
+        let definitions: [&dyn NativeDeviceDefinition; 3] = [
+            &definition,
+            &hex_devices::limiter::LimiterDefinition,
+            &hex_devices::compressor::COMPRESSOR_DEFINITION,
+        ];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                editor.project(),
+                &media,
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        )
+    };
+
+    let base_rev = prepare_rev(&editor);
+    assert!(base_rev.arrangement().main_latency_frames() > 0);
+    let mut current = SessionPlayback::new(Arc::clone(&base_rev)).unwrap();
+    let mut reference = SessionPlayback::new(base_rev).unwrap();
+    current.apply(SessionPlaybackCommand::Play).unwrap();
+    reference.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut ep_live = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+    let mut ep_ref = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+    let mut warm_live = [[0.0_f32; 2]; 128];
+    let mut warm_ref = [[0.0_f32; 2]; 128];
+    ep_live.render(&mut current, &mut warm_live).unwrap();
+    ep_ref.render(&mut reference, &mut warm_ref).unwrap();
+
+    // Purely visual reorder: move kick_track before synth_track. Every track's
+    // signal route and latency stay intact; compensation history and the
+    // playing VST3 instrument must transfer without restart or refusal.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MoveTrackBefore {
+            track: kick_track,
+            before: Some(synth_track),
+        }))
+        .unwrap();
+    let reordered_rev = prepare_rev(&editor);
+    let mut reordered = SessionPlayback::new(reordered_rev).unwrap();
+    reordered
+        .preview_stream_handoff_with_continuation_and_report(
+            &mut current,
+            HandoffPreviewSpec {
+                maximum_frames: 64,
+                playing: None,
+                ordinary: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .expect("visual track reorder streaming preflight must succeed with playing VST3");
+    let report = reordered
+        .try_inherit_state_live_from(&mut current)
+        .expect("visual track reorder live handoff must succeed with playing VST3");
+    assert!(!report.running_audio_restart());
+
+    let mut actual = [[0.0_f32; 2]; 128];
+    let mut expected = [[0.0_f32; 2]; 128];
+    ep_live.render(&mut reordered, &mut actual).unwrap();
+    ep_ref.render(&mut reference, &mut expected).unwrap();
+    assert_eq!(actual, expected, "visual reorder must keep audio identical");
+}
+
+#[test]
+fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_playing_vst3_instrument()
+ {
+    use crate::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
+    use crate::{BorrowedMediaPage, MediaPages, StreamSourceKey, StreamedSourceMetadata};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicBool;
+
+    struct MultiPages<'a> {
+        pages: BTreeMap<StreamSourceKey, &'a [Frame]>,
+    }
+    impl MediaPages for MultiPages<'_> {
+        fn page(&mut self, key: StreamSourceKey, index: u64) -> Option<BorrowedMediaPage<'_>> {
+            assert_eq!(index, 0);
+            self.pages.get(&key).map(|frames| BorrowedMediaPage {
+                page_index: index,
+                frames,
+            })
+        }
+        fn request_page(&mut self, _: StreamSourceKey, _: u64) {
+            panic!("all test pages are resident in fixture map");
+        }
+    }
+
+    let (mut editor, identity) = fixture();
+    let synth_track = editor.project().tracks()[0].id();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: synth_track,
+            before: None,
+            state: hex_devices::limiter::LimiterDefinition
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap();
+    let Created::Imported {
+        track: existing_audio,
+        asset: existing_asset,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "existing".into(),
+                path: "existing.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 1_024,
+                playback_frames: 1_024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("existing audio track");
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[existing_audio]).unwrap(),
+            name: "audio group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+
+    let existing_key = StreamSourceKey::new(1, existing_asset);
+    let mut sources = BTreeMap::from([(
+        existing_asset,
+        crate::compile::PreparedAudioSource::Streamed(Arc::new(
+            StreamedSourceMetadata::new(
+                existing_key,
+                48_000,
+                48_000,
+                1_024,
+                1_024,
+                hex_project::IDENTITY_CONVERSION,
+                [1; 32],
+            )
+            .unwrap(),
+        )),
+    )]);
+    let cancel = AtomicBool::new(false);
+    let sine = Arc::new(SineTable::new());
+    let prepare_streamed = |project: &hex_project::Project,
+                            sources: &BTreeMap<
+        hex_project::AssetId,
+        crate::compile::PreparedAudioSource,
+    >| {
+        let definition = InstrumentDefinition {
+            identity,
+            second: None,
+            paired_move_timing: false,
+            instrument_profile: true,
+            epoch: 1,
+        };
+        let definitions: [&dyn NativeDeviceDefinition; 2] =
+            [&definition, &hex_devices::limiter::LimiterDefinition];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let resources = PreparedDeviceResources::prepare_on_control(
+            &ResidentDeviceAssets::default(),
+            project,
+            1 << 20,
+            &cancel,
+        )
+        .unwrap();
+        let transforms = crate::audio_transform::AudioTransformPreparation::default();
+        let revision =
+            PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
+                project,
+                sources,
+                1,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::clone(&sine),
+                    previous_session: None,
+                    transforms: &transforms,
+                    resources: &resources,
+                    max_scan_frames: 128,
+                    cancel: &cancel,
+                },
+                &registry,
+                None,
+            )
+            .unwrap();
+        assert!(revision.contains_streamed_sources());
+        SessionPlayback::new_with_device_resources(Arc::new(revision), &resources).unwrap()
+    };
+
+    let existing_samples = vec![[0.2, 0.2]; 1_024];
+    let added_samples = vec![[0.3, -0.3]; 1_024];
+    let mut pages = MultiPages {
+        pages: BTreeMap::from([(existing_key, existing_samples.as_slice())]),
+    };
+
+    let mut current = prepare_streamed(editor.project(), &sources);
+    assert!(current.revision.arrangement().main_latency_frames() > 0);
+    current.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut ep = NoteEndpoint {
+        instrument_sample: 0.25,
+        ..NoteEndpoint::default()
+    };
+    let mut warm = [[0.0_f32; 2]; 128];
+    current
+        .render_with_foreign_processors(&mut warm, Some(&mut pages), None, None, &mut ep)
+        .unwrap();
+
+    // Insert a new plain audio track with a streamed clip BEFORE existing_audio
+    // (inside the group, shifting existing track indices) while the unrelated
+    // VST3 instrument is playing with active latency compensation.
+    let Created::Imported {
+        track: added_track,
+        asset: added_asset,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "bounced".into(),
+                before_track: Some(existing_audio),
+                start: 0,
+                path: "bounced.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 1_024,
+                playback_frames: 1_024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("added track");
+    };
+    assert_eq!(
+        editor.project().track(added_track).unwrap().parent_group(),
+        Some(group)
+    );
+    let added_key = StreamSourceKey::new(1, added_asset);
+    sources.insert(
+        added_asset,
+        crate::compile::PreparedAudioSource::Streamed(Arc::new(
+            StreamedSourceMetadata::new(
+                added_key,
+                48_000,
+                48_000,
+                1_024,
+                1_024,
+                hex_project::IDENTITY_CONVERSION,
+                [2; 32],
+            )
+            .unwrap(),
+        )),
+    );
+    pages.pages.insert(added_key, added_samples.as_slice());
+
+    let mut after_add = prepare_streamed(editor.project(), &sources);
+    let mut demanded_added = false;
+    after_add
+        .preview_stream_handoff_with_continuation_and_report(
+            &mut current,
+            HandoffPreviewSpec {
+                maximum_frames: 64,
+                playing: None,
+                ordinary: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: None,
+            },
+            &mut |extent| {
+                if extent.source == crate::StreamResourceKey::Audio(added_key) {
+                    demanded_added = true;
+                }
+                Ok(())
+            },
+        )
+        .expect("adding streamed audio track inside group must pass streaming preflight with playing VST3");
+    assert!(
+        demanded_added,
+        "streaming preflight must demand pages for the newly added audio track"
+    );
+    let report = after_add
+        .try_inherit_state_live_from(&mut current)
+        .expect("adding streamed audio track inside group must inherit live with playing VST3");
+    assert!(!report.running_audio_restart());
+
+    let mut after_add_out = [[0.0_f32; 2]; 128];
+    ep.next_offset = 0;
+    after_add
+        .render_with_foreign_processors(&mut after_add_out, Some(&mut pages), None, None, &mut ep)
+        .unwrap();
+    assert!(
+        after_add_out
+            .iter()
+            .any(|frame| (frame[0] - frame[1]).abs() > 0.2),
+        "newly added streamed audio track must become audible after handoff"
+    );
+
+    // Removing that plain audio track again (e.g. cancelling a live new-track
+    // drag preview) must also succeed seamlessly while the VST3 instrument plays.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            added_track,
+        )))
+        .unwrap();
+    let mut after_remove = prepare_streamed(editor.project(), &sources);
+    after_remove
+        .preview_stream_handoff_with_continuation_and_report(
+            &mut after_add,
+            HandoffPreviewSpec {
+                maximum_frames: 64,
+                playing: None,
+                ordinary: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .expect("removing streamed audio track must pass streaming preflight with playing VST3");
+    let report = after_remove
+        .try_inherit_state_live_from(&mut after_add)
+        .expect("removing streamed audio track must inherit live with playing VST3");
+    assert!(!report.running_audio_restart());
+    let mut after_remove_out = [[0.0_f32; 2]; 64];
+    ep.next_offset = 0;
+    after_remove
+        .render_with_foreign_processors(
+            &mut after_remove_out,
+            Some(&mut pages),
+            None,
+            None,
+            &mut ep,
+        )
+        .unwrap();
+}

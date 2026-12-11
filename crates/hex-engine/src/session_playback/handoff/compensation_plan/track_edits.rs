@@ -86,7 +86,6 @@ pub(in super::super) fn fresh_added_audio_track(
         }
         if added.is_some()
             || track.clips.is_empty()
-            || track.has_streamed_clips
             || !track.device_chain.is_empty()
             || track.instrument_id.is_some()
             || track.source_id.is_some()

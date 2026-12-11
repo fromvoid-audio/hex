@@ -173,12 +173,16 @@ impl EditorView {
                             replace_status(&mut self.status, "seek was not applied");
                         }
                     }
+                    if !retried_busy_play && retry_candidate.is_some() {
+                        visible_change |= self.pump_device_gesture();
+                    }
                 } else if self
                     .audio_pub
                     .pending_play_start_retry
                     .is_some_and(|retry| retry.ticket == receipt.ticket)
                 {
                     self.audio_pub.pending_play_start_retry = None;
+                    visible_change |= self.pump_device_gesture();
                 }
                 let (pending, result) = reconcile_session_receipt(
                     self.session_grid.pending_session_ticket,
