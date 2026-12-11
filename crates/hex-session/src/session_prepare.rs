@@ -1,4 +1,6 @@
 //! Session revision compilation, incremental transitions, media bank snapshots, and audio clip waveforms.
+use std::collections::HashMap;
+
 use crate::*;
 
 impl Session {
@@ -259,7 +261,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                 .iter()
                 .filter(|view| view.repeat.is_some())
                 .count();
-            let requested_bins = (262_144
+            let raw_bins = (262_144
                 / prepared
                     .arrangement()
                     .audio_clip_views()
@@ -268,14 +270,20 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     .saturating_add(repeat_roots)
                     .max(1))
             .clamp(1, waveform::MAX_BINS);
+            // Quantize to a power-of-two tier (65536, 32768, 16384, ..., 1) so
+            // adding or duplicating clips within a tier keeps exact bin counts
+            // and reuses cached waveforms without rescanning project PCM.
+            let requested_bins = 1_usize << raw_bins.ilog2();
             // A repeated view plays a shared root as a loop; its summary is still in
             // outer-clip frames, built from the root without materializing PCM.
-            type Shape = Option<(waveform::Repeat, usize)>;
-            let mut roots: Vec<(Audio, Shape, Arc<Waveform>)> = Vec::new();
+            let mut roots: HashMap<(usize, WaveformShape), (Audio, Arc<Waveform>)> = HashMap::new();
+            let mut old_by_root: Option<HashMap<(usize, WaveformShape, usize), Arc<Waveform>>> =
+                None;
             let mut next = BTreeMap::new();
             let mut musical_tempo = None;
-            let mut event_roots = Vec::new();
-            let mut source_tables = Vec::new();
+            let mut event_roots: HashMap<usize, EventWaveformRoot> = HashMap::new();
+            let mut source_tables: HashMap<usize, Arc<service::AudioEventSourceWaveforms>> =
+                HashMap::new();
             for view in prepared.arrangement().audio_clip_views() {
                 let event_sources = view.event_sources.as_ref().and_then(|prepared| {
                     event_source_waveforms(
@@ -318,7 +326,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     );
                     continue;
                 }
-                let shape: Shape = view
+                let shape: WaveformShape = view
                     .repeat
                     .map(|repeat| {
                         let size = |n: u64| {
@@ -336,9 +344,10 @@ pub(crate) fn prepare_with_waveforms_using_options(
                         ))
                     })
                     .transpose()?;
-                let waveform = if let Some((_, _, waveform)) = roots
-                    .iter()
-                    .find(|(audio, old, _)| *old == shape && audio.shares_pcm_with(&view.audio))
+                let pcm_key = Arc::as_ptr(view.audio.shared_data()) as usize;
+                let waveform = if let Some((_, waveform)) = roots
+                    .get(&(pcm_key, shape))
+                    .filter(|(audio, _)| audio.shares_pcm_with(&view.audio))
                 {
                     Arc::clone(waveform)
                 } else {
@@ -348,23 +357,28 @@ pub(crate) fn prepare_with_waveforms_using_options(
                         Some((_, frames)) => frames,
                     };
                     let expected_bins = requested_bins.min(expected_frames);
-                    let matches = |entry: &&service::AudioClipWaveform| {
-                        entry.waveform.bins().len() == expected_bins
+                    let matches_waveform = |waveform: &Arc<Waveform>| {
+                        waveform.bins().len() == expected_bins
                             && match shape {
-                                None => entry.waveform.shares_audio_with(&view.audio),
+                                None => waveform.shares_audio_with(&view.audio),
                                 Some((repeat, frames)) => {
-                                    entry
-                                        .waveform
-                                        .shares_repeat_with(&view.audio, repeat, frames)
+                                    waveform.shares_repeat_with(&view.audio, repeat, frames)
                                 }
                             }
                     };
                     let existing = old
                         .get(&view.clip)
-                        .filter(matches)
-                        .or_else(|| old.values().find(matches));
+                        .map(|entry| &entry.waveform)
+                        .filter(|waveform| matches_waveform(waveform))
+                        .or_else(|| {
+                            let index =
+                                old_by_root.get_or_insert_with(|| build_old_waveform_index(&old));
+                            index
+                                .get(&(pcm_key, shape, expected_bins))
+                                .filter(|waveform| matches_waveform(waveform))
+                        });
                     let waveform = if let Some(existing) = existing {
-                        Arc::clone(&existing.waveform)
+                        Arc::clone(existing)
                     } else {
                         let summary = match shape {
                             None => waveform::summarize(&view.audio, requested_bins),
@@ -382,7 +396,10 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     roots.try_reserve(1).map_err(|_| {
                         hex_engine::Invalid("audio waveform root index allocation failed")
                     })?;
-                    roots.push((view.audio.clone(), shape, Arc::clone(&waveform)));
+                    roots.insert(
+                        (pcm_key, shape),
+                        (view.audio.clone(), Arc::clone(&waveform)),
+                    );
                     waveform
                 };
                 let event_occurrences = view.event_source_occurrences.as_ref();
@@ -403,30 +420,53 @@ pub(crate) fn prepare_with_waveforms_using_options(
                             // root byte-for-byte identical even when it differs
                             // from the outer clip waveform. Keep its exact peaks.
                             let expected_root_bins = requested_bins.min(root.audio.frames().len());
-                            let waveform = old
-                                .get(&view.clip)
-                                .and_then(|entry| entry.preview_root.as_ref())
-                                .filter(|previous| {
-                                    previous.waveform.bins().len() == expected_root_bins
-                                        && previous.waveform.shares_audio_with(&root.audio)
-                                })
-                                .map(|previous| Arc::clone(&previous.waveform))
-                                .or_else(|| {
-                                    roots
-                                        .iter()
-                                        .find(|(audio, shape, _)| {
-                                            shape.is_none() && audio.shares_pcm_with(&root.audio)
-                                        })
-                                        .map(|(_, _, waveform)| Arc::clone(waveform))
-                                })
-                                .map(Ok)
-                                .unwrap_or_else(|| {
-                                    waveform::summarize(&root.audio, requested_bins)
-                                        .map(Arc::new)
-                                        .map_err(|_| {
-                                            hex_engine::Invalid("audio preview root summary failed")
-                                        })
+                            let root_ptr = Arc::as_ptr(root.audio.shared_data()) as usize;
+                            let waveform = if let Some((_, waveform)) = roots
+                                .get(&(root_ptr, None))
+                                .filter(|(audio, _)| audio.shares_pcm_with(&root.audio))
+                            {
+                                Arc::clone(waveform)
+                            } else {
+                                let waveform = old
+                                    .get(&view.clip)
+                                    .and_then(|entry| entry.preview_root.as_ref())
+                                    .map(|previous| &previous.waveform)
+                                    .filter(|previous| {
+                                        previous.bins().len() == expected_root_bins
+                                            && previous.shares_audio_with(&root.audio)
+                                    })
+                                    .or_else(|| {
+                                        let index = old_by_root
+                                            .get_or_insert_with(|| build_old_waveform_index(&old));
+                                        index.get(&(root_ptr, None, expected_root_bins)).filter(
+                                            |previous| {
+                                                previous.bins().len() == expected_root_bins
+                                                    && previous.shares_audio_with(&root.audio)
+                                            },
+                                        )
+                                    })
+                                    .cloned()
+                                    .map(Ok)
+                                    .unwrap_or_else(|| {
+                                        waveform::summarize(&root.audio, requested_bins)
+                                            .map(Arc::new)
+                                            .map_err(|_| {
+                                                hex_engine::Invalid(
+                                                    "audio preview root summary failed",
+                                                )
+                                            })
+                                    })?;
+                                roots.try_reserve(1).map_err(|_| {
+                                    hex_engine::Invalid(
+                                        "audio waveform root index allocation failed",
+                                    )
                                 })?;
+                                roots.insert(
+                                    (root_ptr, None),
+                                    (root.audio.clone(), Arc::clone(&waveform)),
+                                );
+                                waveform
+                            };
                             Ok::<_, hex_engine::Invalid>(service::AudioPreviewWaveform {
                                 waveform,
                                 origin: root.origin,
@@ -489,6 +529,36 @@ pub(crate) fn prepare_with_waveforms_using_options(
     Ok(prepared)
 }
 
+type WaveformShape = Option<(waveform::Repeat, usize)>;
+
+fn build_old_waveform_index(
+    old: &BTreeMap<hex_project::ClipId, service::AudioClipWaveform>,
+) -> HashMap<(usize, WaveformShape, usize), Arc<Waveform>> {
+    let mut map = HashMap::new();
+    let capacity = old.len().saturating_mul(2);
+    if map.try_reserve(capacity).is_err() {
+        return map;
+    }
+    let mut insert = |waveform: &Arc<Waveform>| {
+        if waveform.is_sparse() {
+            return;
+        }
+        let Some(ptr) = waveform.retained_pcm_identity() else {
+            return;
+        };
+        let shape = waveform.repeat().map(|r| (r, waveform.source_frames()));
+        map.entry((ptr, shape, waveform.bins().len()))
+            .or_insert_with(|| Arc::clone(waveform));
+    };
+    for entry in old.values() {
+        insert(&entry.waveform);
+        if let Some(preview_root) = &entry.preview_root {
+            insert(&preview_root.waveform);
+        }
+    }
+    map
+}
+
 fn musical_waveform(
     view: &hex_engine::PreparedAudioClipView,
     previous: Option<&service::AudioClipWaveform>,
@@ -531,24 +601,27 @@ fn event_source_waveform(
     source: Arc<hex_engine::audio_transform::PreparedEventSourcePeaks>,
     repeat: Option<hex_engine::PreparedAudioRepeat>,
     previous: Option<&Arc<Waveform>>,
-    roots: &mut Vec<EventWaveformRoot>,
+    roots: &mut HashMap<usize, EventWaveformRoot>,
 ) -> Option<service::AudioEventSourceWaveform> {
     let musical_clock = source.musical_clock().cloned();
-    let waveform =
-        if let Some((_, waveform)) = roots.iter().find(|(other, _)| Arc::ptr_eq(other, &source)) {
-            Arc::clone(waveform)
-        } else {
-            let waveform = prepared_peak_waveform(
-                source.source_frames(),
-                source.bins(),
-                source.mean_squares(),
-                source.identical_channels(),
-                previous,
-            )?;
-            roots.try_reserve(1).ok()?;
-            roots.push((source, Arc::clone(&waveform)));
-            waveform
-        };
+    let ptr = Arc::as_ptr(&source) as usize;
+    let waveform = if let Some((_, waveform)) = roots
+        .get(&ptr)
+        .filter(|(other, _)| Arc::ptr_eq(other, &source))
+    {
+        Arc::clone(waveform)
+    } else {
+        let waveform = prepared_peak_waveform(
+            source.source_frames(),
+            source.bins(),
+            source.mean_squares(),
+            source.identical_channels(),
+            previous,
+        )?;
+        roots.try_reserve(1).ok()?;
+        roots.insert(ptr, (source, Arc::clone(&waveform)));
+        waveform
+    };
     Some(service::AudioEventSourceWaveform {
         waveform,
         musical_clock,
@@ -589,15 +662,18 @@ fn event_occurrence_waveforms(
 fn event_source_waveforms(
     prepared: &Arc<hex_engine::audio_transform::PreparedEventSources>,
     previous: Option<&Arc<service::AudioEventSourceWaveforms>>,
-    shared: &mut Vec<Arc<service::AudioEventSourceWaveforms>>,
+    shared: &mut HashMap<usize, Arc<service::AudioEventSourceWaveforms>>,
 ) -> Option<Arc<service::AudioEventSourceWaveforms>> {
-    let same =
-        |entry: &&Arc<service::AudioEventSourceWaveforms>| Arc::ptr_eq(prepared, &entry.prepared);
-    if let Some(entry) = shared.iter().find(same) {
+    let ptr = Arc::as_ptr(prepared) as usize;
+    if let Some(entry) = shared
+        .get(&ptr)
+        .filter(|entry| Arc::ptr_eq(prepared, &entry.prepared))
+    {
         return Some(Arc::clone(entry));
     }
     shared.try_reserve(1).ok()?;
-    let entry = if let Some(entry) = previous.filter(same) {
+    let entry = if let Some(entry) = previous.filter(|entry| Arc::ptr_eq(prepared, &entry.prepared))
+    {
         Arc::clone(entry)
     } else {
         let mut waveforms = Vec::new();
@@ -616,7 +692,7 @@ fn event_source_waveforms(
             waveforms,
         })
     };
-    shared.push(Arc::clone(&entry));
+    shared.insert(ptr, Arc::clone(&entry));
     Some(entry)
 }
 

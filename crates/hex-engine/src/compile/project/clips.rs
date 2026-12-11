@@ -168,7 +168,12 @@ where
                     .flat_map(|track| track.clips())
                     .filter(|clip| musical_peak_candidate(clip))
                     .count();
-                (262_144 / candidates.max(1)).min(crate::audio_transform::MAX_PREPARED_PEAK_BINS)
+                // Quantize to a power-of-two tier so adding or duplicating clips
+                // within a tier preserves `musical_outer_peaks` cache keys instead
+                // of invalidating every musical fade/peak in the project.
+                let raw = (262_144 / candidates.max(1))
+                    .clamp(1, crate::audio_transform::MAX_PREPARED_PEAK_BINS);
+                1_usize << raw.ilog2()
             });
             let bakes_musical_fade = clip
                 .audio_edit()

@@ -1968,3 +1968,261 @@ fn warped_clip_preview_waveforms_retain_high_resolution_peaks_and_rms() {
             .is_some()
     );
 }
+
+#[test]
+fn time_range_duplicate_reuses_waveform_arcs_within_power_of_two_tier() {
+    let (session, first, _) = fixture();
+    let source = session.project().clip(first).unwrap();
+    let track = session.project().tracks()[0].id();
+    let asset = source.asset();
+    let mut editor = Editor::new(session.project().clone(), 8).unwrap();
+    let mut ids = vec![first];
+    // 18 reversed clips => 36 waveform budget slots (33..=64 tier => 4_096 bins/slot < 8_000 frames).
+    for index in 1..18u64 {
+        let Created::Clip(id) = editor
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: index * 12_000,
+                duration: 8_000,
+                source_offset: 0,
+                source_length: 8_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        ids.push(id);
+    }
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(
+            ids.clone(),
+        )))
+        .unwrap();
+
+    let retained = std::cell::RefCell::new(BTreeMap::new());
+    let media = session.media_bank();
+    prepare_with_waveforms(
+        editor.project(),
+        &media,
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &retained,
+    )
+    .unwrap();
+    let before_arcs: BTreeMap<hex_project::ClipId, Arc<hex_media::waveform::Waveform>> = retained
+        .borrow()
+        .iter()
+        .map(|(&id, entry)| (id, Arc::clone(&entry.waveform)))
+        .collect();
+    assert_eq!(before_arcs.len(), 18);
+    assert!(
+        before_arcs.values().all(|wf| wf.bins().len() == 4_096),
+        "36 waveform slots should quantize to 4_096 bins/slot"
+    );
+
+    // Duplicate one clip via CopyTimeRangeTo (18 -> 19 clips, 36 -> 38 slots, same 33..=64 tier).
+    let range = hex_project::TimeRange::new(vec![track], 0, 8_000).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+            range,
+            track,
+            frame: 240_000,
+        }))
+        .unwrap();
+    prepare_with_waveforms(
+        editor.project(),
+        &media,
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &retained,
+    )
+    .unwrap();
+
+    let after = retained.borrow();
+    assert_eq!(after.len(), 19);
+    for (id, prev) in &before_arcs {
+        let current = &after.get(id).expect("existing clip waveform").waveform;
+        assert!(
+            Arc::ptr_eq(prev, current),
+            "existing clip {id:?} waveform must be reused without rescanning PCM"
+        );
+    }
+    let copied = after
+        .iter()
+        .find(|(id, _)| !before_arcs.contains_key(id))
+        .map(|(_, entry)| &entry.waveform)
+        .expect("duplicated clip waveform");
+    assert!(
+        Arc::ptr_eq(before_arcs.get(&first).unwrap(), copied),
+        "duplicated clip sharing PCM must reuse the existing Waveform Arc"
+    );
+    let total_bins: usize = after
+        .values()
+        .map(|entry| {
+            entry.waveform.bins().len()
+                + entry
+                    .preview_root
+                    .as_ref()
+                    .map_or(0, |root| root.waveform.bins().len())
+        })
+        .sum();
+    assert!(
+        total_bins <= 262_144,
+        "waveform budget exceeded: {total_bins}"
+    );
+}
+
+#[test]
+fn musical_peak_tier_stays_stable_across_warped_time_range_duplicates() {
+    let rate = 16_000u32;
+    let length = 60_000usize;
+    let mut session = Session::from_loaded(
+        Project::new(rate).unwrap(),
+        32,
+        length as u64 + 192,
+        Vec::new(),
+    )
+    .unwrap();
+    let audio = Audio::new(
+        rate,
+        (0..length)
+            .map(|i| {
+                let x = (i as f32 * 0.173).sin() * 0.4;
+                [x, -x]
+            })
+            .collect(),
+    )
+    .unwrap();
+    let waveform = waveform::summarize(&audio, 1_024).unwrap();
+    let prepared = PreparedImport {
+        path: "long.wav".into(),
+        source_sample_rate: rate,
+        source_frames: length as u64,
+        conversion_version: hex_project::IDENTITY_CONVERSION,
+        source_audio: audio.clone(),
+        audio,
+        waveform: waveform.into(),
+        file_identity: None,
+    };
+    let (Created::Imported { clip: first, .. }, _) =
+        session.import_prepared_revision(prepared, None).unwrap()
+    else {
+        panic!("imported clip");
+    };
+    let track = session.project().tracks()[0].id();
+    let asset = session.project().clip(first).unwrap().asset();
+    let mut ids = vec![first];
+    // 5 warped clips (> 52_428 frames each) puts musical_peak_limit in the 5..=8 tier (32_768 bins).
+    for index in 1..5u64 {
+        let (Created::Clip(id), _) = session
+            .command_prepared_revision(
+                Command::from(hex_project::ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start: index * 64_000,
+                    duration: length as u64,
+                    source_offset: 0,
+                    source_length: length as u64,
+                    looping: false,
+                }),
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        ids.push(id);
+    }
+    for id in &ids {
+        let settings = hex_project::default_audio_warp(
+            session.project().clip(*id).unwrap(),
+            session.project().tempo_map(),
+            hex_project::WarpMode::RePitch,
+        )
+        .unwrap();
+        session
+            .command_prepared_revision(
+                Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+                    clip: *id,
+                    settings: Some(settings),
+                }),
+                None,
+            )
+            .unwrap();
+    }
+
+    let retained = std::cell::RefCell::new(BTreeMap::new());
+    prepare_with_waveforms(
+        session.project(),
+        &session.media_bank(),
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &retained,
+    )
+    .unwrap();
+    let before_neutral: BTreeMap<hex_project::ClipId, Arc<hex_media::waveform::Waveform>> =
+        retained
+            .borrow()
+            .iter()
+            .map(|(&id, entry)| {
+                (
+                    id,
+                    Arc::clone(&entry.neutral_musical.as_ref().unwrap().waveform),
+                )
+            })
+            .collect();
+    assert_eq!(before_neutral.len(), 5);
+    assert!(
+        before_neutral.values().all(|wf| wf.bins().len() == 32_768),
+        "5 musical peak candidates should quantize to 32_768 bins"
+    );
+    let hits_before = session.audio_transforms.cache_hits();
+
+    // Duplicate one warped clip (5 -> 6 clips, still in the 5..=8 tier => 32_768 bins).
+    let range = hex_project::TimeRange::new(vec![track], 0, length as u64).unwrap();
+    session
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+                range,
+                track,
+                frame: 320_000,
+            }),
+            None,
+        )
+        .unwrap();
+    let hits_after = session.audio_transforms.cache_hits();
+    assert!(
+        hits_after >= hits_before + 5,
+        "existing warped clips must hit the transform cache within the same tier (before={hits_before}, after={hits_after})"
+    );
+    prepare_with_waveforms(
+        session.project(),
+        &session.media_bank(),
+        session.sine_table(),
+        None,
+        &session.audio_transforms,
+        &retained,
+    )
+    .unwrap();
+    let after = retained.borrow();
+    assert_eq!(after.len(), 6);
+    for (id, prev) in &before_neutral {
+        let current = &after
+            .get(id)
+            .expect("existing warped clip")
+            .neutral_musical
+            .as_ref()
+            .expect("neutral musical waveform")
+            .waveform;
+        assert_eq!(current.bins().len(), 32_768);
+        assert!(
+            Arc::ptr_eq(prev, current),
+            "existing warped clip {id:?} neutral musical waveform must be reused"
+        );
+    }
+}
