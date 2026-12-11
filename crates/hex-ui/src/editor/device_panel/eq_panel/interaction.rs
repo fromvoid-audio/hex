@@ -270,6 +270,9 @@ pub(super) fn begin_creation(
         let mut node = Node::new(id, frequency_from_x(position[0], sample_rate), 0.0, bank)
             .map_err(|e| e.to_string())?;
         node.kind = creation_kind(position, node_geometry::creation_gesture(trigger));
+        if trigger == hex_widgets::ResponseGraphCreationTrigger::SpectrumPeak {
+            node.q = hex_ui_model::eq_panel::node_geometry::SPECTRUM_PEAK_BELL_Q;
+        }
         update_creation_node(&mut node, position, sample_rate);
         state.add(node).map_err(|e| e.to_string())?;
         state.encode().map_err(|e| e.to_string())?;

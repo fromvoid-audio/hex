@@ -134,7 +134,7 @@ pub use response_graph::{
     ResponseGraphCreationHint, ResponseGraphCreationTrigger, ResponseGraphEvent,
     ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode,
     ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference, ResponseGraphScrollEvent,
-    ResponseGraphScrollPhase, bind_response_graph_keys,
+    ResponseGraphScrollPhase, ResponseGraphSpectrumLabelFormatter, bind_response_graph_keys,
 };
 pub use style::{
     ActionStyle, CONTROL_CORNER_RADIUS, ControlAvailability, ControlStyle, DEVICE_CORNER_RADIUS,

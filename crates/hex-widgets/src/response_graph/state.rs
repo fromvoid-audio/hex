@@ -41,6 +41,7 @@ impl ResponseGraph {
             curve_creation_enabled: false,
             curve_hover_pointer: None,
             curve_hover: None,
+            spectrum_grab: spectrum_grab::SpectrumGrab::default(),
             circular_nodes: false,
             node_hover_pointer: None,
             hovered_node: None,
@@ -68,6 +69,7 @@ impl ResponseGraph {
             self.curve_epoch = self.curve_epoch.wrapping_add(1);
             self.refresh_creation_hint(cx);
             self.refresh_curve_hover(cx);
+            self.refresh_spectrum_grab_hover(cx);
             cx.notify();
         }
         Ok(())
@@ -117,6 +119,7 @@ impl ResponseGraph {
         if !enabled {
             self.creation_hover = None;
             self.reset_curve_creation_state();
+            self.spectrum_grab.reset();
         }
     }
 
@@ -128,6 +131,7 @@ impl ResponseGraph {
         self.creation_drag_enabled = enabled;
         if !enabled {
             self.reset_curve_creation_state();
+            self.spectrum_grab.reset();
         }
     }
 
@@ -175,6 +179,7 @@ impl ResponseGraph {
             }
             if start != MarqueeStart::Blank {
                 self.clear_deferred_curve_press(cx);
+                self.reset_spectrum_grab(cx);
             }
         }
         self.marquee_start = start;
@@ -292,8 +297,14 @@ impl ResponseGraph {
         self.model.analyzer = analyzer;
         self.model.input_analyzer = input_analyzer;
         self.model.analyzer_peak = analyzer_peak;
-        cx.notify();
-        Ok(true)
+        let visual_changed = self.spectrum_grab.on_live_analyzers(
+            self.model.analyzer.as_deref(),
+            self.model.analyzer_peak.as_deref(),
+        );
+        if visual_changed {
+            cx.notify();
+        }
+        Ok(visual_changed)
     }
 
     pub fn set_model(
@@ -304,30 +315,7 @@ impl ResponseGraph {
     ) -> Result<(), &'static str> {
         model.validate()?;
         let style = style.validate()?;
-        let curves_changed =
-            self.model.primary != model.primary || self.model.secondary != model.secondary;
-        let policies_changed = self.node_policies.is_some();
-        if curves_changed
-            || policies_changed
-            || self.model.analyzer != model.analyzer
-            || self.model.input_analyzer != model.input_analyzer
-            || self.model.analyzer_peak != model.analyzer_peak
-            || self.model.nodes != model.nodes
-            || self.style != style
-        {
-            self.model = model;
-            self.node_policies = None;
-            if curves_changed {
-                self.curve_epoch = self.curve_epoch.wrapping_add(1);
-            }
-            self.retire_missing_scroll_node(cx);
-            self.reconcile_active_node_policy(cx);
-            self.style = style;
-            self.refresh_creation_hint(cx);
-            self.refresh_curve_hover(cx);
-            self.refresh_node_hover(cx);
-            cx.notify();
-        }
+        self.install_validated_model(model, None, style, cx);
         Ok(())
     }
 
@@ -345,31 +333,53 @@ impl ResponseGraph {
         model.validate()?;
         let style = style.validate()?;
         validate_node_policies(&model.nodes, &policies)?;
+        self.install_validated_model(model, Some(policies), style, cx);
+        Ok(())
+    }
+
+    fn install_validated_model(
+        &mut self,
+        model: ResponseGraphModel,
+        policies: Option<Vec<ResponseGraphNodePolicy>>,
+        style: ControlStyle,
+        cx: &mut Context<Self>,
+    ) {
         let curves_changed =
             self.model.primary != model.primary || self.model.secondary != model.secondary;
-        let policies_changed = self.node_policies.as_deref() != Some(policies.as_slice());
-        if curves_changed
+        let policies_changed = self.node_policies != policies;
+        let analyzer_changed = self.model.analyzer != model.analyzer
+            || self.model.analyzer_peak != model.analyzer_peak;
+        let non_analyzer_changed = curves_changed
             || policies_changed
-            || self.model.analyzer != model.analyzer
             || self.model.input_analyzer != model.input_analyzer
-            || self.model.analyzer_peak != model.analyzer_peak
             || self.model.nodes != model.nodes
-            || self.style != style
-        {
-            self.model = model;
-            self.node_policies = Some(policies);
-            if curves_changed {
-                self.curve_epoch = self.curve_epoch.wrapping_add(1);
-            }
-            self.retire_missing_scroll_node(cx);
-            self.reconcile_active_node_policy(cx);
-            self.style = style;
-            self.refresh_creation_hint(cx);
-            self.refresh_curve_hover(cx);
-            self.refresh_node_hover(cx);
+            || self.style != style;
+        if !analyzer_changed && !non_analyzer_changed {
+            return;
+        }
+        self.model = model;
+        self.node_policies = policies;
+        let grab_visual_changed = if analyzer_changed {
+            self.spectrum_grab.on_live_analyzers(
+                self.model.analyzer.as_deref(),
+                self.model.analyzer_peak.as_deref(),
+            )
+        } else {
+            false
+        };
+        if curves_changed {
+            self.curve_epoch = self.curve_epoch.wrapping_add(1);
+        }
+        self.retire_missing_scroll_node(cx);
+        self.reconcile_active_node_policy(cx);
+        self.style = style;
+        self.refresh_creation_hint(cx);
+        self.refresh_curve_hover(cx);
+        self.refresh_node_hover(cx);
+        self.refresh_spectrum_grab_hover(cx);
+        if non_analyzer_changed || grab_visual_changed {
             cx.notify();
         }
-        Ok(())
     }
 
     pub fn node_policy(&self, id: u32) -> Option<ResponseGraphNodePolicy> {
@@ -540,6 +550,7 @@ impl ResponseGraph {
             self.clear_deferred_curve_press(cx);
             self.clear_creation_hint(cx);
             self.clear_curve_hover(cx);
+            self.reset_spectrum_grab(cx);
         }
         if self.editable != editable {
             self.editable = editable;
@@ -554,6 +565,7 @@ impl ResponseGraph {
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.clear_creation_hint(cx);
         self.clear_curve_hover(cx);
+        self.reset_spectrum_grab(cx);
         self.finish_scroll(true, cx);
         if let Some(press) = self.marquee.take() {
             if press.active {
@@ -580,7 +592,7 @@ impl ResponseGraph {
             });
             cx.notify();
         } else if let Some(press) = self.press.take() {
-            if !press.deferred_curve_create {
+            if press.deferred_create == model::DeferredCreate::None {
                 cx.emit(ResponseGraphEvent {
                     phase: ResponseGraphPhase::Cancel,
                     node_id: press.node_id,
@@ -600,6 +612,7 @@ impl ResponseGraph {
     pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) -> bool {
         self.clear_creation_hint(cx);
         self.clear_curve_hover(cx);
+        self.reset_spectrum_grab(cx);
         let changed = self.drag.take().is_some()
             | self.press.take().is_some()
             | self.marquee.take().is_some()

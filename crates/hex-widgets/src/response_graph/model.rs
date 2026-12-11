@@ -163,6 +163,8 @@ pub enum ResponseGraphCreationTrigger {
     /// Grab-drag creation from the hovered primary curve or Command-drag on
     /// blank space.
     Grab,
+    /// Grab-drag creation from a frozen analyzer spectrum peak.
+    SpectrumPeak,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +336,17 @@ pub(super) enum MarqueeStart {
     Blank,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeferredCreate {
+    None,
+    /// A plain press on a hovered curve preview waits for the drag threshold
+    /// before emitting `Create`, so stationary clicks remain blank clicks.
+    Curve,
+    /// A plain press on a frozen spectrum peak handle waits for the drag
+    /// threshold before emitting `Create(SpectrumPeak)` and unfreezing.
+    SpectrumPeak(usize),
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Drag {
     pub(super) node_id: u32,
@@ -341,6 +354,7 @@ pub(super) struct Drag {
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
     pub(super) relative_command_y: bool,
+    pub(super) unclamped_pointer: bool,
     pub(super) policy: Option<ResponseGraphNodePolicy>,
 }
 
@@ -365,8 +379,7 @@ pub(super) struct Press {
     pub(super) node_origin: [f32; 2],
     pub(super) modifiers: Modifiers,
     pub(super) relative_command_y: bool,
+    pub(super) unclamped_pointer: bool,
     pub(super) policy: Option<ResponseGraphNodePolicy>,
-    /// A plain press on a hovered curve preview waits for the drag threshold
-    /// before emitting `Create`, so stationary clicks remain blank clicks.
-    pub(super) deferred_curve_create: bool,
+    pub(super) deferred_create: DeferredCreate,
 }

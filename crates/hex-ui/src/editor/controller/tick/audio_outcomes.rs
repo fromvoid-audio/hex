@@ -318,6 +318,13 @@ impl EditorView {
                 replace_status(&mut self.status, "cursor ready");
                 clear_stale_playback_unavailable_error(&mut self.error);
             }
+            if self
+                .audio_pub
+                .pending_play_start_retry
+                .is_some_and(|retry| consumed_command >= retry.ticket)
+            {
+                self.audio_pub.pending_play_start_retry = None;
+            }
         }
         (visible_change, action_errors)
     }

@@ -40,6 +40,32 @@ impl ResponseGraph {
                     MarqueeStart::Disabled | MarqueeStart::Shift => event.click_count == 1,
                 };
             if !create
+                && self.marquee_start == MarqueeStart::Blank
+                && event.click_count == 1
+                && event.modifiers == Modifiers::default()
+                && self.can_spectrum_grab()
+                && let Some((peak_index, peak_position)) = self.hit_spectrum_peak(event.position)
+            {
+                if !self.capture_pointer(window, cx) {
+                    return;
+                }
+                self.press = Some(Press {
+                    node_id: 0,
+                    pointer_origin: self.unclamped_position(event.position).unwrap_or(position),
+                    node_origin: [peak_position[0], 0.5],
+                    modifiers: event.modifiers,
+                    relative_command_y: false,
+                    unclamped_pointer: true,
+                    policy: None,
+                    deferred_create: model::DeferredCreate::SpectrumPeak(peak_index),
+                });
+                self.focus.focus(window);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            self.reset_spectrum_grab(cx);
+            if !create
                 && had_curve_hover
                 && self.marquee_start == MarqueeStart::Blank
                 && event.click_count == 1
@@ -55,8 +81,9 @@ impl ResponseGraph {
                     node_origin: curve_position,
                     modifiers: event.modifiers,
                     relative_command_y: false,
+                    unclamped_pointer: false,
                     policy: None,
-                    deferred_curve_create: true,
+                    deferred_create: model::DeferredCreate::Curve,
                 });
                 self.focus.focus(window);
                 cx.stop_propagation();
@@ -86,8 +113,9 @@ impl ResponseGraph {
                         node_origin: position,
                         modifiers: event.modifiers,
                         relative_command_y: false,
+                        unclamped_pointer: false,
                         policy: None,
-                        deferred_curve_create: false,
+                        deferred_create: model::DeferredCreate::None,
                     });
                     self.focus.focus(window);
                 }
@@ -107,6 +135,7 @@ impl ResponseGraph {
             }
             return;
         };
+        self.reset_spectrum_grab(cx);
         let policy = self.node_policy(node_id);
         if policy.is_some_and(|policy| !policy.selectable) {
             return;
@@ -134,8 +163,9 @@ impl ResponseGraph {
             node_origin,
             modifiers: event.modifiers,
             relative_command_y,
+            unclamped_pointer: false,
             policy,
-            deferred_curve_create: false,
+            deferred_create: model::DeferredCreate::None,
         });
         self.focus.focus(window);
         cx.emit(ResponseGraphEvent {
@@ -350,6 +380,9 @@ impl ResponseGraph {
         {
             self.clear_creation_hint(cx);
             self.clear_curve_hover(cx);
+            if event.pressed_button.is_none() {
+                self.clear_spectrum_grab_pointer(cx);
+            }
         }
         if self.cancel_unfocused_creation(window, cx) {
             return true;
@@ -357,11 +390,14 @@ impl ResponseGraph {
         if self.marquee.is_some() {
             return self.marquee_move(event, cx);
         }
-        let relative_command_y = self.drag.map_or_else(
-            || self.press.is_some_and(|press| press.relative_command_y),
-            |drag| drag.relative_command_y,
+        let use_unclamped = self.drag.map_or_else(
+            || {
+                self.press
+                    .is_some_and(|press| press.relative_command_y || press.unclamped_pointer)
+            },
+            |drag| drag.relative_command_y || drag.unclamped_pointer,
         );
-        let position = if relative_command_y {
+        let position = if use_unclamped {
             self.unclamped_position(event.position)
         } else {
             self.normalized_position(event.position)
@@ -397,16 +433,34 @@ impl ResponseGraph {
             if press.policy.is_some_and(|policy| !policy.editable) {
                 return false;
             }
-            if press.deferred_curve_create
-                && (!self.editable
-                    || !self.creation_enabled
-                    || !self.creation_drag_enabled
-                    || !self.curve_creation_enabled)
-            {
-                self.press = None;
-                cx.notify();
-                return true;
-            }
+            let deferred_trigger = match press.deferred_create {
+                model::DeferredCreate::None => None,
+                model::DeferredCreate::Curve => {
+                    if !self.editable
+                        || !self.creation_enabled
+                        || !self.creation_drag_enabled
+                        || !self.curve_creation_enabled
+                    {
+                        self.press = None;
+                        cx.notify();
+                        return true;
+                    }
+                    Some(ResponseGraphCreationTrigger::Grab)
+                }
+                model::DeferredCreate::SpectrumPeak(_) => {
+                    if !self.editable
+                        || !self.creation_enabled
+                        || !self.creation_drag_enabled
+                        || !self.spectrum_grab.enabled
+                    {
+                        self.press = None;
+                        self.reset_spectrum_grab(cx);
+                        cx.notify();
+                        return true;
+                    }
+                    Some(ResponseGraphCreationTrigger::SpectrumPeak)
+                }
+            };
             self.press = None;
             self.drag = Some(Drag {
                 node_id: press.node_id,
@@ -414,11 +468,17 @@ impl ResponseGraph {
                 node_origin: press.node_origin,
                 modifiers: press.modifiers,
                 relative_command_y: press.relative_command_y,
+                unclamped_pointer: press.unclamped_pointer,
                 policy: press.policy,
             });
-            if press.deferred_curve_create {
+            if let Some(trigger) = deferred_trigger {
+                if trigger == ResponseGraphCreationTrigger::SpectrumPeak {
+                    // Return the analyzer to live immediately so the user sees
+                    // the bell cut pulling down the peak in real time.
+                    self.reset_spectrum_grab(cx);
+                }
                 cx.emit(ResponseGraphEvent {
-                    phase: ResponseGraphPhase::Create(ResponseGraphCreationTrigger::Grab),
+                    phase: ResponseGraphPhase::Create(trigger),
                     node_id: 0,
                     position: press.node_origin,
                     modifiers: press.modifiers,
@@ -464,19 +524,28 @@ impl ResponseGraph {
             let Some(press) = self.press.take() else {
                 return false;
             };
-            if press.deferred_curve_create {
-                if self.marquee_start == MarqueeStart::Blank
-                    && self.model.nodes.iter().any(|node| node.selected)
-                {
-                    cx.emit(ResponseGraphMarqueeEvent {
-                        phase: ResponseGraphMarqueePhase::Commit,
-                        selected: Vec::new(),
-                        modifiers: press.modifiers,
-                    });
+            match press.deferred_create {
+                model::DeferredCreate::Curve => {
+                    if self.marquee_start == MarqueeStart::Blank
+                        && self.model.nodes.iter().any(|node| node.selected)
+                    {
+                        cx.emit(ResponseGraphMarqueeEvent {
+                            phase: ResponseGraphMarqueePhase::Commit,
+                            selected: Vec::new(),
+                            modifiers: press.modifiers,
+                        });
+                    }
+                    self.refresh_curve_hover_at(event.position, cx);
+                    cx.notify();
+                    return true;
                 }
-                self.refresh_curve_hover_at(event.position, cx);
-                cx.notify();
-                return true;
+                model::DeferredCreate::SpectrumPeak(_) => {
+                    self.spectrum_grab.pointer = Some(event.position);
+                    self.refresh_spectrum_grab_hover(cx);
+                    cx.notify();
+                    return true;
+                }
+                model::DeferredCreate::None => {}
             }
             let inside = point_inside_graph(self.bounds, event.position);
             let (phase, _) = pointer_end_phases(false, inside);
@@ -489,7 +558,7 @@ impl ResponseGraph {
             cx.notify();
             return true;
         };
-        let normalized = if drag.relative_command_y {
+        let normalized = if drag.relative_command_y || drag.unclamped_pointer {
             self.unclamped_position(event.position)
         } else {
             self.normalized_position(event.position)
@@ -533,7 +602,8 @@ impl ResponseGraph {
             && (self.drag.is_some()
                 || self.press.is_some()
                 || self.marquee.is_some()
-                || self.scroll.active())
+                || self.scroll.active()
+                || self.spectrum_grab.is_active())
         {
             cx.stop_propagation();
             self.cancel(cx);
@@ -603,7 +673,8 @@ impl ResponseGraph {
             && (self.drag.is_some()
                 || self.press.is_some()
                 || self.marquee.is_some()
-                || self.scroll.active())
+                || self.scroll.active()
+                || self.spectrum_grab.is_active())
         {
             cx.stop_propagation();
             self.cancel(cx);
