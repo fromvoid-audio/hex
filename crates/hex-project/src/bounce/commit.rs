@@ -1,5 +1,6 @@
 //! Atomic adoption of planned bounce outputs into project history.
 use super::*;
+use std::collections::BTreeSet;
 
 pub(crate) fn commit(
     project: &mut Project,
@@ -55,6 +56,14 @@ pub(super) fn commit_planned(
     };
     let mut first = None;
     let mut last = None;
+    let merged_target_clips: BTreeSet<ClipId> = if target.is_merge_into() {
+        plan.iter()
+            .filter(|item| item.source == BounceSource::Arrangement)
+            .flat_map(|item| item.clips.iter().copied())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let (whole_track_ids, clear_only_clips) = if target.is_whole_track() {
         whole_track_adoption_targets(project, &target, &plan)
     } else {
@@ -387,10 +396,17 @@ pub(super) fn commit_planned(
         clear_baked_ordinary_track_devices(project, *dest)?;
         match source {
             BounceMergeSource::Clips { clips, .. } => {
-                project.apply(Command::from(crate::ClipCommand::EditClips {
-                    clips: clips.clone(),
-                    edit: crate::ClipEdit::Active { active: false },
-                }))?;
+                let external_clips: Vec<ClipId> = clips
+                    .iter()
+                    .copied()
+                    .filter(|id| !merged_target_clips.contains(id))
+                    .collect();
+                if !external_clips.is_empty() {
+                    project.apply(Command::from(crate::ClipCommand::EditClips {
+                        clips: external_clips,
+                        edit: crate::ClipEdit::Active { active: false },
+                    }))?;
+                }
             }
             BounceMergeSource::Range {
                 range,
@@ -402,7 +418,9 @@ pub(super) fn commit_planned(
                     .tracks()
                     .iter()
                     .copied()
-                    .filter(|&id| project.track(id).is_some_and(|track| !track.is_group()))
+                    .filter(|&id| {
+                        id != *dest && project.track(id).is_some_and(|track| !track.is_group())
+                    })
                     .collect();
                 if !ordinary.is_empty() {
                     project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {

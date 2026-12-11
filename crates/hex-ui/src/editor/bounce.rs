@@ -208,7 +208,8 @@ impl EditorView {
     }
 
     /// Validate and submit a held-`shift-b` clip drop merging dragged clips into
-    /// `target_track` (baking `target_track` in place and muting dragged clips).
+    /// `target_track` (baking `target_track` in place, muting dragged clips from
+    /// other tracks, and copying same-track sources into the merged bounce).
     pub(super) fn drop_clip_merge_bounce(
         &mut self,
         drag: &ClipDrag,
@@ -2989,7 +2990,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_b_merge_drag_escape_cancels_hold_and_same_track_drop_refuses_cleanly(
+    fn shift_b_merge_drag_escape_cancels_hold_and_same_track_drop_merges_and_copies(
         cx: &mut TestAppContext,
     ) {
         let (handle, editor, audio, _, _files) = fixture_with_bounce_media(cx, true);
@@ -2998,7 +2999,26 @@ mod tests {
         let source_track = editor.read_with(&visual, |v, _| {
             v.state.as_ref().unwrap().project.tracks()[0].id()
         });
-        let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(hex_session::service::Request::Edit(
+                    hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
+                        track: source_track,
+                        before: None,
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Effect,
+                            hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    }),
+                ))
+            );
+        });
+        pump(&editor, &mut visual);
+        let (before, orig_len) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            (p.snapshot(), p.clip(audio).unwrap().duration())
+        });
 
         // Escape cancels an armed shift-b hold so releasing `b` does not fire a bounce.
         visual.simulate_keystrokes("shift-b");
@@ -3016,7 +3036,7 @@ mod tests {
             );
         });
 
-        // Dropping a shift-b clip drag back onto its own source track refuses cleanly.
+        // Dropping a shift-b clip drag onto its own source track copies and merges it in place.
         let src_lane = visual
             .debug_bounds(Box::leak(
                 format!("arrangement-lane-{}", source_track.value()).into_boxed_str(),
@@ -3038,12 +3058,27 @@ mod tests {
         pump(&editor, &mut visual);
 
         editor.read_with(&visual, |v, _| {
-            assert!(
-                v.error.is_some(),
-                "same-track merge-into drop must report a refusal"
-            );
+            assert!(v.error.is_none(), "same-track merge error: {:?}", v.error);
             assert!(v.interaction.active_clip_drag.is_none());
             assert!(!v.merge_bounce_drag_active());
+            let p = &v.state.as_ref().unwrap().project;
+            let baked = p.track(source_track).unwrap();
+            assert!(
+                baked.devices().is_empty(),
+                "same-track devices must be baked"
+            );
+            assert_eq!(baked.clips().len(), 1);
+            assert!(baked.clips()[0].active());
+            assert_eq!(baked.clips()[0].start(), 0);
+            assert!(
+                baked.clips()[0].duration() > orig_len,
+                "merged clip must span both original and copied drop position"
+            );
+        });
+
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
             assert_eq!(
                 v.state.as_ref().unwrap().project.snapshot().tracks,
                 before.tracks

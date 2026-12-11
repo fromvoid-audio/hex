@@ -4037,22 +4037,7 @@ fn merge_into_clips_and_range_plan_commit_bake_target_mute_sources_and_undo() {
         }))
         .unwrap();
 
-    // Validation refusals: target == source, in_place == false, before arrangement, group target.
-    let self_target = BounceTarget::MergeInto {
-        source: crate::BounceMergeSource::Clips {
-            clips: vec![clip_a],
-            anchor: clip_a,
-            position: crate::ClipGroupPosition::Audio(200),
-        },
-        target: src_a,
-    };
-    assert!(
-        editor
-            .project()
-            .plan_arrangement_bounce(&self_target, true)
-            .is_err()
-    );
-
+    // Validation refusals: in_place == false, NewTracksMutingSources adoption.
     let valid_clips = BounceTarget::MergeInto {
         source: crate::BounceMergeSource::Clips {
             clips: vec![clip_a],
@@ -4149,6 +4134,100 @@ fn merge_into_clips_and_range_plan_commit_bake_target_mute_sources_and_undo() {
             .time_range_has_active_clips(&range)
             .unwrap(),
         Some(false)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+
+    // 3. Same-track Clips MergeInto: drag clip_dest [0, 400) onto dest at 200 -> [0, 600),
+    // baking dest in place without failing or muting the baked clip.
+    let self_clips = BounceTarget::MergeInto {
+        source: crate::BounceMergeSource::Clips {
+            clips: vec![clip_dest],
+            anchor: clip_dest,
+            position: crate::ClipGroupPosition::Audio(200),
+        },
+        target: dest,
+    };
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&self_clips, true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].track, dest);
+    assert_eq!((plan[0].start, plan[0].end), (0, 600));
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: self_clips,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 600,
+                path: "merged-self-clips.wav".into(),
+            }],
+        }))
+        .unwrap();
+    let baked_self = editor.project().track(dest).unwrap();
+    assert!(baked_self.devices().is_empty());
+    assert_eq!(baked_self.clips().len(), 1);
+    assert!(baked_self.clips()[0].active());
+    assert_eq!(
+        (
+            baked_self.clips()[0].start(),
+            baked_self.clips()[0].duration()
+        ),
+        (0, 600)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().tracks, before.tracks);
+
+    // 4. Multi-track Range MergeInto including dest ([src_a, dest] [100, 300) onto dest at 500):
+    // bakes dest into [0, 700) keeping dest's baked clip active while muting src_a's range.
+    let mixed_range = TimeRange::new(vec![src_a, dest], 100, 300).unwrap();
+    let self_range_target = BounceTarget::MergeInto {
+        source: crate::BounceMergeSource::Range {
+            range: mixed_range,
+            expand_groups: true,
+            start: 500,
+        },
+        target: dest,
+    };
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&self_range_target, true)
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].start, plan[0].end), (0, 700));
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: self_range_target,
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: plan[0].source,
+                track: plan[0].track,
+                start: plan[0].start,
+                frames: 700,
+                path: "merged-self-range.wav".into(),
+            }],
+        }))
+        .unwrap();
+    let baked_mixed = editor.project().track(dest).unwrap();
+    assert!(baked_mixed.devices().is_empty());
+    assert_eq!(baked_mixed.clips().len(), 1);
+    assert!(
+        baked_mixed.clips()[0].active(),
+        "dest's freshly baked merged clip must stay active when dest is in source range"
+    );
+    assert_eq!(
+        editor
+            .project()
+            .time_range_has_active_clips(&TimeRange::new(vec![src_a], 100, 300).unwrap())
+            .unwrap(),
+        Some(false),
+        "external source track range must still be muted"
     );
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
