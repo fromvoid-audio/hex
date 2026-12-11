@@ -101,8 +101,9 @@ fn hovering_spectrum_slows_freezes_and_grab_dragging_peak_creates_and_pulls_down
 ) {
     let events: Rc<RefCell<Vec<ResponseGraphEvent>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded = Rc::clone(&events);
-    let analyzer_a = synthetic_spectrum(&[(0.25, 0.78, 0.025), (0.72, 0.85, 0.025)], 0.12);
-    let analyzer_b = synthetic_spectrum(&[(0.25, 0.25, 0.025), (0.72, 0.30, 0.025)], 0.10);
+    let held_peaks = synthetic_spectrum(&[(0.25, 0.78, 0.025), (0.72, 0.85, 0.025)], 0.12);
+    let analyzer_a = synthetic_spectrum(&[(0.45, 0.20, 0.025)], 0.10);
+    let analyzer_b = synthetic_spectrum(&[], 0.08);
     let analyzer_c = synthetic_spectrum(&[(0.45, 0.90, 0.025)], 0.10);
 
     let (graph, visual) = cx.add_window_view(|_, cx| {
@@ -120,7 +121,7 @@ fn hovering_spectrum_slows_freezes_and_grab_dragging_peak_creates_and_pulls_down
                 secondary: vec![[0.0, 0.5], [1.0, 0.5]],
                 analyzer: Some(analyzer_a.clone()),
                 input_analyzer: None,
-                analyzer_peak: None,
+                analyzer_peak: Some(held_peaks.clone()),
                 nodes: Vec::new(),
             },
             test_style(),
@@ -150,7 +151,7 @@ fn hovering_spectrum_slows_freezes_and_grab_dragging_peak_creates_and_pulls_down
     assert!(!graph.read_with(visual, |g, _| g.spectrum_grab_frozen()));
 
     let updated = graph.update(visual, |g, cx| {
-        g.set_analyzers(Some(analyzer_b.clone()), None, None, cx)
+        g.set_analyzers(Some(analyzer_b), None, Some(held_peaks.clone()), cx)
             .unwrap()
     });
     assert!(updated, "slowing phase must blend incoming analyzer frames");
@@ -162,7 +163,7 @@ fn hovering_spectrum_slows_freezes_and_grab_dragging_peak_creates_and_pulls_down
     visual.run_until_parked();
     assert!(graph.read_with(visual, |g, _| g.spectrum_grab_frozen()));
     let peaks = graph.read_with(visual, |g, _| g.spectrum_grab_peaks().to_vec());
-    assert_eq!(peaks.len(), 2, "expected 2 frozen peaks, got {peaks:?}");
+    assert_eq!(peaks, detect_peaks(&held_peaks));
     assert!(
         visual
             .debug_bounds("spec-grab-test-spectrum-grab-badge")

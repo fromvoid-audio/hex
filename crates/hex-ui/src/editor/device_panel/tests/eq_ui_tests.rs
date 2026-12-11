@@ -445,6 +445,7 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             "eq8-spectrum",
             "eq-spectrum-input",
             "eq-audition",
+            "eq-grab-peak",
             "eq-remove",
         ] {
             names.push(format!("{prefix}-{}", device.value()));
@@ -476,6 +477,7 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             ("eq-remove", "remove"),
             ("eq-spectrum-input", "input"),
             ("eq-audition", "listen"),
+            ("eq-grab-peak", "grab peak"),
         ] {
             let bounds = visual.debug_bounds(selector(prefix, device)).unwrap();
             assert_action_label_fits(&mut visual, label, bounds);
