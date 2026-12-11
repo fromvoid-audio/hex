@@ -19,7 +19,10 @@ const STILL_CHANGING: &str = "vst3 state kept changing · stop editing the plugi
 /// Disposition of one helper capture refusal: `Ok` retries the whole
 /// capture for that device, `Err` is the specific failure. The plugin keeps
 /// running either way; nothing partial is saved.
-fn refused_capture(attempts: &mut u8, refusal: StateCaptureRefusal) -> Result<(), String> {
+pub(in crate::native_audio::plugins) fn refused_capture(
+    attempts: &mut u8,
+    refusal: StateCaptureRefusal,
+) -> Result<(), String> {
     match refusal {
         StateCaptureRefusal::StillChanging => {
             *attempts = attempts.saturating_add(1);

@@ -222,3 +222,73 @@ fn lane_only_effect_edits_retain_worker_and_extend_targets_only_when_timing_and_
         ..effect_lane_edit
     }));
 }
+
+#[test]
+fn preserves_predecessor_live_state_applies_only_to_unchanged_canonical_chain_edits() {
+    // Reorder, cross-track move, section move, or upstream topology edit with a
+    // healthy predecessor matching the unchanged canonical state carries live state.
+    assert!(preserves_predecessor_live_state(
+        true, true, true, false, false
+    ));
+    // Explicit authored state changes (preset load, A/B compare, undo of commit)
+    // must restore the new authored state rather than capturing the predecessor.
+    assert!(!preserves_predecessor_live_state(
+        true, false, true, false, false
+    ));
+    // Degraded or replay-unconfirmed predecessors cannot supply live state.
+    assert!(!preserves_predecessor_live_state(
+        false, true, true, false, false
+    ));
+    // Predecessors whose canonical state no longer matches cannot supply live state.
+    assert!(!preserves_predecessor_live_state(
+        true, true, false, false, false
+    ));
+    // Explicit reload and power-on transitions always restore canonical state.
+    assert!(!preserves_predecessor_live_state(
+        true, true, true, true, false
+    ));
+    assert!(!preserves_predecessor_live_state(
+        true, true, true, false, true
+    ));
+}
+
+#[test]
+fn select_edit_restore_states_retains_canonical_override_only_when_live_state_diverged() {
+    let identity = hex_plugin_state::Identity {
+        class: hex_plugin_state::ClassId::new([9; 16]).unwrap(),
+        binary: hex_plugin_state::BinaryIdentity {
+            executable_sha256: [3; 32],
+            info_sha256: [4; 32],
+        },
+    };
+    let canonical = hex_plugin_state::encode(hex_plugin_state::State {
+        identity,
+        component: Some(b"initial"),
+        controller: Some(b"ui-0"),
+    })
+    .unwrap();
+    let edited = hex_plugin_state::encode(hex_plugin_state::State {
+        identity,
+        component: Some(b"edited-in-gui"),
+        controller: Some(b"ui-1"),
+    })
+    .unwrap();
+
+    // Diverged live state restores the edited bytes in the helper while keeping
+    // the unchanged canonical project state for host configuration/save matching.
+    let (restore, canonical_override) =
+        select_edit_restore_states(&canonical, Some(edited.clone()));
+    assert_eq!(restore, edited);
+    assert_eq!(canonical_override, Some(canonical.clone()));
+
+    // Equal live state avoids allocating a distinct canonical override.
+    let (restore, canonical_override) =
+        select_edit_restore_states(&canonical, Some(canonical.clone()));
+    assert_eq!(restore, canonical);
+    assert_eq!(canonical_override, None);
+
+    // Absent live capture falls back to the canonical state directly.
+    let (restore, canonical_override) = select_edit_restore_states(&canonical, None);
+    assert_eq!(restore, canonical);
+    assert_eq!(canonical_override, None);
+}

@@ -81,12 +81,23 @@ impl CandidateRoot {
         self.require_native_source_control_open()?;
         self.0.eligible.configure_native_sources(capacity, limits)
     }
+    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
     pub(crate) fn begin_native_source_preparation(
         &self,
         request: NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_native_source_preparation_with_canonical(request, None)
+    }
+    pub(crate) fn begin_native_source_preparation_with_canonical(
+        &self,
+        request: NativeSourcePreparationRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
-        let result = self.0.eligible.begin_native_source(request);
+        let result = self
+            .0
+            .eligible
+            .begin_native_source_with_canonical(request, canonical_state);
         // A failed or late-closing construction already belongs to Root. Its
         // disposal must progress even when the preparing caller stops polling.
         crate::lifecycle::request_candidate_cleanup(self);

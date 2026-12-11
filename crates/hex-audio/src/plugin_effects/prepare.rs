@@ -15,6 +15,7 @@ impl NativeEffect {
             worker,
             source_metadata,
             state_authority,
+            canonical_state_data_bytes: _,
         } = *inner;
         let NativeEffectCallbackInner {
             transport,
@@ -31,8 +32,9 @@ impl NativeEffect {
             dense_raw_id: configuration.dense_raw_id,
             unpersisted: configuration.manual_persistence.unpersisted(),
             state_authority,
+            canonical_state: configuration.state,
         };
-        drop((configuration.state, dry, source_metadata));
+        drop((dry, source_metadata));
         transport
             .into_quiescent_on_control(worker)
             .map(|owner| (owner, renewal))
@@ -78,6 +80,7 @@ impl NativeEffect {
         instance: &Prepared,
         prepared: PreparedForeignProcessor,
         reserve_dense: bool,
+        canonical_state_data_bytes: usize,
     ) -> Option<usize> {
         let source =
             instance.storage_with_authored_capacity_on_control(MAX_FOREIGN_AUTOMATION_TARGETS)?;
@@ -93,7 +96,8 @@ impl NativeEffect {
             )?
             .checked_add(EffectSourceMetadata::required_data_bytes(
                 instance.configuration(),
-            )?)
+            )?)?
+            .checked_add(canonical_state_data_bytes)
     }
 
     /// Query and arm selected raw parameters on the original source before it
@@ -123,6 +127,26 @@ impl NativeEffect {
         renewal: Option<NativeEffectRenewal>,
         requested_dense: Option<u32>,
     ) -> Result<Self, NativeWorkerStartFailure> {
+        Self::prepare_with_renewal_and_canonical_on_control(
+            identity,
+            instance,
+            max_data_bytes,
+            authored,
+            renewal,
+            requested_dense,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_with_renewal_and_canonical_on_control(
+        identity: ProcessorInstanceIdentity,
+        instance: Prepared,
+        max_data_bytes: usize,
+        authored: Option<(hex_plugin_state::ClassId, &[u32])>,
+        renewal: Option<NativeEffectRenewal>,
+        requested_dense: Option<u32>,
+        canonical_state: Option<NativeDeviceState>,
+    ) -> Result<Self, NativeWorkerStartFailure> {
         let previous_dense = renewal.as_ref().and_then(|old| old.dense_raw_id);
         if previous_dense.is_some_and(|previous| requested_dense.is_some_and(|id| id != previous)) {
             return Err(NativeWorkerStartFailure::retain_source_on_control(
@@ -138,6 +162,7 @@ impl NativeEffect {
             authored,
             renewal,
             dense_raw_id,
+            canonical_state,
         )
     }
 
@@ -158,6 +183,7 @@ impl NativeEffect {
             Some(authored),
             None,
             Some(dense_raw_id),
+            None,
         )
     }
 
@@ -168,15 +194,19 @@ impl NativeEffect {
         authored: Option<(hex_plugin_state::ClassId, &[u32])>,
         renewal: Option<NativeEffectRenewal>,
         dense_raw_id: Option<u32>,
+        canonical_state: Option<NativeDeviceState>,
     ) -> Result<Self, NativeWorkerStartFailure> {
-        let mut configuration = match Self::configuration_on_control(identity, &instance) {
-            Ok(configuration) => configuration,
-            Err(cause) => {
-                return Err(NativeWorkerStartFailure::retain_source_on_control(
-                    cause, instance,
-                ));
-            }
-        };
+        let effective_canonical =
+            canonical_state.or_else(|| renewal.as_ref().map(|old| old.canonical_state.clone()));
+        let mut configuration =
+            match Self::configuration_on_control(identity, &instance, effective_canonical) {
+                Ok(configuration) => configuration,
+                Err(cause) => {
+                    return Err(NativeWorkerStartFailure::retain_source_on_control(
+                        cause, instance,
+                    ));
+                }
+            };
         if renewal.as_ref().is_some_and(|old| {
             old.identity != identity
                 || old.sample_rate != configuration.sample_rate
@@ -242,6 +272,19 @@ impl NativeEffect {
                 cause, instance,
             ));
         }
+        let worker_state = instance
+            .configuration()
+            .restore
+            .as_ref()
+            .unwrap_or(&instance.ready().initial_state);
+        let canonical_state_data_bytes = if configuration
+            .state
+            .shares_payload_storage_with(worker_state)
+        {
+            0
+        } else {
+            configuration.state.payload().len()
+        };
         let dry_frames = configuration.prepared.total_latency_frames() as usize;
         // Reserve the actual retirement diagnostics before starting the worker;
         // the unused allowance is not part of its resident storage inventory.
@@ -249,6 +292,7 @@ impl NativeEffect {
             &instance,
             configuration.prepared,
             dense_raw_id.is_some(),
+            canonical_state_data_bytes,
         )
         .and_then(|n| n.checked_add(hex_plugin_host::NATIVE_DIAGNOSTIC_DATA_BYTES));
         if known_data.is_none_or(|bytes| bytes > max_data_bytes) {
@@ -348,6 +392,7 @@ impl NativeEffect {
                 worker,
                 source_metadata,
                 state_authority,
+                canonical_state_data_bytes,
             }),
             callback: NativeEffectCallback {
                 inner: Box::new(NativeEffectCallbackInner {
@@ -372,6 +417,7 @@ impl NativeEffect {
     pub(super) fn configuration_on_control(
         identity: ProcessorInstanceIdentity,
         instance: &Prepared,
+        canonical_state: Option<NativeDeviceState>,
     ) -> Result<Configuration, Error> {
         let config = instance.configuration();
         if config.binding.instance != identity.device_id()
@@ -386,11 +432,15 @@ impl NativeEffect {
         }
         // A restored canonical envelope remains original; normalized startup
         // capture is not a replacement edit to the user's saved configuration.
-        let state = config
-            .restore
-            .as_ref()
-            .unwrap_or(&instance.ready().initial_state)
-            .clone();
+        // When a chain-edit successor restores live captured runtime bytes, the
+        // explicit canonical project state stays authoritative for host matching.
+        let state = canonical_state.unwrap_or_else(|| {
+            config
+                .restore
+                .as_ref()
+                .unwrap_or(&instance.ready().initial_state)
+                .clone()
+        });
         state
             .require_asset_free_processing()
             .map_err(|_| Error::Protocol("native effect configuration requires assets"))?;
@@ -520,6 +570,7 @@ impl NativeEffect {
                 .capacity()
                 .checked_mul(std::mem::size_of::<[f32; 2]>())?,
             source_metadata_data_bytes: self.inner.source_metadata.data_bytes()?,
+            canonical_state_data_bytes: self.inner.canonical_state_data_bytes,
             state_alias_handles: 1,
         })
     }

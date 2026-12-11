@@ -260,6 +260,7 @@ impl NativeEffect {
             worker,
             source_metadata,
             state_authority,
+            canonical_state_data_bytes: _,
         } = *self.inner;
         let control = NativeEffectControl {
             inner: Box::new(NativeEffectControlInner {

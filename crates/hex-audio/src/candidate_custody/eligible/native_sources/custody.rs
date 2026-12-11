@@ -2,6 +2,28 @@
 use super::root::native_pool_preflight;
 use super::*;
 
+pub(super) fn validate_canonical_state_input(
+    canonical_state: Option<&NativeDeviceState>,
+    has_restore: bool,
+    identity: hex_plugin_state::Identity,
+) -> Result<usize, crate::prepared::NativeControlError> {
+    use crate::prepared::NativeControlError;
+    let Some(canonical) = canonical_state else {
+        return Ok(0);
+    };
+    if !has_restore {
+        return Err(NativeControlError::failed(
+            "native canonical state requires a restore state",
+        ));
+    }
+    canonical
+        .require_asset_free_processing()
+        .map_err(|_| NativeControlError::failed("native canonical state requires assets"))?;
+    hex_plugin_state::available(canonical, Some(identity))
+        .map_err(|error| NativeControlError::failed(error.to_string()))?;
+    Ok(canonical.payload().len())
+}
+
 impl Custody {
     pub(in crate::candidate_custody) fn configure_native_sources(
         &self,
@@ -73,20 +95,49 @@ impl Custody {
         Ok(())
     }
 
+    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
     pub(in crate::candidate_custody) fn begin_native_source(
         &self,
         request: NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
-        self.begin_native_source_between(
+        self.begin_native_source_with_canonical(request, None)
+    }
+
+    pub(in crate::candidate_custody) fn begin_native_source_with_canonical(
+        &self,
+        request: NativeSourcePreparationRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_native_source_with_canonical_between(
             request,
+            canonical_state,
             native::PreparationCancellation::new_on_control,
             || {},
         )
     }
 
+    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
     fn begin_native_source_between(
         &self,
         request: NativeSourcePreparationRequest<'_>,
+        make_cancellation: impl FnOnce() -> Result<
+            native::PreparationCancellation,
+            hex_plugin_host::Error,
+        >,
+        after_reservation: impl FnOnce(),
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_native_source_with_canonical_between(
+            request,
+            None,
+            make_cancellation,
+            after_reservation,
+        )
+    }
+
+    fn begin_native_source_with_canonical_between(
+        &self,
+        request: NativeSourcePreparationRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
         make_cancellation: impl FnOnce() -> Result<
             native::PreparationCancellation,
             hex_plugin_host::Error,
@@ -104,6 +155,11 @@ impl Custody {
             trust,
             timings,
         } = request;
+        let canonical_bytes = validate_canonical_state_input(
+            canonical_state.as_ref(),
+            restore.is_some(),
+            source.identity(),
+        )?;
         let Ok(mut work) = self.work.try_lock() else {
             return Err(NativeControlError::PreparationBusy);
         };
@@ -123,19 +179,31 @@ impl Custody {
                 let limits = bank.sources.limits.ok_or_else(|| {
                     NativeControlError::failed("native source data is not reserved")
                 })?;
-                if storage_bound.input_data_bytes > limits.max_retained_data_bytes {
+                if storage_bound
+                    .input_data_bytes
+                    .checked_add(canonical_bytes)
+                    .is_none_or(|bytes| bytes > limits.max_retained_data_bytes)
+                {
                     return Err(NativeControlError::failed(
                         "native source input exceeds retained data reservation",
                     ));
                 }
-                if storage_bound.max_retained_data_bytes() > limits.max_retained_data_bytes {
+                if storage_bound
+                    .max_retained_data_bytes()
+                    .checked_add(canonical_bytes)
+                    .is_none_or(|bytes| bytes > limits.max_retained_data_bytes)
+                {
                     return Err(NativeControlError::failed(
                         "native preparation exceeds retained data reservation",
                     ));
                 }
-                if storage_bound.base_peak_data_bytes().ok_or_else(|| {
-                    NativeControlError::failed("native preparation peak storage overflow")
-                })? > limits.max_construction_peak_data_bytes
+                if storage_bound
+                    .base_peak_data_bytes()
+                    .and_then(|bytes| bytes.checked_add(canonical_bytes))
+                    .ok_or_else(|| {
+                        NativeControlError::failed("native preparation peak storage overflow")
+                    })?
+                    > limits.max_construction_peak_data_bytes
                 {
                     return Err(NativeControlError::failed(
                         "native preparation exceeds known peak data reservation",
@@ -191,6 +259,7 @@ impl Custody {
         // This is an initial request, never an existing endpoint/epoch retag.
         preparation.binding = binding;
         work.sources.cells[index].pending = true;
+        work.sources.cells[index].canonical_state = canonical_state;
         let cancellation = match make_cancellation() {
             Ok(cancellation) => cancellation,
             Err(error) => {
@@ -198,6 +267,7 @@ impl Custody {
                 // constructor was invoked. No instance was ever started.
                 let cell = &mut work.sources.cells[index];
                 cell.error = Some(error);
+                cell.canonical_state = None;
                 drop(source);
                 drop(restore);
                 cell.disposal = Some(PreparationDisposal::NoInstance);
@@ -481,6 +551,7 @@ impl Custody {
                         cell.take_constructor_cause();
                         drop(cell.owner.take());
                         cell.renewal = None;
+                        cell.canonical_state = None;
                         drop(cancellation);
                     }
                     Ok(disposed)
@@ -524,6 +595,7 @@ impl Custody {
                 match result {
                     Ok(()) => {
                         cell.disposal = None;
+                        cell.canonical_state = None;
                         cell.constructor_refused = false;
                         cell.pending = false;
                         lock(&self.bank).sources.slots[index] = Slot::vacant();
@@ -561,6 +633,7 @@ impl Custody {
             return None;
         }
         cell.constructor_refused = false;
+        cell.canonical_state = None;
         let result = NativeSourcePreparationReturn {
             binding,
             disposal: cell.disposal.take()?,

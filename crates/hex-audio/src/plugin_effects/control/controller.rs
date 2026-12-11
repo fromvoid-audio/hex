@@ -267,9 +267,9 @@ impl NativeEffectControl {
         let NativeEffectControlInner {
             worker,
             configuration,
+            storage,
             source_metadata,
             state_authority,
-            ..
         } = *self.inner;
         callback.inner.configuration.program_revision = configuration.program_revision;
         callback.inner.configuration.authored = configuration.authored;
@@ -279,6 +279,7 @@ impl NativeEffectControl {
                 worker,
                 source_metadata,
                 state_authority,
+                canonical_state_data_bytes: storage.canonical_state_data_bytes,
             }),
             callback,
         })
