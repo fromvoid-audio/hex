@@ -224,12 +224,14 @@ impl Custody {
             let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool, ()> {
                 if !execution.proof_recorded {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    let retired_instrument = execution
+                    let retired_instruments = execution
                         .returned
                         .state
                         .as_ref()
                         .and_then(|s| s.runtime.as_ref())
-                        .and_then(ClaimedAudioCandidateRuntime::retired_foreign_instrument);
+                        .into_iter()
+                        .flat_map(ClaimedAudioCandidateRuntime::retired_foreign_instruments)
+                        .collect::<Vec<_>>();
                     if execution.proof.is_none() {
                         execution.pending = true;
                         execution.proof = Some(
@@ -262,7 +264,7 @@ impl Custody {
                     } = &mut *bank;
                     let slot = publication.slots.get_mut(stamp.slot).ok_or(())?;
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    if let Some(binding) = retired_instrument {
+                    for binding in retired_instruments {
                         sources.retire_displaced_instrument_on_control(binding, &slot.native_refs);
                     }
                     let state = execution.returned.state.as_mut().ok_or(())?;

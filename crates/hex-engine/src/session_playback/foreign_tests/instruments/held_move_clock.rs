@@ -196,10 +196,10 @@ fn hosted_track_move_releases_the_donor_and_reverse_needs_a_third_binding() {
     moved.try_inherit_state_live_from(&mut original).unwrap();
 
     assert_eq!(
-        original.retired_foreign_instrument(),
+        original.retired_foreign_instruments().next(),
         Some(forward.donor_binding)
     );
-    assert_eq!(moved.retired_foreign_instrument(), None);
+    assert_eq!(moved.retired_foreign_instruments().next(), None);
     endpoint.render(&mut moved, &mut [[0.0; 2]; 256]).unwrap();
     assert!(endpoint.notes.is_empty());
 
@@ -241,7 +241,7 @@ fn hosted_track_move_releases_the_donor_and_reverse_needs_a_third_binding() {
     );
     returned.try_inherit_state_live_from(&mut moved).unwrap();
     assert_eq!(
-        moved.retired_foreign_instrument(),
+        moved.retired_foreign_instruments().next(),
         Some(forward.receiver_binding)
     );
     endpoint

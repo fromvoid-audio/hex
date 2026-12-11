@@ -2044,7 +2044,7 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
         .try_inherit_state_at_device_insert_cut(&mut bypassed_again)
         .expect("confirmed cut after bypassing a VST3 instrument must succeed");
     // Because bypassing already released all held notes, no held-gate retirement is needed.
-    assert_eq!(bypassed_again.retired_foreign_instrument(), None);
+    assert_eq!(bypassed_again.retired_foreign_instruments().next(), None);
 }
 
 #[test]
@@ -4491,6 +4491,45 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         .unwrap();
     let removed_rev = prepare_instruments(&removed_editor, second_id, None, true, 1).unwrap();
 
+    // A fenced bounce removes the baked worker while another VST3 track
+    // keeps its running note and worker clock at the same cursor.
+    let mut previous = SessionPlayback::new(Arc::clone(&before)).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    previous.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut previous, &mut [[0.0; 2]; 32]).unwrap();
+    let cursor = previous.clocks.arrangement_frame;
+    let retained_onset = endpoint
+        .notes
+        .iter()
+        .find(|(device, _, note)| {
+            *device == inst1.value() && note.kind == hex_lattice::foreign::ForeignNoteKind::On
+        })
+        .unwrap()
+        .2;
+    endpoint.notes.clear();
+    let mut baked = SessionPlayback::new(Arc::clone(&removed_rev)).unwrap();
+    baked.request_live_restart();
+    let report = baked.inherit_state_fenced_restart(&mut previous).unwrap();
+    assert!(report.running_audio_restart);
+    assert_eq!(baked.clocks.arrangement_frame, cursor);
+    assert!(baked.clocks.playing);
+    assert_eq!(
+        previous.retired_foreign_instruments().collect::<Vec<_>>(),
+        [expected_binding]
+    );
+    assert_eq!(baked.retired_foreign_instruments().next(), None);
+    endpoint
+        .render(&mut baked, &mut vec![[0.0; 2]; 24_500])
+        .unwrap();
+    assert!(endpoint.notes.iter().any(|(device, _, note)| {
+        *device == inst1.value()
+            && note.kind == hex_lattice::foreign::ForeignNoteKind::Off
+            && note.note_id == retained_onset.note_id
+    }));
+    assert!(endpoint.notes.iter().all(|(device, _, note)| {
+        *device == inst1.value() && note.kind != hex_lattice::foreign::ForeignNoteKind::On
+    }));
+
     // Candidate B: Replace target VST3 instrument with native sine.
     let mut replaced_editor = Editor::new(editor.project().clone(), 16).unwrap();
     let sine = crate::default_native_device_state_for_class(
@@ -4539,7 +4578,7 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
                 });
             let expected_retired = (advance_frames == 32).then_some(expected_binding);
             assert_eq!(
-                playing.retired_foreign_instrument(),
+                playing.retired_foreign_instruments().next(),
                 expected_retired,
                 "{label} at frame {advance_frames}: retiring donor must record displaced binding only when notes are held"
             );
@@ -4565,7 +4604,10 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
     fenced
         .try_inherit_state_live_from(&mut paused)
         .expect("paused fenced VST3 instrument removal must succeed");
-    assert_eq!(paused.retired_foreign_instrument(), Some(expected_binding));
+    assert_eq!(
+        paused.retired_foreign_instruments().next(),
+        Some(expected_binding)
+    );
 }
 
 #[test]

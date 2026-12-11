@@ -50,12 +50,10 @@ impl PublicationControl {
                 ReturnedPublication::Ordinary(mut publication) => {
                     publication.release_streams_on_control(&self.candidate_root);
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    if let Some((references, binding)) = publication
-                        .native_references
-                        .as_ref()
-                        .zip(publication.playback.retired_foreign_instrument())
-                    {
-                        references.retire_displaced_instrument_on_control(binding);
+                    if let Some(references) = publication.native_references.as_ref() {
+                        for binding in publication.playback.retired_foreign_instruments() {
+                            references.retire_displaced_instrument_on_control(binding);
+                        }
                     }
                     let frames = publication.pcm_frames;
                     let forwarded = publication.forwarded_pcm;

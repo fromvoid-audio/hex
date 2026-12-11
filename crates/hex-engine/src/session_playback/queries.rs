@@ -209,10 +209,10 @@ impl SessionPlayback {
         self.clocks.playing = playing;
     }
 
-    pub(crate) fn retired_foreign_instrument(
+    pub(crate) fn retired_foreign_instruments(
         &self,
-    ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {
-        self.foreign_arrangement.retired_instrument()
+    ) -> impl Iterator<Item = hex_lattice_contract::ForeignProcessorBinding> + '_ {
+        self.foreign_arrangement.retired_instruments()
     }
 
     /// Scalar translation used by the effective performance clock. Observers

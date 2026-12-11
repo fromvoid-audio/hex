@@ -41,6 +41,7 @@ pub(in crate::session_playback) struct HandoffPlanRequest<'a, 'c> {
     pub(in crate::session_playback) revisions: [&'a PreparedRevision; 2],
     pub(in crate::session_playback) cut: FrameContext,
     pub(in crate::session_playback) fresh: Option<TrackId>,
+    pub(in crate::session_playback) baked_restart: bool,
     pub(in crate::session_playback) may_offer_device_cut: bool,
     pub(in crate::session_playback) hosted_cut: HeldInstrumentCut,
     pub(in crate::session_playback) held_removal: Option<TrackId>,
@@ -63,6 +64,7 @@ impl ForeignArrangement {
             revisions: [revision, old_revision],
             cut,
             fresh,
+            baked_restart,
             may_offer_device_cut,
             hosted_cut,
             held_removal,
@@ -82,7 +84,7 @@ impl ForeignArrangement {
         let mut displaced_index = hosted_move.map(|movement| {
             // The paired cut has already proved both bindings and faded the
             // old route. Its returned graph releases the old worker's gates.
-            plan.retired_instrument = Some(movement.request.donor_binding);
+            plan.retired_instruments[movement.source] = true;
             movement.source
         });
         for (index, candidate) in self.generators.iter_mut().enumerate() {
@@ -103,6 +105,20 @@ impl ForeignArrangement {
                 return Err(INCOMPATIBLE_HANDOFF);
             }
             let Some((old_index, donor)) = matched else {
+                if baked_restart {
+                    // A fresh worker can enter at the fenced cursor. A binding
+                    // already in use must match exactly to inherit its gates.
+                    if let Some(binding) = candidate.processor.binding()
+                        && old
+                            .generators
+                            .iter()
+                            .flatten()
+                            .any(|generator| generator.processor.binding() == Some(binding))
+                    {
+                        return Err(INCOMPATIBLE_HANDOFF);
+                    }
+                    continue;
+                }
                 let replacement = (!held_edit_needs_cut
                     && displaced_index.is_none()
                     && fresh.is_none()
@@ -115,7 +131,7 @@ impl ForeignArrangement {
                 if hosted_cut != HeldInstrumentCut::Unsupported
                     && replacement.is_some_and(|track| track.foreign_instrument.is_some())
                     && let Some(next_binding) = candidate.processor.binding()
-                    && let Some((index, binding)) =
+                    && let Some(index) =
                         old.generators.iter().enumerate().find_map(|(index, old)| {
                             let old = old.as_ref()?;
                             let binding = old.processor.binding()?;
@@ -134,13 +150,13 @@ impl ForeignArrangement {
                                 && route_ok
                                 && !ledger.live.held()
                                 && !ledger.hardware.held())
-                            .then_some((index, binding))
+                            .then_some(index)
                         })
                 {
                     displaced_index = Some(index);
                     held_edit_needs_cut = cut.playing;
                     if hosted_cut == HeldInstrumentCut::Confirmed && !cut.playing {
-                        plan.retired_instrument = Some(binding);
+                        plan.retired_instruments[index] = true;
                     }
                     continue;
                 }
@@ -358,9 +374,18 @@ impl ForeignArrangement {
             if let Some(generator) = generator
                 && !retained.get(index).copied().unwrap_or(false)
                 && displaced_index != Some(index)
-                && generator.committed.loop_pass.is_some()
-                && (cut.playing || generator.committed.has_any_held_notes())
             {
+                if baked_restart {
+                    // The returned graph still owns the displaced worker.
+                    // Its control-side retirement releases the worker's gates.
+                    plan.retired_instruments[index] = generator.processor.binding().is_some();
+                    continue;
+                }
+                if generator.committed.loop_pass.is_none()
+                    || (!cut.playing && !generator.committed.has_any_held_notes())
+                {
+                    continue;
+                }
                 let ledger = &generator.committed;
                 let route_ok = if ledger.has_held_notes() {
                     ledger.route == Some(RouteOwner::Arrangement)
@@ -376,7 +401,7 @@ impl ForeignArrangement {
                     && route_ok
                     && !ledger.live.held()
                     && !ledger.hardware.held()
-                    && let Some(binding) = generator.processor.binding()
+                    && generator.processor.binding().is_some()
                 {
                     match hosted_cut {
                         HeldInstrumentCut::Offer if cut.playing => {
@@ -384,7 +409,7 @@ impl ForeignArrangement {
                             continue;
                         }
                         HeldInstrumentCut::Confirmed if !cut.playing => {
-                            plan.retired_instrument = Some(binding);
+                            plan.retired_instruments[index] = true;
                             continue;
                         }
                         _ => {}

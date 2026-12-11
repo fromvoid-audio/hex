@@ -739,6 +739,16 @@ impl WorkerAudioSink for NativeAudioSink {
         NativeAudioSink::confirm_section_edit_recovery(self, context, acceptance)
     }
 
+    fn confirm_bounce_publication(
+        &mut self,
+        context: AudioSourceContext,
+        acceptance: hex_session::service::ResidentPublicationAcceptance,
+    ) -> Result<(), String> {
+        let result = self.confirm_resident_edit_publication(context, acceptance, "bounce");
+        self.poll_section_edit();
+        result
+    }
+
     fn section_edit_ready(
         &mut self,
     ) -> Option<Result<hex_session::service::ArrangementEditPosition, String>> {

@@ -84,6 +84,7 @@ struct Generator {
     track: TrackId,
     instrument_id: Option<hex_project::DeviceId>,
     processor: PreparedForeignProcessor,
+    retires_on_return: bool,
     has_authored_automation: bool,
     committed: Ledger,
     scratch: Ledger,
@@ -116,6 +117,7 @@ impl Generator {
             track: track_id,
             instrument_id: track.instrument_id,
             processor: *processor,
+            retires_on_return: false,
             has_authored_automation: node.automation.foreign().is_some(),
             committed: ledger()?,
             scratch: ledger()?,
@@ -130,7 +132,6 @@ pub(super) struct ForeignArrangement {
     keyboard: Option<live_keys::Input>,
     hardware_batch: hardware::Batch,
     capture: Option<Box<crate::midi_capture::CaptureStorage>>,
-    retired_instrument: Option<ForeignProcessorBinding>,
 }
 
 fn has_generator(track: &Track) -> bool {
@@ -182,7 +183,6 @@ impl ForeignArrangement {
             keyboard: None,
             hardware_batch: hardware::Batch::default(),
             capture: None,
-            retired_instrument: None,
         })
     }
 
@@ -316,8 +316,12 @@ impl ForeignArrangement {
         }
     }
 
-    pub(super) fn retired_instrument(&self) -> Option<ForeignProcessorBinding> {
-        self.retired_instrument
+    pub(super) fn retired_instruments(&self) -> impl Iterator<Item = ForeignProcessorBinding> + '_ {
+        self.generators
+            .iter()
+            .flatten()
+            .filter(|generator| generator.retires_on_return)
+            .filter_map(|generator| generator.processor.binding())
     }
 
     pub(super) fn begin(&mut self) {

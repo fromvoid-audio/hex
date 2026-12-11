@@ -116,12 +116,15 @@ impl Playback {
         self.transport_fade.device_insert_cut_pending()
     }
 
-    /// The exact held instrument displaced by a successful approved cut.
-    /// Read on control from the returned old graph, before releasing it.
-    pub fn retired_foreign_instrument(
+    /// Exact worker bindings displaced by an approved cut. Read on control
+    /// from the returned old graph before releasing it.
+    pub fn retired_foreign_instruments(
         &self,
-    ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {
-        self.runtime.session()?.retired_foreign_instrument()
+    ) -> impl Iterator<Item = hex_lattice_contract::ForeignProcessorBinding> + '_ {
+        self.runtime
+            .session()
+            .into_iter()
+            .flat_map(|runtime| runtime.retired_foreign_instruments())
     }
 
     /// Restore the predecessor after a refusal, or resume the successor after

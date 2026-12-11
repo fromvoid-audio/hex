@@ -345,28 +345,36 @@ impl SessionPlayback {
         // new delay fills. The existing running hosted-suffix restart also
         // preserves the worker clock. An active removed effect still needs the
         // tail planner.
+        let baked_foreign_clock = restart == Restart::Baked
+            && running_restart
+            && same_base_timing
+            && old_loop_region == new_loop_region;
         let keep_foreign_gates = foreign_handoff.requires_clock_continuity
-            && !force_restart
-            && source_transfer.is_none()
-            && (confirmed_insert
-                || paused_preserved_foreign_edit
-                || running_restart
-                    && self
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .iter()
-                        .zip(previous.revision.arrangement().tracks())
-                        .any(|(new, old)| {
-                            new.canonical_track_id() == old.canonical_track_id()
-                                && (appended_foreign_effect(&new.device_chain, &old.device_chain)
-                                    .is_some()
-                                    || appended_foreign_effect(
-                                        &old.device_chain,
-                                        &new.device_chain,
-                                    )
-                                    .is_some_and(|removed| removed.bypassed))
-                        }));
+            && (baked_foreign_clock
+                || !force_restart
+                    && source_transfer.is_none()
+                    && (confirmed_insert
+                        || paused_preserved_foreign_edit
+                        || running_restart
+                            && self
+                                .revision
+                                .arrangement()
+                                .tracks()
+                                .iter()
+                                .zip(previous.revision.arrangement().tracks())
+                                .any(|(new, old)| {
+                                    new.canonical_track_id() == old.canonical_track_id()
+                                        && (appended_foreign_effect(
+                                            &new.device_chain,
+                                            &old.device_chain,
+                                        )
+                                        .is_some()
+                                            || appended_foreign_effect(
+                                                &old.device_chain,
+                                                &new.device_chain,
+                                            )
+                                            .is_some_and(|removed| removed.bypassed))
+                                })));
         let carried_cut =
             tempo_cut.filter(|_| planned_transfer == Some(1) && fresh_history.is_none());
         if anchor.is_some() && carried_cut.is_none() {
@@ -396,7 +404,7 @@ impl SessionPlayback {
             ));
         }
         if foreign_handoff.requires_clock_continuity
-            && (force_restart
+            && ((force_restart && !baked_foreign_clock)
                 || (relocate && !keep_foreign_gates)
                 || (!compatible_instrument_loop_edit
                     && carried_cut.is_none()

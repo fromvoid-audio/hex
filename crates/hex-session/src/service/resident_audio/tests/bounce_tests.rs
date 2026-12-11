@@ -3,6 +3,8 @@ use super::*;
 struct FenceSink {
     inner: OfflineSink,
     playing: Arc<AtomicBool>,
+    rejected_predecessor: Arc<AtomicBool>,
+    refuse_at_callback: Arc<AtomicBool>,
 }
 impl WorkerAudioSink for FenceSink {
     fn resident_publication_enabled(&self) -> bool {
@@ -32,6 +34,26 @@ impl WorkerAudioSink for FenceSink {
         allow_playing: bool,
     ) -> Result<(), String> {
         assert!(allow_playing, "in-place bounces never ask for Stop");
+        if self.rejected_predecessor.load(Ordering::Acquire) {
+            return Err("arrangement audio is not current or publication is pending".into());
+        }
+        Ok(())
+    }
+    fn begin_recoverable_section_edit(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn confirm_bounce_publication(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+        _: ResidentPublicationAcceptance,
+    ) -> Result<(), String> {
+        if self.refuse_at_callback.load(Ordering::Acquire) {
+            return Err("bounce playback refused".into());
+        }
+        self.rejected_predecessor.store(false, Ordering::Release);
         Ok(())
     }
     fn section_edit_ready(&mut self) -> Option<Result<ArrangementEditPosition, String>> {
@@ -105,6 +127,8 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
     let root = files.source().parent().unwrap();
     let observed = Arc::new(Observed::default());
     let playing = Arc::new(AtomicBool::new(false));
+    let rejected_predecessor = Arc::new(AtomicBool::new(false));
+    let refuse_at_callback = Arc::new(AtomicBool::new(false));
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
     let service = Service::with_audio_sink_and_native_reservation(
         16,
@@ -116,6 +140,8 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
                 pending: None,
             },
             playing: playing.clone(),
+            rejected_predecessor: rejected_predecessor.clone(),
+            refuse_at_callback: refuse_at_callback.clone(),
         }),
         crate::ResidentNativeReservation {
             storage: hex_engine::AudioStorageLedgerReservation {
@@ -203,15 +229,23 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
         None
     };
     let revision = original.state.revision;
+    let bounces = crate::service::project_save::bounce_directory(
+        None,
+        Some(&root.join("recovery/untitled.hex-journal")),
+    )
+    .unwrap();
     // The accepted bake runs while playing (Pulse #3784).
-    for (stale, refuse, cancel, active) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, false, true, false),
-        (false, false, false, true),
+    for (stale, refuse, cancel, active, rejected, callback_refusal) in [
+        (true, false, false, false, false, false),
+        (false, true, false, false, false, false),
+        (false, false, true, false, false, false),
+        (false, false, false, true, false, true),
+        (false, false, false, true, true, false),
     ] {
         playing.store(active, Ordering::Release);
         observed.refuse.store(refuse, Ordering::Release);
+        rejected_predecessor.store(rejected, Ordering::Release);
+        refuse_at_callback.store(callback_refusal, Ordering::Release);
         let control = hex_export::ExportControl::default();
         if cancel {
             assert!(control.cancel());
@@ -229,10 +263,16 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
         let event = receive();
         assert!(event.bounce_complete.as_ref().unwrap().same_job(&control));
         assert!(event.playback.is_none(), "native custody stays out of UI");
-        if stale || refuse || cancel {
+        if stale || refuse || cancel || callback_refusal {
             assert!(event.error.is_some());
             assert_eq!(event.state.project, original.state.project);
             assert_eq!(event.state.revision, revision);
+            if callback_refusal {
+                assert!(event.error.unwrap().contains("bounce playback refused"));
+            }
+            if bounces.exists() {
+                assert!(bounces.read_dir().unwrap().next().is_none());
+            }
         } else {
             assert!(event.error.is_none(), "{:?}", event.error);
             assert!(event.state.project.clip(clip).is_none());
@@ -352,6 +392,8 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
             pending: None,
         },
         playing: Arc::new(AtomicBool::new(false)),
+        rejected_predecessor: Arc::default(),
+        refuse_at_callback: Arc::default(),
     };
     let mut snapshot = session
         .resident_seek_inputs(sampler_export::Admission::default(), None, None)
@@ -608,6 +650,8 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
             pending: None,
         },
         playing: Arc::new(AtomicBool::new(false)),
+        rejected_predecessor: Arc::default(),
+        refuse_at_callback: Arc::default(),
     };
     let ctx = |revision: u64| hex_engine::AudioSourceContext {
         project_generation: 0,
@@ -729,6 +773,8 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                 pending: None,
             },
             playing: playing.clone(),
+            rejected_predecessor: Arc::default(),
+            refuse_at_callback: Arc::default(),
         };
         let mut session = Session::new(48_000, 16, 2_000_000)
             .unwrap()
@@ -1093,6 +1139,8 @@ fn bounce_arrangement_respects_auto_color_group_tracks_setting() {
                         pending: None,
                     },
                     playing,
+                    rejected_predecessor: Arc::default(),
+                    refuse_at_callback: Arc::default(),
                 }),
                 crate::ResidentNativeReservation {
                     storage: hex_engine::AudioStorageLedgerReservation {

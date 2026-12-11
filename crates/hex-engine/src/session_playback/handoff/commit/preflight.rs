@@ -307,6 +307,7 @@ impl SessionPlayback {
                     interactive_onset_floor: previous.interactive_note_onset_floor(),
                 },
                 fresh,
+                baked_restart: restart == Restart::Baked,
                 may_offer_device_cut: continuous_insert,
                 hosted_cut,
                 held_removal,
