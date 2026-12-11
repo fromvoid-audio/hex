@@ -115,6 +115,12 @@ impl Source {
     pub fn identity(&self) -> Identity {
         self.identity
     }
+    /// Revalidate this inspected source on the control thread using its fast
+    /// non-symlink stat fingerprint check, falling back to full SHA-256
+    /// verification on any metadata change or symlink introduction.
+    pub fn revalidate_on_control(&self) -> Result<()> {
+        self.unchanged_fast()
+    }
     /// Fast identity check avoiding redundant multi-MB Mach-O disk SHA-256 reads
     /// once `inspect_on_control` has already hashed both `Info.plist` and the
     /// executable. Verifies non-symlink canonical bundle path, non-symlink

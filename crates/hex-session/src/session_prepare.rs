@@ -176,6 +176,28 @@ pub(crate) fn prepare_with_waveforms_using(
     prepare_with_waveforms_using_options(project, media, transforms, retained, true, prepare)
 }
 
+/// Compile an isolated offline bounce revision without cloning or constructing
+/// UI display clip waveforms that are discarded immediately after rendering.
+pub(crate) fn prepare_for_offline_bounce_using(
+    project: &Project,
+    media: &MediaBank,
+    transforms: &hex_engine::audio_transform::AudioTransformPreparation,
+    prepare: impl FnOnce() -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
+) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
+    media.validate_clip_sources(project)?;
+    device_comparison::validate_project(project)?;
+    let group_windows = crate::audio_sources::group_windows::prepare_group_source_windows(
+        project,
+        media,
+        &media.shutdown,
+    )?;
+    let run = || transforms.transaction(prepare);
+    match group_windows {
+        Some(windows) => transforms.with_group_source_windows(windows, run),
+        None => run(),
+    }
+}
+
 pub(crate) fn prepare_with_waveforms_using_options(
     project: &Project,
     media: &MediaBank,

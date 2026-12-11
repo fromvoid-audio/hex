@@ -276,17 +276,21 @@ impl Inputs<'_> {
             gain_recording,
             tuning_source,
             offline,
+            is_offline_bounce,
             ..
         } = options;
+        let is_offline = is_offline_bounce || offline.is_some();
         self.check_cancelled()?;
-        if let Some(snapshot) = self.try_prepare_incremental(
-            project,
-            sink,
-            gain_recording,
-            tuning_source,
-            offline,
-            context,
-        )? {
+        if !is_offline
+            && let Some(snapshot) = self.try_prepare_incremental(
+                project,
+                sink,
+                gain_recording,
+                tuning_source,
+                offline,
+                context,
+            )?
+        {
             return Ok(snapshot);
         }
         let resources = self.prepare_device_resources(project)?;
@@ -337,7 +341,7 @@ impl Inputs<'_> {
             RevisionContinuations {
                 tuning_source,
                 gain_recording,
-                is_offline: offline.is_some(),
+                is_offline,
                 context,
             },
         )?;

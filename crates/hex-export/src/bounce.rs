@@ -13,6 +13,12 @@ const IN_MEMORY_BOUNCE_THRESHOLD_FRAMES: u64 = 262_144;
 /// Unfinished tails are truncated at this cap; exact-range bounces add no tail.
 pub const MAX_ARRANGEMENT_BOUNCE_TAIL_SECONDS: u64 = 30;
 
+/// Consecutive below-threshold silence required before ending an unbounded
+/// foreign processor tail (`ForeignBounceRenderer::has_unbounded_tail`).
+/// Preserves reverb decays and delay gaps up to 1 second while preventing
+/// silent `kInfiniteTail` VST3 plugins from rendering the full 30-second cap.
+const UNBOUNDED_FOREIGN_TAIL_SILENCE_SECONDS: u64 = 1;
+
 // -80 dBFS peak per channel is a conservative offline trimming policy, not a
 // runtime quiescence claim or a universal threshold of human hearing.
 const BOUNCE_TAIL_SILENCE_PEAK: f32 = 0.0001;
@@ -158,6 +164,12 @@ pub trait ForeignBounceRenderer {
     /// True only after the declared finite tail allowance elapsed and the
     /// engine released its source gates. Unknown tails keep the finite cap.
     fn tail_is_drained(&self, _quiescent_source_frames: u64) -> bool {
+        false
+    }
+    /// True when the processor declared an unbounded/infinite tail (for
+    /// example VST3 `kInfiniteTail`), allowing the bounce loop to end early
+    /// after sustained consecutive silence once the source is quiescent.
+    fn has_unbounded_tail(&self) -> bool {
         false
     }
     /// Write both channels of every output frame on success.
@@ -479,8 +491,11 @@ fn render_arrangement_bounce_partitioned_with_threshold(
     }
     let mut audio =
         BounceSampleSink::new(path, rate, frames, maximum, control, in_memory_threshold)?;
+    let unbounded_silence_hold =
+        u64::from(rate).saturating_mul(UNBOUNDED_FOREIGN_TAIL_SILENCE_SECONDS);
     let mut rendered = 0_u64;
     let mut quiet_frames = 0_u64;
+    let mut unbounded_silent_frames = 0_u64;
     let mut tail_quiescent = false;
     let mut quiet_source_at = None;
     let mut quiet_start = None;
@@ -520,11 +535,22 @@ fn render_arrangement_bounce_partitioned_with_threshold(
             let source_quiescent = playback.arrangement_bounce_is_quiescent();
             if !source_quiescent {
                 quiet_source_at = None;
+                unbounded_silent_frames = 0;
+            } else if rendered > frames {
+                if audible.is_some() {
+                    unbounded_silent_frames = 0;
+                } else {
+                    unbounded_silent_frames = unbounded_silent_frames.saturating_add(count as u64);
+                }
             }
             tail_quiescent = source_quiescent
                 && inputs.foreign.as_ref().is_none_or(|foreign| {
                     let since = rendered - *quiet_source_at.get_or_insert(rendered);
-                    foreign.tail_is_drained(since) && audible.is_none()
+                    let drained = foreign.tail_is_drained(since)
+                        || (foreign.has_unbounded_tail()
+                            && since >= latency
+                            && unbounded_silent_frames >= unbounded_silence_hold);
+                    drained && audible.is_none()
                 });
             if !tail_quiescent {
                 quiet_start = None;

@@ -106,6 +106,7 @@ pub(super) struct PrepareOptions<'a> {
     pub(super) gain_recording: Option<hex_project::TrackId>,
     pub(super) tuning_source: Option<(&'a Project, bool)>,
     pub(super) offline: Option<&'a dyn super::OfflineBounceSource>,
+    pub(super) is_offline_bounce: bool,
 }
 
 /// Borrowed sink, audio context, and resource admission shared by resident transitions.

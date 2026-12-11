@@ -22,8 +22,24 @@ pub(in crate::service) fn bounce_clip(
             let inputs = session
                 .resident_seek_inputs(admission, current.as_ref(), None)
                 .map_err(|e| e.to_string())?;
+            let media = session.media_bank();
+            let empty_waveforms = std::cell::RefCell::new(BTreeMap::new());
             let mut isolated = inputs
-                .prepare_for_session(project, session, &mut **sink, context)
+                .prepare_with_gain(
+                    project,
+                    &mut **sink,
+                    CompileResources {
+                        media: &media,
+                        table: session.sine_table(),
+                        transforms: &session.audio_transforms,
+                        waveforms: &empty_waveforms,
+                    },
+                    PrepareOptions {
+                        is_offline_bounce: true,
+                        ..PrepareOptions::default()
+                    },
+                    context,
+                )
                 .map_err(|e| e.to_string())?;
             // Offline conversion is authored synthesis only. No monitor selection is attached.
             isolated.inputs = RuntimeInputs::default();
@@ -185,11 +201,7 @@ pub(in crate::service) fn bounce_arrangement(
             let inputs = session
                 .resident_seek_inputs(admission, current.as_ref(), None)
                 .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?;
-            let waveforms = std::cell::RefCell::new(
-                session
-                    .audio_clip_waveforms()
-                    .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
-            );
+            let empty_waveforms = std::cell::RefCell::new(BTreeMap::new());
             let effect_input = |project| ResidentEffectPreparation {
                 import_cancellation: None,
                 project,
@@ -227,10 +239,11 @@ pub(in crate::service) fn bounce_arrangement(
                         media: &media,
                         table: session.sine_table(),
                         transforms: &session.audio_transforms,
-                        waveforms: &waveforms,
+                        waveforms: &empty_waveforms,
                     },
                     PrepareOptions {
                         offline: offline.as_deref(),
+                        is_offline_bounce: true,
                         ..PrepareOptions::default()
                     },
                     context,

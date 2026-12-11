@@ -248,6 +248,15 @@ impl VerifiedAudioFile {
         })
     }
 
+    /// True when the file resides on a local volume whose inode and high-resolution
+    /// change-time metadata detects both in-place edits and atomic replacements
+    /// (APFS on macOS) and its current on-disk identity still matches the captured
+    /// stamp. Used alongside per-page SHA-256 verification during offline bounces.
+    pub fn has_unchanged_durable_source_stamp(&self) -> bool {
+        hex_storage::wav_analysis::permits_metadata_reuse(self.path())
+            && self.has_unchanged_source_stamp()
+    }
+
     /// Whether a successful interactive stamp check on `other` covers this clone.
     pub fn shares_captured_source_stamp(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.facts, &other.facts)

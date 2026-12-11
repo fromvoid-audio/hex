@@ -171,11 +171,55 @@ impl VerifiedPages {
                         ));
                     }
                 }
+                // Pipeline the next 2 sequential pages on spare pool slots so
+                // the disk worker decodes and verifies ahead of the render loop.
+                if capacity >= self.keys.len().saturating_add(4) {
+                    let mut prefetched = false;
+                    for key in &self.keys {
+                        if !key.source.is_raw() {
+                            continue;
+                        }
+                        let Ok(index) = self
+                            .files
+                            .binary_search_by_key(&key.source, |(source, _)| *source)
+                        else {
+                            continue;
+                        };
+                        let total_pages = self.files[index]
+                            .1
+                            .playback_frames()
+                            .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64);
+                        for ahead in 1..=2_u64 {
+                            let next_page = key.page_index.saturating_add(ahead);
+                            if next_page < total_pages
+                                && runtime.page(key.source, next_page).is_none()
+                            {
+                                runtime.prefetch_page(key.source, next_page);
+                                prefetched = true;
+                            }
+                        }
+                    }
+                    if prefetched {
+                        runtime.wake_worker();
+                    }
+                }
                 return Ok(window.frames);
             }
-            // Admit one missing page at a time so pumping can return an
-            // evicted page before the worker needs the next turnover buffer.
-            if let Some(key) = self
+            // When the pool has spare slots, batch missing keys so multi-page
+            // chunks do not stall one page per park cycle. When tight, admit
+            // one missing page at a time so pumping returns evicted buffers.
+            if capacity >= self.keys.len().saturating_add(2) {
+                let mut requested = false;
+                for key in &self.keys {
+                    if runtime.page(key.source, key.page_index).is_none() {
+                        runtime.request_page(key.source, key.page_index);
+                        requested = true;
+                    }
+                }
+                if requested {
+                    runtime.wake_worker();
+                }
+            } else if let Some(key) = self
                 .keys
                 .iter()
                 .find(|key| runtime.page(key.source, key.page_index).is_none())
@@ -201,7 +245,7 @@ impl VerifiedPages {
         if self.runtime.is_some() {
             return self.finish_pages(control);
         }
-        self.verify_originals(control, true)
+        self.verify_originals(control, VerifyStampPolicy::AnySourceStamp)
     }
 
     pub(super) fn finish_pages(&mut self, control: &impl Cancellation) -> Result<(), ExportError> {
@@ -218,16 +262,18 @@ impl VerifiedPages {
                 ));
             }
         }
-        // Reopen/hash after all streaming reads and before the publication seal.
-        // Atomic path replacement and changes to already-cached pages cannot
-        // silently refresh the captured snapshot or produce a successful file.
-        self.verify_originals(control, false)
+        // Every rendered page was already SHA-256 verified against the captured
+        // manifest during streaming. On volumes with inode + nanosecond ctime
+        // guarantees (APFS), an unchanged durable stamp proves the pathname was
+        // neither edited in place nor atomically replaced; any mismatch or
+        // non-APFS volume falls back to full descriptor re-hashing.
+        self.verify_originals(control, VerifyStampPolicy::DurableStampOnly)
     }
 
     fn verify_originals(
         &self,
         control: &impl Cancellation,
-        allow_unchanged_stamp: bool,
+        policy: VerifyStampPolicy,
     ) -> Result<(), ExportError> {
         // Adjacent pitch/warp variants commonly share one original binding.
         let mut last_verified = None;
@@ -239,7 +285,11 @@ impl VerifiedPages {
             {
                 continue;
             }
-            if allow_unchanged_stamp && file.has_unchanged_source_stamp() {
+            let stamp_ok = match policy {
+                VerifyStampPolicy::AnySourceStamp => file.has_unchanged_source_stamp(),
+                VerifyStampPolicy::DurableStampOnly => file.has_unchanged_durable_source_stamp(),
+            };
+            if stamp_ok {
                 last_stamped = Some(file);
             } else {
                 verify_original(file, control)?;
@@ -249,6 +299,12 @@ impl VerifiedPages {
         }
         check(control)
     }
+}
+
+#[derive(Clone, Copy)]
+enum VerifyStampPolicy {
+    AnySourceStamp,
+    DurableStampOnly,
 }
 
 fn verify_original(

@@ -160,10 +160,8 @@ pub(crate) fn isolated(
         && match target {
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
-            BounceTarget::AudioGroup { .. }
-            | BounceTarget::Consolidate { .. }
-            | BounceTarget::MergedRange { .. }
-            | BounceTarget::MergeInto { .. } => false,
+            BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
+            BounceTarget::MergedRange { .. } | BounceTarget::MergeInto { .. } => false,
         };
     let mut snapshot = if single_track {
         project
@@ -526,9 +524,7 @@ pub(crate) fn isolated(
             )
         })
         .collect();
-    let detach_selected = !group_bus
-        && !matches!(target, BounceTarget::MergedRange { .. })
-        && !target.is_clip_render();
+    let detach_selected = !group_bus && !matches!(target, BounceTarget::MergedRange { .. });
     for track in &mut snapshot.tracks {
         if detach_selected && track.id == selected_track_id {
             track.parent_group = None;
