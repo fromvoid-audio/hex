@@ -22,6 +22,9 @@ pub const SIDE_CREATION_EDGE: f32 = 0.15;
 /// Bottom five percent of the interior plot reserved for notch creation.
 pub const NOTCH_CREATION_EDGE: f32 = 0.05;
 
+/// Focused Bell Q used when creating a band from a grabbed spectrum peak.
+pub const SPECTRUM_PEAK_BELL_Q: f32 = 3.0;
+
 /// Gesture mode used to classify EQ node creation on the plot sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreationGesture {
@@ -29,6 +32,8 @@ pub enum CreationGesture {
     DoubleClick,
     /// Direct curve grab or Command-drag (always creates shelves on the sides).
     Grab,
+    /// Grabbing a frozen spectrum peak (always creates a Bell across the full plot).
+    SpectrumPeak,
 }
 
 /// Device-independent classification of an EQ plot creation zone, shared by
@@ -44,15 +49,20 @@ pub enum CreationZone {
 }
 
 pub fn creation_zone([x, y]: [f32; 2], gesture: CreationGesture) -> CreationZone {
+    if gesture == CreationGesture::SpectrumPeak {
+        return CreationZone::Bell;
+    }
     if x <= SIDE_CREATION_EDGE {
         match gesture {
             CreationGesture::DoubleClick => CreationZone::LowCut,
             CreationGesture::Grab => CreationZone::LowShelf,
+            CreationGesture::SpectrumPeak => CreationZone::Bell,
         }
     } else if x >= 1.0 - SIDE_CREATION_EDGE {
         match gesture {
             CreationGesture::DoubleClick => CreationZone::HighCut,
             CreationGesture::Grab => CreationZone::HighShelf,
+            CreationGesture::SpectrumPeak => CreationZone::Bell,
         }
     } else if y <= NOTCH_CREATION_EDGE {
         CreationZone::Notch
@@ -118,6 +128,15 @@ mod tests {
                 for y in [NOTCH_CREATION_EDGE + 0.001, 0.5, 1.0] {
                     assert_eq!(creation_kind([x, y], gesture), NodeKind::Bell);
                 }
+            }
+        }
+        for x in [0.0, 0.05, 0.5, 0.95, 1.0] {
+            for y in [0.0, 0.02, 0.5, 1.0] {
+                assert_eq!(
+                    creation_kind([x, y], CreationGesture::SpectrumPeak),
+                    NodeKind::Bell,
+                    "spectrum peak grab at ({x}, {y}) must always create a bell"
+                );
             }
         }
     }

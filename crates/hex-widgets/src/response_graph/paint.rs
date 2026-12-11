@@ -10,6 +10,7 @@ impl gpui::Render for ResponseGraph {
         if self.creation_hint_was_focused && !focused {
             self.clear_creation_hint(cx);
             self.clear_curve_hover(cx);
+            self.clear_spectrum_grab_pointer(cx);
         }
         self.creation_hint_was_focused = focused;
         self.cancel_unfocused_creation(window, cx);
@@ -20,6 +21,7 @@ impl gpui::Render for ResponseGraph {
         let circular_nodes = self.circular_nodes;
         let hovered_node = self.hovered_node;
         let curve_preview = self.curve_preview_paint_state();
+        let grabbed_spectrum_peak = self.grabbed_spectrum_peak_index();
         let style = self.style;
         let has_axes = self.axes.is_some();
         let labels = if let Some(axes) = self.axes.as_ref() {
@@ -76,6 +78,10 @@ impl gpui::Render for ResponseGraph {
             .on_key_down(cx.listener(Self::key_down))
             .cursor(if self.drag.is_some() {
                 CursorStyle::ResizeColumn
+            } else if self.hovered_spectrum_peak().is_some()
+                || self.grabbed_spectrum_peak_index().is_some()
+            {
+                CursorStyle::PointingHand
             } else if self.creation_hover.is_some() || self.marquee.is_some() {
                 CursorStyle::Crosshair
             } else {
@@ -83,6 +89,7 @@ impl gpui::Render for ResponseGraph {
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|graph, event: &MouseMoveEvent, _, cx| {
+                graph.hover_spectrum_grab(event, cx);
                 graph.hover_creation_hint(event, cx);
                 graph.hover_curve_preview(event, cx);
                 if graph.circular_nodes {
@@ -99,6 +106,7 @@ impl gpui::Render for ResponseGraph {
                 if !hovered {
                     graph.clear_creation_hint(cx);
                     graph.clear_curve_hover(cx);
+                    graph.clear_spectrum_grab_pointer(cx);
                     graph.node_hover_pointer = None;
                     graph.refresh_node_hover(cx);
                 }
@@ -106,6 +114,7 @@ impl gpui::Render for ResponseGraph {
             .on_scroll_wheel(cx.listener(|graph, event, window, cx| {
                 graph.clear_creation_hint(cx);
                 graph.clear_curve_hover(cx);
+                graph.reset_spectrum_grab(cx);
                 graph.scroll_wheel(event, window, cx);
             }))
             .child(
@@ -120,6 +129,7 @@ impl gpui::Render for ResponseGraph {
                                 graph.refresh_creation_hint(cx);
                                 graph.refresh_curve_hover(cx);
                                 graph.refresh_node_hover(cx);
+                                graph.refresh_spectrum_grab_hover(cx);
                             }
                             if changed && graph.axes.is_some() {
                                 cx.notify();
@@ -128,19 +138,28 @@ impl gpui::Render for ResponseGraph {
                         });
                         if let Some(static_paths) = static_paths {
                             let graph = bounds_entity.read(app);
+                            let effective = graph.spectrum_grab.paint_analyzers(
+                                graph.model.analyzer.as_deref(),
+                                graph.model.analyzer_peak.as_deref(),
+                                analyzer_style,
+                                style.accent,
+                            );
                             paint_graph(
                                 PaintGraphSpec {
                                     bounds,
                                     has_axes,
                                     static_paths: &static_paths,
-                                    analyzer: graph.model.analyzer.as_deref(),
+                                    analyzer: effective.analyzer,
                                     input_analyzer: graph.model.input_analyzer.as_deref(),
-                                    analyzer_peak: graph.model.analyzer_peak.as_deref(),
-                                    analyzer_style,
+                                    analyzer_peak: effective.peak,
+                                    analyzer_style: effective.style,
                                     nodes: &graph.model.nodes,
                                     circular_nodes,
                                     hovered_node,
                                     curve_preview,
+                                    spectrum_peaks: graph.spectrum_grab.peaks(),
+                                    hovered_spectrum_peak: graph.spectrum_grab.hovered_peak_index(),
+                                    grabbed_spectrum_peak,
                                     style,
                                 },
                                 window,
@@ -156,6 +175,7 @@ impl gpui::Render for ResponseGraph {
                 .size_full(),
             )
             .children(labels)
+            .children(self.spectrum_grab_overlay_elements())
             .children(self.curve_preview_element())
             .children(self.creation_hint_element())
             .when(
@@ -180,6 +200,9 @@ struct PaintGraphSpec<'a> {
     circular_nodes: bool,
     hovered_node: Option<u32>,
     curve_preview: Option<([f32; 2], bool)>,
+    spectrum_peaks: &'a [[f32; 2]],
+    hovered_spectrum_peak: Option<usize>,
+    grabbed_spectrum_peak: Option<usize>,
     style: ControlStyle,
 }
 
@@ -196,6 +219,9 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         circular_nodes,
         hovered_node,
         curve_preview,
+        spectrum_peaks,
+        hovered_spectrum_peak,
+        grabbed_spectrum_peak,
         style,
     } = spec;
     let bounds = axes::plot_bounds(bounds, has_axes);
@@ -244,6 +270,14 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         );
         window.paint_quad(curve_creation::curve_preview_quad(center, grabbed, style));
     }
+    spectrum_grab::paint_frozen_peaks(
+        plot,
+        spectrum_peaks,
+        hovered_spectrum_peak,
+        grabbed_spectrum_peak,
+        style,
+        window,
+    );
     for node in nodes {
         let center = point(
             origin.x + width * node.position[0],

@@ -2191,3 +2191,118 @@ fn eq_status_recovery_retires_closed_endpoint_while_preserving_newer_error(
 ) {
     recovery_retires_endpoint_status(cx, false);
 }
+
+#[gpui::test]
+fn eq_spectrum_grab_freezes_analyzed_tone_peak_and_pulls_down_a_bell_cut(cx: &mut TestAppContext) {
+    let (service, state, track, device) = fixture(false);
+    let (handle, editor, _root) = bounded_window(cx, service, state, track);
+    let (control, _callback) = hex_audio::spectrum_target::channel();
+    editor.update(cx, |view, cx| {
+        view.device_panel.eq_spectrum.test_channel = Some(control);
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.0), px(650.0)));
+    visual.run_until_parked();
+
+    let target = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .eq_spectrum
+            .test_channel
+            .as_ref()
+            .unwrap()
+            .desired_targets()
+            .iter()
+            .map(|(_, t)| t)
+            .next()
+            .expect("eq spectrum target")
+    });
+    // Use 55 Hz (inside the left 15% side zone) to verify grabbing a spectrum
+    // peak creates a Bell cut rather than a LowShelf or LowCut.
+    let captured_at = std::time::Instant::now();
+    let pair = analyzed_tone(target, 55.0, 0.5, captured_at);
+    editor.update(&mut visual, |view, cx| {
+        view.device_panel.eq_spectrum.test_now = Some(captured_at);
+        view.device_panel
+            .spectrum_results
+            .insert(pair.output.stamp.target, pair);
+        cx.notify();
+    });
+    for _ in 0..2 {
+        visual.run_until_parked();
+        editor.update(&mut visual, |_, cx| cx.notify());
+    }
+
+    let graph = editor.read_with(&visual, |view, _| eq_panel::graph_for_test(view, device));
+    let plot = graph.read_with(&visual, |g, _| g.plot_bounds().expect("eq plot bounds"));
+    let tone_x = hex_ui_model::eq_panel::axes::x(55.0, 48_000);
+    let hover_pt = gpui::point(
+        plot.left() + plot.size.width * tone_x,
+        plot.top() + plot.size.height * 0.5,
+    );
+    visual.simulate_mouse_move(hover_pt, None, Modifiers::default());
+    visual.run_until_parked();
+
+    // Advance past dwell + slow-down steps to freeze the spectrum and reveal peak handles.
+    visual
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(600));
+    visual.run_until_parked();
+    assert!(
+        graph.read_with(&visual, |g, _| g.spectrum_grab_frozen()),
+        "hovering over the active eq spectrum must freeze it"
+    );
+    let peaks = graph.read_with(&visual, |g, _| g.spectrum_grab_peaks().to_vec());
+    assert!(
+        !peaks.is_empty(),
+        "frozen 55 hz tone spectrum must surface a grabbable peak"
+    );
+    let peak = peaks
+        .iter()
+        .copied()
+        .min_by(|a, b| (a[0] - tone_x).abs().total_cmp(&(b[0] - tone_x).abs()))
+        .unwrap();
+    let peak_pt = gpui::point(
+        plot.left() + plot.size.width * peak[0],
+        plot.top() + plot.size.height * (1.0 - peak[1]),
+    );
+    let pull_pt = gpui::point(peak_pt.x, peak_pt.y + plot.size.height * 0.25);
+    visual.simulate_mouse_move(peak_pt, None, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_down(peak_pt, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(pull_pt, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(pull_pt, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 1
+    });
+
+    assert!(
+        !graph.read_with(cx, |g, _| g.spectrum_grab_frozen()),
+        "dragging a frozen peak must unfreeze the spectrum back to live"
+    );
+    let state = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(state.nodes.len(), 1);
+    let node = state.nodes[0];
+    assert_eq!(
+        node.kind,
+        hex_devices::eq::NodeKind::Bell,
+        "spectrum peak grab must always create a bell cut even in side zones"
+    );
+    assert!(
+        (node.frequency_hz - 55.0).abs() < 15.0,
+        "bell frequency must match the grabbed peak (~55 hz), got {} hz",
+        node.frequency_hz
+    );
+    assert!(
+        node.gain_db < -6.0 && node.gain_db > -18.0,
+        "pulling down 25% of plot height must create ~-12 db bell cut, got {} db",
+        node.gain_db
+    );
+    assert!(
+        (node.q - hex_ui_model::eq_panel::node_geometry::SPECTRUM_PEAK_BELL_Q).abs() < 1e-4,
+        "spectrum peak bell must use focused peak Q, got {}",
+        node.q
+    );
+}

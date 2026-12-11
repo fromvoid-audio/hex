@@ -202,6 +202,11 @@ impl DevicePanelState {
             panel.set_hover_modifiers(modifiers, cx);
         }
     }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn has_test_spectrum_source(&self) -> bool {
+        self.eq_spectrum.test_channel.is_some() || self.eq_spectrum.test_client.is_some()
+    }
 }
 
 pub(in crate::editor) struct OperatorPreviewInventory {

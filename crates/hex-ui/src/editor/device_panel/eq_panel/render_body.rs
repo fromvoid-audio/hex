@@ -217,6 +217,11 @@ pub(in crate::editor::device_panel) fn render_body(
         entity.update(cx, |graph, cx| {
             graph.set_creation_drag_enabled(true);
             graph.set_curve_creation_enabled(show_creation_hint, cx);
+            graph.set_spectrum_grab_enabled(show_creation_hint, cx);
+            graph.set_spectrum_grab_label_formatter(
+                Some((sample_rate, axes::format_frequency_at_x)),
+                cx,
+            );
             graph.set_creation_hint_resolver(
                 show_creation_hint.then_some(node_geometry::creation_hint),
                 cx,
@@ -384,7 +389,7 @@ pub(in crate::editor::device_panel) fn render_body(
         );
     } else {
         bottom = bottom.child(theme::text(
-            "drag curve or double-click to add · cmd-drag anywhere · drag empty space to select",
+            "drag curve or double-click to add · hover spectrum to grab peaks · cmd-drag anywhere",
         ));
     }
     let body = bottom;

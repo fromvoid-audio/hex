@@ -118,7 +118,10 @@ impl ResponseGraph {
     }
 
     pub(super) fn curve_preview_paint_state(&self) -> Option<([f32; 2], bool)> {
-        if let Some(press) = self.press.filter(|press| press.deferred_curve_create) {
+        if let Some(press) = self
+            .press
+            .filter(|press| press.deferred_create == model::DeferredCreate::Curve)
+        {
             return Some((press.node_origin, true));
         }
         self.curve_hover.map(|position| (position, false))
@@ -133,6 +136,7 @@ impl ResponseGraph {
             || self.press.is_some()
             || self.marquee.is_some()
             || self.scroll.active()
+            || self.hit_spectrum_peak(pointer).is_some()
         {
             return None;
         }
@@ -147,7 +151,10 @@ impl ResponseGraph {
     pub(super) fn reset_curve_creation_state(&mut self) {
         self.curve_hover = None;
         self.curve_hover_pointer = None;
-        if self.press.is_some_and(|press| press.deferred_curve_create) {
+        if self
+            .press
+            .is_some_and(|press| press.deferred_create == model::DeferredCreate::Curve)
+        {
             self.press = None;
         }
     }
@@ -160,7 +167,10 @@ impl ResponseGraph {
     }
 
     pub(super) fn clear_deferred_curve_press(&mut self, cx: &mut Context<Self>) {
-        if self.press.is_some_and(|press| press.deferred_curve_create) {
+        if self
+            .press
+            .is_some_and(|press| press.deferred_create != model::DeferredCreate::None)
+        {
             self.press = None;
             cx.notify();
         }

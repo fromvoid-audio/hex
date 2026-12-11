@@ -79,8 +79,14 @@ impl EditorView {
             }
             audio.control.reclaim_preview();
         } else if !self.device_panel.spectrum_results.is_empty() {
-            self.device_panel.spectrum_results.clear();
-            spectra_changed = true;
+            #[cfg(all(test, feature = "ui-test-support"))]
+            let test_fixture = self.device_panel.has_test_spectrum_source();
+            #[cfg(not(all(test, feature = "ui-test-support")))]
+            let test_fixture = false;
+            if !test_fixture {
+                self.device_panel.spectrum_results.clear();
+                spectra_changed = true;
+            }
         }
         if spectra_changed {
             let (updated, needs_root) = crate::editor::device_panel::push_live_spectra(self, cx);

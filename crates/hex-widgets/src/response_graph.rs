@@ -32,6 +32,7 @@ mod input;
 mod model;
 mod paint;
 mod scroll;
+mod spectrum_grab;
 mod state;
 
 pub use axes::ResponseGraphAxes;
@@ -42,6 +43,7 @@ pub use model::{
     ResponseGraphNode, ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
 };
 pub use scroll::{ResponseGraphScrollEvent, ResponseGraphScrollPhase};
+pub use spectrum_grab::ResponseGraphSpectrumLabelFormatter;
 
 #[cfg(test)]
 use input::{
@@ -89,6 +91,7 @@ pub struct ResponseGraph {
     curve_creation_enabled: bool,
     curve_hover_pointer: Option<Point<Pixels>>,
     curve_hover: Option<[f32; 2]>,
+    spectrum_grab: spectrum_grab::SpectrumGrab,
     circular_nodes: bool,
     node_hover_pointer: Option<Point<Pixels>>,
     hovered_node: Option<u32>,

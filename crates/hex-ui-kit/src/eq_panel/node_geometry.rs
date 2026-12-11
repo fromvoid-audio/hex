@@ -9,6 +9,7 @@ pub fn creation_gesture(trigger: hex_widgets::ResponseGraphCreationTrigger) -> C
     match trigger {
         hex_widgets::ResponseGraphCreationTrigger::Click => CreationGesture::DoubleClick,
         hex_widgets::ResponseGraphCreationTrigger::Grab => CreationGesture::Grab,
+        hex_widgets::ResponseGraphCreationTrigger::SpectrumPeak => CreationGesture::SpectrumPeak,
     }
 }
 

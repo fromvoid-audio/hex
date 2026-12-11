@@ -10,6 +10,22 @@ pub fn x(frequency: f32, rate: u32) -> f32 {
 pub fn x_with_upper(frequency: f32, upper: f32) -> f32 {
     hex_ui_model::eq_panel::axes::x_with_upper(frequency, upper)
 }
+
+/// Format the calibrated frequency at normalized plot `x` as concise lowercase text.
+pub fn format_frequency_at_x(x: f32, rate: u32) -> gpui::SharedString {
+    let hz = hex_ui_model::eq_panel::group_move::frequency_from_x(x, rate);
+    if hz >= 1_000.0 {
+        let khz = hz / 1_000.0;
+        let rounded = (khz * 10.0).round() / 10.0;
+        if (rounded - rounded.round()).abs() < 0.05 {
+            crate::theme::text(format!("{} khz", rounded.round() as u32))
+        } else {
+            crate::theme::text(format!("{rounded:.1} khz"))
+        }
+    } else {
+        crate::theme::text(format!("{} hz", hz.round() as u32))
+    }
+}
 pub fn frequency_axes(rate: u32) -> ResponseGraphAxes {
     let ticks = [
         (20.0, "20 hz"),
@@ -94,5 +110,23 @@ mod tests {
             let pos = x_with_upper(1_000.0, bad_upper);
             assert!(pos.is_finite() && (0.0..=1.0).contains(&pos));
         }
+    }
+
+    #[test]
+    fn format_frequency_at_x_uses_compact_lowercase_units() {
+        assert_eq!(format_frequency_at_x(0.0, 48_000).as_ref(), "20 hz");
+        assert_eq!(
+            format_frequency_at_x(x(100.0, 48_000), 48_000).as_ref(),
+            "100 hz"
+        );
+        assert_eq!(
+            format_frequency_at_x(x(1_000.0, 48_000), 48_000).as_ref(),
+            "1 khz"
+        );
+        assert_eq!(
+            format_frequency_at_x(x(2_400.0, 48_000), 48_000).as_ref(),
+            "2.4 khz"
+        );
+        assert_eq!(format_frequency_at_x(1.0, 48_000).as_ref(), "20 khz");
     }
 }

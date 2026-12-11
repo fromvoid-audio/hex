@@ -107,6 +107,10 @@ impl ResponseGraph {
             return None;
         };
         let (hint_position, trigger) = if modifiers == Modifiers::default()
+            && let Some((_, peak_position)) = self.hit_spectrum_peak(pointer)
+        {
+            (peak_position, ResponseGraphCreationTrigger::SpectrumPeak)
+        } else if modifiers == Modifiers::default()
             && let Some(curve_position) = self.resolve_curve_hover(pointer)
         {
             (curve_position, ResponseGraphCreationTrigger::Grab)
@@ -166,6 +170,7 @@ impl ResponseGraph {
                 self.refresh_curve_hover_at(hover.pointer, cx);
             } else {
                 self.clear_curve_hover(cx);
+                self.reset_spectrum_grab(cx);
             }
             let next = self.resolve_creation_hint(hover.pointer, modifiers);
             if next != self.creation_hover {
@@ -174,6 +179,7 @@ impl ResponseGraph {
             }
         } else if modifiers != Modifiers::default() {
             self.clear_curve_hover(cx);
+            self.reset_spectrum_grab(cx);
         }
     }
 
