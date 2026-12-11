@@ -56,6 +56,7 @@ pub(super) struct State {
     writable: bool,
     error: Option<String>,
     binding: Option<Binding>,
+    split_fade_binding: Option<Binding>,
 }
 impl State {
     pub(super) fn numeric_control(&self) -> Option<&Entity<NumericControl>> {
@@ -70,6 +71,7 @@ impl State {
             writable: true,
             error: None,
             binding: None,
+            split_fade_binding: None,
         }
     }
 
@@ -86,6 +88,16 @@ impl State {
 
     pub(super) fn auto_color_group_tracks(&self) -> bool {
         self.committed.auto_color_group_tracks()
+    }
+
+    pub(super) fn auto_split_fade_ms(&self) -> Option<u16> {
+        self.committed
+            .auto_fade_on_split()
+            .then(|| self.split_fade_ms())
+    }
+
+    pub(super) fn split_fade_ms(&self) -> u16 {
+        self.committed.split_fade_ms()
     }
 
     pub(super) fn captured_gain(&self) -> Result<f32, &'static str> {
@@ -198,15 +210,21 @@ impl EditorView {
     }
 
     fn save_track_default_gain(&mut self, gain: f64, cx: &mut Context<Self>) {
-        let auto_color = self
+        let current = self.settings.track_defaults.committed;
+        if let Ok(preferences) = current.with_gain(gain as f32) {
+            self.save_track_defaults_value(preferences, cx);
+        }
+    }
+
+    fn set_split_fade(&mut self, enabled: bool, milliseconds: u16, cx: &mut Context<Self>) {
+        if let Ok(preferences) = self
             .settings
             .track_defaults
             .committed
-            .auto_color_group_tracks();
-        let Ok(preferences) = TrackDefaults::new(gain as f32) else {
-            return;
-        };
-        self.save_track_defaults_value(preferences.with_auto_color_group_tracks(auto_color), cx);
+            .with_split_fade(enabled, milliseconds)
+        {
+            self.save_track_defaults_value(preferences, cx);
+        }
     }
 
     pub(super) fn toggle_auto_color_group_tracks(&mut self, cx: &mut Context<Self>) {
@@ -436,6 +454,91 @@ impl EditorView {
             .flex_shrink_0()
     }
 
+    fn split_fade_row(&mut self, cx: &mut Context<Self>) -> Div {
+        if self.settings.track_defaults.split_fade_binding.is_none() {
+            let config = NumericSpec::new(1.0, 100.0, 5.0, NumericScale::Linear, 0, Some("ms"))
+                .and_then(|spec| {
+                    NumericControlConfig::new(
+                        "split-fade-length",
+                        theme::text("default fade length · ms"),
+                        NumericControlKind::HorizontalSlider,
+                        spec,
+                        f64::from(self.settings.track_defaults.split_fade_ms()),
+                        theme::control_style(&*cx),
+                    )
+                });
+            if let Ok(config) = config {
+                let control = cx.new(|cx| {
+                    NumericControl::from_config(
+                        cx,
+                        config
+                            .with_strict_numeric_text()
+                            .with_revert_invalid_on_blur(),
+                    )
+                });
+                let subscription =
+                    cx.subscribe(&control, |view, _, event: &NumericControlEvent, cx| {
+                        if event.phase == NumericEventPhase::Commit {
+                            let enabled =
+                                view.settings.track_defaults.committed.auto_fade_on_split();
+                            view.set_split_fade(enabled, event.value.round() as u16, cx);
+                        }
+                    });
+                self.settings.track_defaults.split_fade_binding = Some(Binding {
+                    control,
+                    _subscription: subscription,
+                });
+            }
+        }
+        let state = &self.settings.track_defaults;
+        let enabled = state.committed.auto_fade_on_split();
+        let style = theme::control_style(&*cx);
+        let mut row = div().flex().flex_col().gap(px(3.0)).child(
+            div()
+                .id("auto-fade-on-split")
+                .debug_selector(|| "auto-fade-on-split".into())
+                .text_xs()
+                .px(px(4.0))
+                .py(px(3.0))
+                .border_1()
+                .border_color(rgb(style.border))
+                .cursor_pointer()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let settings = view.settings.track_defaults.committed;
+                    view.set_split_fade(
+                        !settings.auto_fade_on_split(),
+                        settings.split_fade_ms(),
+                        cx,
+                    );
+                }))
+                .child(theme::text(if enabled {
+                    "auto fade on split · on"
+                } else {
+                    "auto fade on split · off"
+                })),
+        );
+        if let Some(binding) = &state.split_fade_binding {
+            binding.control.update(cx, |control, cx| {
+                control.set_enabled(!state.loading && !state.saving && state.writable, cx);
+                let _ = control.set_external_value(f64::from(state.split_fade_ms()), cx);
+            });
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .w(px(190.0))
+                            .text_xs()
+                            .child(theme::text("default fade length")),
+                    )
+                    .child(div().flex_1().children([binding.control.clone()])),
+            );
+        }
+        row
+    }
+
     pub(super) fn track_defaults_row(&mut self, cx: &mut Context<Self>) -> Div {
         if self.settings.track_defaults.binding.is_none() {
             let config = NumericSpec::new(
@@ -529,13 +632,14 @@ impl EditorView {
         } else {
             ""
         });
-        row.child(
+        let row = row.child(
             div()
                 .min_h(px(14.0))
                 .text_xs()
                 .debug_selector(|| "track-defaults-status".into())
                 .child(theme::text(status)),
-        )
+        );
+        row.child(self.split_fade_row(cx))
     }
 }
 
@@ -644,6 +748,42 @@ mod tests {
             );
             assert_eq!(view.device_track_gain(existing).unwrap(), None);
         });
+    }
+
+    #[gpui::test]
+    fn split_fade_controls_persist_toggle_and_adjustable_duration(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, files) = super::super::loop_selection_ui_test::fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(px(1_250.0), px(1_300.0)));
+        wait(&editor, &mut visual);
+        visual.simulate_keystrokes("cmd-,");
+        visual.run_until_parked();
+        let toggle = visual.debug_bounds("auto-fade-on-split").unwrap().center();
+        visual.simulate_click(toggle, Modifiers::default());
+        wait(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.settings.track_defaults.auto_split_fade_ms(), Some(5));
+        });
+        let value = visual
+            .debug_bounds("split-fade-length-value")
+            .unwrap()
+            .center();
+        visual.simulate_click(value, Modifiers::default());
+        visual.simulate_input("12");
+        visual.simulate_keystrokes("enter");
+        wait(&editor, &mut visual);
+        let path = files.root().join("config/track-defaults.json");
+        assert_eq!(
+            hex_preferences::load_track_defaults(&path)
+                .unwrap()
+                .split_fade_ms(),
+            12
+        );
+        visual.simulate_click(toggle, Modifiers::default());
+        wait(&editor, &mut visual);
+        let saved = hex_preferences::load_track_defaults(&path).unwrap();
+        assert!(!saved.auto_fade_on_split());
+        assert_eq!(saved.split_fade_ms(), 12);
     }
 
     #[gpui::test]

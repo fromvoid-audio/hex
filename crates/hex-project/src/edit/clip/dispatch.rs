@@ -5,6 +5,60 @@ use crate::edit::{ClipCommand, Command, Created, insert_track_before_with_gain};
 use crate::{Clip, ClipFade, ClipId, Invalid, MAX_CLIPS, Project};
 
 impl Project {
+    fn apply_clip_split(
+        &mut self,
+        clip: ClipId,
+        frame: u64,
+        fade_frames: u64,
+    ) -> Result<Created, Invalid> {
+        let (track_index, clip_index) = self
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(track_index, track)| {
+                track
+                    .clips()
+                    .iter()
+                    .position(|item| item.id == clip)
+                    .map(|clip_index| (track_index, clip_index))
+            })
+            .ok_or(Invalid("clip no longer exists"))?;
+        let original = self.tracks[track_index].clips()[clip_index].clone();
+        if self
+            .tracks
+            .iter()
+            .map(|track| track.clips().len() + track.midi_clips().len())
+            .sum::<usize>()
+            >= MAX_CLIPS
+        {
+            return Err(Invalid("clip limit reached"));
+        }
+        self.audio_clips_mut(self.tracks[track_index].id)?
+            .try_reserve(1)
+            .map_err(|_| Invalid("could not reserve clip storage"))?;
+        let right_id = ClipId(self.allocate_id()?);
+        let (mut left, mut right) =
+            crate::clip_fade_split::split(&original, frame, right_id, self.tempo_map())?;
+        preserve_crossfade_overlaps_on_split(
+            &original,
+            &mut left,
+            &mut right,
+            self.tracks[track_index].clips(),
+            clip_index,
+            self.tempo_map(),
+        )?;
+        if fade_frames > 0 {
+            left =
+                crate::clip_fade_split::fade_cut_edge(&left, false, fade_frames, self.tempo_map())?;
+            right =
+                crate::clip_fade_split::fade_cut_edge(&right, true, fade_frames, self.tempo_map())?;
+        }
+        self.audio_clips_mut(self.tracks[track_index].id)?[clip_index] = left;
+        self.audio_clips_mut(self.tracks[track_index].id)?
+            .insert(clip_index + 1, right);
+        Ok(Created::Clip(right_id))
+    }
+
     pub(in crate::edit) fn apply_clip_command(
         &mut self,
         command: ClipCommand,
@@ -195,52 +249,35 @@ impl Project {
                     .ok_or(Invalid("clip track missing"))?;
                 crate::clip_copy::audio_to(self, clip, track, start)
             }
-            ClipCommand::SplitClip { clip, frame } => {
-                let (track_index, clip_index) = self
-                    .tracks
-                    .iter()
-                    .enumerate()
-                    .find_map(|(track_index, track)| {
-                        track
-                            .clips()
-                            .iter()
-                            .position(|item| item.id == clip)
-                            .map(|clip_index| (track_index, clip_index))
-                    })
-                    .ok_or(Invalid("clip no longer exists"))?;
-                let original = self.tracks[track_index].clips()[clip_index].clone();
-                if self
-                    .tracks
-                    .iter()
-                    .map(|track| track.clips().len() + track.midi_clips().len())
-                    .sum::<usize>()
-                    >= MAX_CLIPS
-                {
-                    return Err(Invalid("clip limit reached"));
-                }
-                self.audio_clips_mut(self.tracks[track_index].id)?
-                    .try_reserve(1)
-                    .map_err(|_| Invalid("could not reserve clip storage"))?;
-                let right_id = ClipId(self.allocate_id()?);
-                let (mut left, mut right) =
-                    crate::clip_fade_split::split(&original, frame, right_id, self.tempo_map())?;
-                preserve_crossfade_overlaps_on_split(
-                    &original,
-                    &mut left,
-                    &mut right,
-                    self.tracks[track_index].clips(),
-                    clip_index,
-                    self.tempo_map(),
-                )?;
-                self.audio_clips_mut(self.tracks[track_index].id)?[clip_index] = left;
-                self.audio_clips_mut(self.tracks[track_index].id)?
-                    .insert(clip_index + 1, right);
-                Ok(Created::Clip(right_id))
-            }
+            ClipCommand::SplitClip { clip, frame } => self.apply_clip_split(clip, frame, 0),
             ClipCommand::SplitTracksAtFrame { tracks, frame } => {
-                crate::split_tracks::apply(self, &tracks, frame)
+                crate::split_tracks::apply(self, &tracks, frame, None)
             }
-            ClipCommand::SplitTimeRange { range } => crate::split_tracks::apply_range(self, &range),
+            ClipCommand::SplitTimeRange { range } => {
+                crate::split_tracks::apply_range(self, &range, None)
+            }
+            ClipCommand::SplitWithAutoFade {
+                target,
+                milliseconds,
+            } => match target {
+                crate::SplitTarget::Clip { clip, frame } => {
+                    let fade_frames = crate::clip_fade_split::milliseconds_to_frames(
+                        milliseconds,
+                        self.sample_rate(),
+                    )?;
+                    self.apply_clip_split(clip, frame, fade_frames)
+                }
+                crate::SplitTarget::Tracks { tracks, frame } => {
+                    crate::split_tracks::apply(self, &tracks, frame, Some(milliseconds))
+                }
+                crate::SplitTarget::Range(range) => {
+                    crate::split_tracks::apply_range(self, &range, Some(milliseconds))
+                }
+            },
+            ClipCommand::FadeUnfadedClips {
+                clips,
+                milliseconds,
+            } => crate::clip_fade_split::fade_unfaded(self, &clips, milliseconds),
             ClipCommand::NudgeClip { clip, frames } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let start = if frames < 0 {

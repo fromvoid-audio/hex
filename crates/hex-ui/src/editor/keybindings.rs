@@ -68,6 +68,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("t", AddTrack, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-alt-b", ToggleBrowser, None),
         KeyBinding::new("cmd-f", SearchBrowser, None),
+        KeyBinding::new("alt-f", ApplyDefaultClipFades, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-alt-f", CreateSelectionFades, None),
         KeyBinding::new("up", BrowserPrevious, Some("hex_browser")),
         KeyBinding::new("down", BrowserNext, Some("hex_browser")),

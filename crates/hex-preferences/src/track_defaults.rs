@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 const TRACK_DEFAULTS_DOCUMENT_VERSION_V1: u32 = 1;
 const TRACK_DEFAULTS_DOCUMENT_VERSION_V2: u32 = 2;
+const TRACK_DEFAULTS_DOCUMENT_VERSION_V3: u32 = 3;
+const DEFAULT_SPLIT_FADE_MS: u16 = 5;
 
 /// Default gain for newly created ordinary tracks (linear amplitude) and
 /// automatic group-color inheritance policy.
@@ -20,6 +22,8 @@ const TRACK_DEFAULTS_DOCUMENT_VERSION_V2: u32 = 2;
 pub struct TrackDefaults {
     gain: f32,
     auto_color_group_tracks: bool,
+    auto_fade_on_split: bool,
+    split_fade_ms: u16,
 }
 
 const fn default_gain() -> f32 {
@@ -32,6 +36,8 @@ impl Default for TrackDefaults {
         Self {
             gain: default_gain(),
             auto_color_group_tracks: false,
+            auto_fade_on_split: false,
+            split_fade_ms: DEFAULT_SPLIT_FADE_MS,
         }
     }
 }
@@ -48,12 +54,48 @@ impl TrackDefaults {
         Ok(Self {
             gain,
             auto_color_group_tracks: false,
+            auto_fade_on_split: false,
+            split_fade_ms: DEFAULT_SPLIT_FADE_MS,
         })
     }
 
     pub fn with_auto_color_group_tracks(mut self, enabled: bool) -> Self {
         self.auto_color_group_tracks = enabled;
         self
+    }
+
+    pub fn with_gain(self, gain: f32) -> Result<Self, PreferencesError> {
+        Self::new(gain)?;
+        Ok(Self { gain, ..self })
+    }
+
+    pub fn with_split_fade(
+        self,
+        enabled: bool,
+        milliseconds: u16,
+    ) -> Result<Self, PreferencesError> {
+        if !(1..=100).contains(&milliseconds) {
+            return Err(PreferencesError::InvalidDocument(
+                "split fade length must be 1 to 100 ms".into(),
+            ));
+        }
+        Ok(Self {
+            auto_fade_on_split: enabled,
+            split_fade_ms: milliseconds,
+            ..self
+        })
+    }
+
+    pub fn auto_fade_on_split(self) -> bool {
+        self.auto_fade_on_split
+    }
+
+    pub fn split_fade_ms(self) -> u16 {
+        self.split_fade_ms
+    }
+
+    fn has_default_split_fade(self) -> bool {
+        !self.auto_fade_on_split && self.split_fade_ms == DEFAULT_SPLIT_FADE_MS
     }
 
     pub fn gain(self) -> f32 {
@@ -65,7 +107,7 @@ impl TrackDefaults {
     }
 
     pub fn is_v1_compatible(self) -> bool {
-        !self.auto_color_group_tracks
+        !self.auto_color_group_tracks && self.has_default_split_fade()
     }
 }
 
@@ -121,6 +163,22 @@ struct DocumentV2 {
     preferences: StoredPreferencesV2,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentV3 {
+    version: u32,
+    preferences: StoredPreferencesV3,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredPreferencesV3 {
+    gain: f32,
+    auto_color_group_tracks: bool,
+    auto_fade_on_split: bool,
+    split_fade_ms: u16,
+}
+
 pub fn track_defaults_path(home: &Path) -> PathBuf {
     app_support_dir_from(home).join("track-defaults.json")
 }
@@ -145,6 +203,14 @@ pub fn load_track_defaults(path: &Path) -> Result<TrackDefaults, PreferencesErro
             Ok(TrackDefaults::new(document.preferences.gain)?
                 .with_auto_color_group_tracks(document.preferences.auto_color_group_tracks))
         }
+        TRACK_DEFAULTS_DOCUMENT_VERSION_V3 => {
+            let document: DocumentV3 = serde_json::from_slice(&bytes)
+                .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+            let saved = document.preferences;
+            TrackDefaults::new(saved.gain)?
+                .with_auto_color_group_tracks(saved.auto_color_group_tracks)
+                .with_split_fade(saved.auto_fade_on_split, saved.split_fade_ms)
+        }
         other => Err(PreferencesError::InvalidDocument(format!(
             "unsupported version {other}"
         ))),
@@ -156,8 +222,9 @@ pub fn save_track_defaults(
     path: &Path,
     preferences: TrackDefaults,
 ) -> Result<(), PreferencesError> {
-    let preferences = TrackDefaults::new(preferences.gain)?
-        .with_auto_color_group_tracks(preferences.auto_color_group_tracks);
+    let preferences = preferences
+        .with_gain(preferences.gain)?
+        .with_split_fade(preferences.auto_fade_on_split, preferences.split_fade_ms)?;
     let _ = load_track_defaults(path)?;
     let bytes = if preferences.is_v1_compatible() {
         serde_json::to_vec(&DocumentV1 {
@@ -166,12 +233,22 @@ pub fn save_track_defaults(
                 gain: preferences.gain,
             },
         })
-    } else {
+    } else if preferences.has_default_split_fade() {
         serde_json::to_vec(&DocumentV2 {
             version: TRACK_DEFAULTS_DOCUMENT_VERSION_V2,
             preferences: StoredPreferencesV2 {
                 gain: preferences.gain,
                 auto_color_group_tracks: preferences.auto_color_group_tracks,
+            },
+        })
+    } else {
+        serde_json::to_vec(&DocumentV3 {
+            version: TRACK_DEFAULTS_DOCUMENT_VERSION_V3,
+            preferences: StoredPreferencesV3 {
+                gain: preferences.gain,
+                auto_color_group_tracks: preferences.auto_color_group_tracks,
+                auto_fade_on_split: preferences.auto_fade_on_split,
+                split_fade_ms: preferences.split_fade_ms,
             },
         })
     }
@@ -217,6 +294,25 @@ mod tests {
             assert!(raw.contains("\"version\":2"));
             assert_eq!(load_track_defaults(&path).unwrap(), auto_colored);
         }
+    }
+
+    #[test]
+    fn split_fade_round_trips_enabled_and_disabled_without_resetting_gain() {
+        let dir = TestDirectory::new("hex-split-fade-defaults");
+        let path = dir.0.join("track-defaults.json");
+        let base = load_track_defaults(&path).unwrap();
+        assert!(!base.auto_fade_on_split());
+        assert_eq!(base.split_fade_ms(), 5);
+        for enabled in [true, false] {
+            let saved = base
+                .with_split_fade(enabled, 14)
+                .unwrap()
+                .with_gain(0.5)
+                .unwrap();
+            save_track_defaults(&path, saved).unwrap();
+            assert_eq!(load_track_defaults(&path).unwrap(), saved);
+        }
+        assert!(base.with_split_fade(true, 101).is_err());
     }
 
     #[test]

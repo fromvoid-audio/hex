@@ -498,6 +498,10 @@ impl BounceLock {
             | ClipCommand::TrimClipFadeEdge { clip: id, .. }
             | ClipCommand::TrimClip { clip: id, .. }
             | ClipCommand::SplitClip { clip: id, .. }
+            | ClipCommand::SplitWithAutoFade {
+                target: hex_project::SplitTarget::Clip { clip: id, .. },
+                ..
+            }
             | ClipCommand::SetClipActive { clip: id, .. }
             | ClipCommand::RenameClip { clip: id, .. }
             | ClipCommand::SetClipFlavor { clip: id, .. }
@@ -556,6 +560,7 @@ impl BounceLock {
             ClipCommand::EditClips { clips, .. }
             | ClipCommand::MakeClipsUnique(clips)
             | ClipCommand::GroupClips(clips)
+            | ClipCommand::FadeUnfadedClips { clips, .. }
             | ClipCommand::ReverseClips(clips) => clips
                 .iter()
                 .any(|id| self.locks_clip(*id))
@@ -569,6 +574,10 @@ impl BounceLock {
             | ClipCommand::GroupTimeRange(range)
             | ClipCommand::GroupTimeRangeOrCreate(range)
             | ClipCommand::SplitTimeRange { range }
+            | ClipCommand::SplitWithAutoFade {
+                target: hex_project::SplitTarget::Range(range),
+                ..
+            }
             | ClipCommand::CreateArrangementFades { range }
             | ClipCommand::MoveTimeRangeToNewTracks { range, .. } => self
                 .overlaps_time_range(project, range)
@@ -606,7 +615,11 @@ impl BounceLock {
             | ClipCommand::InsertTimeRangeOnSourceTracks { track, frame, .. } => self
                 .track_has_span_at_or_after(*track, *frame)
                 .then(|| self.track_error(*track)),
-            ClipCommand::SplitTracksAtFrame { tracks, frame } => tracks
+            ClipCommand::SplitTracksAtFrame { tracks, frame }
+            | ClipCommand::SplitWithAutoFade {
+                target: hex_project::SplitTarget::Tracks { tracks, frame },
+                ..
+            } => tracks
                 .iter()
                 .find(|&&tid| self.track_contains_frame(tid, *frame))
                 .map(|&tid| self.track_error(tid)),

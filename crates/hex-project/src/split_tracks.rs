@@ -3,22 +3,32 @@
 //! both boundaries. One private candidate owns all cuts, including direct
 //! Project::apply callers; Editor/session retain history and preparation custody.
 use crate::{Command, Created, Invalid, MAX_TRACKS, Project, TimeRange, TrackId};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) fn apply(
     project: &mut Project,
     tracks: &[TrackId],
     frame: u64,
+    fade_ms: Option<u16>,
 ) -> Result<Created, Invalid> {
-    if apply_at_frames(project, tracks, &[frame])? == 0 {
+    if apply_at_frames(project, tracks, &[frame], fade_ms)? == 0 {
         return Err(Invalid("split cursor must be inside a clip to split"));
     }
     Ok(Created::None)
 }
 
-pub(crate) fn apply_range(project: &mut Project, range: &TimeRange) -> Result<Created, Invalid> {
+pub(crate) fn apply_range(
+    project: &mut Project,
+    range: &TimeRange,
+    fade_ms: Option<u16>,
+) -> Result<Created, Invalid> {
     range.validate_canonical_subset(project)?;
-    apply_at_frames(project, range.tracks(), &[range.end(), range.start()])?;
+    apply_at_frames(
+        project,
+        range.tracks(),
+        &[range.end(), range.start()],
+        fade_ms,
+    )?;
     Ok(Created::None)
 }
 
@@ -27,6 +37,7 @@ fn apply_at_frames(
     project: &mut Project,
     tracks: &[TrackId],
     frames: &[u64],
+    fade_ms: Option<u16>,
 ) -> Result<usize, Invalid> {
     if tracks.is_empty() {
         return Err(Invalid("split requires at least one track"));
@@ -34,6 +45,11 @@ fn apply_at_frames(
     if tracks.len() > MAX_TRACKS {
         return Err(Invalid("split track count exceeds project limit"));
     }
+    let fade_frames = fade_ms
+        .map(|milliseconds| {
+            crate::clip_fade_split::milliseconds_to_frames(milliseconds, project.sample_rate())
+        })
+        .transpose()?;
     let mut seen = HashSet::new();
     seen.try_reserve(tracks.len())
         .map_err(|_| Invalid("could not reserve split track validation"))?;
@@ -97,8 +113,50 @@ fn apply_at_frames(
         return Ok(0);
     }
     let mut candidate = project.clone();
+    let mut edges = BTreeMap::<crate::ClipId, [bool; 2]>::new();
     for command in commands {
-        candidate.apply(command)?;
+        let split = match command.as_clip() {
+            Some(crate::ClipCommand::SplitClip { clip, .. }) if fade_frames.is_some() => {
+                Some(*clip)
+            }
+            _ => None,
+        };
+        let created = candidate.apply(command)?;
+        if let (Some(left), Created::Clip(right)) = (split, created) {
+            let [incoming, outgoing] = edges.remove(&left).unwrap_or_default();
+            edges.insert(left, [incoming, true]);
+            edges.insert(right, [true, outgoing]);
+        }
+    }
+    if let Some(frames) = fade_frames {
+        for (id, [incoming, outgoing]) in edges {
+            let clip = candidate
+                .clip(id)
+                .ok_or(Invalid("split clip no longer exists"))?;
+            let length = if incoming && outgoing {
+                frames.min(clip.duration() / 2)
+            } else {
+                frames
+            };
+            let mut faded = clip.clone();
+            if incoming {
+                faded = crate::clip_fade_split::fade_cut_edge(
+                    &faded,
+                    true,
+                    length,
+                    candidate.tempo_map(),
+                )?;
+            }
+            if outgoing {
+                faded = crate::clip_fade_split::fade_cut_edge(
+                    &faded,
+                    false,
+                    length,
+                    candidate.tempo_map(),
+                )?;
+            }
+            *candidate.clip_mut(id)? = faded;
+        }
     }
     *project = candidate;
     Ok(count)
@@ -280,7 +338,7 @@ mod tests {
         // split commands, including source identities, note gates and fades.
         let mut expected = before.clone();
         for frame in [72_000, 24_000] {
-            apply(&mut expected, &[audio, midi], frame).unwrap();
+            apply(&mut expected, &[audio, midi], frame, None).unwrap();
         }
         let mut editor = Editor::new(before.clone(), 8).unwrap();
         editor

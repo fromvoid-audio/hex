@@ -263,7 +263,7 @@ pub use edit::{
     AutomationCommand, CapturedNoteBatch, ClipCommand, Command, Created, DeviceCommand,
     InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement, MidiCommand,
     MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, RoutingCommand, SectionCommand,
-    TrackCommand, TrackDeviceSlot,
+    SplitTarget, TrackCommand, TrackDeviceSlot,
 };
 pub use history::{Editor, SampleRateHistoryAction, StagedProjectEdit, StagedProjectHistory};
 mod import_existing;

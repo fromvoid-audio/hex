@@ -337,3 +337,65 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), accepted);
     });
 }
+
+#[gpui::test]
+fn option_f_applies_default_fades_to_selected_arrangement_audio(cx: &mut TestAppContext) {
+    let (_files, handle, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let clip = visual.update(|window, cx| {
+        window.activate_window();
+        editor.update(cx, |view, cx| {
+            let track = &view.state.as_ref().unwrap().project.tracks()[0];
+            let (track, clip) = (track.id(), track.clips()[0].id());
+            assert!(view.set_selected_clip(track, clip, window, cx));
+            view.focus.focus(window);
+            clip
+        })
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let fade = state.project.clip(clip).unwrap().retained_fade();
+        let frames = u64::from(state.project.sample_rate()) * 5 / 1000;
+        assert_eq!((fade.fade_in(), fade.fade_out()), (frames, frames));
+    });
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .retained_fade()
+                .is_neutral()
+        );
+    });
+    visual.simulate_keystrokes("cmd-f");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.read_with(cx, |view, cx| {
+            assert!(
+                view.browser
+                    .search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
+            );
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(clip)
+                    .unwrap()
+                    .retained_fade()
+                    .is_neutral()
+            );
+        });
+    });
+}

@@ -277,6 +277,15 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SplitClip { clip, frame } => {
             describe!("split_clip"; ["clip" => clip.value(), "frame" => frame]; omitted="")
         }
+        ClipCommand::SplitWithAutoFade { milliseconds, .. } => {
+            describe!("split_with_auto_fade"; ["milliseconds" => milliseconds]; omitted="target")
+        }
+        ClipCommand::FadeUnfadedClips {
+            clips,
+            milliseconds,
+        } => {
+            describe!("fade_unfaded_clips"; ["clips_count" => clips.len(), "milliseconds" => milliseconds]; omitted="")
+        }
         ClipCommand::SplitTracksAtFrame { tracks, frame } => {
             describe!("split_tracks_at_frame"; ["tracks_count" => tracks.len(), "frame" => frame]; omitted="")
         }
