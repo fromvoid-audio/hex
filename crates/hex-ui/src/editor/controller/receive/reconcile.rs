@@ -669,8 +669,12 @@ impl EditorView {
                     Some(crate::editor::audio_admission::StoppedPlaybackRestore::Ready);
                 // Preserve the transient click toggle across the stopped reset.
                 // Voice/filter histories and the transport still start fresh.
-                if let Err(reason) = playback
-                    .try_apply_action(PlaybackAction::SetMetronome(self.metronome_enabled()))
+                let desired_metronome = self
+                    .audio_pub
+                    .desired_metronome
+                    .unwrap_or_else(|| self.metronome_enabled());
+                if let Err(reason) =
+                    playback.try_apply_action(PlaybackAction::SetMetronome(desired_metronome))
                 {
                     stopped_restore_error = Some(reason.message().to_owned());
                 }

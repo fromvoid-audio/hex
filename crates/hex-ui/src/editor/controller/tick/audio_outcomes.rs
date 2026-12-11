@@ -130,6 +130,14 @@ impl EditorView {
                 }
                 if self.audio_pub.pending_metronome_ticket == Some(receipt.ticket) {
                     self.audio_pub.pending_metronome_ticket = None;
+                    if matches!(
+                        receipt.outcome,
+                        hex_audio::prepared::ActionOutcome::Rejected(
+                            hex_engine::PlaybackActionRejection::MetronomeUnavailable
+                        )
+                    ) {
+                        self.audio_pub.desired_metronome = None;
+                    }
                     visible_change = true;
                 }
                 let mut retried_busy_play = false;
@@ -255,12 +263,14 @@ impl EditorView {
                     .control
                     .status()
                     .and_then(|status| status.rejected_action())
-                    .is_some_and(|(ticket, _)| {
-                        self.audio_pub.pending_metronome_ticket == Some(ticket)
-                    });
+                    .filter(|(ticket, _)| self.audio_pub.pending_metronome_ticket == Some(*ticket))
+                    .map(|(_, reason)| reason);
                 self.audio_pub.pending_metronome_ticket = None;
                 visible_change = true;
-                if rejected {
+                if let Some(reason) = rejected {
+                    if reason == hex_engine::PlaybackActionRejection::MetronomeUnavailable {
+                        self.audio_pub.desired_metronome = None;
+                    }
                     replace_error(&mut self.error, "metronome request rejected · try again");
                 }
             }

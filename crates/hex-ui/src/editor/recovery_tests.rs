@@ -4839,3 +4839,161 @@ fn native_latency_rebuild_waits_for_stopped_edit_fence_before_resuming_or_seekin
         drop(guard);
     }
 }
+
+#[gpui::test]
+fn metronome_stays_enabled_when_pressing_play_across_stopped_restore_and_fresh_install(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &hex_project::Project::new(48_000).unwrap(),
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let make_metronome_playback =
+        || Playback::try_from_prepared_with_session(Arc::clone(&prepared)).unwrap();
+
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let (project_generation, editor_revision) = editor.update(cx, |v, _| {
+        let initial = next_service_event(&v.service).state;
+        let rev = initial.revision;
+        let generation = v.project_generation;
+        v.state = Some(Arc::clone(&initial));
+        (generation, rev)
+    });
+    let control = output.publication.control().unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    control
+        .publish_with_admission_and_source_on_control(
+            make_metronome_playback(),
+            hex_audio::prepared::PublicationPolicy::InstallFreshRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation,
+                editor_revision,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    let mut client = output.take_client().unwrap();
+    client.bind_resident_transport(project_generation);
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    let audio = EditorAudio {
+        control: client,
+        sample_rate: 48_000,
+        label: "metronome restore fixture".into(),
+        spectrum_error: None,
+        mode: hex_session::DocumentAudioMode::Resident,
+    };
+    let mut guard = FixtureOutputGuard {
+        backend: Some(backend),
+        output: Some(output),
+    };
+
+    editor.update(cx, |v, _| {
+        v.audio = Some(audio);
+        v.settings.playback.loading = false;
+        v.audio_pub.stopped_playback_restore = None;
+
+        // 1. User turns the metronome ON.
+        assert!(!v.metronome_enabled());
+        v.toggle_metronome();
+        assert_eq!(v.audio_pub.desired_metronome, Some(true));
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(v.metronome_enabled());
+        v.audio_pub.pending_metronome_ticket = None;
+
+        // 2. Simulate an unconditional fresh runtime install (e.g. stopped VST3
+        //    restore or audio recovery) that installs a fresh Playback with
+        //    metronome off while a deferred PlayFrom is queued to start.
+        guard
+            .output
+            .as_mut()
+            .unwrap()
+            .publication
+            .control()
+            .unwrap()
+            .publish_with_admission_and_source_on_control(
+                make_metronome_playback(),
+                hex_audio::prepared::PublicationPolicy::InstallFreshRuntime,
+                hex_engine::AudioSourceContext {
+                    project_generation,
+                    editor_revision,
+                },
+                |_| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(!v.metronome_enabled());
+
+        v.audio_pub.deferred_play = Some((
+            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
+                frame: 0,
+                note_chase: hex_engine::NoteChase::On,
+            }),
+            None,
+            v.project_generation,
+        ));
+        assert!(v.tick_deferred_play());
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(
+            v.audio_status().unwrap().playing.load(Acquire),
+            "deferred Play must start playback"
+        );
+        assert!(
+            v.metronome_enabled(),
+            "metronome must remain ON when starting playback after a fresh install"
+        );
+        v.audio_pub.pending_metronome_ticket = None;
+
+        // 3. Turning the metronome OFF explicitly updates desired_metronome and stays OFF.
+        v.toggle_metronome();
+        assert_eq!(v.audio_pub.desired_metronome, Some(false));
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(!v.metronome_enabled());
+        v.audio_pub.pending_metronome_ticket = None;
+        assert!(!v.tick_desired_metronome());
+
+        v.audio = None;
+    });
+    drop(guard);
+}

@@ -403,11 +403,22 @@ impl Playback {
             (Some(next), Some(old)) => Arc::ptr_eq(next, old),
             _ => false,
         };
-        if !same_source || !self.metronome_supported() || !previous.metronome_supported() {
+        if !same_source || !previous.metronome_supported() {
+            return;
+        }
+        self.inherit_metronome_toggle(previous.metronome_enabled());
+    }
+
+    /// Preserve only the transient click toggle across an accepted same-project
+    /// stopped or fresh runtime replacement (for example a stopped arrangement
+    /// edit, stopped VST3 restore, or verified-to-ordinary handoff), resetting
+    /// its sample tail. Callers must separately prove the same project context.
+    pub fn inherit_metronome_toggle(&mut self, enabled: bool) {
+        if !self.metronome_supported() {
             return;
         }
         if let Some(metronome) = self.metronome.as_mut() {
-            metronome.set_enabled(previous.metronome_enabled());
+            metronome.set_enabled(enabled);
             metronome.reset();
         }
     }

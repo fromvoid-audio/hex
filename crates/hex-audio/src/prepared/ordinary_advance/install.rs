@@ -111,6 +111,17 @@ impl Callback {
             }
             next.playback
                 .cut_retained_foreign_gates_for_fresh_seek(&mut previous.playback);
+        } else if matches!(
+            next.policy,
+            PublicationPolicy::InstallUnderStoppedArrangement(_)
+                | PublicationPolicy::InstallUnderNativeEpoch(_)
+                | PublicationPolicy::HandoffFromVerified { .. }
+        ) && let Some(previous) =
+            self.custody.active().and_then(ActivePublication::current)
+            && next.control_context_generation == previous.control_context_generation
+        {
+            next.playback
+                .inherit_metronome_toggle(previous.playback.metronome_enabled());
         }
         if let Some(previous) = self
             .custody
