@@ -126,7 +126,8 @@ impl EditorView {
             return;
         }
         if !matches!(action, arrangement_seek::ToggleAction::Pause)
-            && self.audio_publication_pending()
+            && (self.audio_publication_pending()
+                || self.device_panel.gesture.has_submitted_request())
             && self.can_defer_toggle_play_for_inflight_publication()
         {
             self.defer_toggle_play(start_frame, TogglePlayTarget::Publication);

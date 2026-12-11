@@ -375,7 +375,11 @@ impl SessionPlayback {
         let preserves_effect_origins = planned_transfer == Some(1)
             && matches!(
                 fresh_history,
-                None | Some(FreshHistory::RemovedTrack { staged: true, .. })
+                None | Some(
+                    FreshHistory::Track(_)
+                        | FreshHistory::ColdTrack(_)
+                        | FreshHistory::RemovedTrack { .. }
+                )
             );
         if !self.revision.proves_delayed_effect_clocks(
             &previous.revision,

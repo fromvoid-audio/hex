@@ -98,6 +98,11 @@ impl EditorView {
             .is_some_and(hex_audio::prepared::Status::publication_in_flight)
     }
 
+    pub(in crate::editor) fn play_start_in_flight(&self) -> bool {
+        self.audio_pub.deferred_toggle_play.is_some()
+            || self.audio_pub.pending_play_start_retry.is_some()
+    }
+
     pub(in crate::editor) fn can_defer_toggle_play_for_inflight_publication(&self) -> bool {
         if self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -119,6 +124,7 @@ impl EditorView {
             return false;
         }
         status.publication_in_flight()
+            || self.device_panel.gesture.has_submitted_request()
             || self.edit_pending()
             || self.audio_pub.pending_playback.is_some()
             || self.audio_pub.pending_resident_publication.is_some()
@@ -206,6 +212,7 @@ impl EditorView {
         }
         if let Some(source) = source
             && !self.audio_publication_pending()
+            && !self.device_panel.gesture.has_submitted_request()
             && (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 || self.current_seek_requires_preroll().is_some())
         {

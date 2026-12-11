@@ -191,6 +191,11 @@ impl SignalGraph {
                 matches!(track.output, TrackOutput::Main { .. }) && track.audio_feeds.is_empty()
             })
             && self.returns.iter().all(|bus| bus.audio_feeds.is_empty())
+            && self
+                .tracks
+                .iter()
+                .map(|track| track.id)
+                .eq(other.tracks.iter().map(|track| track.id))
             && self.same_routing(other)
     }
     /// Existing output may enter fresh delay rings unchanged. Only processors
@@ -220,70 +225,137 @@ impl SignalGraph {
                 unchanged_origin || chain.committed_range_is_quiescent(index..index + 1)
             })
     }
+    /// Match a track in `self` by canonical `TrackId` when present, or by
+    /// positional index for synthetic anonymous tracks (`id == None`).
+    pub(in crate::signal_graph) fn matching_track(
+        &self,
+        index: usize,
+        id: Option<TrackId>,
+    ) -> Option<&TrackPlan> {
+        match id {
+            Some(id) => self.track_index(id).and_then(|j| self.tracks.get(j)),
+            None => self.tracks.get(index).filter(|b| b.id.is_none()),
+        }
+    }
+
     pub(in crate::signal_graph) fn same_routing(&self, other: &Self) -> bool {
-        self.key_stages == other.key_stages
-            && self.tracks.len() == other.tracks.len()
-            && self.returns.len() == other.returns.len()
-            && self.tracks.iter().zip(&other.tracks).all(|(a, b)| {
-                a.id == b.id
-                    && std::mem::discriminant(&a.output) == std::mem::discriminant(&b.output)
-                    && match (a.output, b.output) {
-                        (
-                            TrackOutput::Group { target: a, .. },
-                            TrackOutput::Group { target: b, .. },
-                        )
-                        | (
-                            TrackOutput::Track { target: a, .. },
-                            TrackOutput::Track { target: b, .. },
-                        )
-                        | (
-                            TrackOutput::Return { target: a, .. },
-                            TrackOutput::Return { target: b, .. },
-                        ) => a == b,
-                        _ => true,
-                    }
-                    && a.sends
-                        .iter()
-                        .map(|send| send.target)
-                        .eq(b.sends.iter().map(|send| send.target))
+        if !self.same_sidechain_routes(other)
+            || self.tracks.len() != other.tracks.len()
+            || self.track_indices.len() != other.track_indices.len()
+            || self.returns.len() != other.returns.len()
+        {
+            return false;
+        }
+        let target_track_id = |graph: &Self, target: usize| {
+            graph.tracks.get(target).map(|track| {
+                track
+                    .id
+                    .map_or((false, target as u64), |id| (true, id.value()))
             })
-            && self.returns.iter().zip(&other.returns).all(|(a, b)| {
-                a.id == b.id
-                    && a.feeds
-                        .iter()
-                        .map(|send| send.target)
-                        .eq(b.feeds.iter().map(|send| send.target))
-            })
+        };
+        self.tracks.iter().enumerate().all(|(index, a)| {
+            let Some(b) = other.matching_track(index, a.id) else {
+                return false;
+            };
+            std::mem::discriminant(&a.output) == std::mem::discriminant(&b.output)
+                && match (a.output, b.output) {
+                    (
+                        TrackOutput::Group { target: a, .. },
+                        TrackOutput::Group { target: b, .. },
+                    )
+                    | (
+                        TrackOutput::Track { target: a, .. },
+                        TrackOutput::Track { target: b, .. },
+                    ) => target_track_id(self, a)
+                        .is_some_and(|id| target_track_id(other, b) == Some(id)),
+                    (
+                        TrackOutput::Return { target: a, .. },
+                        TrackOutput::Return { target: b, .. },
+                    ) => a == b,
+                    _ => true,
+                }
+                && a.sends
+                    .iter()
+                    .map(|send| send.target)
+                    .eq(b.sends.iter().map(|send| send.target))
+        }) && self.returns.iter().zip(&other.returns).all(|(a, b)| {
+            a.id == b.id
+                && a.feeds
+                    .iter()
+                    .map(|send| send.target)
+                    .eq(b.feeds.iter().map(|send| send.target))
+        })
     }
     pub(in crate::signal_graph) fn history_compatible(&self, other: &Self) -> bool {
         self.clock_only_compatible(other) || self.pre_main_compatible(other)
     }
     pub(crate) fn pre_main_compatible(&self, other: &Self) -> bool {
-        if self.key_stages != other.key_stages
+        let owner_key = |graph: &Self, owner| match owner {
+            Owner::Track(index) => graph.tracks.get(index).map(|track| {
+                track
+                    .id
+                    .map_or((0_u8, index as u64), |id| (1_u8, id.value()))
+            }),
+            Owner::Return(index) => graph.returns.get(index).map(|bus| (2_u8, bus.id.value())),
+        };
+        if !self.same_sidechain_routes(other)
             || self.tracks.len() != other.tracks.len()
+            || self.track_indices.len() != other.track_indices.len()
             || self.returns.len() != other.returns.len()
-            || self.owner_order != other.owner_order
+            || self.owner_order.len() != other.owner_order.len()
+            || !self
+                .owner_order
+                .iter()
+                .map(|&owner| owner_key(self, owner))
+                .eq(other
+                    .owner_order
+                    .iter()
+                    .map(|&owner| owner_key(other, owner)))
             || self.pre_main_edges.len() != other.pre_main_edges.len()
         {
             return false;
         }
         // Gain changes affect newly entering samples, not topology or the
         // identity of pending PCM already held in an unchanged delay edge.
-        let same_edges = |a: &[Send], b: &[Send]| {
+        // Visual track reorders may shift local track indices while leaving
+        // every typed pre-Main edge position and delay identical.
+        let same_return_edges = |a: &[Send], b: &[Send]| {
             a.len() == b.len()
                 && a.iter()
                     .zip(b)
                     .all(|(a, b)| (a.target, a.edge) == (b.target, b.edge))
         };
-        if !self.tracks.iter().zip(&other.tracks).all(|(a, b)| {
-            a.id == b.id
-                && a.output == b.output
-                && same_edges(&a.sends, &b.sends)
-                && same_edges(&a.audio_feeds, &b.audio_feeds)
+        let same_edge_slots = |a: &[Send], b: &[Send]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.edge == b.edge)
+        };
+        let same_output = |a: TrackOutput, b: TrackOutput| match (a, b) {
+            (TrackOutput::Main { edge: a }, TrackOutput::Main { edge: b })
+            | (TrackOutput::Group { edge: a, .. }, TrackOutput::Group { edge: b, .. })
+            | (TrackOutput::Track { edge: a, .. }, TrackOutput::Track { edge: b, .. }) => a == b,
+            (
+                TrackOutput::Return {
+                    target: ta,
+                    edge: a,
+                },
+                TrackOutput::Return {
+                    target: tb,
+                    edge: b,
+                },
+            ) => ta == tb && a == b,
+            (TrackOutput::SendsOnly, TrackOutput::SendsOnly) => true,
+            _ => false,
+        };
+        if !self.tracks.iter().enumerate().all(|(index, a)| {
+            let Some(b) = other.matching_track(index, a.id) else {
+                return false;
+            };
+            same_output(a.output, b.output)
+                && same_return_edges(&a.sends, &b.sends)
+                && same_edge_slots(&a.audio_feeds, &b.audio_feeds)
         }) || !self.returns.iter().zip(&other.returns).all(|(a, b)| {
             a.id == b.id
-                && same_edges(&a.feeds, &b.feeds)
-                && same_edges(&a.audio_feeds, &b.audio_feeds)
+                && same_return_edges(&a.feeds, &b.feeds)
+                && same_edge_slots(&a.audio_feeds, &b.audio_feeds)
         }) {
             return false;
         }

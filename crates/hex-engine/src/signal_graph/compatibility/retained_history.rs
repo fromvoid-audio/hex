@@ -117,15 +117,19 @@ impl SignalGraph {
             .is_some_and(|(from, to)| owner.contains(from) || owner.contains(to))
     }
 
-    /// Cold tracks may have a Group output. Cold tracks and staged removals
-    /// may have ordinary Return sends. Incoming routes, authored feeds and
-    /// keys still need their own proof.
+    /// Independent added/removed plain audio tracks and cold tracks may have
+    /// a Group output. Cold tracks and staged removals may have ordinary Return
+    /// sends. Incoming routes, authored feeds and keys still need their own proof.
     pub(in crate::signal_graph) fn is_independent_track(
         &self,
         id: TrackId,
         owner: FreshHistory,
     ) -> bool {
         let cold = matches!(owner, FreshHistory::ColdTrack(_));
+        let allow_group = matches!(
+            owner,
+            FreshHistory::Track(_) | FreshHistory::ColdTrack(_) | FreshHistory::RemovedTrack { .. }
+        );
         let allow_sends = cold || matches!(owner, FreshHistory::RemovedTrack { staged: true, .. });
         let group_edge = if let Some(track) = self.tracks.iter().find(|track| track.id == Some(id))
         {
@@ -134,7 +138,7 @@ impl SignalGraph {
             }
             match track.output {
                 TrackOutput::Main { .. } => None,
-                TrackOutput::Group { edge, .. } if cold => Some(edge),
+                TrackOutput::Group { edge, .. } if allow_group => Some(edge),
                 TrackOutput::Group { .. }
                 | TrackOutput::Track { .. }
                 | TrackOutput::Return { .. }
@@ -143,25 +147,21 @@ impl SignalGraph {
         } else {
             None
         };
-        self.pre_main_edges
-            .iter()
-            .enumerate()
-            .all(|(index, &edge)| {
-                let Some((from, to)) = self.pre_main_endpoints(index) else {
-                    return false;
-                };
-                match (from.belongs_to_track(id), to.belongs_to_track(id)) {
-                    (true, false) => {
-                        from == NodeId::Fader(id.value())
-                            && (to == NodeId::Main
-                                || (allow_sends && matches!(to, NodeId::ReturnInput(_)))
-                                || (group_edge == Some(edge)
-                                    && matches!(to, NodeId::TrackInput(_))))
-                    }
-                    (false, true) => false,
-                    _ => true,
+        self.pre_main_edges.iter().enumerate().all(|(index, _)| {
+            let Some((from, to)) = self.pre_main_endpoints(index) else {
+                return false;
+            };
+            match (from.belongs_to_track(id), to.belongs_to_track(id)) {
+                (true, false) => {
+                    from == NodeId::Fader(id.value())
+                        && (to == NodeId::Main
+                            || (allow_sends && matches!(to, NodeId::ReturnInput(_)))
+                            || (group_edge == Some(index) && matches!(to, NodeId::TrackInput(_))))
                 }
-            })
+                (false, true) => false,
+                _ => true,
+            }
+        })
     }
 
     /// Boundary edges belong to the leaf's outgoing Main/Group and Return paths.
@@ -307,7 +307,15 @@ impl SignalGraph {
                 })
                 .then_some(key)
         };
-        let track_indices_can_shift = matches!(fresh, Some(FreshHistory::ColdTrack(_)));
+        let track_indices_can_shift = fresh.is_none()
+            || matches!(
+                fresh,
+                Some(
+                    FreshHistory::Track(_)
+                        | FreshHistory::ColdTrack(_)
+                        | FreshHistory::RemovedTrack { .. }
+                )
+            );
         let same_keys = if track_indices_can_shift {
             self.same_sidechain_routes(other)
         } else {
@@ -400,6 +408,7 @@ impl SignalGraph {
                             .filter_map(|&owner| retained_order(other, owner)))
             } else {
                 self.tracks.len() != other.tracks.len()
+                    || self.track_indices.len() != other.track_indices.len()
             }
         {
             return false;
@@ -469,19 +478,30 @@ impl SignalGraph {
                 if bus.id == id
             )
         };
-        if !self
-            .tracks
-            .iter()
-            .filter(retained)
-            .zip(other.tracks.iter().filter(retained))
-            .all(|(a, b)| {
-                a.id == b.id
-                    && same_output(a.output, b.output)
+        let tracks_match = if fresh.is_none() {
+            self.tracks.iter().enumerate().all(|(index, a)| {
+                let Some(b) = other.matching_track(index, a.id) else {
+                    return false;
+                };
+                same_output(a.output, b.output)
                     && same_sends(&a.sends, &b.sends, return_indices_can_shift)
                     && same_audio_feeds(&a.audio_feeds, &b.audio_feeds)
-                    && (!matches!(fresh, Some(FreshHistory::ChangedTrack { track, .. }) if a.id == Some(track))
-                        || a.group_output_mutes == b.group_output_mutes)
             })
+        } else {
+            self.tracks
+                .iter()
+                .filter(retained)
+                .zip(other.tracks.iter().filter(retained))
+                .all(|(a, b)| {
+                    a.id == b.id
+                        && same_output(a.output, b.output)
+                        && same_sends(&a.sends, &b.sends, return_indices_can_shift)
+                        && same_audio_feeds(&a.audio_feeds, &b.audio_feeds)
+                        && (!matches!(fresh, Some(FreshHistory::ChangedTrack { track, .. }) if a.id == Some(track))
+                            || a.group_output_mutes == b.group_output_mutes)
+                })
+        };
+        if !tracks_match
             || !self
                 .returns
                 .iter()

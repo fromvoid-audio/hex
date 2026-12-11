@@ -216,52 +216,48 @@ impl SessionPlayback {
                 .or_else(|| {
                     (old.len().checked_add(1) == Some(new.len())
                         && same_base_timing
-                        && old_loop_region == new_loop_region
-                        && !self.revision.contains_streamed_sources()
-                        && !previous.revision.contains_streamed_sources())
-                    .then(|| {
-                        // The new source has no history before this handoff.
-                        // A looped cursor cannot prove age; its ready donor
-                        // must retain the complete matching stamp horizon.
-                        let ended_by = if old_loop_region.is_none() {
-                            self.compensation
-                                .as_ref()
-                                .zip(previous.compensation.as_ref())
-                                .filter(|(_, old)| old.delays.history_ready())
-                                .and_then(|(candidate, old)| {
-                                    previous.clocks.arrangement_frame.checked_sub(u64::from(
-                                        candidate.horizon().max(old.horizon()),
-                                    ))
-                                })
-                        } else {
-                            None
-                        };
-                        let clock_ready = ended_by.is_some()
-                            || (old_loop_region.is_some()
-                                && self
-                                    .compensation
+                        && old_loop_region == new_loop_region)
+                        .then(|| {
+                            // The new source has no history before this handoff.
+                            // A looped cursor cannot prove age; its ready donor
+                            // must retain the complete matching stamp horizon.
+                            let ended_by = if old_loop_region.is_none() {
+                                self.compensation
                                     .as_ref()
                                     .zip(previous.compensation.as_ref())
-                                    .is_some_and(|(candidate, old)| {
-                                        old.delays.history_ready()
-                                            && candidate.horizon() == old.horizon()
-                                    }));
-                        // Hosted processors need separate continuity evidence.
-                        let mut has_foreign = false;
-                        if clock_ready {
-                            previous.visit_foreign_runtime_bindings(&mut |_| has_foreign = true);
-                            self.visit_foreign_runtime_bindings(&mut |_| has_foreign = true);
-                        }
-                        fresh_added_audio_track(
-                            new,
-                            old,
-                            previous.clocks.arrangement_frame,
-                            ended_by,
-                            clock_ready && !has_foreign,
-                        )
-                    })
-                    .flatten()
-                    .map(FreshHistory::Track)
+                                    .filter(|(_, old)| old.delays.history_ready())
+                                    .and_then(|(candidate, old)| {
+                                        previous.clocks.arrangement_frame.checked_sub(u64::from(
+                                            candidate.horizon().max(old.horizon()),
+                                        ))
+                                    })
+                            } else {
+                                None
+                            };
+                            let clock_ready = ended_by.is_some()
+                                || (old_loop_region.is_some()
+                                    && self
+                                        .compensation
+                                        .as_ref()
+                                        .zip(previous.compensation.as_ref())
+                                        .is_some_and(|(candidate, old)| {
+                                            old.delays.history_ready()
+                                                && candidate.horizon() == old.horizon()
+                                        }));
+                            // Surviving hosted processors keep their exact bindings
+                            // and input clocks via foreign handoff + retained graph
+                            // proofs; the newly added plain audio track owns no
+                            // devices or hosted processors.
+                            fresh_added_audio_track(
+                                new,
+                                old,
+                                previous.clocks.arrangement_frame,
+                                ended_by,
+                                clock_ready,
+                            )
+                        })
+                        .flatten()
+                        .map(FreshHistory::Track)
                 })
         } else {
             None
@@ -351,9 +347,6 @@ impl SessionPlayback {
                         || self.revision.arrangement().tracks().len().checked_add(1)
                             != Some(previous.revision.arrangement().tracks().len())
                         || old_loop_region != new_loop_region
-                        || (staged_track.is_none()
-                            && (self.revision.contains_streamed_sources()
-                                || previous.revision.contains_streamed_sources()))
                         || !old.delays.history_ready()
                         // The Arrangement cursor wraps, so it cannot prove
                         // history age inside a loop. A ready donor with the
@@ -367,20 +360,15 @@ impl SessionPlayback {
                     {
                         return None;
                     }
-                    // The staged cut can carry original hosted endpoints. Its
-                    // retained graph proof compares each stage's input clock.
-                    if staged_track.is_some() {
-                        if self
+                    // Surviving hosted endpoints must stay identical across the
+                    // removal; the retained graph and foreign handoff proofs
+                    // independently check every stage's input clock and worker.
+                    if self
+                        .foreign_runtime_bindings()
+                        .any(|binding| binding.is_none())
+                        || !self
                             .foreign_runtime_bindings()
-                            .any(|binding| binding.is_none())
-                            || !self
-                                .foreign_runtime_bindings()
-                                .eq(previous.foreign_runtime_bindings())
-                        {
-                            return None;
-                        }
-                    } else if self.foreign_runtime_bindings().next().is_some()
-                        || previous.foreign_runtime_bindings().next().is_some()
+                            .eq(previous.foreign_runtime_bindings())
                     {
                         return None;
                     }
