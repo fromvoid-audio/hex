@@ -2,46 +2,57 @@
 
 use crate::{Frame, Invalid};
 
-/// Bounded solo projection for one immutable canonical track inventory. Group
-/// ancestors remain audible, and a soloed group includes its descendants.
-/// Shared-source receiver ancestors are admitted without enabling receiver-local
-/// content. Un-soloed, non-muted tracks that feed an active sidechain key
-/// (directly or through a solo-silenced upstream bus) are marked
-/// `sidechain_key_only` so their post-fader signal still drives downstream
-/// sidechain detectors while staying silent on audible outputs. No authored
-/// mute or solo flags are changed.
+/// Bounded solo projection for one immutable canonical track inventory.
+///
+/// Locked solo acts as a persistent solo base per group/track: regular solo on
+/// a descendant narrows that locked ancestor so its children can be audited,
+/// while locked groups without a regular-soloed descendant stay fully active
+/// alongside regular solos in other groups. Group ancestors of any effectively
+/// soloed track remain audible — overriding explicit mute on those ancestor
+/// group heads so soloed children still play through the group's processing
+/// chain — and a soloed group includes its unmuted descendants. Shared-source
+/// receiver ancestors are admitted without enabling receiver-local content.
+/// Un-soloed, non-muted tracks that feed an active sidechain key (directly or
+/// through a solo-silenced upstream bus) are marked `sidechain_key_only` so
+/// their post-fader signal still drives downstream sidechain detectors while
+/// staying silent on audible outputs. No authored mute or solo flags are
+/// changed.
 pub(crate) struct TrackSoloSelection {
     pub(crate) any: bool,
-    any_regular: bool,
+    effective_solo: [bool; hex_project::MAX_TRACKS],
+    overrides_mute: [bool; hex_project::MAX_TRACKS],
     pub(crate) selected: [bool; hex_project::MAX_TRACKS],
     pub(crate) sidechain_key_only: [bool; hex_project::MAX_TRACKS],
 }
 impl TrackSoloSelection {
-    pub(crate) fn effectively_soloed(&self, track: &hex_project::Track) -> bool {
-        if self.any_regular {
-            track.soloed()
-        } else {
-            track.solo_locked()
-        }
+    pub(crate) fn effectively_soloed(&self, index: usize) -> Result<bool, Invalid> {
+        self.effective_solo
+            .get(index)
+            .copied()
+            .ok_or(Invalid("solo projection track is missing"))
+    }
+
+    pub(crate) fn overrides_mute(&self, index: usize) -> Result<bool, Invalid> {
+        self.overrides_mute
+            .get(index)
+            .copied()
+            .ok_or(Invalid("solo projection track is missing"))
     }
 
     pub(crate) fn prepare(project: &hex_project::Project) -> Self {
         let tracks = project.tracks();
-        let any_regular = tracks.iter().any(|track| track.soloed());
-        let any = any_regular || tracks.iter().any(|track| track.solo_locked());
-        let is_soloed = |track: &hex_project::Track| {
-            if any_regular {
-                track.soloed()
-            } else {
-                track.solo_locked()
-            }
-        };
+        let any = tracks
+            .iter()
+            .any(|track| track.soloed() || track.solo_locked());
+        let mut effective_solo = [false; hex_project::MAX_TRACKS];
+        let mut overrides_mute = [false; hex_project::MAX_TRACKS];
         let mut selected = [false; hex_project::MAX_TRACKS];
         let mut sidechain_key_only = [false; hex_project::MAX_TRACKS];
         if !any {
             return Self {
                 any,
-                any_regular,
+                effective_solo,
+                overrides_mute,
                 selected,
                 sidechain_key_only,
             };
@@ -54,17 +65,39 @@ impl TrackSoloSelection {
                 .parent_group()
                 .and_then(|id| tracks.iter().position(|candidate| candidate.id() == id));
         }
+        // Regular solo inside a locked-soloed group narrows that ancestor group
+        // so its children can be audited individually, while unrelated locked
+        // groups remain active alongside the regular solo.
+        let mut has_regular_solo_descendant = [false; hex_project::MAX_TRACKS];
         for (index, track) in tracks.iter().enumerate() {
+            if !track.soloed() {
+                continue;
+            }
+            let mut cursor = parents[index];
+            for _ in 0..tracks.len() {
+                let Some(current) = cursor else {
+                    break;
+                };
+                has_regular_solo_descendant[current] = true;
+                cursor = parents[current];
+            }
+        }
+        for (index, track) in tracks.iter().enumerate() {
+            effective_solo[index] =
+                track.soloed() || (track.solo_locked() && !has_regular_solo_descendant[index]);
+        }
+        for index in 0..tracks.len() {
             let mut cursor = Some(index);
             for _ in 0..tracks.len() {
                 let Some(current) = cursor else {
                     break;
                 };
-                if is_soloed(&tracks[current]) {
+                if effective_solo[current] {
                     selected[index] = true;
                 }
-                if is_soloed(track) {
+                if effective_solo[index] {
                     selected[current] = true;
+                    overrides_mute[current] = true;
                 }
                 cursor = parents[current];
             }
@@ -124,7 +157,7 @@ impl TrackSoloSelection {
                     selected[index]
                 };
                 audible_selected[index] = is_selected;
-                let explicitly_muted = !is_soloed(track) && track.muted();
+                let explicitly_muted = !overrides_mute[index] && track.muted();
                 key_eligible[index] = !is_selected && !explicitly_muted;
             }
             // Seed from every active sidechain whose destination is audible.
@@ -218,7 +251,8 @@ impl TrackSoloSelection {
         }
         Self {
             any,
-            any_regular,
+            effective_solo,
+            overrides_mute,
             selected,
             sidechain_key_only,
         }
@@ -237,7 +271,8 @@ impl TrackSoloSelection {
     }
     pub(crate) fn muted(&self, index: usize, track: &hex_project::Track) -> Result<bool, Invalid> {
         let selected = self.selected(index)?;
-        Ok(!self.effectively_soloed(track) && (track.muted() || (self.any && !selected)))
+        let overrides_mute = self.overrides_mute(index)?;
+        Ok(!overrides_mute && (track.muted() || (self.any && !selected)))
     }
     pub(crate) fn source_selected(
         &self,
@@ -713,5 +748,166 @@ mod tests {
         for id in [foundation, sub, kick, bass, drums, hats, pad] {
             assert!(is_audible(&editor, id));
         }
+    }
+
+    #[test]
+    fn locked_solo_group_combines_with_regular_solo_in_muted_other_group() {
+        use hex_project::{Command, Created, Editor, Project, TrackCommand, TrackSelectionIds};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+        let mut add = |name: &str| {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+                .unwrap()
+            else {
+                panic!("expected track");
+            };
+            id
+        };
+        let sub = add("sub");
+        let kick = add("kick");
+        let muted_bass = add("muted bass");
+        let motion_a = add("motion a");
+        let motion_b = add("motion b");
+        let nested_a = add("nested a");
+        let nested_b = add("nested b");
+        let pad = add("pad");
+
+        let Created::Track(foundation) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[sub, kick, muted_bass]).unwrap(),
+                name: "foundation".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("foundation");
+        };
+        let Created::Track(motion) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[motion_a, motion_b]).unwrap(),
+                name: "motion".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("motion");
+        };
+        let Created::Track(inner) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[nested_a, nested_b]).unwrap(),
+                name: "inner".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("inner");
+        };
+        let Created::Track(outer) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[inner]).unwrap(),
+                name: "outer".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("outer");
+        };
+
+        // Mute one child inside foundation, mute the motion group head, and mute both nested groups.
+        for track in [muted_bass, motion, inner, outer] {
+            editor
+                .execute(Command::from(TrackCommand::Mute { track, muted: true }))
+                .unwrap();
+        }
+        // Lock-solo foundation.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLock {
+                track: foundation,
+            }))
+            .unwrap();
+
+        let is_audible = |ed: &Editor, id: hex_project::TrackId| {
+            let solo = TrackSoloSelection::prepare(ed.project());
+            let idx = ed
+                .project()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == id)
+                .unwrap();
+            !solo.muted(idx, &ed.project().tracks()[idx]).unwrap()
+        };
+
+        // Regular-solo motion_a inside muted motion while foundation is locked-soloed:
+        // entire unmuted foundation + motion head + motion_a are audible; motion_b, muted_bass,
+        // pad, and outer/inner remain silent.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: motion_a,
+                exclusive: false,
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(!is_audible(&editor, muted_bass));
+        assert!(is_audible(&editor, motion));
+        assert!(is_audible(&editor, motion_a));
+        assert!(!is_audible(&editor, motion_b));
+        assert!(!is_audible(&editor, outer));
+        assert!(!is_audible(&editor, inner));
+        assert!(!is_audible(&editor, nested_a));
+        assert!(!is_audible(&editor, pad));
+
+        // Also regular-solo sub inside locked foundation: foundation narrows to sub,
+        // while motion + motion_a remain audible.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: sub,
+                exclusive: false,
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(!is_audible(&editor, kick));
+        assert!(is_audible(&editor, motion));
+        assert!(is_audible(&editor, motion_a));
+        assert!(!is_audible(&editor, motion_b));
+
+        // Clear regular solos: falls back to locked foundation (motion returns to muted).
+        editor
+            .execute(Command::from(TrackCommand::ClearAllSolos))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(!is_audible(&editor, motion));
+        assert!(!is_audible(&editor, motion_a));
+
+        // Regular-solo nested_a inside double-muted nested groups (outer -> inner -> nested_a):
+        // both muted ancestors open while locked foundation stays fully audible.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: nested_a,
+                exclusive: false,
+            }))
+            .unwrap();
+        assert!(is_audible(&editor, foundation));
+        assert!(is_audible(&editor, sub));
+        assert!(is_audible(&editor, kick));
+        assert!(is_audible(&editor, outer));
+        assert!(is_audible(&editor, inner));
+        assert!(is_audible(&editor, nested_a));
+        assert!(!is_audible(&editor, nested_b));
+
+        // Unlock foundation while nested_a stays regular-soloed: only outer/inner/nested_a audible.
+        editor
+            .execute(Command::from(TrackCommand::ToggleSoloLock {
+                track: foundation,
+            }))
+            .unwrap();
+        assert!(!is_audible(&editor, foundation));
+        assert!(!is_audible(&editor, sub));
+        assert!(!is_audible(&editor, kick));
+        assert!(is_audible(&editor, outer));
+        assert!(is_audible(&editor, inner));
+        assert!(is_audible(&editor, nested_a));
+        assert!(!is_audible(&editor, nested_b));
     }
 }

@@ -218,7 +218,7 @@ pub(super) fn compile_project_inner<'a>(
         let muted = if track.receives_source_audio()
             && let Some(source) = shared_source
         {
-            (track.muted() && !solo.effectively_soloed(track))
+            (track.muted() && !solo.overrides_mute(track_index)?)
                 || (any_soloed && !solo.source_selected(snapshot, source)?)
         } else {
             input_muted

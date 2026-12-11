@@ -354,7 +354,7 @@ impl SessionStructureConstruction {
                 .map_err(|_| AudioStorageError::Allocation)?;
             self.scenes[index].value.name.push_str(scene.name());
         }
-        let any_regular_solo = project.tracks().iter().any(|track| track.soloed());
+        let solo = crate::TrackSoloSelection::prepare(project);
         for track in project.tracks() {
             if !name_valid(track.name())
                 || !track.gain().is_finite()
@@ -364,6 +364,9 @@ impl SessionStructureConstruction {
                 return Err(AudioStorageError::UnsupportedGraph);
             }
             let index = self.tracks.len();
+            let soloed = solo
+                .effectively_soloed(index)
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             self.tracks.push(TrackRow {
                 value: crate::PreparedSessionTrack {
                     id: track.id(),
@@ -371,11 +374,7 @@ impl SessionStructureConstruction {
                     gain: track.gain(),
                     balance: track.balance(),
                     muted: track.muted(),
-                    soloed: if any_regular_solo {
-                        track.soloed()
-                    } else {
-                        track.solo_locked()
-                    },
+                    soloed,
                     work: crate::SessionWorkEnvelope::default(),
                 },
                 disposal: Disposal::Unstarted,

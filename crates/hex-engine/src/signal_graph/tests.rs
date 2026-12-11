@@ -4000,3 +4000,164 @@ fn live_solo_and_unsolo_fade_source_smoothly_without_interrupting_sidechain_duck
     ];
     assert!((fade_in_pcm[511][0] - expected_unsolo_sum[0]).abs() < 1e-6);
 }
+
+#[test]
+fn locked_solo_group_and_regular_solo_in_muted_group_renders_both_through_group_head_device() {
+    const FRAMES: usize = 256;
+    const SUB_VAL: f32 = 0.2;
+    const KICK_VAL: f32 = 0.1;
+    const MOTION_A_VAL: f32 = 0.4;
+    const MOTION_B_VAL: f32 = 0.8;
+
+    let mut f = fixture(&[&[], &[], &[], &[]], FRAMES);
+    let [sub, kick, motion_a, motion_b] = [f.tracks[0], f.tracks[1], f.tracks[2], f.tracks[3]];
+    for (track, val) in [
+        (sub, SUB_VAL),
+        (kick, KICK_VAL),
+        (motion_a, MOTION_A_VAL),
+        (motion_b, MOTION_B_VAL),
+    ] {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media
+            .insert(asset, Audio::new(48_000, vec![[val, val]; FRAMES]).unwrap());
+    }
+
+    let Created::Track(foundation) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[sub, kick]).unwrap(),
+            name: "foundation".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("foundation");
+    };
+    let Created::Track(motion) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[motion_a, motion_b]).unwrap(),
+            name: "motion".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("motion");
+    };
+
+    // Place a polarity-inverting Utility device on the Motion group head so we can
+    // prove Motion's group-head chain actually processes `motion_a`.
+    let utility_type = DeviceTypeId::from_static("hex.utility");
+    let mut utility_state = crate::default_native_device_state_for_class(
+        crate::NativeDeviceClass::Effect,
+        utility_type,
+    )
+    .unwrap();
+    let effects = hex_devices::native_registry().unwrap();
+    let utility_def = effects.definition(utility_type).unwrap();
+    let descriptors = utility_def.descriptors_for_state(&utility_state).unwrap();
+    for label in ["invert left", "invert right"] {
+        let param = descriptors
+            .iter()
+            .find(|desc| desc.label.as_str() == label)
+            .unwrap()
+            .id;
+        utility_state = utility_def
+            .patch_parameter(&utility_state, param, ParameterValue::Bool(true))
+            .unwrap();
+    }
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: motion,
+            before: None,
+            state: utility_state,
+        }))
+        .unwrap();
+
+    // Mute the Motion group head and lock-solo Foundation.
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track: motion,
+            muted: true,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSoloLock {
+            track: foundation,
+        }))
+        .unwrap();
+
+    let prepare_fresh = |ed: &Editor| {
+        PreparedRevision::prepare(ed.project(), &f.media, Arc::new(SineTable::new()), None)
+            .map(Arc::new)
+            .unwrap()
+    };
+
+    // Baseline: only Foundation (`sub + kick`) is audible.
+    let locked_project = f.editor.project().clone();
+    let locked_only = prepare_fresh(&f.editor);
+    let locked_out = session(Arc::clone(&locked_only), FRAMES, 64);
+    let foundation_sum = SUB_VAL + KICK_VAL;
+    assert!(
+        (locked_out[64][0] - foundation_sum).abs() < 1e-5,
+        "expected foundation only ({foundation_sum}), got {:?}",
+        locked_out[64]
+    );
+
+    // Regular-solo `motion_a` inside the muted Motion group:
+    // Main must carry entire Foundation (`sub + kick`) PLUS polarity-inverted `motion_a`
+    // (processed by Motion's group-head Utility), while `motion_b` remains silent!
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: motion_a,
+            exclusive: false,
+        }))
+        .unwrap();
+    let combined_project = f.editor.project().clone();
+    let combined_fresh = prepare_fresh(&f.editor);
+    let combined_incremental = Arc::new(
+        PreparedRevision::try_prepare_incremental(
+            &locked_project,
+            &combined_project,
+            locked_only.as_ref(),
+        )
+        .unwrap()
+        .expect("solo toggle must hit incremental prepare path"),
+    );
+    let expected = foundation_sum - MOTION_A_VAL;
+    for (label, rev) in [
+        ("fresh", Arc::clone(&combined_fresh)),
+        ("incremental", combined_incremental),
+    ] {
+        let scalar = session(Arc::clone(&rev), FRAMES, 1);
+        let block = session(Arc::clone(&rev), FRAMES, 64);
+        assert!(
+            (scalar[64][0] - expected).abs() < 1e-5 && (scalar[64][1] - expected).abs() < 1e-5,
+            "{label} scalar mismatch: got {:?}, expected {expected}",
+            scalar[64]
+        );
+        assert!(
+            (block[64][0] - expected).abs() < 1e-5 && (block[64][1] - expected).abs() < 1e-5,
+            "{label} block mismatch: got {:?}, expected {expected}",
+            block[64]
+        );
+    }
+
+    // Clear regular solo: returns cleanly to Foundation only via incremental update.
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ClearAllSolos))
+        .unwrap();
+    let restored = Arc::new(
+        PreparedRevision::try_prepare_incremental(
+            &combined_project,
+            f.editor.project(),
+            combined_fresh.as_ref(),
+        )
+        .unwrap()
+        .expect("clearing solo must hit incremental prepare path"),
+    );
+    let restored_out = session(restored, FRAMES, 64);
+    assert!(
+        (restored_out[64][0] - foundation_sum).abs() < 1e-5,
+        "expected restored foundation only ({foundation_sum}), got {:?}",
+        restored_out[64]
+    );
+}

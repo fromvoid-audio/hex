@@ -416,7 +416,7 @@ fn prepare_mixer_only(
         let muted = if track.receives_source_audio()
             && let Some(source) = shared_source
         {
-            (track.muted() && !solo.effectively_soloed(track))
+            (track.muted() && !solo.overrides_mute(track_index)?)
                 || (any_soloed && !solo.source_selected(project, source)?)
         } else {
             input_muted
