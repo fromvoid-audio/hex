@@ -73,6 +73,7 @@ from hex_ci.delivery_staging import (  # noqa: F401
     optimized_artifact,
     prepare_discovery_input,
     sign_discovery,
+    stage_app_icon,
     stage_discovery,
     stage_factory_devices,
     stage_instance,

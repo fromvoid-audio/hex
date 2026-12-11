@@ -48,6 +48,7 @@ from hex_ci.delivery_staging import (
     FACTORY_DEVICE_FILENAMES,
     INSTANCE_APP,
     INSTANCE_RECEIPT,
+    stage_app_icon,
     stage_discovery,
     stage_factory_devices,
     stage_instance,
@@ -667,6 +668,7 @@ def _build(args, *, reservation=None) -> dict:
             source = runner.summary["start_tree"]["commit"]
             info = {"CFBundleExecutable": "hex", "CFBundleIdentifier": IDENTITY,
                     "CFBundleName": "hex", "CFBundleDisplayName": "hex", "CFBundlePackageType": "APPL",
+                    "CFBundleIconFile": stage_app_icon(_api("ROOT"), contents / "Resources"),
                     "CFBundleShortVersionString": version, "CFBundleVersion": str(int(source[:8], 16)),
                     "NSHighResolutionCapable": True, "HexSourceRevision": source}
             with (contents / "Info.plist").open("wb") as output:

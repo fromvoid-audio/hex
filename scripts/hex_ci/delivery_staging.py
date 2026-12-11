@@ -84,6 +84,13 @@ def optimized_artifact(runner, *, package: str = "hex-desktop", adopt: bool = Fa
         yield binaries[0], ownership
 
 
+def stage_app_icon(root: Path, resources: Path) -> str:
+    """Copy the shared macOS icon and return its Info.plist filename."""
+    icon = root / "assets/app-icon/hex.icns"
+    shutil.copy2(icon, resources / icon.name)
+    return icon.name
+
+
 DISCOVERY_ROOT = Path("Contents/Helpers")
 DISCOVERY_RECEIPT = Path("Contents/Resources/vst3-discovery.json")
 DISCOVERY_APP = "hex-vst3-host.app"

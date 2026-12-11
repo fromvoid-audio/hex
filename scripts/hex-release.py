@@ -528,6 +528,7 @@ def package(candidate, *, adopt_release_target=False, reservation=None):
                 shutil.copy2(ci_report, resources / "local-ci-summary.json")
                 info = {"CFBundleExecutable": "hex", "CFBundleIdentifier": delivery.IDENTITY,
                         "CFBundleName": "hex", "CFBundleDisplayName": "hex", "CFBundlePackageType": "APPL",
+                        "CFBundleIconFile": delivery.stage_app_icon(ROOT, resources),
                         "CFBundleShortVersionString": plan["target"], "CFBundleVersion": str(plan["build"]),
                         "NSHighResolutionCapable": True, "HexSourceRevision": plan["source"],
                         "NSMicrophoneUsageDescription": "hex uses audio input to record audio into your project.",

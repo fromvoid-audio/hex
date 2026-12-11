@@ -1186,11 +1186,12 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         sidecar.write_bytes(b"old adjacent receipt")
         source = self.root / "repo"
         source.mkdir()
-        for relative in ("scripts", "assets/fonts/ioskeley-mono", "third_party/gpui"):
+        for relative in ("scripts", "assets/app-icon", "assets/fonts/ioskeley-mono", "third_party/gpui"):
             (source / relative).mkdir(parents=True)
         install_delivery_source_fixture(source)
         (source / "scripts/hex-test-build.json").write_text(json.dumps({"app_path":"artifacts/hex.app", "signing": SIGNING}))
         (source / "assets/fonts/ioskeley-mono/OFL.txt").write_text("font license")
+        (source / "assets/app-icon/hex.icns").write_bytes(b"icon fixture")
         (source / "third_party/gpui/LICENSE-APACHE").write_text("gpui license")
         # The reported executable deliberately lives outside target/release.
         target = self.root / "configured-target/aarch64-apple-darwin/release"
@@ -1555,6 +1556,11 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
             self.assertEqual((self.app / delivery.DISCOVERY_ROOT / delivery.DISCOVERY_SCANNER).read_bytes(),
                              b"scanner fixture")
         self.assertEqual((self.app / "Contents/MacOS/hex").read_bytes(), b"optimized fixture")
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIconFile"], "hex.icns")
+        icon = "Contents/Resources/hex.icns"
+        self.assertEqual((self.app / icon).read_bytes(), b"icon fixture")
+        self.assertIn(icon, verified["files"])
         self.assertEqual((self.app / "Contents/Resources/USER-TEST.md").read_text(), checklist.read_text())
         if build_only:
             self.assertIsNone(receipt["ci_report"])
