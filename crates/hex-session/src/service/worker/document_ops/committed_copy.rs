@@ -70,5 +70,11 @@ pub(super) fn save(
     if cancellation.is_cancelled() {
         return Err("project changed · copy cancelled".into());
     }
-    project_save::save_copy(path, project, worker.doc.recovery.as_deref(), &cancellation)
+    project_save::save_copy(
+        path,
+        project,
+        worker.doc.document.as_ref(),
+        worker.doc.recovery.as_deref(),
+        &cancellation,
+    )
 }

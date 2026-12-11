@@ -43,6 +43,7 @@ fn cancelled_folder_save_reports_the_retained_staging_path() {
         false,
         Arc::new(hex_project::Project::new(48_000).unwrap()),
         None,
+        None,
         &cancellation,
     )
     .err()
@@ -70,7 +71,9 @@ fn next(service: &Service) -> Event {
 
 fn run(service: &Service, request: Request) -> Event {
     service.submit(request).unwrap();
-    let event = next(service);
+    let event = std::iter::from_fn(|| Some(next(service)))
+        .find(|event| event.request_complete)
+        .unwrap();
     assert!(event.error.is_none(), "{:?}", event.error);
     event
 }
@@ -234,6 +237,59 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     run(&service, Request::SaveNew(old_set.clone()));
     assert!(old_set.is_file());
     assert!(!files.0.join("Existing").exists());
+}
+
+#[test]
+fn save_as_after_renaming_an_open_project_keeps_local_media_on_repeated_saves() {
+    let files = Files::new();
+    let service = Service::with_recovery(
+        48_000,
+        16,
+        2_000_000,
+        files.0.join("app/recovery/test.hex-journal"),
+    )
+    .unwrap();
+    assert!(next(&service).error.is_none());
+    let external = files.0.join("Library Sample.wav");
+    let wav = super::super::service_tests::wav_mono(&[8192; 64]);
+    fs::write(&external, &wav).unwrap();
+    let imported = run(&service, Request::Import(external.clone()));
+    let root = files.0.join("Song");
+    let saved = root.join("Song.hex");
+    let first = save_as(&service, &files.0.join("Song.hex"));
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    bounce(&service, clip, first.state.revision);
+    run(&service, Request::SaveCurrent);
+
+    run(&service, Request::Open(saved));
+    let take = root.join("samples/bounces/Another Take.wav");
+    fs::write(&take, &wav).unwrap();
+    let added = run(&service, Request::Import(take));
+    assert_eq!(added.state.project.assets().count(), 3);
+    let renamed_root = files.0.join("Renamed Song");
+    fs::rename(&root, &renamed_root).unwrap();
+    fs::rename(
+        renamed_root.join("Song.hex"),
+        renamed_root.join("Finder Rename.hex"),
+    )
+    .unwrap();
+    let renamed = renamed_root.join("Saved Rename.hex");
+    save_as(&service, &renamed);
+    for pass in 0..2 {
+        let project = hex_storage::load(&renamed).unwrap();
+        let paths: Vec<_> = project.assets().map(|asset| asset.path()).collect();
+        assert_eq!(paths[0], external);
+        for path in &paths[1..] {
+            assert!(path.starts_with("samples/bounces"), "{path:?}");
+            assert!(renamed_root.join(path).is_file(), "{path:?}");
+        }
+        if pass == 0 {
+            run(&service, Request::SaveCurrent);
+        }
+    }
+    let final_open = run(&service, Request::Open(renamed));
+    assert_eq!(final_open.state.project.assets().count(), 3);
+    assert_eq!(final_open.state.project.offline_assets().count(), 0);
 }
 
 #[test]

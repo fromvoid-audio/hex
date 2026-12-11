@@ -8,6 +8,8 @@ pub(crate) struct DocumentHandle {
     pub(crate) token: FileToken,
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
     saved_media: Vec<PathBuf>,
+    pub(crate) root_identity: Option<hex_storage::project_folder::RootIdentity>,
+    pub(crate) relocated_media: project_save::RelocatedMedia,
 }
 
 impl DocumentHandle {
@@ -25,6 +27,10 @@ impl DocumentHandle {
             })
             .collect();
         Self {
+            root_identity: hex_storage::project_folder::RootIdentity::for_document(&path)
+                .ok()
+                .flatten(),
+            relocated_media: Default::default(),
             path,
             token,
             saved_media,
@@ -173,7 +179,8 @@ pub(crate) fn apply_current_save_outcome(
     outcome: hex_storage::ReplaceOutcome,
     project: &hex_project::Project,
 ) -> SaveCurrentCommit {
-    let (bound, commit) = bind_replaced_save(outcome, project);
+    let (mut bound, commit) = bind_replaced_save(outcome, project);
+    bound.relocated_media = std::mem::take(&mut document.relocated_media);
     *document = bound;
     commit
 }
@@ -275,6 +282,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             path,
                             extension_added,
                             project,
+                            ctx.worker.doc.document.as_ref(),
                             ctx.worker.doc.recovery.as_deref(),
                             &save_cancellation,
                         )
@@ -376,6 +384,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 project_save::Image::for_document(
                     project,
                     &handle.path,
+                    Some(handle),
                     ctx.worker.doc.recovery.as_deref(),
                 )
             });

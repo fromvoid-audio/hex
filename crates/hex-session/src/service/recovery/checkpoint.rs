@@ -352,6 +352,19 @@ impl RecoveryTracker {
             self.clear();
         }
         let result = if !unsaved {
+            // A successful Save As in the same moved folder has a new lexical
+            // binding. Keep the prior checkpoint at its moved location and
+            // release stale custody without reopening or clearing its old slot.
+            if let Some(document) = context.document
+                && context.journal.as_ref().is_some_and(|journal| {
+                    journal
+                        .path()
+                        .parent()
+                        .is_some_and(|parent| document.relocated_media.contains_key(parent))
+                })
+            {
+                *context.journal = None;
+            }
             let result = context
                 .journal
                 .as_mut()
