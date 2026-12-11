@@ -2241,14 +2241,31 @@ fn eq_spectrum_grab_freezes_analyzed_tone_peak_and_pulls_down_a_bell_cut(cx: &mu
         plot.left() + plot.size.width * tone_x,
         plot.top() + plot.size.height * 0.5,
     );
-    visual.simulate_mouse_move(hover_pt, None, Modifiers::default());
-    visual.run_until_parked();
+    let toggle = visual
+        .debug_bounds(selector("eq-grab-peak", device))
+        .unwrap();
+    let dwell_over_spectrum = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        visual.simulate_mouse_move(hover_pt, None, Modifiers::default());
+        visual.run_until_parked();
+        visual
+            .background_executor
+            .advance_clock(std::time::Duration::from_millis(600));
+        visual.run_until_parked();
+    };
+    dwell_over_spectrum(&mut visual);
+    assert!(!graph.read_with(&visual, |g, _| g.spectrum_grab_frozen()));
 
-    // Advance past dwell + slow-down steps to freeze the spectrum and reveal peak handles.
-    visual
-        .background_executor
-        .advance_clock(std::time::Duration::from_millis(600));
-    visual.run_until_parked();
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    dwell_over_spectrum(&mut visual);
+    assert!(graph.read_with(&visual, |g, _| g.spectrum_grab_frozen()));
+
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    dwell_over_spectrum(&mut visual);
+    assert!(!graph.read_with(&visual, |g, _| g.spectrum_grab_frozen()));
+
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    dwell_over_spectrum(&mut visual);
     assert!(
         graph.read_with(&visual, |g, _| g.spectrum_grab_frozen()),
         "hovering over the active eq spectrum must freeze it"

@@ -125,6 +125,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 group_drag: None,
                 armed: false,
                 show_input: true,
+                grab_peak: false,
                 focus_subscription: None,
                 graph_focus_subscription: None,
                 pair_drag: None,
@@ -187,6 +188,7 @@ pub(in crate::editor::device_panel) fn render_body(
     let selected = panel.selected.filter(|id| displayed.node(*id).is_ok());
     let show_creation_hint =
         creation_idle && displayed.nodes.len() < eq::MAX_NODES && panel.creation.is_none();
+    let grab_peak = panel.grab_peak;
     let bank = panel.bank;
     let group = panel.group.clone();
     let entity = panel.entity.clone();
@@ -217,7 +219,7 @@ pub(in crate::editor::device_panel) fn render_body(
         entity.update(cx, |graph, cx| {
             graph.set_creation_drag_enabled(true);
             graph.set_curve_creation_enabled(show_creation_hint, cx);
-            graph.set_spectrum_grab_enabled(show_creation_hint, cx);
+            graph.set_spectrum_grab_enabled(grab_peak && show_creation_hint, cx);
             graph.set_spectrum_grab_label_formatter(
                 Some((sample_rate, axes::format_frequency_at_x)),
                 cx,
@@ -342,6 +344,22 @@ pub(in crate::editor::device_panel) fn render_body(
             cx.notify();
         })),
     );
+    toolbar = toolbar.child(
+        text_segment_button(
+            active_theme,
+            format!("eq-grab-peak-{}", device.value()),
+            "grab peak",
+            "hover over the peak spectrum, then pull a highlighted peak down",
+            theme::DeviceActionRole::Normal,
+            grab_peak,
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+                panel.grab_peak = !panel.grab_peak;
+            }
+            cx.notify();
+        })),
+    );
     let mut bottom = div()
         .debug_selector(move || format!("eq-footer-{}", device.value()))
         .flex()
@@ -389,7 +407,7 @@ pub(in crate::editor::device_panel) fn render_body(
         );
     } else {
         bottom = bottom.child(theme::text(
-            "drag curve or double-click to add · hover spectrum to grab peaks · cmd-drag anywhere",
+            "drag curve or double-click to add · cmd-drag anywhere",
         ));
     }
     let body = bottom;

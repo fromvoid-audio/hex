@@ -677,7 +677,8 @@ impl ResponseGraph {
         else {
             return false;
         };
-        let peaks = detect_peaks(&display_analyzer);
+        // Put handles on the held-peak trace that is painted throughout the freeze.
+        let peaks = detect_peaks(display_peak.as_deref().unwrap_or(&display_analyzer));
         if peaks.is_empty() {
             self.spectrum_grab.task = None;
             cx.notify();

@@ -83,6 +83,7 @@ pub(super) struct Panel {
     pub(in crate::editor::device_panel) group_drag: Option<gestures::GroupDrag>,
     armed: bool,
     show_input: bool,
+    grab_peak: bool,
     focus_subscription: Option<Subscription>,
     graph_focus_subscription: Option<Subscription>,
     pair_drag: Option<gestures::PairDrag>,

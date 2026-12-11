@@ -654,7 +654,7 @@ hex ships **20 native audio effects**, all available in both the left browser an
 
 both eq panels and the global project spectrum use a calibrated analyzer. a full-scale `1 khz` sine reaches `0 dbfs`. the curves use a `4.5 db/octave` tilt around `1 khz`, `1/12`-octave smoothing, immediate attack, and roughly 250 ms release. the project spectrum shows peak hold for main. toggle **spectrum** on an eq card to pause analysis. hidden panels pause automatically.
 
-in the parametric `eq` (`hex.eq`), hover over the live spectrum until it slows and freezes. pull down on a highlighted peak to create a focused bell cut at that frequency, including near the sides of the graph. the spectrum resumes when you grab the peak.
+in the parametric `eq` (`hex.eq`), turn on `grab peak` and hover over the live spectrum until it slows and freezes. pull down on a highlighted held peak to create a focused bell cut at that frequency, including near the sides of the graph. the spectrum resumes when you grab the peak.
 
 ## dynamics
 
