@@ -8,7 +8,7 @@ use gpui::{
 use hex_session::service::{
     ExportControl, ExportFormat, ExportPublication, ExportSignal, Request, Stem,
 };
-use std::sync::mpsc::TryRecvError;
+use std::{path::Path, sync::mpsc::TryRecvError};
 
 fn has_unbounded_export_tail(project: &hex_project::Project) -> bool {
     project.devices().any(|device| {
@@ -294,16 +294,12 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let response = cx.prompt_for_new_path(
-            &directory,
-            Some(if batch {
-                "untitled-stems"
-            } else if format.is_flac() {
-                "untitled.flac"
-            } else {
-                "untitled.wav"
-            }),
-        );
+        let document_path = self
+            .state
+            .as_ref()
+            .and_then(|state| state.document_path.as_deref());
+        let suggested_name = suggested_export_name(document_path, format, batch);
+        let response = cx.prompt_for_new_path(&directory, Some(&suggested_name));
         cx.spawn(async move |this, cx| {
             let path = match response.await {
                 // Keep the exact native-confirmed path. Appending an extension
@@ -560,6 +556,43 @@ impl EditorView {
             Err(_) => changed,
         }
     }
+}
+
+fn suggested_export_name(
+    document_path: Option<&Path>,
+    format: ExportFormat,
+    batch: bool,
+) -> String {
+    let name = document_path
+        .and_then(Path::file_stem)
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("untitled");
+    if batch {
+        format!("{name}-stems")
+    } else {
+        format!("{name}.{}", format.extension())
+    }
+}
+
+#[test]
+fn export_suggests_the_saved_project_name_and_requested_format() {
+    let project = Some(Path::new("/Projects/Original Folder/My Mix.v2.hex"));
+    assert_eq!(
+        suggested_export_name(project, ExportFormat::Pcm24, false),
+        "My Mix.v2.wav"
+    );
+    assert_eq!(
+        suggested_export_name(project, ExportFormat::Flac24, false),
+        "My Mix.v2.flac"
+    );
+    assert_eq!(
+        suggested_export_name(project, ExportFormat::Flac24, true),
+        "My Mix.v2-stems"
+    );
+    assert_eq!(
+        suggested_export_name(None, ExportFormat::Pcm16, false),
+        "untitled.wav"
+    );
 }
 
 fn extension_compatible(path: &std::path::Path, format: ExportFormat) -> bool {
