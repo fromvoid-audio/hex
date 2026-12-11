@@ -38,7 +38,8 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_project_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
-        let expanded = self.device_panel.project_spectrum.expanded
+        let expanded = self.device_panel.project_spectrum.visible
+            && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible;
         if !expanded {
@@ -178,7 +179,8 @@ impl EditorView {
     }
 
     fn project_waveform_scroll_live(&self) -> bool {
-        !self.device_panel.project_spectrum.options.frozen
+        self.device_panel.project_spectrum.visible
+            && !self.device_panel.project_spectrum.options.frozen
             && self.device_panel.project_spectrum.expanded
             && self.device_panel.project_spectrum.result.is_some()
             && self.audio.as_ref().is_some_and(|audio| {
@@ -433,6 +435,13 @@ impl EditorView {
         {
             let _ = audio.control.project_spectrum_clear();
         }
+        self.tick_project_spectrum(cx);
+        cx.notify();
+    }
+
+    pub(in crate::editor) fn toggle_project_spectrum_pane(&mut self, cx: &mut Context<Self>) {
+        self.cancel_project_spectrum_resize(cx);
+        self.device_panel.project_spectrum.visible = !self.device_panel.project_spectrum.visible;
         self.tick_project_spectrum(cx);
         cx.notify();
     }

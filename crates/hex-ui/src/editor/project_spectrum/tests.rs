@@ -256,6 +256,51 @@ fn project_spectrum_cancel_narrow_resize_restores_wide_preferred_height(cx: &mut
 }
 
 #[gpui::test]
+fn toolbar_hides_entire_spectrum_pane_and_restores_its_height(cx: &mut TestAppContext) {
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    editor.update(cx, |view, cx| {
+        view.device_panel.project_spectrum.height = 156.0;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    for (width, mode) in [
+        (880.0, crate::editor::EditorMode::Arrangement),
+        (1500.0, crate::editor::EditorMode::Session),
+    ] {
+        editor.update(&mut visual, |view, cx| {
+            view.set_mode(mode);
+            cx.notify();
+        });
+        visual.simulate_resize(size(px(width), px(750.0)));
+        visual.run_until_parked();
+        let toolbar = visual.debug_bounds("editor-toolbar").unwrap();
+        let toggle = visual.debug_bounds("project-spectrum-pane-toggle").unwrap();
+        assert!(toggle.left() >= toolbar.left() + px(theme::TITLEBAR_LEADING_INSET));
+        assert!(toggle.right() <= toolbar.right() && toggle.bottom() <= toolbar.bottom());
+        let pane = visual.debug_bounds("project-spectrum").unwrap();
+        assert!(visual.debug_bounds("project-insight-waveform").is_some());
+
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        visual.run_until_parked();
+        for selector in [
+            "project-spectrum",
+            "project-insight-waveform",
+            "project-spectrum-resize",
+        ] {
+            assert!(visual.debug_bounds(selector).is_none());
+        }
+
+        let toggle = visual.debug_bounds("project-spectrum-pane-toggle").unwrap();
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(visual.debug_bounds("project-spectrum"), Some(pane));
+        assert!(visual.debug_bounds("project-insight-waveform").is_some());
+        assert!(visual.debug_bounds("project-spectrum-resize").is_some());
+    }
+}
+
+#[gpui::test]
 fn project_spectrum_collapse_resize_and_cancel_preserve_layout_and_history(
     cx: &mut TestAppContext,
 ) {

@@ -34,6 +34,30 @@ impl EditorView {
         .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
     }
 
+    pub(super) fn project_spectrum_pane_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let visible = self.device_panel.project_spectrum.visible;
+        let mut style = theme::action_style(active_theme);
+        style.text = active_theme.color(if visible {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        });
+        self.vector_control(
+            TransportIcon::ProjectSpectrum,
+            "project-spectrum-pane-toggle",
+            if visible {
+                "hide spectrum and waveform"
+            } else {
+                "show spectrum and waveform"
+            }
+            .into(),
+            style,
+            |view, _, cx| view.toggle_project_spectrum_pane(cx),
+            cx,
+        )
+    }
+
     pub(super) fn header_diagnostics(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()

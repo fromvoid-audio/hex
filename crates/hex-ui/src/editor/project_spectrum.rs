@@ -51,6 +51,8 @@ const KERNEL_SLOPE_DB_PER_OCT: f32 = SpectrumSettings::DEFAULT.slope_db_per_octa
 const MAX_LEGEND_TRACKS: usize = 3;
 
 pub(super) struct ProjectSpectrumState {
+    /// Visibility of the entire top workspace pane, including recorder mode.
+    pub(super) visible: bool,
     pub(super) expanded: bool,
     height: f32,
     pub(super) detail_height: Option<f32>,
@@ -89,6 +91,7 @@ impl ProjectSpectrumState {
 impl Default for ProjectSpectrumState {
     fn default() -> Self {
         Self {
+            visible: true,
             expanded: true,
             height: 120.0,
             detail_height: None,
