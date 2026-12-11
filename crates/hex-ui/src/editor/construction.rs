@@ -583,6 +583,9 @@ impl EditorView {
             if !window.is_window_active() {
                 view.interaction.time_selection_key_held = false;
                 view.timeline_nav.section_loop_key = Default::default();
+                if view.timeline_nav.locators.clear_review_key() {
+                    cx.notify();
+                }
                 let focal_delete_cancelled = view.cancel_focal_transient();
                 let boundary_cancelled = device_panel::cancel_sampler_boundary(view);
                 let browser_cancelled = view.cancel_active_browser_audio_drag();

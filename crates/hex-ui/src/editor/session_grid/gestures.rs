@@ -472,6 +472,7 @@ impl EditorView {
             }
             self.tracks.io.menu = None;
             self.timeline_nav.section_loop_key = Default::default();
+            self.timeline_nav.locators.clear_review_key();
             self.cancel_focal_on_mode_change();
             self.cancel_arrangement_pan();
             self.cancel_active_browser_audio_drag();
