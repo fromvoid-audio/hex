@@ -18,6 +18,8 @@ pub struct AudioImportOptions {
     pub history_group: Option<u64>,
     /// Captured linear gain for newly created Arrangement or Console tracks.
     pub new_track_gain: Option<f32>,
+    /// Inherit the parent group's color when a new track is inserted inside a group.
+    pub auto_color_group_tracks: bool,
 }
 
 /// One captured existing-asset placement.
@@ -26,6 +28,7 @@ pub(crate) struct ProjectSampleImport {
     pub destination: AudioBatchDestination,
     pub warp: hex_project::AudioImportWarp,
     pub new_track_gain: Option<f32>,
+    pub auto_color_group_tracks: bool,
 }
 impl Default for AudioImportOptions {
     fn default() -> Self {
@@ -35,6 +38,7 @@ impl Default for AudioImportOptions {
             sequence_on_new_track: false,
             history_group: None,
             new_track_gain: None,
+            auto_color_group_tracks: false,
         }
     }
 }
@@ -166,6 +170,7 @@ impl Session {
             destination,
             warp,
             new_track_gain,
+            auto_color_group_tracks,
         } = import;
         admit()?;
         let frames = self.project().existing_import_frames(asset)?;
@@ -191,6 +196,7 @@ impl Session {
             1,
             &console_track_name,
             new_track_gain,
+            auto_color_group_tracks,
         )?;
         let placement = match destination {
             AudioBatchDestination::Track { track, start } => ExistingAudioPlacement::Clip {
@@ -217,9 +223,10 @@ impl Session {
                 }
             }
         };
-        commands.push(Command::from(
-            hex_project::ClipCommand::ImportExistingAudio { asset, placement },
-        ));
+        commands.push(
+            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement })
+                .with_auto_group_color(auto_color_group_tracks),
+        );
         let media = self.media_bank();
         let waveforms = std::cell::RefCell::new(self.audio_clip_waveforms()?);
         let table = self.sine_table();
@@ -374,6 +381,7 @@ impl Session {
             count,
             &track_name,
             options.new_track_gain,
+            options.auto_color_group_tracks,
         )?;
         // One slot per member; `None` marks a member that reuses a resident asset.
         let mut residents: Vec<Option<ResidentAsset>> = Vec::new();
@@ -433,9 +441,13 @@ impl Session {
                         }
                     }
                 };
-                commands.push(Command::from(
-                    hex_project::ClipCommand::ImportExistingAudio { asset, placement },
-                ));
+                commands.push(
+                    Command::from(hex_project::ClipCommand::ImportExistingAudio {
+                        asset,
+                        placement,
+                    })
+                    .with_auto_group_color(options.auto_color_group_tracks),
+                );
                 if matches!(following, AudioBatchDestination::Track { .. }) {
                     cursor = cursor
                         .checked_add(frames)
@@ -533,6 +545,7 @@ impl Session {
                         playback_frames: frames,
                         conversion_version: member.conversion_version,
                     })
+                    .with_auto_group_color(options.auto_color_group_tracks)
                 }
             });
             if matches!(following, AudioBatchDestination::Track { .. }) {

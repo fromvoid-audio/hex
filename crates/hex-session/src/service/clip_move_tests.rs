@@ -294,3 +294,323 @@ fn new_track_alias_is_revision_checked_and_undoable_in_one_step() {
         redone.state.project.clip_alias(alias)
     );
 }
+
+#[test]
+fn moving_clips_and_importing_samples_to_new_track_in_group_respects_auto_color_toggle() {
+    use hex_project::{ClipCommand, ElementColor, MidiCommand, TrackCommand, TrackSelectionIds};
+
+    let dir =
+        std::env::temp_dir().join(format!("hex-group-auto-color-move-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav_path = dir.join("sample.wav");
+    std::fs::write(&wav_path, super::service_tests::wav_mono(&[1000; 256])).unwrap();
+
+    let service = Service::new(48_000, 32, 1_000_000).unwrap();
+    next_event(&service);
+
+    let Created::Track(g1) = run(
+        &service,
+        Request::Edit(Command::from(TrackCommand::AddTrack { name: "g1".into() })),
+    )
+    .created
+    .unwrap() else {
+        panic!("g1");
+    };
+    let Created::Track(g2) = run(
+        &service,
+        Request::Edit(Command::from(TrackCommand::AddTrack { name: "g2".into() })),
+    )
+    .created
+    .unwrap() else {
+        panic!("g2");
+    };
+    let Created::Track(outside) = run(
+        &service,
+        Request::Edit(Command::from(TrackCommand::AddTrack {
+            name: "outside".into(),
+        })),
+    )
+    .created
+    .unwrap() else {
+        panic!("outside");
+    };
+    let grouped = run(
+        &service,
+        Request::Edit(Command::from(TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[g1, g2]).unwrap(),
+            name: "bus".into(),
+        })),
+    );
+    let Created::Track(group) = grouped.created.unwrap() else {
+        panic!("group");
+    };
+    let midi_placed = run(
+        &service,
+        Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+            track: outside,
+            start: BeatTime::from_quarters(4).unwrap(),
+            length: BeatTime::ONE,
+        })),
+    );
+    let Created::Clip(midi_clip) = midi_placed.created.unwrap() else {
+        panic!("midi");
+    };
+    // Import once to outside track to obtain an audio clip + project asset.
+    let imported_base = run(
+        &service,
+        Request::ImportToTrack {
+            path: wav_path.clone(),
+            track: outside,
+            start: 0,
+        },
+    );
+    let audio_clip = imported_base.state.project.track(outside).unwrap().clips()[0].id();
+    let asset = imported_base
+        .state
+        .project
+        .clip(audio_clip)
+        .unwrap()
+        .asset();
+
+    // Helper: pick a group color guaranteed to differ from the current toggle-off default.
+    let color_group = |color: ElementColor| {
+        run(
+            &service,
+            Request::Edit(Command::from(TrackCommand::SetTrackColor {
+                track: group,
+                color,
+            })),
+        )
+    };
+
+    // Toggle OFF: dragging a MIDI clip to a new track in the group must NOT force the group color.
+    service.set_auto_color_group_tracks(false);
+    let ev = color_group(ElementColor::Cyan);
+    let off_midi = run(
+        &service,
+        Request::MoveExistingClips {
+            project_generation: 0,
+            revision: ev.state.revision,
+            command: Command::from(MidiCommand::CopyMidiClipToNewTrack {
+                clip: midi_clip,
+                name: "off midi".into(),
+                before_track: Some(g2),
+                start: BeatTime::ZERO,
+                initial_gain: None,
+            }),
+        },
+    );
+    let off_midi_color = off_midi
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "off midi")
+        .unwrap()
+        .color();
+    // Pick a target group color guaranteed distinct from what toggle-off produced.
+    let target_color = if off_midi_color == ElementColor::Rose {
+        ElementColor::Cyan
+    } else {
+        ElementColor::Rose
+    };
+    let _ = run(&service, Request::Undo);
+
+    // Toggle OFF again with `target_color` on the group: both clip copy and sample import keep the
+    // non-group default color.
+    let ev = color_group(target_color);
+    let off_again = run(
+        &service,
+        Request::MoveExistingClips {
+            project_generation: 0,
+            revision: ev.state.revision,
+            command: Command::from(MidiCommand::CopyMidiClipToNewTrack {
+                clip: midi_clip,
+                name: "off midi 2".into(),
+                before_track: Some(g2),
+                start: BeatTime::ZERO,
+                initial_gain: None,
+            }),
+        },
+    );
+    let off_track = off_again
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "off midi 2")
+        .unwrap();
+    assert_eq!(off_track.parent_group(), Some(group));
+    assert_ne!(off_track.color(), target_color);
+    let _ = run(&service, Request::Undo);
+
+    // Toggle ON: every new-track-in-group creation path adopts `target_color`.
+    service.set_auto_color_group_tracks(true);
+
+    // 1. MoveExistingClips (audio MoveClipToNewTrack)
+    let ev = run(
+        &service,
+        Request::MoveExistingClips {
+            project_generation: 0,
+            revision: off_again.state.revision + 1,
+            command: Command::from(ClipCommand::MoveClipToNewTrack {
+                clip: audio_clip,
+                name: "on audio move".into(),
+                before_track: Some(g2),
+                start: 0,
+                initial_gain: Some(0.5),
+            }),
+        },
+    );
+    let t = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "on audio move")
+        .unwrap();
+    assert_eq!(t.parent_group(), Some(group));
+    assert_eq!(t.color(), target_color);
+    let ev = run(&service, Request::Undo);
+
+    // 2. MoveExistingClips (MIDI CopyMidiClipToNewTrack)
+    let ev = run(
+        &service,
+        Request::MoveExistingClips {
+            project_generation: 0,
+            revision: ev.state.revision,
+            command: Command::from(MidiCommand::CopyMidiClipToNewTrack {
+                clip: midi_clip,
+                name: "on midi copy".into(),
+                before_track: Some(g2),
+                start: BeatTime::ZERO,
+                initial_gain: None,
+            }),
+        },
+    );
+    let t = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "on midi copy")
+        .unwrap();
+    assert_eq!(t.parent_group(), Some(group));
+    assert_eq!(t.color(), target_color);
+    let ev = run(&service, Request::Undo);
+
+    // 3. CopyArrangementClipToConsoleTrack
+    let ev = run(
+        &service,
+        Request::CopyArrangementClipToConsoleTrack {
+            project_generation: 0,
+            revision: ev.state.revision,
+            source: audio_clip,
+            before_track: Some(g2),
+            scene: hex_project::SessionSceneTarget::Insert { before: None },
+            initial_gain: Some(0.5),
+        },
+    );
+    let console_track = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+        .unwrap();
+    assert_eq!(console_track.color(), target_color);
+    let _ = run(&service, Request::Undo);
+
+    // 4. ImportToNewTrack
+    let ev = run(
+        &service,
+        Request::ImportToNewTrack {
+            path: wav_path.clone(),
+            before_track: Some(g2),
+            start: 0,
+        },
+    );
+    let imp_track = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+        .unwrap();
+    assert_eq!(imp_track.color(), target_color);
+    let _ = run(&service, Request::Undo);
+
+    // 5. ImportToNewTrackWithGain
+    let ev = run(
+        &service,
+        Request::ImportToNewTrackWithGain {
+            path: wav_path.clone(),
+            before_track: Some(g2),
+            start: 0,
+            gain: 0.25,
+        },
+    );
+    let imp_gain_track = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+        .unwrap();
+    assert_eq!(imp_gain_track.color(), target_color);
+    assert_eq!(imp_gain_track.gain(), 0.25);
+    let ev = run(&service, Request::Undo);
+
+    // 6. InsertProjectSample
+    let ev = run(
+        &service,
+        Request::InsertProjectSample {
+            project_generation: 0,
+            revision: ev.state.revision,
+            asset,
+            destination: AudioBatchDestination::NewTracks {
+                before_track: Some(g2),
+                start: 0,
+            },
+            new_track_gain: Some(0.5),
+            warp: hex_project::AudioImportWarp::Off,
+            audition_timing: None,
+        },
+    );
+    let sample_track = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+        .unwrap();
+    assert_eq!(sample_track.color(), target_color);
+    let ev = run(&service, Request::Undo);
+
+    // 7. ImportAudioBatch
+    let (batch_request, _control) = Request::audio_batch(
+        vec![wav_path],
+        AudioBatchDestination::NewTracks {
+            before_track: Some(g2),
+            start: 0,
+        },
+        AudioBatchContext {
+            project_generation: 0,
+            revision: ev.state.revision,
+            active_gesture: false,
+        },
+    )
+    .unwrap();
+    let ev = run(&service, batch_request);
+    let batch_track = ev
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+        .unwrap();
+    assert_eq!(batch_track.color(), target_color);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

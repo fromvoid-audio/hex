@@ -8,6 +8,7 @@ impl WorkerLoop {
                 CoreDocumentState {
                     session,
                     revision,
+                    auto_color_group_tracks,
                     project_generation,
                     ..
                 },
@@ -22,6 +23,7 @@ impl WorkerLoop {
         } = &self.core;
         let revision = *revision;
         let project_generation = *project_generation;
+        let auto_color = auto_color_group_tracks.load(Ordering::Acquire);
         match request {
             Request::PaintMidiClip(intent) => Some(intent.resolve(
                 hex_engine::AudioSourceContext {
@@ -70,7 +72,7 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before moving clips".into())
                 } else {
-                    Ok(command.clone())
+                    Ok(command.clone().with_auto_group_color(auto_color))
                 },
             ),
             Request::CopyArrangementClipToConsoleTrack {
@@ -99,7 +101,8 @@ impl WorkerLoop {
                             scene: *scene,
                             initial_gain: *initial_gain,
                         },
-                    ))
+                    )
+                    .with_auto_group_color(auto_color))
                 } else if session.project().midi_clip(*source).is_some() {
                     Ok(Command::from(
                         hex_project::ClipCommand::CopyArrangementMidiToNewSessionTrack {
@@ -108,7 +111,8 @@ impl WorkerLoop {
                             scene: *scene,
                             initial_gain: *initial_gain,
                         },
-                    ))
+                    )
+                    .with_auto_group_color(auto_color))
                 } else {
                     Err("arrangement source no longer exists".into())
                 },

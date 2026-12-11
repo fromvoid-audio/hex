@@ -211,7 +211,7 @@ impl EditorView {
         match (
             &pending.destination,
             pending.copy_modifier,
-            command.unwrap_locked().as_clip(),
+            command.unwrap_locked().unwrap_auto_group_color().as_clip(),
         ) {
             (
                 PendingTimeRangeDestination::Existing {

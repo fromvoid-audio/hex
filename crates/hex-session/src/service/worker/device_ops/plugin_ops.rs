@@ -343,7 +343,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 };
                                 // Recheck the captured target before preparing the canonical transaction.
                                 pending.validate(context, ctx.worker.doc.session.project())?;
-                                let command = pending.insertion.command(hosted_state)?;
+                                let auto_color = ctx
+                                    .worker
+                                    .doc
+                                    .auto_color_group_tracks
+                                    .load(Ordering::Acquire);
+                                let command = pending
+                                    .insertion
+                                    .command(hosted_state)?
+                                    .with_auto_group_color(auto_color);
                                 let sink = ctx
                                     .worker
                                     .io

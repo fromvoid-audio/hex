@@ -470,6 +470,16 @@ impl Session {
         destination: VerifiedImportDestination,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_verified_revision_with_auto_group_color(source, destination, previous, false)
+    }
+
+    pub(crate) fn import_verified_revision_with_auto_group_color(
+        &mut self,
+        source: VerifiedAudioFile,
+        destination: VerifiedImportDestination,
+        previous: Option<&hex_engine::PreparedRevision>,
+        auto_color_group_tracks: bool,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
         let limits = self.remaining_source_reservation(source.path_data_bytes(), &[])?;
         if source.reader_limits().reader != limits.reader
             || source.manifest_bytes() > limits.max_manifest_bytes
@@ -488,7 +498,8 @@ impl Session {
             }
             _ => None,
         };
-        let command = verified_import_command(&source, destination, self.project(), 0);
+        let command = verified_import_command(&source, destination, self.project(), 0)
+            .with_auto_group_color(auto_color_group_tracks);
         let commands = vec![command];
         let mut bank = self.media_bank();
         bank.epoch = fresh_source_epoch()?;

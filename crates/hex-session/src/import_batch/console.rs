@@ -81,6 +81,7 @@ pub(crate) fn prefix(
     count: usize,
     track_name: &str,
     new_track_gain: Option<f32>,
+    auto_color_group_tracks: bool,
 ) -> Result<(Vec<Command>, Option<ResolvedCell>), SessionError> {
     let AudioBatchDestination::Console(target) = destination else {
         return Ok((Vec::new(), None));
@@ -123,7 +124,8 @@ pub(crate) fn prefix(
             let command = Command::from(hex_project::TrackCommand::InsertTrack {
                 name: track_name.into(),
                 before_track,
-            });
+            })
+            .with_auto_group_color(auto_color_group_tracks);
             let (mut projected, Created::Track(track)) =
                 project.preview_command(command.clone())?
             else {
