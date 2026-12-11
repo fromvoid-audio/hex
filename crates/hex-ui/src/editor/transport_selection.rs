@@ -406,6 +406,18 @@ impl EditorView {
         self.enqueue(Request::Edit(command));
     }
 
+    pub(super) fn toggle_processing_bypass(&mut self, track: TrackId) {
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleProcessingBypass { track },
+        )));
+    }
+
+    pub(super) fn toggle_main_processing_bypass(&mut self) {
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMainProcessingBypass,
+        )));
+    }
+
     fn solo_shortcut_blocked_by_dialog(&self) -> bool {
         self.persistence.opening_project
             || self.persistence.close_prompt_open

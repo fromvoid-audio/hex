@@ -35,6 +35,10 @@ pub struct Snapshot {
     pub group_track_limits: Vec<GroupTrackLimitSnapshot>,
     /// Strictly ascending track IDs carrying locked solo state.
     pub solo_locked_tracks: Vec<u64>,
+    /// Strictly ascending track IDs with all non-instrument processing bypassed.
+    pub processing_bypassed_tracks: Vec<u64>,
+    /// Whether all devices on the Main track are bypassed.
+    pub main_processing_bypassed: bool,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.

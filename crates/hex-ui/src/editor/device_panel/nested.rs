@@ -140,6 +140,34 @@ pub(in crate::editor) fn ancestor_displayed_bypassed(
     false
 }
 
+/// Whether a non-instrument device is bypassed by its owner's processing-bypass
+/// toggle (`track` or `main`). Instruments are never bypassed by processing
+/// bypass so the dry instrument remains audible.
+pub(in crate::editor) fn owner_processing_bypassed(
+    project: &Project,
+    device: DeviceId,
+    class: hex_engine::NativeDeviceClass,
+) -> Option<&'static str> {
+    if class == hex_engine::NativeDeviceClass::Instrument {
+        return None;
+    }
+    let location = project.device_location(device)?;
+    match location.owner {
+        DeviceOwner::Track(id) => project
+            .track(id)
+            .is_some_and(hex_project::Track::processing_bypassed)
+            .then_some("track"),
+        DeviceOwner::Source(id) => project
+            .native_source(id)
+            .and_then(hex_project::NativeSource::receiver)
+            .and_then(|track_id| project.track(track_id))
+            .is_some_and(hex_project::Track::processing_bypassed)
+            .then_some("track"),
+        DeviceOwner::Main => project.main_processing_bypassed().then_some("main"),
+        DeviceOwner::Return(_) => None,
+    }
+}
+
 /// Whether `device` currently admits at least one fresh nested catalog effect.
 /// Never returns `true` for MIDI processors or depth/capacity-capped hosts.
 pub(in crate::editor) fn can_accept_nested_child(project: &Project, device: DeviceId) -> bool {

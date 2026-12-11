@@ -29,6 +29,7 @@ pub(crate) struct CompiledEffectPlan {
 pub(crate) struct PreviousEffectChain<'a> {
     pub(crate) devices: Option<&'a [hex_project::Device]>,
     pub(crate) instances: &'a [hex_lattice::PreparedRuntimeInstance],
+    pub(crate) chain_bypassed: bool,
 }
 
 pub(crate) fn compile_device_effects(
@@ -60,7 +61,7 @@ pub(crate) fn compile_device_effects_reusing_previous(
     previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     compile_effect_devices_reusing_previous(
-        EffectPower::new(track.devices())?,
+        EffectPower::new(track.devices())?.with_chain_bypass(track.processing_bypassed()),
         hex_lattice::ProcessorChainOwner::Track(track.id().value()),
         arrangement,
         context,
@@ -242,8 +243,13 @@ fn prepare_source_effect_suffix_with_input(
             "source effect automation requires a bound receiver",
         ));
     }
+    let receiver_bypassed = source
+        .receiver()
+        .and_then(|track_id| arrangement.track(track_id))
+        .is_some_and(hex_project::Track::processing_bypassed);
     let plan = compile_effect_devices(
-        EffectPower::after_instrument(suffix, source.instrument())?,
+        EffectPower::after_instrument(suffix, source.instrument())?
+            .with_chain_bypass(receiver_bypassed),
         hex_lattice::ProcessorChainOwner::Source(source_id.value()),
         arrangement,
         context,
@@ -394,7 +400,11 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         previous.and_then(|prev| {
             let old_devices = prev.devices?;
             (old_devices.len() == remaining && prev.instances.len() == remaining)
-                .then(|| EffectPower::new(old_devices).ok())
+                .then(|| {
+                    EffectPower::new(old_devices)
+                        .ok()
+                        .map(|power| power.with_chain_bypass(prev.chain_bypassed))
+                })
                 .flatten()
                 .map(|power| (power, prev.instances))
         })

@@ -102,8 +102,18 @@ impl ChainCustody {
             return Err(AudioStorageError::UnknownStorage);
         }
         let mut admission = StereoMatrix::identity();
+        let chain_bypassed = project.is_some_and(|project| match owner {
+            ProcessorChainOwner::Track(id) => project
+                .tracks()
+                .iter()
+                .find(|track| track.id().value() == id)
+                .is_some_and(hex_project::Track::processing_bypassed),
+            ProcessorChainOwner::Main => project.main_processing_bypassed(),
+            ProcessorChainOwner::Return(_) | ProcessorChainOwner::Source(_) => false,
+        });
         let mut power = crate::serial_effect_power::EffectPower::new(devices)
-            .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+            .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            .with_chain_bypass(chain_bypassed);
         while let Some(entry) = power.next_with_automation() {
             let (device, bypassed, bypass_override) =
                 entry.map_err(|_| AudioStorageError::UnsupportedGraph)?;

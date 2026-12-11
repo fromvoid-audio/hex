@@ -153,6 +153,8 @@ pub fn fixture(distinct_assets: bool) -> Result<Fixture, Box<dyn Error>> {
         device_chain_out_sections: Vec::new(),
         group_track_limits: Vec::new(),
         solo_locked_tracks: Vec::new(),
+        processing_bypassed_tracks: Vec::new(),
+        main_processing_bypassed: false,
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),

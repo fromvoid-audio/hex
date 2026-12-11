@@ -98,7 +98,11 @@ pub(in crate::editor) fn bypass_action(
         .state
         .as_ref()
         .is_some_and(|state| nested::ancestor_displayed_bypassed(view, &state.project, id));
-    let effective_enabled = !authored_bypassed && !ancestor_bypassed;
+    let owner_bypassed = view
+        .state
+        .as_ref()
+        .and_then(|state| nested::owner_processing_bypassed(&state.project, id, class));
+    let effective_enabled = !authored_bypassed && !ancestor_bypassed && owner_bypassed.is_none();
     let automation_state = super::automation_tint::state(
         view,
         super::automation_tint::native_device(view, id, class).or(Some(device)),
@@ -106,7 +110,14 @@ pub(in crate::editor) fn bypass_action(
         None,
     );
     let (on_color, off_color) = theme::device_enable_colors(&*cx);
-    let tooltip = if ancestor_bypassed {
+    let tooltip = if let Some(owner) = owner_bypassed {
+        match (owner, authored_bypassed) {
+            ("main", true) => "bypassed by main fx · switch off",
+            ("main", false) => "bypassed by main fx · switch on",
+            (_, true) => "bypassed by track fx · switch off",
+            (_, false) => "bypassed by track fx · switch on",
+        }
+    } else if ancestor_bypassed {
         if authored_bypassed {
             "bypassed by parent · child switch off"
         } else {
@@ -127,6 +138,13 @@ pub(in crate::editor) fn bypass_action(
         indicator.child(
             div()
                 .debug_selector(move || format!("device-bypass-parent-off-{}", id.value()))
+                .size_full(),
+        )
+    })
+    .when(owner_bypassed.is_some(), |indicator| {
+        indicator.child(
+            div()
+                .debug_selector(move || format!("device-bypass-owner-off-{}", id.value()))
                 .size_full(),
         )
     })

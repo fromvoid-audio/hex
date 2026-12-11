@@ -164,6 +164,12 @@ pub(crate) fn contains_solo_lock(project: &Project) -> bool {
     project.has_solo_locked_tracks()
 }
 
+/// True when any track or the Main track has processing bypassed, requiring
+/// schema 146 (`processing_bypass`).
+pub(crate) fn contains_processing_bypass(project: &Project) -> bool {
+    project.has_processing_bypass()
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

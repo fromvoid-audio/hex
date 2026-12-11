@@ -337,6 +337,7 @@ pub(super) fn prepare_single_effect_chain(
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(old_track.devices()),
                     instances: &arrangement.tracks[index].device_chain,
+                    chain_bypassed: old_track.processing_bypassed(),
                 }),
             )?;
             let compiled = &mut arrangement.tracks[index];
@@ -396,6 +397,7 @@ pub(super) fn prepare_single_effect_chain(
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(old_return.devices()),
                     instances: &arrangement.return_buses[index].device_chain,
+                    chain_bypassed: false,
                 }),
             )?;
             let bus = &mut arrangement.return_buses[index];
@@ -407,7 +409,8 @@ pub(super) fn prepare_single_effect_chain(
         }
         EffectChainTarget::Main => {
             let plan = crate::compile::compile_effect_devices_reusing_previous(
-                EffectPower::new(project.main_devices())?,
+                EffectPower::new(project.main_devices())?
+                    .with_chain_bypass(project.main_processing_bypassed()),
                 hex_lattice::ProcessorChainOwner::Main,
                 project,
                 &device_context,
@@ -417,6 +420,7 @@ pub(super) fn prepare_single_effect_chain(
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(previous_project.main_devices()),
                     instances: &arrangement.main_device_chain,
+                    chain_bypassed: previous_project.main_processing_bypassed(),
                 }),
             )?;
             if !chains_preserve_latency(&arrangement.main_device_chain, &plan.device_chain) {

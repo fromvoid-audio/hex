@@ -39,7 +39,7 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SOLO_LOCK_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = PROCESSING_BYPASS_SCHEMA_VERSION;
 
 /// Returns `true` when `version` uses the unified capability-manifest layout
 /// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
@@ -50,6 +50,12 @@ pub const NEWEST_SCHEMA_VERSION: u32 = SOLO_LOCK_SCHEMA_VERSION;
 pub const fn is_capability_manifest_schema(version: u32) -> bool {
     version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
 }
+/// Schema146 persists track and Main processing-bypass flags
+/// (`processing_bypass` capability) on top of the unified capability manifest
+/// layout. Older schema145 readers refuse schema146 cleanly; historical
+/// schemas `<= 145` migrate with processing active on every track and Main,
+/// and projects without processing bypass keep their oldest compatible schema.
+pub const PROCESSING_BYPASS_SCHEMA_VERSION: u32 = 146;
 /// Schema145 persists locked track/group solo flags (`solo_lock` capability) on
 /// top of the unified capability manifest layout. Older schema144 readers refuse
 /// schema145 cleanly; historical schemas `<= 144` migrate with no locked solos,

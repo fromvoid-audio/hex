@@ -401,6 +401,7 @@ pub(super) fn restore_tracks(
             muted: track.muted,
             soloed: track.soloed,
             solo_locked: false,
+            processing_bypassed: false,
             devices,
             out_device_count: 0,
             midi_processor,

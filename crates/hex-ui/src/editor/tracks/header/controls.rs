@@ -368,12 +368,14 @@ impl EditorView {
             view.session_grid.send_menu_track = next;
             cx.notify();
         }));
+        let processing_bypass =
+            self.track_processing_bypass_button(active_theme, track, 18.0, false, cx);
         // Keep the working switches above the resize gutter, with numeric
         // controls taking the second line only when they fit.
         let header_controls = div()
             .id(("arrangement-track-controls", track_id.value()))
             .debug_selector(move || format!("track-controls-{}", track_id.value()))
-            .w(px(122.0))
+            .w(px(140.0))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -387,6 +389,7 @@ impl EditorView {
                     .gap(px(2.0))
                     .child(activator)
                     .children([gain_lane, sends])
+                    .child(processing_bypass)
                     .child(div().flex_1())
                     .child(self.sample_arm_button(sample_source, cx))
                     .child(solo)
@@ -549,5 +552,110 @@ impl EditorView {
             .children(group_rails)
             .children(group_cap)
             .into_any_element()
+    }
+
+    fn processing_bypass_toggle_surface(
+        active_theme: theme::ActiveTheme,
+        bypassed: bool,
+        has_processing: bool,
+        width: f32,
+        tooltip: &'static str,
+        element_id: (&'static str, u64),
+        selector: String,
+    ) -> gpui::Stateful<Div> {
+        let (bg, fg, border) = crate::editor::track_gain::processing_bypass_button_colors(
+            active_theme,
+            bypassed,
+            has_processing,
+        );
+        toggle_button_with_style(
+            "fx",
+            tooltip,
+            element_id,
+            theme::action_style(active_theme).with_state_colors(bg, fg),
+        )
+        .debug_selector(move || selector.clone())
+        .w(px(width))
+        .h(px(14.0))
+        .px_0()
+        .flex_shrink_0()
+        .text_size(px(9.0))
+        .border_1()
+        .border_color(rgb(border))
+    }
+
+    pub(in crate::editor) fn track_processing_bypass_button(
+        &self,
+        active_theme: theme::ActiveTheme,
+        track: &hex_project::Track,
+        width: f32,
+        console: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let track_id = track.id();
+        let bypassed = track.processing_bypassed();
+        let prefix = if console {
+            "console-track-processing-bypass"
+        } else {
+            "track-processing-bypass"
+        };
+        let tooltip = if bypassed {
+            "enable track processing (currently bypassed)"
+        } else {
+            "bypass track processing (hear dry signal)"
+        };
+        Self::processing_bypass_toggle_surface(
+            active_theme,
+            bypassed,
+            track.has_processing_devices(),
+            width,
+            tooltip,
+            (prefix, track_id.value()),
+            format!("{prefix}-{}", track_id.value()),
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.toggle_processing_bypass(track_id);
+            cx.notify();
+        }))
+    }
+
+    pub(in crate::editor) fn main_processing_bypass_button(
+        &self,
+        active_theme: theme::ActiveTheme,
+        width: f32,
+        console: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let (bypassed, has_processing) = self.state.as_ref().map_or((false, false), |state| {
+            (
+                state.project.main_processing_bypassed(),
+                !state.project.main_devices().is_empty(),
+            )
+        });
+        let selector = if console {
+            "console-main-processing-bypass"
+        } else {
+            "main-processing-bypass"
+        };
+        let tooltip = if bypassed {
+            "enable main processing (currently bypassed)"
+        } else {
+            "bypass main processing (hear dry signal)"
+        };
+        Self::processing_bypass_toggle_surface(
+            active_theme,
+            bypassed,
+            has_processing,
+            width,
+            tooltip,
+            (selector, 0),
+            selector.to_owned(),
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.toggle_main_processing_bypass();
+            cx.notify();
+        }))
     }
 }

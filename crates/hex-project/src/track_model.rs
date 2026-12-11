@@ -96,6 +96,10 @@ pub struct TrackData {
     pub(crate) soloed: bool,
     /// Locked solo state that persists across regular solo/unsolo toggles.
     pub(crate) solo_locked: bool,
+    /// When true, all non-instrument processing devices on this track (audio
+    /// effects and MIDI processor) are bypassed while preserving individual
+    /// device switches so the user can audition the dry signal quickly.
+    pub(crate) processing_bypassed: bool,
     pub(crate) devices: Vec<Device>,
     /// Number of trailing devices in `devices` that belong to the collapsible
     /// far-right `out` section. Always `<= devices.len()`, never splits a
@@ -233,6 +237,16 @@ impl Track {
     /// solos are active.
     pub fn solo_locked(&self) -> bool {
         self.solo_locked
+    }
+    /// True when all non-instrument processing devices on this track are
+    /// bypassed for dry auditioning while retaining each device's own switch.
+    pub fn processing_bypassed(&self) -> bool {
+        self.processing_bypassed
+    }
+    /// True when this track holds at least one non-instrument processing device
+    /// (audio effect or pre-instrument MIDI processor).
+    pub fn has_processing_devices(&self) -> bool {
+        !self.devices.is_empty() || self.midi_processor.is_some()
     }
     pub fn devices(&self) -> &[Device] {
         &self.devices

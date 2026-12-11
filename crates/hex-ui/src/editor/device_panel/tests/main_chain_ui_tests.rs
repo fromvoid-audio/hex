@@ -952,3 +952,200 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
         assert_eq!(state.revision, before_refusal.1);
     });
 }
+
+#[gpui::test]
+fn processing_bypass_buttons_toggle_track_and_main_and_dim_non_instrument_devices(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let environment = Environment::new().unwrap();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_environment(
+                    window,
+                    cx,
+                    Service::new(48_000, 32, 8_000_000).unwrap(),
+                    Arc::clone(&environment),
+                )
+            })
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.), px(900.)));
+    pump(&editor, &mut visual);
+
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (track, instrument_id) = editor.read_with(&visual, |view, _| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        (track.id(), track.instrument().unwrap().id())
+    });
+
+    let utility = hex_engine::default_native_device_state(
+        hex_engine::native_device_catalog()
+            .unwrap()
+            .first()
+            .unwrap()
+            .type_id,
+    )
+    .unwrap();
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility.clone(),
+            },
+        ))));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility,
+            },
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (track_fx, main_fx) = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        (
+            project.track(track).unwrap().devices()[0].id(),
+            project.main_devices()[0].id(),
+        )
+    });
+
+    // Select the instrument track (top name bar, away from the I/O dropdown row)
+    // so the device panel shows its chain.
+    let track_header = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-track-header-{}", track.value()).into_boxed_str(),
+        ))
+        .expect("arrangement track header");
+    visual.simulate_click(
+        point(track_header.left() + px(24.0), track_header.top() + px(8.0)),
+        Modifiers::default(),
+    );
+    pump(&editor, &mut visual);
+
+    let track_fx_btn =
+        Box::leak(format!("track-processing-bypass-{}", track.value()).into_boxed_str());
+    let track_fx_owner_off =
+        Box::leak(format!("device-bypass-owner-off-{}", track_fx.value()).into_boxed_str());
+    let inst_owner_off =
+        Box::leak(format!("device-bypass-owner-off-{}", instrument_id.value()).into_boxed_str());
+    let main_fx_owner_off =
+        Box::leak(format!("device-bypass-owner-off-{}", main_fx.value()).into_boxed_str());
+
+    let track_btn_bounds = visual
+        .debug_bounds(track_fx_btn)
+        .expect("arrangement track fx bypass button");
+    let main_btn_bounds = visual
+        .debug_bounds("main-processing-bypass")
+        .expect("arrangement main fx bypass button");
+    assert!(visual.debug_bounds(track_fx_owner_off).is_none());
+    assert!(visual.debug_bounds(inst_owner_off).is_none());
+
+    // Click track fx button: track processing bypass turns on, effect shows owner-off,
+    // while instrument remains active (not marked owner-off).
+    visual.simulate_click(track_btn_bounds.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.track(track).unwrap().processing_bypassed());
+        assert!(!project.device(track_fx).unwrap().bypassed());
+        assert!(!project.main_processing_bypassed());
+    });
+    assert!(visual.debug_bounds(track_fx_owner_off).is_some());
+    assert!(visual.debug_bounds(inst_owner_off).is_none());
+
+    // Click Main fx button and select Main chain: Main processing bypass turns on and
+    // marks Main effects owner-off.
+    visual.simulate_click(main_btn_bounds.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    let main_header = visual
+        .debug_bounds("main-track-header")
+        .expect("main track header");
+    visual.simulate_click(
+        point(main_header.left() + px(16.0), main_header.center().y),
+        Modifiers::default(),
+    );
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.main_processing_bypassed());
+        assert!(!project.device(main_fx).unwrap().bypassed());
+    });
+    assert!(visual.debug_bounds(main_fx_owner_off).is_some());
+
+    // Click Main fx button again: disables Main processing bypass and restores indicator.
+    let main_btn_bounds = visual
+        .debug_bounds("main-processing-bypass")
+        .expect("arrangement main fx bypass button");
+    visual.simulate_click(main_btn_bounds.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .main_processing_bypassed()
+        );
+    });
+    assert!(visual.debug_bounds(main_fx_owner_off).is_none());
+
+    // Console view exposes both track and Main fx bypass buttons and toggles them cleanly.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = crate::editor::EditorMode::Session;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let console_track_btn = visual
+        .debug_bounds(Box::leak(
+            format!("console-track-processing-bypass-{}", track.value()).into_boxed_str(),
+        ))
+        .expect("console track fx bypass button");
+    visual.simulate_click(console_track_btn.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .processing_bypassed()
+        );
+    });
+    let console_main_btn = visual
+        .debug_bounds("console-main-processing-bypass")
+        .expect("console main fx bypass button");
+    visual.simulate_click(console_main_btn.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .main_processing_bypassed()
+        );
+    });
+}
