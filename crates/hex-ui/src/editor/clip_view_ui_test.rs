@@ -484,6 +484,51 @@ fn explicit_clip_and_track_focus_switch_detail_without_changing_pane_visibility(
 }
 
 #[gpui::test]
+fn backtick_opens_the_selected_track_chain_from_a_collapsed_detail_pane(cx: &mut TestAppContext) {
+    use super::device_panel::DevicePanelOwner;
+
+    cx.update(super::bind_editor_keys);
+    let (handle, editor, track, _) = audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let focus = editor.read_with(&visual, |view, _| view.focus.clone());
+    visual.update(|window, _| {
+        window.activate_window();
+        focus.focus(window);
+    });
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        editor.update(&mut visual, |view, cx| {
+            view.mode = mode;
+            view.device_panel.active = false;
+            view.audio_detail.clip_view_open = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("device-panel").is_none());
+
+        visual.simulate_keystrokes("`");
+        assert!(visual.debug_bounds("device-panel").is_some());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.device_panel.owner,
+                Some(DevicePanelOwner::Track(track))
+            );
+            assert_eq!(view.selected_track, Some(track));
+        });
+    }
+
+    editor.update(&mut visual, |view, cx| {
+        view.audio_detail.clip_view_open = false;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("`");
+    editor.read_with(&visual, |view, cx| {
+        assert!(!view.audio_detail.clip_view_open);
+        assert_eq!(view.browser.search.read(cx).text(), "`");
+    });
+}
+
+#[gpui::test]
 fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
     cx: &mut TestAppContext,
 ) {

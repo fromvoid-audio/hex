@@ -443,6 +443,7 @@ actions!(
         ToggleBrowser,
         ToggleTrackPerformance,
         SearchBrowser,
+        OpenDeviceChain,
         ApplyDefaultClipFades,
         CreateSelectionFades,
         ToggleSnapGrid,

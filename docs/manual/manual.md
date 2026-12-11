@@ -536,7 +536,7 @@ with the arrangement timeline focused (and computer midi keyboard off):
 
 # working with devices, presets and a/b compare
 
-select any track to inspect its device chain in the lower detail strip.
+select a track and press backtick (`` ` ``) to open its device chain in the lower detail strip.
 
 ## inserting, organizing, and bypassing devices
 
@@ -835,6 +835,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | mixed-range bounce and deactivate sources / keep originals | `shift+b` / `command+shift+b` |
 | drag-drop bounce / merge bounce into destination track | hold `b` / hold `shift+b` while dropping |
 | paste arrangement clipboard as bounced audio | `shift+v` |
+| open the selected track's device chain | backtick (`` ` ``) |
 | previous / next device / select all devices | `left` / `right` / `command+a` |
 | bypass selected devices / collapse or expand device | `/` / `-` or `+` |
 | toggle device a/b / copy active slot to other slot | `'` / `;` |
