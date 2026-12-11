@@ -35,7 +35,7 @@ pub(in crate::editor) fn pending_body(
     Some(render_body(view, device, cx))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) fn row_automated(
     device: Option<&hex_project::Device>,
     row: &PluginParameterRow,

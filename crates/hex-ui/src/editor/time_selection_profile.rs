@@ -92,7 +92,7 @@ pub(crate) fn open(
     settings: PathBuf,
     result: SyncSender<Result<String, String>>,
 ) -> Result<(), String> {
-    super::configure_editor_app(cx)?;
+    super::window_lifecycle::configure_editor_app(cx)?;
     let service = Service::new(48_000, 8, 8_000_000).map_err(|error| error.to_string())?;
     cx.open_window(super::editor_window_options(cx), move |window, cx| {
         let editor = cx.new(|cx| {

@@ -85,7 +85,7 @@ mod group_copy;
 mod group_selection;
 mod midi_pending_drag;
 mod overlays;
-#[cfg(test)]
+#[cfg(all(test, feature = "ui-test-support"))]
 use overlays::ActiveOverlayKind;
 mod pending_clip_move;
 mod pending_edit;
