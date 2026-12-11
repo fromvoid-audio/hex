@@ -154,6 +154,19 @@ impl Session {
         previous: Option<&hex_engine::PreparedRevision>,
         prepare: impl FnOnce(Preparation<'_>) -> Result<T, SessionError>,
     ) -> Result<(Created, T), SessionError> {
+        self.import_existing_revision_with_auto_group_color_using(
+            asset, placement, previous, false, prepare,
+        )
+    }
+
+    pub(crate) fn import_existing_revision_with_auto_group_color_using<T>(
+        &mut self,
+        asset: AssetId,
+        placement: ExistingAudioPlacement,
+        previous: Option<&hex_engine::PreparedRevision>,
+        auto_color_group_tracks: bool,
+        prepare: impl FnOnce(Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
         let media = self.media_bank();
         let sine_table = self.sine_table();
         let legacy = self
@@ -162,7 +175,8 @@ impl Session {
             .flat_map(|resident| [&resident.source_audio, &resident.audio])
             .collect::<Vec<_>>();
         self.editor.execute_prepared(
-            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement }),
+            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement })
+                .with_auto_group_color(auto_color_group_tracks),
             |candidate| {
                 prepare(Preparation {
                     project: candidate,

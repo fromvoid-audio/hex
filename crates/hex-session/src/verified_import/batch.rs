@@ -148,6 +148,7 @@ impl Session {
             sources.len(),
             &track_name,
             options.new_track_gain,
+            options.auto_color_group_tracks,
         )?;
         commands
             .try_reserve_exact(sources.len())
@@ -194,12 +195,10 @@ impl Session {
                     )
                 }
             };
-            commands.push(verified_import_command(
-                source,
-                target,
-                self.project(),
-                pending_tracks,
-            ));
+            commands.push(
+                verified_import_command(source, target, self.project(), pending_tracks)
+                    .with_auto_group_color(options.auto_color_group_tracks),
+            );
             if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = cursor
                     .checked_add(source.playback_frames())

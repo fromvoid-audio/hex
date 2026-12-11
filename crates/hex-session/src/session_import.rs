@@ -58,13 +58,30 @@ impl Session {
         start: u64,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_prepared_audio_track_at_revision_with_auto_group_color(
+            prepared,
+            before_track,
+            start,
+            previous,
+            false,
+        )
+    }
+
+    pub(crate) fn import_prepared_audio_track_at_revision_with_auto_group_color(
+        &mut self,
+        prepared: PreparedImport,
+        before_track: Option<hex_project::TrackId>,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+        auto_color_group_tracks: bool,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
         if prepared.audio.sample_rate() != self.project().sample_rate() {
             return Err(SessionError::Invalid(
                 "prepared audio sample rate differs from project",
             ));
         }
         if let Some(asset) = self.reusable_import_asset(&prepared) {
-            return self.import_existing_revision_using(
+            return self.import_existing_revision_with_auto_group_color_using(
                 asset,
                 hex_project::ExistingAudioPlacement::NewTrack {
                     name: self.project().next_default_track_name(0),
@@ -72,6 +89,7 @@ impl Session {
                     start,
                 },
                 previous,
+                auto_color_group_tracks,
                 import_reuse::prepare_resident_revision,
             );
         }
@@ -130,7 +148,8 @@ impl Session {
                 source_frames: prepared.source_frames,
                 playback_frames: frames,
                 conversion_version: prepared.conversion_version,
-            }),
+            })
+            .with_auto_group_color(auto_color_group_tracks),
             |candidate| {
                 let mut added_assets = candidate
                     .assets()

@@ -3,6 +3,11 @@ use super::*;
 use std::ops::ControlFlow;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    let auto_color_group_tracks = ctx
+        .worker
+        .doc
+        .auto_color_group_tracks
+        .load(Ordering::Acquire);
     match request {
         Request::GroupAudioEvents { .. } => {
             ctx.outcome.error = Some("audio event grouping target was not resolved".into());
@@ -53,6 +58,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         destination,
                         new_track_gain,
                         warp,
+                        auto_color_group_tracks,
                     },
                     ctx.worker
                         .media
@@ -92,6 +98,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 destination,
                                 new_track_gain,
                                 warp,
+                                auto_color_group_tracks,
                             },
                             ctx.worker
                                 .media
@@ -130,6 +137,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             options,
             audition_timing,
         } => {
+            let options = crate::import_batch::AudioImportOptions {
+                auto_color_group_tracks: options.auto_color_group_tracks || auto_color_group_tracks,
+                ..options
+            };
             ctx.outcome.payload = OutcomePayload::Clip(ClipOutcome::AudioBatch {
                 complete: Some(Arc::clone(&control)),
                 failure: None,
@@ -334,6 +345,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     crate::import_batch::AudioImportOptions {
                         overwrite,
                         new_track_gain: gain,
+                        auto_color_group_tracks,
                         ..Default::default()
                     },
                     resident_audio::ResidentSinkContext {
@@ -419,6 +431,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_preview.as_ref(),
                 ),
                 decode: ctx.worker.import_decode,
+                auto_color_group_tracks,
             },
         ) {
             Ok(prepared) => {
@@ -454,6 +467,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_preview.as_ref(),
                     ),
                     decode: ctx.worker.import_decode,
+                    auto_color_group_tracks,
                 },
             ) {
                 Ok(prepared) => {
@@ -474,22 +488,26 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             path,
             before_track,
             start,
-            ctx.worker
-                .media
-                .compiled
-                .as_ref()
-                .map(|(_, artifact)| artifact.as_ref()),
-            ctx.worker.io.export_lane.admission_with_resident_owners(
-                ctx.worker.media.compiled.as_ref().map(|(_, p)| {
-                    hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.media.current_sources.as_ref(),
-                        prepared: Some(p),
-                    }
-                }),
-                ctx.worker.media.resident_seek.as_ref(),
-                ctx.worker.media.resident_preview.as_ref(),
-            ),
-            ctx.worker.import_decode,
+            AudioImportContext {
+                previous: ctx
+                    .worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .map(|(_, artifact)| artifact.as_ref()),
+                admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, p)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(p),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                ),
+                decode: ctx.worker.import_decode,
+                auto_color_group_tracks,
+            },
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
@@ -528,6 +546,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_preview.as_ref(),
                 ),
                 decode: ctx.worker.import_decode,
+                auto_color_group_tracks,
             },
         ) {
             Ok(prepared) => {

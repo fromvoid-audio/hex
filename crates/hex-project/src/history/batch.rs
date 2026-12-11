@@ -73,15 +73,16 @@ impl Editor {
         }
         let arrangement = !commands.is_empty()
             && commands.iter().all(|command| {
+                let inner = command.unwrap_auto_group_color();
                 matches!(
-                    command.as_clip(),
+                    inner.as_clip(),
                     Some(
                         crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
                             | crate::ClipCommand::ImportPreparedAudioClip { .. }
                             | crate::ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
                     )
                 ) || matches!(
-                    command.as_clip(),
+                    inner.as_clip(),
                     Some(crate::ClipCommand::ImportExistingAudio { placement, .. })
                         if placement.is_arrangement()
                 )
@@ -90,7 +91,7 @@ impl Editor {
             && new_track_gain.is_some()
             && commands.iter().any(|command| {
                 matches!(
-                    command.as_clip(),
+                    command.unwrap_auto_group_color().as_clip(),
                     Some(
                         crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
                             | crate::ClipCommand::ImportExistingAudio {
@@ -140,7 +141,7 @@ impl Editor {
                 || !commands.is_empty()
                     && commands.iter().all(|c| {
                         matches!(
-                            c.as_clip(),
+                            c.unwrap_auto_group_color().as_clip(),
                             Some(
                                 crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
                                     | crate::ClipCommand::ImportExistingAudio {

@@ -73,6 +73,7 @@ pub(super) struct AudioImportContext<'a> {
     pub(super) previous: Option<&'a PreparedRevision>,
     pub(super) admission: sampler_export::Admission<'a>,
     pub(super) decode: &'a mut truncated_import::ImportDecode,
+    pub(super) auto_color_group_tracks: bool,
 }
 
 pub(crate) fn import_to_track(
@@ -87,6 +88,7 @@ pub(crate) fn import_to_track(
         previous,
         admission,
         decode,
+        auto_color_group_tracks: _,
     } = import_ctx;
     let path = absolute_document_path(&path)?;
     let reused = session.unchanged_resident_import(&path);
@@ -131,10 +133,14 @@ pub(crate) fn import_to_new_track(
     path: PathBuf,
     before_track: Option<hex_project::TrackId>,
     start: u64,
-    previous: Option<&PreparedRevision>,
-    admission: sampler_export::Admission<'_>,
-    decode: &mut truncated_import::ImportDecode,
+    import_ctx: AudioImportContext<'_>,
 ) -> Result<Arc<PreparedRevision>, String> {
+    let AudioImportContext {
+        previous,
+        admission,
+        decode,
+        auto_color_group_tracks,
+    } = import_ctx;
     let path = absolute_document_path(&path)?;
     let reused = session.unchanged_resident_import(&path);
     if reused.is_none()
@@ -143,13 +149,14 @@ pub(crate) fn import_to_new_track(
             .map_err(|e| e.to_string())?
     {
         return session
-            .import_verified_revision(
+            .import_verified_revision_with_auto_group_color(
                 source,
                 VerifiedImportDestination::NewTrack {
                     before: before_track,
                     start,
                 },
                 previous,
+                auto_color_group_tracks,
             )
             .map(|(_, prepared)| prepared)
             .map_err(|e| e.to_string());
@@ -173,7 +180,13 @@ pub(crate) fn import_to_new_track(
         .check_legacy_stage(session, std::slice::from_ref(&prepared))
         .map_err(|e| e.to_string())?;
     session
-        .import_prepared_audio_track_at_revision(prepared, before_track, start, previous)
+        .import_prepared_audio_track_at_revision_with_auto_group_color(
+            prepared,
+            before_track,
+            start,
+            previous,
+            auto_color_group_tracks,
+        )
         .map(|(_, revision)| revision)
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
 }
@@ -190,10 +203,12 @@ pub(crate) fn import_to_new_track_with_gain(
         previous,
         admission,
         decode,
+        auto_color_group_tracks,
     } = import_ctx;
     let options = crate::import_batch::AudioImportOptions {
         new_track_gain: Some(gain),
         overwrite: false,
+        auto_color_group_tracks,
         ..Default::default()
     };
     options.validate().map_err(|error| error.to_string())?;

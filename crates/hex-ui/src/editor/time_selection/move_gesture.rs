@@ -444,6 +444,7 @@ impl EditorView {
                         initial_gain,
                     })
                 }
+                .with_auto_group_color(self.settings.track_defaults.auto_color_group_tracks())
                 .with_locked_automation(self.tracks.automation_view.locked);
                 (
                     command,

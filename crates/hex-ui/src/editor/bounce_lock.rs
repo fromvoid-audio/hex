@@ -475,6 +475,12 @@ impl BounceLock {
             Command::Clip(clip_cmd) => self.conflict_for_clip_command(project, clip_cmd),
             Command::Midi(midi_cmd) => self.conflict_for_midi_command(project, midi_cmd),
             Command::Track(track_cmd) => self.conflict_for_track_command(project, track_cmd),
+            Command::Automation(auto_cmd) => match auto_cmd.as_ref() {
+                hex_project::AutomationCommand::WithLockedAutomation(inner) => {
+                    self.conflict_for_command(project, inner)
+                }
+                _ => None,
+            },
             Command::Section(_) => Some(BOUNCE_LOCKED_TIMELINE_ERROR),
             Command::Device(dev_cmd) => self.conflict_for_device_command(project, dev_cmd),
             _ => None,
@@ -1055,6 +1061,22 @@ mod tests {
                 &Request::Edit(Command::from(MidiCommand::RemoveMidiClip(c0)))
             ),
             Some(BOUNCE_LOCKED_CLIP_ERROR)
+        );
+        assert_eq!(
+            lock.conflict_for_request(
+                &project,
+                &Request::Edit(
+                    Command::from(ClipCommand::MoveTimeRangeToNewTracks {
+                        range: range.clone(),
+                        before_track: Some(t1),
+                        frame: 0,
+                        initial_gain: None,
+                    })
+                    .with_auto_group_color(true)
+                    .with_locked_automation(true)
+                )
+            ),
+            Some(BOUNCE_LOCKED_RANGE_ERROR)
         );
     }
 }

@@ -7,6 +7,22 @@ use crate::{
 };
 use std::path::PathBuf;
 
+fn apply_inherited_group_color(
+    project: &mut Project,
+    track: TrackId,
+    enabled: bool,
+) -> Result<(), Invalid> {
+    if enabled
+        && let Some(group_color) = project
+            .track(track)
+            .and_then(Track::parent_group)
+            .and_then(|group| project.track(group).map(Track::color))
+    {
+        project.track_mut(track)?.color = group_color;
+    }
+    Ok(())
+}
+
 impl Project {
     /// Build assets/tracks privately, then resolve all imported footprints against
     /// the original rows together. The Editor owns preparation and history.
@@ -26,7 +42,11 @@ impl Project {
             .try_reserve_exact(count)
             .map_err(|_| Invalid("could not reserve imported owners"))?;
         for command in commands {
-            let Command::Clip(clip_cmd) = command else {
+            let auto_group_color = matches!(
+                command.as_track(),
+                Some(crate::TrackCommand::WithAutoGroupColor(_))
+            );
+            let Command::Clip(clip_cmd) = command.into_without_auto_group_color() else {
                 return Err(Invalid("unsupported arrangement audio import command"));
             };
             let (track, start, asset, playback_frames) = match *clip_cmd {
@@ -44,6 +64,7 @@ impl Project {
                     if let Some(gain) = new_track_gain {
                         self.track_mut(track)?.gain = gain;
                     }
+                    apply_inherited_group_color(self, track, auto_group_color)?;
                     let asset = self.add_import_asset(
                         track,
                         path,
@@ -94,6 +115,7 @@ impl Project {
                             if let Some(gain) = new_track_gain {
                                 self.track_mut(track)?.gain = gain;
                             }
+                            apply_inherited_group_color(self, track, auto_group_color)?;
                             (track, start)
                         }
                         crate::ExistingAudioPlacement::Clip { track, start, .. } => {

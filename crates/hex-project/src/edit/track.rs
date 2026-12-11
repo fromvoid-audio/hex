@@ -1139,4 +1139,238 @@ mod tests {
         assert!(editor.redo());
         assert!(editor.project().main_mono());
     }
+
+    #[test]
+    fn auto_group_color_applies_to_clip_moves_time_ranges_and_audio_imports_into_group() {
+        use crate::{
+            AudioImportWarp, BeatTime, ClipCommand, Editor, ElementColor, ExistingAudioPlacement,
+            MidiCommand, TimeRange, TrackSelectionIds,
+        };
+        use std::path::PathBuf;
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+        let Created::Track(g1) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "g1".into() }))
+            .unwrap()
+        else {
+            panic!("g1");
+        };
+        let Created::Track(g2) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "g2".into() }))
+            .unwrap()
+        else {
+            panic!("g2");
+        };
+        let Created::Track(outside) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "outside".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("outside");
+        };
+        let Created::Track(group) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[g1, g2]).unwrap(),
+                name: "bus".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group");
+        };
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: group,
+                color: ElementColor::Cyan,
+            }))
+            .unwrap();
+
+        let Created::Clip(midi_clip) = editor
+            .execute(Command::from(MidiCommand::PlaceMidiClip {
+                track: outside,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::ONE,
+            }))
+            .unwrap()
+        else {
+            panic!("midi");
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::from(ClipCommand::AddAsset {
+                path: PathBuf::from("/tmp/source.wav"),
+                sample_rate: 48_000,
+                frames: 48_000,
+            }))
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        let Created::Clip(audio_clip) = editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: outside,
+                asset,
+                start: 0,
+                duration: 24_000,
+                source_offset: 0,
+                source_length: 24_000,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("audio clip");
+        };
+
+        // MoveClipToNewTrack inside group with auto-color inherits Cyan and undoes in one step.
+        let before_move = editor.project().tracks().len();
+        editor
+            .execute(
+                Command::from(ClipCommand::MoveClipToNewTrack {
+                    clip: audio_clip,
+                    name: "moved".into(),
+                    before_track: Some(g2),
+                    start: 0,
+                    initial_gain: Some(0.5),
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap();
+        let moved_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.name() == "moved")
+            .unwrap();
+        assert_eq!(moved_track.parent_group(), Some(group));
+        assert_eq!(moved_track.color(), ElementColor::Cyan);
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks().len(), before_move);
+
+        // MoveMidiClipToNewTrack inside group with auto-color inherits Cyan.
+        editor
+            .execute(
+                Command::from(MidiCommand::MoveMidiClipToNewTrack {
+                    clip: midi_clip,
+                    name: "moved midi".into(),
+                    before_track: Some(g2),
+                    start: BeatTime::ZERO,
+                    initial_gain: Some(0.5),
+                })
+                .with_auto_group_color(true),
+            )
+            .unwrap();
+        let midi_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.name() == "moved midi")
+            .unwrap();
+        assert_eq!(midi_track.parent_group(), Some(group));
+        assert_eq!(midi_track.color(), ElementColor::Cyan);
+        assert!(editor.undo());
+
+        // MoveTimeRangeToNewTracks wrapped in WithAutoGroupColor + WithLockedAutomation inherits Cyan.
+        let range = TimeRange::new(vec![outside], 0, 24_000).unwrap();
+        editor
+            .execute(
+                Command::from(ClipCommand::MoveTimeRangeToNewTracks {
+                    range,
+                    before_track: Some(g2),
+                    frame: 0,
+                    initial_gain: Some(0.5),
+                })
+                .with_auto_group_color(true)
+                .with_locked_automation(true),
+            )
+            .unwrap();
+        let range_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| t.parent_group() == Some(group) && t.id() != g1 && t.id() != g2)
+            .unwrap();
+        assert_eq!(range_track.color(), ElementColor::Cyan);
+        assert!(editor.undo());
+
+        // Grouped arrangement audio imports (prepared + existing) respect WithAutoGroupColor.
+        let (created, _) = editor
+            .execute_grouped_audio_imports_prepared(
+                vec![
+                    Command::from(ClipCommand::ImportPreparedAudioTrackAt {
+                        name: "imp fresh".into(),
+                        before_track: Some(g2),
+                        start: 0,
+                        path: PathBuf::from("/tmp/imp.wav"),
+                        source_sample_rate: 48_000,
+                        source_frames: 24_000,
+                        playback_frames: 24_000,
+                        conversion_version: 0,
+                    })
+                    .with_auto_group_color(true),
+                    Command::from(ClipCommand::ImportExistingAudio {
+                        asset,
+                        placement: ExistingAudioPlacement::NewTrack {
+                            name: "imp reuse".into(),
+                            before_track: Some(g2),
+                            start: 0,
+                        },
+                    })
+                    .with_auto_group_color(true),
+                ],
+                AudioImportWarp::Off,
+                Some(0.25),
+                None,
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .unwrap();
+        assert_eq!(created.len(), 2);
+        for item in created {
+            let Created::Imported { track, .. } = item else {
+                panic!("expected imported track");
+            };
+            let inserted = editor.project().track(track).unwrap();
+            assert_eq!(inserted.parent_group(), Some(group));
+            assert_eq!(inserted.color(), ElementColor::Cyan);
+            assert_eq!(inserted.gain(), 0.25);
+        }
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks().len(), before_move);
+
+        // Changing the group color to Rose and importing again adopts Rose (proving inheritance,
+        // not accidental coincidence with Cyan).
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: group,
+                color: ElementColor::Rose,
+            }))
+            .unwrap();
+        let (created_rose, _) = editor
+            .execute_grouped_audio_imports_prepared(
+                vec![
+                    Command::from(ClipCommand::ImportExistingAudio {
+                        asset,
+                        placement: ExistingAudioPlacement::NewTrack {
+                            name: "imp rose".into(),
+                            before_track: Some(g2),
+                            start: 0,
+                        },
+                    })
+                    .with_auto_group_color(true),
+                ],
+                AudioImportWarp::Off,
+                None,
+                None,
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .unwrap();
+        let Created::Imported {
+            track: rose_track, ..
+        } = created_rose[0]
+        else {
+            panic!("expected imported track");
+        };
+        assert_eq!(
+            editor.project().track(rose_track).unwrap().color(),
+            ElementColor::Rose
+        );
+    }
 }
