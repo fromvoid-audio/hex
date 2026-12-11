@@ -29,6 +29,13 @@ impl EditorView {
                 cx.stop_propagation();
             }),
         )
+        .on_action(
+            cx.trace(|view, _: &super::super::OpenDeviceChain, window, cx| {
+                if !view.has_blocking_overlay() {
+                    view.open_device_chain(window, cx);
+                }
+            }),
+        )
         .capture_action(cx.trace(
             |view, _: &super::super::ApplyDefaultClipFades, window, cx| {
                 if !view.has_blocking_overlay() {

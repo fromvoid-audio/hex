@@ -97,15 +97,7 @@ impl EditorView {
                 .cursor(gpui::CursorStyle::PointingHand)
                 .child(theme::text("devices"))
                 .on_click(cx.listener(|view, _, window, cx| {
-                    if super::device_panel::finalize_controls(view, cx) {
-                        if let Some(owner) = view.session_grid.focused_return {
-                            view.focus_return_details(owner, window, cx);
-                        } else {
-                            view.focus_track_details(window);
-                        }
-                        view.audio_detail.clip_view_open = true;
-                    }
-                    cx.notify();
+                    view.open_device_chain(window, cx);
                 })),
         );
         row = row.child(
@@ -229,6 +221,19 @@ impl EditorView {
             self.focus.focus(window);
         }
         true
+    }
+
+    /// Open the device chain for the current track or focused return.
+    pub(super) fn open_device_chain(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if super::device_panel::finalize_controls(self, cx) {
+            if let Some(owner) = self.session_grid.focused_return {
+                self.focus_return_details(owner, window, cx);
+            } else {
+                self.focus_track_details(window);
+            }
+            self.audio_detail.clip_view_open = true;
+        }
+        cx.notify();
     }
 
     /// Track focus selects devices without implicitly opening a closed pane.
