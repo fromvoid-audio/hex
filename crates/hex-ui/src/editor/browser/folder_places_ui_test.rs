@@ -12,6 +12,7 @@ fn settle(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
                 && !view.browser.preferences_loading
                 && !view.browser.loading
                 && !view.browser.file_transfer_pending
+                && !view.browser.collecting_samples
                 && !view.browser.folder_bookmark_pending
                 && !view.browser.places_save_in_flight
                 && view.browser.pending_places_save.is_none()
@@ -271,7 +272,7 @@ fn file_moves_from_results_to_folder_and_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut TestAppContext) {
+fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mut TestAppContext) {
     use hex_project::{ClipCommand, Command, Created, Editor, Project};
     use hex_session::service::Request;
 
@@ -282,7 +283,7 @@ fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut Test
     std::fs::write(&source, &bytes).unwrap();
 
     let mut document = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
-    let Created::Imported { clip, .. } = document
+    let Created::Imported { clip, track, asset } = document
         .execute(Command::from(ClipCommand::ImportPreparedAudioTrackAt {
             name: "kit".into(),
             before_track: None,
@@ -297,6 +298,40 @@ fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut Test
     else {
         panic!("fixture must create a sample clip");
     };
+    document
+        .execute(Command::from(ClipCommand::SetAudioClipGain {
+            clip,
+            millidb: -6_000,
+        }))
+        .unwrap();
+    let Created::Clip(named) = document
+        .execute(Command::from(ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 96_000,
+            duration: 96_000,
+            source_offset: 0,
+            source_length: 96_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("fixture must place a second clip")
+    };
+    document
+        .execute(Command::from(ClipCommand::RenameClip {
+            clip: named,
+            name: "bright hit".into(),
+        }))
+        .unwrap();
+    document
+        .execute(Command::from(ClipCommand::SetAudioClipGain {
+            clip: named,
+            millidb: -6_000,
+        }))
+        .unwrap();
+    let occupied = samples.join("bright hit.wav");
+    std::fs::write(&occupied, &bytes).unwrap();
     let project_path = environment.root().join("set.hex");
     hex_storage::save_new(&project_path, document.project()).unwrap();
     settle_catalog(&editor, visual);
@@ -327,11 +362,11 @@ fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut Test
         let state = view.state.as_ref().unwrap();
         (state.revision, Arc::clone(&state.project))
     });
-    let selector = Box::leak(format!("clip-drag-surface-{}", clip.value()).into_boxed_str());
-    for (selector_target, copied) in [
-        ("browser-entry-0", samples.join("outer/file.wav")),
-        ("browser-place-0", samples.join("file 2.wav")),
+    for (clip, selector_target, bounced) in [
+        (clip, "browser-entry-0", samples.join("outer/kit.wav")),
+        (named, "browser-place-0", samples.join("bright hit 2.wav")),
     ] {
+        let selector = Box::leak(format!("clip-drag-surface-{}", clip.value()).into_boxed_str());
         let from = visual.debug_bounds(selector).unwrap().center();
         let target = visual.debug_bounds(selector_target).unwrap().center();
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
@@ -347,7 +382,17 @@ fn arrangement_clip_copies_its_original_sample_to_folder_and_place(cx: &mut Test
         visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
         settle_catalog(&editor, visual);
-        assert_eq!(std::fs::read(copied).unwrap(), bytes);
+        editor.read_with(visual, |view, _| {
+            assert!(view.error.is_none(), "bounce failed: {:?}", view.error);
+        });
+        let audio =
+            hex_media::decode_wav_file(&bounced, hex_media::Limits::new(4_000_000, 480_000))
+                .unwrap_or_else(|error| panic!("could not decode {}: {error}", bounced.display()));
+        let original_level = 4_000.0 / 32_768.0;
+        let baked = audio.audio().frames()[1_024][0];
+        assert!((baked - original_level * 10_f32.powf(-6.0 / 20.0)).abs() < 0.001);
+        assert!(audio.frames() >= 96_000);
+        assert_eq!(std::fs::read(&occupied).unwrap(), bytes);
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
         editor.read_with(visual, |view, _| {
             assert!(view.interaction.active_clip_drag.is_none());

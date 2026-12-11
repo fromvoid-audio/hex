@@ -482,7 +482,11 @@ fn effective_max_concurrency(spawned_workers: usize) -> usize {
     spawned_workers
 }
 
-fn item_maximum_frames(item: &BounceTrack, tails: bool, sample_rate: u32) -> Result<u64, String> {
+pub(super) fn item_maximum_frames(
+    item: &BounceTrack,
+    tails: bool,
+    sample_rate: u32,
+) -> Result<u64, String> {
     (item.end - item.start)
         .checked_add(if tails {
             u64::from(sample_rate)

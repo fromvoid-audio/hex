@@ -169,6 +169,36 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
     let mut original = receive();
     assert!(original.error.is_none(), "{:?}", original.error);
     let clip = original.state.project.tracks()[0].clips()[0].id();
+    if !whole_track {
+        let collection = root.join("library");
+        std::fs::create_dir(&collection).unwrap();
+        let publications = observed.publications.lock().unwrap().len();
+        for cancelled in [true, false] {
+            let control = hex_export::ExportControl::default();
+            if cancelled {
+                assert!(control.cancel());
+            }
+            service
+                .submit(Request::CollectBouncedSamples {
+                    project_generation: 0,
+                    revision: original.state.revision,
+                    clips: vec![clip],
+                    directory: collection.clone(),
+                    control: control.clone(),
+                })
+                .unwrap();
+            let event = receive();
+            assert!(event.bounce_complete.as_ref().unwrap().same_job(&control));
+            assert_eq!(event.error.is_some(), cancelled, "{:?}", event.error);
+            assert_eq!(event.state.revision, original.state.revision);
+            assert_eq!(event.state.project, original.state.project);
+            assert_eq!(observed.publications.lock().unwrap().len(), publications);
+            assert_eq!(
+                std::fs::read_dir(&collection).unwrap().count(),
+                usize::from(!cancelled)
+            );
+        }
+    }
     let console = if whole_track {
         let track = original.state.project.tracks()[0].id();
         service

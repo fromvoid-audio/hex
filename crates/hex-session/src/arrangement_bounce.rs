@@ -22,6 +22,7 @@ mod media;
 mod merge_into;
 pub(crate) mod parallel;
 mod paste_clipboard;
+mod sample_collection;
 pub(crate) mod streamed;
 
 pub(crate) use adopt::BounceAdoptionInput;
@@ -29,6 +30,7 @@ pub(crate) use console::console_midi_clip;
 pub(crate) use execute::{BounceJobSpec, ParallelBounceSpec};
 pub(crate) use isolate::isolated;
 pub(crate) use parallel::{PrepareBounceError, PreparedBounceMedia, PreparedBounceWork};
+pub(crate) use sample_collection::SampleCollection;
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 
 #[cfg(test)]
@@ -120,43 +122,10 @@ impl Session {
                 control,
                 resident_frame_budget: None,
             },
-            |session, project, _, _, _| {
-                let waveforms = std::cell::RefCell::new(
-                    session
-                        .audio_clip_waveforms()
-                        .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
-                );
-                crate::prepare_with_waveforms(
-                    project,
-                    &session.media_bank(),
-                    session.sine_table(),
-                    None,
-                    &session.audio_transforms,
-                    &waveforms,
-                )
-                .map(|prepared| PreparedBounceWork {
-                    runtime: streamed::BounceRevision::capture(
-                        Arc::new(prepared),
-                        &session.verified_sources,
-                    ),
-                    runtime_bytes: 0,
-                })
-                .map_err(|e| PrepareBounceError::Fatal(e.to_string()))
-            },
+            |session, project, _, _, _| streamed::prepare_headless_item(session, project),
             |path, revision, project, item, tails, control| {
-                streamed::render_item(
-                    streamed::BounceRenderInput {
-                        path,
-                        revision,
-                        isolated_project: Some(project),
-                        resources: None,
-                        start: item.start,
-                        frames: item.end - item.start,
-                        include_tails: tails,
-                        control,
-                        bouncer: streamed,
-                    },
-                    None,
+                streamed::render_headless_item(
+                    path, revision, project, item, tails, control, streamed,
                 )
             },
             |session, prepared, files| {

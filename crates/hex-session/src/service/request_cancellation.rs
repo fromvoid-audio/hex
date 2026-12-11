@@ -223,9 +223,9 @@ impl Sender {
             .is_project_open()
             .then(|| self.open_progress.reserve_token());
         let bounce_control = match &request {
-            Request::BounceArrangement { control, .. } | Request::PasteBounce { control, .. } => {
-                Some(control.clone())
-            }
+            Request::BounceArrangement { control, .. }
+            | Request::CollectBouncedSamples { control, .. }
+            | Request::PasteBounce { control, .. } => Some(control.clone()),
             _ => None,
         };
         match self.channel.try_send(QueuedRequest {

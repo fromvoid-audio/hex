@@ -17,7 +17,10 @@ mod prepare;
 mod publish;
 mod runtime_inputs;
 mod session_ops;
-pub(super) use bounce::{ResidentBounceContext, bounce_arrangement, bounce_clip, bounce_history};
+pub(super) use bounce::{
+    ResidentBounceContext, ResidentBouncePreparation, bounce_arrangement, bounce_clip,
+    bounce_history, collect_samples,
+};
 pub(super) use documents::{
     ImportPlayback, PreparedDocumentReplacement, adopt_document_snapshot,
     can_retry_replacement_file_backed, decode_relinks, import_file, import_frame_allowance,

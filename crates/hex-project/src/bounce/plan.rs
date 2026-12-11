@@ -746,6 +746,57 @@ impl Project {
         let plan = self.plan_arrangement_bounce(target, false)?;
         commit::drop_placements(self, &plan, drop).map(|_| ())
     }
+    /// One isolated wet render per selected Arrangement audio clip, in
+    /// track/clip order. This plan has no project track or asset adoption.
+    pub fn plan_audio_sample_collection(
+        &self,
+        ids: &[ClipId],
+    ) -> Result<Vec<(BounceTrack, &str)>, Invalid> {
+        if ids.is_empty() || ids.len() > crate::MAX_CLIPS {
+            return Err(Invalid("select audio clips to bounce"));
+        }
+        let selected: BTreeSet<_> = ids.iter().copied().collect();
+        if selected.len() != ids.len() {
+            return Err(Invalid("bounce contains duplicate clips"));
+        }
+        let mut plan = Vec::with_capacity(ids.len());
+        for track in self.tracks() {
+            let first = plan.len();
+            for clip in track
+                .clips()
+                .iter()
+                .filter(|clip| selected.contains(&clip.id()))
+            {
+                let end = clip
+                    .start()
+                    .checked_add(clip.duration())
+                    .ok_or(Invalid("bounce source interval overflows"))?;
+                let label = if clip.name() == crate::clip_name::DEFAULT_AUDIO_CLIP_NAME {
+                    track.name()
+                } else {
+                    clip.name()
+                };
+                plan.push((
+                    BounceTrack {
+                        source: crate::BounceSource::Arrangement,
+                        track: track.id(),
+                        start: clip.start(),
+                        end,
+                        clips: vec![clip.id()],
+                    },
+                    label,
+                ));
+            }
+            if plan.len() != first {
+                self.validate_bounce_incoming_routing(|candidate| candidate == track.id())?;
+            }
+        }
+        if plan.len() != ids.len() {
+            return Err(Invalid("audio clip no longer exists in arrangement"));
+        }
+        Ok(plan)
+    }
+
     /// Validate captured intent before rendering. No file or history mutation.
     pub fn plan_arrangement_bounce(
         &self,

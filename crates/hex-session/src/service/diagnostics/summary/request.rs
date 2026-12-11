@@ -678,6 +678,13 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("bounce_arrangement"; ["project_generation" => project_generation, "revision" => revision, "in_place" => in_place, "adoption" => adoption]; omitted="target,control")
         }
+        Request::CollectBouncedSamples {
+            project_generation,
+            revision,
+            ..
+        } => {
+            describe!("collect_bounced_samples"; ["project_generation" => project_generation, "revision" => revision]; omitted="clips,directory,control")
+        }
         Request::ConvertClip {
             project_generation,
             revision,

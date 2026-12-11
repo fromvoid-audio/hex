@@ -2736,7 +2736,6 @@ version = "0.1.3"
 dependencies = [
  "hex-pcm",
  "rustix 1.1.5",
- "tempfile",
 ]
 
 [[package]]

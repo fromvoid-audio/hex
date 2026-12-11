@@ -139,7 +139,7 @@ impl Project {
             )?;
             let mut clip = Clip {
                 active: true,
-                name: "clip".into(),
+                name: crate::clip_name::DEFAULT_AUDIO_CLIP_NAME.into(),
                 flavor: crate::ClipFlavor::default(),
                 id: ClipId(0),
                 asset,

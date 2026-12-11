@@ -1,6 +1,9 @@
 //! Clip labels are canonical metadata, independent of source and placement.
 use crate::{ClipId, Created, Invalid, Project, SessionCellContent};
 
+/// Placeholder persisted for an Arrangement audio clip without an authored label.
+pub(crate) const DEFAULT_AUDIO_CLIP_NAME: &str = "clip";
+
 impl Project {
     pub fn clip_name(&self, id: ClipId) -> Option<&str> {
         self.clip(id)

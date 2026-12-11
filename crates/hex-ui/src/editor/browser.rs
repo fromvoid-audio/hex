@@ -292,6 +292,7 @@ pub(super) struct BrowserState {
     places_save_in_flight: bool,
     folder_bookmark_pending: bool,
     file_transfer_pending: bool,
+    pub(in crate::editor) collecting_samples: bool,
     pending_places_save: Option<BrowserPlaces>,
     /// Latest failure from a save that a queued save followed; reported when
     /// the save chain ends so a later success cannot hide it.
@@ -403,6 +404,7 @@ impl BrowserState {
             places_save_in_flight: false,
             folder_bookmark_pending: false,
             file_transfer_pending: false,
+            collecting_samples: false,
             pending_places_save: None,
             unreported_places_save_error: None,
             places_status: None,
