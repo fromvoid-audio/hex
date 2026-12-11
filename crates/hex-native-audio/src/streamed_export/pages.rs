@@ -205,28 +205,16 @@ impl VerifiedPages {
                 }
                 return Ok(window.frames);
             }
-            // When the pool has spare slots, batch missing keys so multi-page
-            // chunks do not stall one page per park cycle. When tight, admit
-            // one missing page at a time so pumping returns evicted buffers.
-            if capacity >= self.keys.len().saturating_add(2) {
-                let mut requested = false;
-                for key in &self.keys {
-                    if runtime.page(key.source, key.page_index).is_none() {
-                        runtime.request_page(key.source, key.page_index);
-                        requested = true;
-                    }
-                }
-                if requested {
-                    runtime.wake_worker();
-                }
-            } else if let Some(key) = self
-                .keys
-                .iter()
-                .find(|key| runtime.page(key.source, key.page_index).is_none())
-            {
-                runtime.request_page(key.source, key.page_index);
-                runtime.wake_worker();
+            // Pin any pages just installed by `pump_ready` before reclaiming
+            // unpinned cache victims for the remaining missing keys.
+            for key in &self.keys {
+                runtime.pin_pages(std::slice::from_ref(key));
             }
+            // Batch missing keys strictly within the worker's available pool
+            // buffers, reclaiming unpinned cache victims as needed so full
+            // caches and tight pools never trigger `CapacityExhausted`.
+            runtime.request_pages_bounded(&self.keys);
+            runtime.wake_worker();
             if Instant::now() >= deadline {
                 return Err(ExportError::Media(
                     "media pages timed out; check the source disk and retry".into(),

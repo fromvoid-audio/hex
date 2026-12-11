@@ -134,32 +134,113 @@ impl Endpoint {
         }
     }
 
+    fn committed_buffers(&self) -> usize {
+        self.cache_count
+            .saturating_add(self.held_returns.len())
+            .saturating_add(self.pending_count)
+    }
+
+    fn drain_ready_pure_prefetches(&mut self) {
+        let mut released = false;
+        while let Ok(ready) = self.ready_rx.peek() {
+            let Some(prefetched) = ready.key else {
+                break;
+            };
+            if !self.is_pure_pending_prefetch(prefetched) {
+                break;
+            }
+            let Ok(page) = self.ready_rx.pop() else {
+                break;
+            };
+            // Return already decoded speculative pages before the worker
+            // observes a different demand for the reserved turnover buffer.
+            self.pending_remove(prefetched);
+            self.return_buffer(page);
+            released = true;
+        }
+        if released {
+            self.flush_held_returns();
+        }
+    }
+
+    /// Queue missing pages from `keys` without exceeding the worker's available
+    /// page-pool buffers. Already-cached keys are skipped, and already-pending
+    /// keys (such as speculative prefetches) are promoted to direct demand in
+    /// place at zero buffer cost. When all pool buffers are committed, unpinned
+    /// LRU cache victims are returned to the worker before queuing each missing
+    /// demand; queuing stops once no unpinned victim or queue slot remains so
+    /// the worker never hits `CapacityExhausted`.
+    pub fn request_pages_bounded(&mut self, keys: &[crate::PageKey]) -> bool {
+        self.flush_held_returns();
+        // Promote already-pending keys first so speculative prefetches needed
+        // by this chunk are kept instead of being drained as unused lookahead.
+        for &page_key in keys {
+            let key = ResourcePageKey::from(page_key);
+            if self.cache_lookup(key).is_none() && self.pending_slot_index(key).is_some() {
+                let _ = self.queue_request_with(
+                    key,
+                    PendingEntry {
+                        key,
+                        flags: PENDING_FLAG_DIRECT_DEMAND,
+                        readiness_mask: 0,
+                    },
+                );
+            }
+        }
+        let pool_buffers = self.max_cached_pages.saturating_add(1);
+        let mut requested = false;
+        for &page_key in keys {
+            let key = ResourcePageKey::from(page_key);
+            if self.cache_lookup(key).is_some() || self.pending_slot_index(key).is_some() {
+                continue;
+            }
+            if self.source_keys.binary_search(&key.source).is_err() {
+                self.rejected_requests = self.rejected_requests.saturating_add(1);
+                continue;
+            }
+            if self.request_tx.slots() == 0 || self.pending_count >= self.pending.len() {
+                break;
+            }
+            if !self.prefetch_keys.is_empty() {
+                self.drain_ready_pure_prefetches();
+            }
+            while self.committed_buffers() >= pool_buffers {
+                if !self.held_returns.is_empty() || self.return_tx.slots() == 0 {
+                    break;
+                }
+                let Some(victim) = self.unpinned_victim() else {
+                    break;
+                };
+                let Some((page, _)) = self.cache_remove(victim) else {
+                    break;
+                };
+                self.return_buffer(page);
+                self.flush_held_returns();
+            }
+            if self.committed_buffers() >= pool_buffers {
+                break;
+            }
+            if self.queue_request_with(
+                key,
+                PendingEntry {
+                    key,
+                    flags: PENDING_FLAG_DIRECT_DEMAND,
+                    readiness_mask: 0,
+                },
+            ) {
+                requested = true;
+            }
+        }
+        requested
+    }
+
     pub(super) fn queue_demand_inner(&mut self, key: ResourcePageKey, direct: bool, mask: u8) {
         if !self.prefetch_keys.is_empty()
             && self.source_keys.binary_search(&key.source).is_ok()
             && self.cache_lookup(key).is_none()
             && !self.is_pending_prefetch(key)
         {
-            let mut released = false;
-            while let Ok(ready) = self.ready_rx.peek() {
-                let Some(prefetched) = ready.key else {
-                    break;
-                };
-                if !self.is_pure_pending_prefetch(prefetched) {
-                    break;
-                }
-                let Ok(page) = self.ready_rx.pop() else {
-                    break;
-                };
-                // Return already decoded speculative pages before the worker
-                // observes a different demand for the reserved turnover buffer.
-                self.pending_remove(prefetched);
-                self.return_buffer(page);
-                released = true;
-            }
-            if released {
-                self.flush_held_returns();
-            }
+            self.drain_ready_pure_prefetches();
         }
         self.queue_request_with(
             key,
@@ -276,11 +357,7 @@ impl Endpoint {
             return;
         }
         let pool_buffers = self.max_cached_pages.saturating_add(1);
-        let committed_buffers = self
-            .cache_count
-            .saturating_add(self.held_returns.len())
-            .saturating_add(self.pending_count);
-        if committed_buffers >= pool_buffers {
+        if self.committed_buffers() >= pool_buffers {
             // The first speculative prefetch always uses the reserved turnover
             // buffer without evicting. Additional concurrent sources in a full
             // cache may reclaim one dead unpinned non-reading page if return_tx

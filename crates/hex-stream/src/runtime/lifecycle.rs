@@ -575,6 +575,12 @@ impl StreamRuntime {
             .is_some_and(|pages| pages.pin_pages(keys))
     }
 
+    pub fn request_pages_bounded(&mut self, keys: &[crate::PageKey]) -> bool {
+        self.pages
+            .as_mut()
+            .is_some_and(|pages| pages.request_pages_bounded(keys))
+    }
+
     pub fn unpin_all(&mut self) {
         if let Some(pages) = self.pages.as_mut() {
             pages.unpin_all();

@@ -171,6 +171,10 @@ impl StreamCallbackPages {
         self.endpoint.pin_pages(keys)
     }
 
+    pub fn request_pages_bounded(&mut self, keys: &[crate::PageKey]) -> bool {
+        self.endpoint.request_pages_bounded(keys)
+    }
+
     pub fn unpin_all(&mut self) {
         self.endpoint.unpin_all();
     }
