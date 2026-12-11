@@ -139,7 +139,7 @@ fn has_sidechains(project: &Project) -> bool {
 }
 
 /// Strictly sorted unified feature table covering all post-schema-63 capabilities
-/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`, currently `64..=144`).
+/// (`SINC_V2_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
 pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
     SchemaFeature::legacy(
         "adsr_modulator",
@@ -164,6 +164,25 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::ARRANGEMENT_STEPS_SCHEMA_VERSION,
         "older schema cannot save arrangement steps modulation",
         crate::schema::device_modulation::contains_arrangement_steps,
+    ),
+    SchemaFeature::manifest(
+        "asset_fingerprints",
+        crate::ASSET_FINGERPRINT_SCHEMA_VERSION,
+        "older schema cannot save audio source fingerprints",
+        |project| {
+            project
+                .assets()
+                .any(|asset| asset.source_fingerprint().is_some())
+        },
+        ManifestGate::Dto {
+            refusal: "schemas before 148 cannot carry audio source fingerprints",
+            present: |project| {
+                project
+                    .assets
+                    .iter()
+                    .any(|asset| asset.has_source_fingerprint())
+            },
+        },
     ),
     SchemaFeature::manifest(
         "audio_clip_loop_lead_in",

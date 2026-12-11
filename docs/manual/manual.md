@@ -243,7 +243,7 @@ if audio files moved since a project was saved, hex opens the **missing files** 
 
 - **locate…**: pick one moved file; siblings from the same original folder at matching relative paths resolve automatically.
 - **locate project folder…**: choose a moved project folder to match saved paths beneath it, including older bounces kept in separate subfolders.
-- **search folders…**: recursively scan chosen folders for matching file name, sample length, and sample rate (cancellable anytime). mismatched files are flagged and never substituted silently.
+- **search folders…**: recursively scan chosen folders. where saved, an exact audio-file fingerprint can find a renamed copy. older files use the saved name, length, and sample rate. use **audition** to compare candidates before choosing. save as adds fingerprints for readable sources within the save’s fingerprint budget.
 - **relink all found**: matches missing files against folders already indexed in the browser's sample library when a unique match exists (ambiguous multi-matches let you choose).
 - **open with missing offline**: opens the project immediately with missing arrangement clips playing silence and a **missing files: n** status pill. click the pill later to relink in a single undoable edit. note: missing sampler/device samples or session-clip files must still be located before opening.
 - hex only reads your media files; it never renames, moves, or deletes them during relinking.

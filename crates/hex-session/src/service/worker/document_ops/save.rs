@@ -386,6 +386,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     &handle.path,
                     Some(handle),
                     ctx.worker.doc.recovery.as_deref(),
+                    (consent || handle.token.supports_asset_fingerprints())
+                        .then_some(&save_cancellation),
                 )
             });
             match image {

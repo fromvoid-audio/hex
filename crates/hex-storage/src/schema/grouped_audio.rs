@@ -130,6 +130,7 @@ pub(super) fn isolated_root(
         .ok_or(StorageError::Invalid("retained audio media missing"))?;
     let asset = hex_project::AssetSnapshot {
         original_source: source.original_source(),
+        source_fingerprint: None,
         id: source.id().value(),
         path: source.path().into(),
         source_sample_rate: source.source_sample_rate(),

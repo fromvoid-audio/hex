@@ -174,6 +174,22 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn play_relink_candidate(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.play_browser_audio(BrowserPlaybackSource::File(path), 0.0, cx);
+    }
+
+    pub(in crate::editor) fn relink_candidate_playing(&self, path: &std::path::Path) -> bool {
+        self.browser.playback_path.as_deref() == Some(path)
+            && matches!(
+                self.browser.playback_phase,
+                Phase::Preparing | Phase::Playing
+            )
+    }
+
     pub(super) fn play_browser_sample(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.play_browser_sample_from(path, 0.0, cx);
     }

@@ -3,7 +3,7 @@
 //! keeps its original media owners, identities, and history.
 
 use super::{DocumentHandle, RequestCancellation, SaveCurrentCommit, recovery, save_document_as};
-use hex_project::Project;
+use hex_project::{AssetFingerprint, Project};
 use hex_storage::project_folder::{self, Destination, SAMPLES};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -81,7 +81,13 @@ pub(super) fn publish_as(
     let destination = Destination::prepare(path, replace_existing).map_err(display)?;
     match destination {
         Destination::File(path) => {
-            let image = Image::for_document(project, &path, source_document, recovery_path)?;
+            let image = Image::for_document(
+                project,
+                &path,
+                source_document,
+                recovery_path,
+                Some(cancellation),
+            )?;
             image.collect(cancellation)?;
             let (mut handle, commit) = if replace_existing {
                 save_document_as(path, &image.project)?
@@ -95,7 +101,7 @@ pub(super) fn publish_as(
         }
         Destination::Folder(folder) => {
             let image = (|| {
-                let image = Image::new(project, Some(folder.root()), source_document, recovery_path)?;
+                let image = Image::new(project, Some(folder.root()), source_document, recovery_path, Some(cancellation))?;
                 image.collect_into_folder(&folder, cancellation)?;
                 Ok::<_, String>(image)
             })()
@@ -132,9 +138,16 @@ impl Image {
         path: &Path,
         source_document: Option<&DocumentHandle>,
         recovery_path: Option<&Path>,
+        fingerprint_cancel: Option<&RequestCancellation>,
     ) -> Result<Self, String> {
         let root = project_folder::root_for_document(path).map_err(display)?;
-        Self::new(project, root, source_document, recovery_path)
+        Self::new(
+            project,
+            root,
+            source_document,
+            recovery_path,
+            fingerprint_cancel,
+        )
     }
 
     fn new(
@@ -142,6 +155,7 @@ impl Image {
         root: Option<&Path>,
         source_document: Option<&DocumentHandle>,
         recovery_path: Option<&Path>,
+        fingerprint_cancel: Option<&RequestCancellation>,
     ) -> Result<Self, String> {
         let mut samples = Vec::new();
         let mut relocated_media = source_document
@@ -149,6 +163,8 @@ impl Image {
             .unwrap_or_default();
         let mut generated = GeneratedRoots::new(recovery_path);
         let mut paths = Vec::new();
+        let mut fingerprints = Vec::new();
+        let mut fingerprint_budget = fingerprint_cancel.map(FingerprintBudget::new);
         if let (Some(document), Some(new_root)) = (source_document, root)
             && let (Some(old_root), Some(identity)) =
                 (document.path.parent(), document.root_identity.as_ref())
@@ -190,6 +206,13 @@ impl Image {
                     hex_storage::text::verbatim(source.display())
                 ));
             }
+            if !project.asset_offline(asset.id())
+                && let Some(budget) = &mut fingerprint_budget
+                && let Some(fingerprint) = budget.for_file(source)
+                && asset.source_fingerprint() != Some(fingerprint)
+            {
+                fingerprints.push((asset.id(), fingerprint));
+            }
             if let Some(root) = root {
                 if let Some(relative) = generated.relative(source)? {
                     let path = Path::new(SAMPLES).join(&relative);
@@ -215,6 +238,15 @@ impl Image {
             Arc::new(
                 Arc::unwrap_or_clone(project)
                     .with_asset_paths(paths)
+                    .map_err(display)?,
+            )
+        };
+        let project = if fingerprints.is_empty() {
+            project
+        } else {
+            Arc::new(
+                Arc::unwrap_or_clone(project)
+                    .with_asset_fingerprints(fingerprints)
                     .map_err(display)?,
             )
         };
@@ -267,6 +299,41 @@ impl Image {
             return Err("project save cancelled".into());
         }
         Ok(())
+    }
+}
+
+/// Fingerprinting is optional recovery metadata. Bound additional save reads
+/// to four GiB total and hash each source only once per save.
+struct FingerprintBudget<'a> {
+    remaining: u64,
+    observed: BTreeMap<PathBuf, Option<AssetFingerprint>>,
+    cancellation: &'a RequestCancellation,
+}
+
+impl<'a> FingerprintBudget<'a> {
+    fn new(cancellation: &'a RequestCancellation) -> Self {
+        Self {
+            remaining: AssetFingerprint::MAX_BYTE_LEN,
+            observed: BTreeMap::new(),
+            cancellation,
+        }
+    }
+
+    fn for_file(&mut self, path: &Path) -> Option<AssetFingerprint> {
+        if self.cancellation.is_cancelled() || self.remaining == 0 {
+            return None;
+        }
+        *self.observed.entry(path.to_path_buf()).or_insert_with(|| {
+            let metadata = std::fs::metadata(path).ok()?;
+            if !metadata.is_file() || metadata.len() > self.remaining {
+                return None;
+            }
+            self.remaining -= metadata.len();
+            hex_media::source_file_fingerprint(path, metadata.len(), || {
+                self.cancellation.is_cancelled()
+            })
+            .ok()
+        })
     }
 }
 

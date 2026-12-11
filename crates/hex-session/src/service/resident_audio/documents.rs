@@ -639,12 +639,16 @@ pub(in crate::service) fn decode_relinks(
         }
         let capacity = usize::try_from(remaining)
             .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
-        let conversion = session
+        let metadata = session
             .project()
             .asset(asset)
-            .ok_or(SessionError::Invalid("relinked media no longer exists"))?
-            .conversion_version();
+            .ok_or(SessionError::Invalid("relinked media no longer exists"))?;
+        let conversion = metadata.conversion_version();
         let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
+        crate::service::missing_media::verify_relink_fingerprint(metadata, &path, || {
+            session.shutdown.load(Ordering::Acquire)
+        })
+        .map_err(SessionError::NativeAudio)?;
         let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
             path,
             capacity,

@@ -497,6 +497,7 @@ impl DocumentV13 {
                 .into_iter()
                 .map(|asset| AssetSnapshot {
                     original_source: None,
+                    source_fingerprint: None,
                     id: asset.id,
                     path: asset.path.into(),
                     source_sample_rate: asset.source_sample_rate,

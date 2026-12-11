@@ -66,6 +66,7 @@ fn fixture_with_companion(
     snapshot.next_id += 1;
     snapshot.assets.push(AssetSnapshot {
         original_source: None,
+        source_fingerprint: None,
         id: asset,
         path: "memory/stateful-mixed.wav".into(),
         source_sample_rate: RATE,

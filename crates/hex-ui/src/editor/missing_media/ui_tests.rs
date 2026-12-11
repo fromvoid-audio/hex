@@ -268,7 +268,26 @@ fn sample_catalog_matches_are_offered_then_relinked_all_at_once(cx: &mut TestApp
     });
     gate.release();
     visual.run_until_parked();
+    let snare_row = editor.read_with(&visual, |view, _| {
+        view.settings
+            .missing_media
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .position(|row| row.media.file_name() == "snare.wav")
+            .unwrap()
+    });
+    let audition_id: &'static str =
+        Box::leak(format!("missing-media-audition-{snare_row}-0").into_boxed_str());
+    let audition = visual.debug_bounds(audition_id).unwrap();
+    visual.simulate_click(audition.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.settings.missing_media.as_ref().unwrap().note.as_deref(),
+            Some("sample audition unavailable on the current audio output"),
+        );
         assert_eq!(view.sample_catalog_snapshot().1, CatalogCoverage::Complete);
         let panel = view.settings.missing_media.as_ref().unwrap();
         assert_eq!(

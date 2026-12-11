@@ -369,6 +369,7 @@ impl DocumentV10 {
                 .into_iter()
                 .map(|a| AssetSnapshot {
                     original_source: None,
+                    source_fingerprint: None,
                     id: a.id,
                     path: a.path.into(),
                     source_sample_rate: a.source_sample_rate,
@@ -542,6 +543,7 @@ impl DocumentV9 {
                 .into_iter()
                 .map(|a| AssetSnapshot {
                     original_source: None,
+                    source_fingerprint: None,
                     id: a.id,
                     path: a.path.into(),
                     source_sample_rate: a.source_sample_rate,

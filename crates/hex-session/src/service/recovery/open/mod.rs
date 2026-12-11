@@ -124,12 +124,21 @@ pub(in crate::service) fn open_source_with_file_backing(
     let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
         || !relinks.is_empty();
     if !relinks.is_empty() {
-        if relinks.keys().any(|id| project.asset(*id).is_none()) {
-            return Err("relink refers to an unknown asset".into());
-        }
         let paths = relinks
             .iter()
-            .map(|(&id, path)| absolute_document_path(path).map(|path| (id, path)))
+            .map(|(&id, path)| {
+                let asset = project
+                    .asset(id)
+                    .ok_or("relink refers to an unknown asset")?;
+                let path = absolute_document_path(path)?;
+                missing_media::verify_relink_fingerprint(asset, &path, || {
+                    options.progress.map_or_else(
+                        || current.shutdown.load(std::sync::atomic::Ordering::Relaxed),
+                        |guard| guard.is_cancelled(&current.shutdown),
+                    )
+                })?;
+                Ok::<_, String>((id, path))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         project = project.with_asset_paths(paths).map_err(|e| e.to_string())?;
     }

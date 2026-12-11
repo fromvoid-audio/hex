@@ -394,6 +394,7 @@ pub(super) fn isolated_single_clip_project(
         ))?;
         assets.push(hex_project::AssetSnapshot {
             original_source: asset.original_source(),
+            source_fingerprint: asset.source_fingerprint(),
             id: asset.id().value(),
             path: asset.path().to_path_buf(),
             source_sample_rate: asset.source_sample_rate(),

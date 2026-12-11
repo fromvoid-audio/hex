@@ -190,6 +190,7 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
         next_id: 3 + MAX_CLIPS as u64,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: "Samples/One.WAV".into(),
             source_sample_rate: 48_000,
@@ -319,6 +320,7 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
         next_id: u64::MAX,
         assets: vec![AssetSnapshot {
             original_source: None,
+            source_fingerprint: None,
             id: 1,
             path: "Samples/One.WAV".into(),
             source_sample_rate: 48_000,

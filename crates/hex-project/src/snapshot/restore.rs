@@ -305,6 +305,7 @@ impl Project {
                 id,
                 Asset {
                     original_source: asset.original_source,
+                    source_fingerprint: asset.source_fingerprint,
                     id,
                     path: asset.path,
                     source_sample_rate: asset.source_sample_rate,

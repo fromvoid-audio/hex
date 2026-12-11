@@ -477,8 +477,29 @@ struct OriginalSourceDto {
     content_digest: [u8; 32],
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceFingerprintDto {
+    byte_len: u64,
+    sha256: [u8; 32],
+}
+
+impl SourceFingerprintDto {
+    fn into_model(self) -> Result<hex_project::AssetFingerprint, StorageError> {
+        hex_project::AssetFingerprint::new(self.byte_len, self.sha256).map_err(invalid)
+    }
+}
+
+fn read_source_fingerprint<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<SourceFingerprintDto>, D::Error> {
+    SourceFingerprintDto::deserialize(deserializer).map(Some)
+}
+
 #[derive(Serialize)]
 pub(in super::super) struct AssetSer<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_fingerprint: Option<SourceFingerprintDto>,
     original_source: Option<OriginalSourceDto>,
     id: u64,
     path: &'a str,
@@ -491,6 +512,8 @@ pub(in super::super) struct AssetSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct AssetDe<'a> {
+    #[serde(default, deserialize_with = "read_source_fingerprint")]
+    source_fingerprint: Option<SourceFingerprintDto>,
     #[serde(deserialize_with = "required_option")]
     original_source: Option<OriginalSourceDto>,
     id: u64,
@@ -508,6 +531,12 @@ impl<'a> AssetSer<'a> {
             "project path is not utf-8; refusing lossy serialization",
         ))?;
         Ok(Self {
+            source_fingerprint: asset
+                .source_fingerprint()
+                .map(|value| SourceFingerprintDto {
+                    byte_len: value.byte_len(),
+                    sha256: value.sha256(),
+                }),
             original_source: asset.original_source().map(|s| OriginalSourceDto {
                 law_version: s.law_version(),
                 content_digest: s.content_digest(),
@@ -523,6 +552,10 @@ impl<'a> AssetSer<'a> {
 }
 
 impl AssetDe<'_> {
+    pub(in super::super::super) fn has_source_fingerprint(&self) -> bool {
+        self.source_fingerprint.is_some()
+    }
+
     pub(in super::super) fn into_snapshot(self) -> Result<AssetSnapshot, StorageError> {
         let original_source = self
             .original_source
@@ -530,6 +563,10 @@ impl AssetDe<'_> {
             .transpose()?;
         Ok(AssetSnapshot {
             original_source,
+            source_fingerprint: self
+                .source_fingerprint
+                .map(SourceFingerprintDto::into_model)
+                .transpose()?,
             id: self.id,
             path: PathBuf::from(self.path.into_owned()),
             source_sample_rate: self.source_sample_rate,

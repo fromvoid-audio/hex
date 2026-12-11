@@ -7,11 +7,10 @@
 //! path still decodes and verifies every file; this module only pre-screens.
 //!
 //! Matching rules and limits:
-//! - candidates are matched by file name (ASCII case-insensitive), then by the
-//!   audio header's source frame count and sample rate against saved asset
-//!   metadata. Ordinary assets store no content fingerprint, so two different
-//!   files with equal name, length and rate are indistinguishable here.
-//!   Device-original assets carry a content digest that the open path verifies.
+//! - saved project paths take priority when locating a project folder. General
+//!   search matches unverified historical assets by name and audio dimensions;
+//!   saved whole-file fingerprints can also identify renamed files.
+//! - device-original assets additionally carry the PCM digest verified on open.
 //! - compressed WAV timing uses the declared audio frames. An unreadable or
 //!   unsupported header stays unverified. Opening validates the full payload.
 //! - folder search is bounded by entry count, depth and candidates per item,
@@ -19,7 +18,7 @@
 //!   unreadable entries instead of failing, and stops promptly when cancelled.
 use super::ProjectSource;
 use super::recovery::read_source;
-use hex_project::{AssetId, Project};
+use hex_project::{AssetFingerprint, AssetId, Project};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::{Component, Path, PathBuf},
@@ -40,6 +39,7 @@ pub struct MissingMedia {
     pub expected_path: PathBuf,
     /// Saved folder-relative path, including any legacy generated-media directories.
     pub project_relative_path: Option<PathBuf>,
+    pub source_fingerprint: Option<AssetFingerprint>,
     pub source_frames: u64,
     pub source_sample_rate: u32,
     /// Device-owned original whose saved content digest the open path verifies.
@@ -149,6 +149,7 @@ pub(super) fn report_for(project: &Project, base: &Path) -> Result<Vec<MissingMe
                 asset: asset.id(),
                 expected_path: path,
                 project_relative_path: project_relative_path(asset.path(), Some(base)),
+                source_fingerprint: asset.source_fingerprint(),
                 source_frames: asset.source_frames(),
                 source_sample_rate: asset.source_sample_rate(),
                 device_original: asset.original_source().is_some(),
@@ -188,6 +189,7 @@ pub fn offline_media_report(project: &Project, base: Option<&Path>) -> Vec<Missi
             _ => asset.path().to_path_buf(),
         },
         project_relative_path: project_relative_path(asset.path(), base),
+        source_fingerprint: asset.source_fingerprint(),
         source_frames: asset.source_frames(),
         source_sample_rate: asset.source_sample_rate(),
         device_original: asset.original_source().is_some(),
@@ -347,7 +349,100 @@ fn record_device_usages(
 
 /// Compares a candidate's audio header with the saved asset metadata.
 pub fn check_candidate(missing: &MissingMedia, path: &Path) -> CandidateFit {
-    match_candidate_header(missing, read_candidate_header(path))
+    check_candidate_with_cancel(missing, path, &AtomicBool::new(false))
+}
+
+pub fn check_candidate_with_cancel(
+    missing: &MissingMedia,
+    path: &Path,
+    cancel: &AtomicBool,
+) -> CandidateFit {
+    FingerprintChecks::new(cancel).matches(missing, path, read_candidate_header(path), &mut None)
+}
+
+/// Verify the candidate again at open/relink admission. The UI's search result
+/// is advisory and the file may have changed since that check.
+pub(super) fn verify_relink_fingerprint(
+    asset: &hex_project::Asset,
+    path: &Path,
+    cancelled: impl FnMut() -> bool,
+) -> Result<(), String> {
+    let Some(expected) = asset.source_fingerprint() else {
+        return Ok(());
+    };
+    let actual = hex_media::source_file_fingerprint(path, expected.byte_len(), cancelled).map_err(
+        |error| {
+            format!(
+                "could not verify media {} · {error}",
+                hex_storage::text::verbatim(path.display())
+            )
+        },
+    )?;
+    if actual != expected {
+        return Err(format!(
+            "media content differs from saved audio · {}",
+            hex_storage::text::verbatim(path.display())
+        ));
+    }
+    Ok(())
+}
+
+const MAX_SEARCH_FINGERPRINT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+struct FingerprintChecks<'a> {
+    remaining: u64,
+    cancel: &'a AtomicBool,
+    limited: bool,
+}
+
+impl<'a> FingerprintChecks<'a> {
+    fn new(cancel: &'a AtomicBool) -> Self {
+        Self {
+            remaining: MAX_SEARCH_FINGERPRINT_BYTES,
+            cancel,
+            limited: false,
+        }
+    }
+
+    fn matches(
+        &mut self,
+        missing: &MissingMedia,
+        path: &Path,
+        header: Result<(u32, u64), CandidateFit>,
+        observed: &mut Option<Result<AssetFingerprint, CandidateFit>>,
+    ) -> CandidateFit {
+        let fit = match_candidate_header(missing, header);
+        let Some(expected) = missing.source_fingerprint else {
+            return fit;
+        };
+        if fit != CandidateFit::Matches {
+            return fit;
+        }
+        let bytes = match std::fs::metadata(path) {
+            Ok(metadata) => metadata.len(),
+            Err(error) => return CandidateFit::Unusable(error.to_string()),
+        };
+        if bytes != expected.byte_len() {
+            return CandidateFit::Mismatch("different file size from saved audio".into());
+        }
+        match observed.get_or_insert_with(|| self.read(path, bytes)) {
+            Ok(actual) if *actual == expected => CandidateFit::Matches,
+            Ok(_) => CandidateFit::Mismatch("different content from saved audio".into()),
+            Err(fit) => fit.clone(),
+        }
+    }
+
+    fn read(&mut self, path: &Path, bytes: u64) -> Result<AssetFingerprint, CandidateFit> {
+        if bytes > self.remaining {
+            self.limited = true;
+            return Err(CandidateFit::Unverified(
+                "fingerprint search limit reached".into(),
+            ));
+        }
+        self.remaining -= bytes;
+        hex_media::source_file_fingerprint(path, bytes, || self.cancel.load(Ordering::Relaxed))
+            .map_err(candidate_header_error)
+    }
 }
 
 fn read_candidate_header(path: &Path) -> Result<(u32, u64), CandidateFit> {
@@ -487,6 +582,9 @@ pub struct SearchOutcome {
     pub candidates: BTreeMap<AssetId, Vec<(PathBuf, CandidateFit)>>,
     /// Another name-matched candidate was omitted at the per-asset limit.
     pub truncated_candidates: BTreeSet<AssetId>,
+    /// A legacy row shares a dimension-only candidate with another saved path.
+    pub shared_candidates: BTreeSet<AssetId>,
+    pub fingerprint_limited: bool,
     pub scanned: usize,
     /// Directories or entries that could not be read and were skipped.
     pub unreadable: usize,
@@ -499,8 +597,10 @@ impl SearchOutcome {
     /// The single matching candidate after the search reached its end within the limits.
     pub fn unique_match(&self, asset: AssetId) -> Option<&Path> {
         if self.stopped.is_some()
+            || self.fingerprint_limited
             || self.depth_skipped > 0
             || self.truncated_candidates.contains(&asset)
+            || self.shared_candidates.contains(&asset)
         {
             return None;
         }
@@ -511,6 +611,33 @@ impl SearchOutcome {
             .filter(|(_, fit)| *fit == CandidateFit::Matches);
         let (path, _) = matches.next()?;
         matches.next().is_none().then_some(path.as_path())
+    }
+    fn block_shared_candidates(&mut self, missing: &[MissingMedia]) {
+        let mut by_path = BTreeMap::<&Path, Vec<&MissingMedia>>::new();
+        for row in missing {
+            for (path, _) in self
+                .candidates
+                .get(&row.asset)
+                .into_iter()
+                .flatten()
+                .filter(|(_, fit)| *fit == CandidateFit::Matches)
+            {
+                by_path.entry(path).or_default().push(row);
+            }
+        }
+        for rows in by_path.values() {
+            if let Some(first) = rows.first()
+                && rows
+                    .iter()
+                    .any(|row| row.expected_path != first.expected_path)
+            {
+                self.shared_candidates.extend(
+                    rows.iter()
+                        .filter(|row| row.source_fingerprint.is_none())
+                        .map(|row| row.asset),
+                );
+            }
+        }
     }
 }
 
@@ -523,6 +650,7 @@ pub fn locate_project_folder(
     progress: &AtomicUsize,
 ) -> SearchOutcome {
     let mut outcome = SearchOutcome::default();
+    let mut fingerprints = FingerprintChecks::new(cancel);
     let Ok(canonical_root) = root.canonicalize() else {
         outcome.unreadable = 1;
         return outcome;
@@ -547,13 +675,19 @@ pub fn locate_project_folder(
         let path = root.join(relative);
         match path.canonicalize() {
             Ok(canonical) if canonical.starts_with(&canonical_root) => {
-                let fit = check_candidate(item, &path);
+                let fit =
+                    fingerprints.matches(item, &path, read_candidate_header(&path), &mut None);
+                if matches!(fit, CandidateFit::Unverified(_)) && item.source_fingerprint.is_some() {
+                    outcome.truncated_candidates.insert(item.asset);
+                }
                 outcome.candidates.insert(item.asset, vec![(path, fit)]);
             }
             Err(error) if path_is_absent(&error) => {}
             _ => outcome.unreadable += 1,
         }
     }
+    outcome.fingerprint_limited |= fingerprints.limited;
+    outcome.block_shared_candidates(missing);
     outcome
 }
 
@@ -573,16 +707,28 @@ pub fn search_folders(
         return outcome;
     }
     let mut wanted: HashMap<std::ffi::OsString, Vec<&MissingMedia>> = HashMap::new();
+    let mut wanted_lengths = HashSet::new();
+    let mut wanted_dimensions = HashSet::new();
+    let mut wanted_exact = HashMap::<AssetFingerprint, Vec<&MissingMedia>>::new();
+    let mut fingerprints = FingerprintChecks::new(cancel);
     for item in missing {
-        let Some(name) = item.expected_path.file_name() else {
-            continue;
-        };
-        wanted
-            .entry(name.to_ascii_lowercase())
-            .or_default()
-            .push(item);
+        if let Some(name) = item.expected_path.file_name() {
+            wanted
+                .entry(name.to_ascii_lowercase())
+                .or_default()
+                .push(item);
+        }
+        if let Some(fingerprint) = item.source_fingerprint {
+            wanted_lengths.insert(fingerprint.byte_len());
+            wanted_dimensions.insert((
+                fingerprint.byte_len(),
+                item.source_sample_rate,
+                item.source_frames,
+            ));
+            wanted_exact.entry(fingerprint).or_default().push(item);
+        }
     }
-    if wanted.is_empty() {
+    if wanted.is_empty() && wanted_lengths.is_empty() {
         return outcome;
     }
     enum DirectoryVisit {
@@ -664,22 +810,74 @@ pub fn search_folders(
                 }
                 continue;
             }
-            let name = entry.file_name().to_ascii_lowercase();
-            let Some(items) = wanted.get(&name) else {
+            if !kind.is_file() {
                 continue;
-            };
+            }
+            let name = entry.file_name().to_ascii_lowercase();
+            let by_name = wanted
+                .get(&name)
+                .into_iter()
+                .flatten()
+                .map(|item| (*item, true));
             let path = entry.path();
             let mut observed = None;
-            for item in items {
+            let mut observed_fingerprint = (!wanted_lengths.is_empty())
+                .then(|| std::fs::metadata(&path).ok().map(|metadata| metadata.len()))
+                .flatten()
+                .filter(|bytes| wanted_lengths.contains(bytes))
+                .and_then(|bytes| {
+                    let &(rate, frames) = observed
+                        .get_or_insert_with(|| read_candidate_header(&path))
+                        .as_ref()
+                        .ok()?;
+                    wanted_dimensions
+                        .contains(&(bytes, rate, frames))
+                        .then(|| fingerprints.read(&path, bytes))
+                });
+            let exact = observed_fingerprint
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .copied();
+            let renamed = exact
+                .as_ref()
+                .and_then(|actual| wanted_exact.get(actual))
+                .into_iter()
+                .flatten()
+                .filter(|item| {
+                    !item
+                        .expected_path
+                        .file_name()
+                        .is_some_and(|saved| saved.eq_ignore_ascii_case(&name))
+                })
+                .map(|item| (*item, false));
+            for (item, same_name) in by_name.chain(renamed) {
                 if cancel.load(Ordering::Relaxed) {
                     outcome.stopped = Some(SearchStop::Cancelled);
                     return outcome;
                 }
+                let header = observed.get_or_insert_with(|| read_candidate_header(&path));
+                let fit =
+                    fingerprints.matches(item, &path, header.clone(), &mut observed_fingerprint);
+                if matches!(fit, CandidateFit::Unverified(_)) && item.source_fingerprint.is_some() {
+                    outcome.truncated_candidates.insert(item.asset);
+                }
+                if !same_name && fit != CandidateFit::Matches {
+                    continue;
+                }
                 let list = outcome.candidates.entry(item.asset).or_default();
                 if list.len() < limits.max_candidates {
-                    let header = observed.get_or_insert_with(|| read_candidate_header(&path));
-                    list.push((path.clone(), match_candidate_header(item, header.clone())));
+                    list.push((path.clone(), fit));
                 } else {
+                    // In a folder with many lookalike names, retain an exact hit
+                    // in preference to a mismatch already occupying a row.
+                    if fit == CandidateFit::Matches
+                        && item.source_fingerprint.is_some()
+                        && let Some(slot) = list
+                            .iter_mut()
+                            .find(|(_, fit)| *fit != CandidateFit::Matches)
+                    {
+                        *slot = (path.clone(), fit);
+                    }
                     outcome.truncated_candidates.insert(item.asset);
                 }
             }
@@ -688,6 +886,8 @@ pub fn search_folders(
         subdirectories.sort();
         pending.extend(subdirectories);
     }
+    outcome.fingerprint_limited |= fingerprints.limited;
+    outcome.block_shared_candidates(missing);
     outcome
 }
 
@@ -705,6 +905,7 @@ pub fn check_candidate_lists(
     cancel: &AtomicBool,
 ) -> SearchOutcome {
     let mut outcome = SearchOutcome::default();
+    let mut fingerprints = FingerprintChecks::new(cancel);
     let mut headers = HashMap::new();
     for item in missing {
         if cancel.load(Ordering::Relaxed) {
@@ -745,7 +946,10 @@ pub fn check_candidate_lists(
             let header = headers
                 .entry(key)
                 .or_insert_with(|| read_candidate_header(path));
-            let fit = match_candidate_header(item, header.clone());
+            let fit = fingerprints.matches(item, path, header.clone(), &mut None);
+            if matches!(fit, CandidateFit::Unverified(_)) && item.source_fingerprint.is_some() {
+                outcome.truncated_candidates.insert(item.asset);
+            }
             if matches!(fit, CandidateFit::Unusable(_)) {
                 outcome.unreadable += 1;
             }
@@ -755,6 +959,8 @@ pub fn check_candidate_lists(
             outcome.candidates.insert(item.asset, checked);
         }
     }
+    outcome.fingerprint_limited |= fingerprints.limited;
+    outcome.block_shared_candidates(missing);
     outcome
 }
 

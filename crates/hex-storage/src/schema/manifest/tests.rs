@@ -2771,6 +2771,52 @@ fn schema146_processing_bypass_roundtrip_migration_and_downgrade_refusal() {
 }
 
 #[test]
+fn schema148_fingerprints_roundtrip_and_reject_downgrading_the_wire_field() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let hex_project::Created::Asset(asset) = editor
+        .execute(
+            hex_project::ClipCommand::AddAsset {
+                path: "samples/take.wav".into(),
+                sample_rate: 48_000,
+                frames: 10,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    editor
+        .execute(hex_project::TrackCommand::ToggleMainMono.into())
+        .unwrap();
+    let previous = crate::encode(editor.project()).unwrap();
+    let migrated = crate::decode(&previous).unwrap();
+    assert!(migrated.main_mono());
+    assert_eq!(migrated.asset(asset).unwrap().source_fingerprint(), None);
+
+    let fingerprint = hex_project::AssetFingerprint::new(64, [37; 32]).unwrap();
+    let project = migrated
+        .with_asset_fingerprints([(asset, fingerprint)])
+        .unwrap();
+    let bytes = crate::encode(&project).unwrap();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::ASSET_FINGERPRINT_SCHEMA_VERSION
+    );
+    assert_eq!(crate::decode(&bytes).unwrap(), project);
+    let mut malformed: Value = serde_json::from_slice(&bytes).unwrap();
+    malformed["project"]["assets"][0]["source_fingerprint"]["byte_len"] = serde_json::json!(0);
+    assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+
+    let mut downgraded: Value = serde_json::from_slice(&bytes).unwrap();
+    downgraded["version"] = serde_json::json!(crate::MAIN_MONO_SCHEMA_VERSION);
+    downgraded["capabilities"] = serde_json::json!(["main_mono"]);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+    downgraded["version"] = serde_json::json!(crate::ASSET_FINGERPRINT_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+}
+
+#[test]
 fn schema147_main_mono_roundtrip_migration_and_downgrade_refusal() {
     // Historical schema 146 fixture without main_mono migrates cleanly as stereo.
     let empty = Project::new(48_000).unwrap();

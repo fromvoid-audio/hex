@@ -94,6 +94,13 @@ impl FileToken {
         })
     }
 
+    /// The bound file's schema can store exact media fingerprints.
+    pub fn supports_asset_fingerprints(&self) -> bool {
+        self.0
+            .version
+            .is_some_and(|version| version >= crate::ASSET_FINGERPRINT_SCHEMA_VERSION)
+    }
+
     /// True when saving `project` writes a newer schema or requires capabilities
     /// absent from this file's saved format, for example adding sinc v2 media to
     /// a schema63 file or adding a new capability to a schema126 manifest.
