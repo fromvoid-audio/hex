@@ -202,10 +202,10 @@ def _render_bundle(root, destination, version, source, tools=None, *, require_cl
         output.mkdir()
         metadata = ["--metadata", "title:hex reference manual", "--metadata", f"subtitle:{version} · {source[:8]}",
                     "--metadata", f"version:{version}", "--metadata", "lang:en"]
-        run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart", "--to", "html5", "--standalone",
+        run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart+gfm_auto_identifiers", "--to", "html5", "--standalone",
              "--embed-resources", "--toc", "--toc-depth=2", "--number-sections", "--css", "style.css",
              *metadata, "--output", output / "hex-manual.html"], working)
-        run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart", "--to", "typst", "--standalone",
+        run([tools["pandoc"]["path"], "manual.md", "--from", "markdown+smart+gfm_auto_identifiers", "--to", "typst", "--standalone",
              "--template", "template.typ", *metadata, "--output", "manual.generated.typ"], working)
         run([tools["typst"]["path"], "compile", "--creation-timestamp", "0", "--ignore-system-fonts",
              "--font-path", stage / "assets/fonts/ioskeley-mono", "--root", stage,
