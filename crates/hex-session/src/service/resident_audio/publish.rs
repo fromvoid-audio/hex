@@ -176,36 +176,39 @@ impl Inputs<'_> {
         sink: &mut dyn WorkerAudioSink,
         context: hex_engine::AudioSourceContext,
         position: ArrangementEditPosition,
-    ) -> Result<ResidentPublicationAcceptance, SessionError> {
-        if !position.playing {
-            return self.publish_stopped_at_frame(snapshot, project, sink, context, position.frame);
-        }
-        let mut playback = playback_with_loop(snapshot, position.section_loop)?;
-        if !playback.request_live_restart() {
-            return Err(SessionError::Invalid(
-                "bounce in place has no live runtime to restart",
-            ));
-        }
-        let requires_preroll = snapshot.prepared.arrangement_seek_requires_preroll();
-        self.publish_tagged_playback(
-            snapshot,
-            project,
-            sink,
-            ResidentPublicationMetadata {
-                source_origin: crate::service::ResidentSourceOrigin::Unknown,
-                clip_preview: None,
-                context,
-                device_preview: None,
-                tuning_preview: None,
-                seek_request: None,
-                stopped_restore: false,
-                computer_keyboard_request: None,
-                gain_recording_track: None,
-                requires_preroll,
-            },
-            ResidentPublicationPolicy::ArrangementEdit,
-            playback,
-        )
+    ) -> Result<(), SessionError> {
+        let accepted = if !position.playing {
+            self.publish_stopped_at_frame(snapshot, project, sink, context, position.frame)?
+        } else {
+            let mut playback = playback_with_loop(snapshot, position.section_loop)?;
+            if !playback.request_live_restart() {
+                return Err(SessionError::Invalid(
+                    "bounce in place has no live runtime to restart",
+                ));
+            }
+            let requires_preroll = snapshot.prepared.arrangement_seek_requires_preroll();
+            self.publish_tagged_playback(
+                snapshot,
+                project,
+                sink,
+                ResidentPublicationMetadata {
+                    source_origin: crate::service::ResidentSourceOrigin::Unknown,
+                    clip_preview: None,
+                    context,
+                    device_preview: None,
+                    tuning_preview: None,
+                    seek_request: None,
+                    stopped_restore: false,
+                    computer_keyboard_request: None,
+                    gain_recording_track: None,
+                    requires_preroll,
+                },
+                ResidentPublicationPolicy::ArrangementEdit,
+                playback,
+            )?
+        };
+        sink.confirm_bounce_publication(context, accepted)
+            .map_err(SessionError::NativeAudio)
     }
     pub(in crate::service) fn publish_tagged_playback(
         &self,

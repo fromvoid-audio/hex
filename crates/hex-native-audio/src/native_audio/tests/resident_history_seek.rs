@@ -962,7 +962,7 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
             // reset cold to 16_000.
             let audible_at_cut = switched_audible.unwrap();
             assert!(
-                audible_at_cut < 16_000 && audible_at_cut >= 2_500,
+                (2_500..16_000).contains(&audible_at_cut),
                 "audible playhead must drain warm Section A tail through Main latency before 16_000 (got {audible_at_cut})"
             );
             // After 10 * 64 = 640 > 288 frames, audible playhead is cleanly in Section B.

@@ -3378,6 +3378,13 @@ impl WorkerAudioSink for ResidentSink {
         self.inner
             .confirm_section_edit_recovery(context, acceptance)
     }
+    fn confirm_bounce_publication(
+        &mut self,
+        context: AudioSourceContext,
+        acceptance: ResidentPublicationAcceptance,
+    ) -> Result<(), String> {
+        self.inner.confirm_bounce_publication(context, acceptance)
+    }
     fn section_edit_ready(
         &mut self,
     ) -> Option<Result<hex_session::service::ArrangementEditPosition, String>> {

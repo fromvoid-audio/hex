@@ -729,8 +729,8 @@ pub trait WorkerAudioSink: Send {
         Err("native arrangement edits are unavailable".into())
     }
     /// Callback-observed transport. None means the command prefix is pending.
-    /// A structural section edit can recover from a refused same-project
-    /// publication by fencing the exact runtime still installed on the output.
+    /// Section edits and bounce adoption can recover from a refused
+    /// same-project publication by fencing the exact installed runtime.
     fn begin_recoverable_section_edit(
         &mut self,
         context: AudioSourceContext,
@@ -740,6 +740,15 @@ pub trait WorkerAudioSink: Send {
     /// A recovered section edit must reach its callback terminal before commit.
     /// An ordinary section edit uses the existing publication contract.
     fn confirm_section_edit_recovery(
+        &mut self,
+        _context: AudioSourceContext,
+        _acceptance: ResidentPublicationAcceptance,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Confirm the exact playback revision before committing a baked
+    /// arrangement and its media or history. Offline publication is immediate.
+    fn confirm_bounce_publication(
         &mut self,
         _context: AudioSourceContext,
         _acceptance: ResidentPublicationAcceptance,

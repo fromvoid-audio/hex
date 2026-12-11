@@ -412,14 +412,11 @@ pub(in crate::service) fn prepare_import_playback(
     let position = fence
         .map(|source| {
             // Adoption fences after its render, so it keeps the bounded poll.
-            crate::service::stopped_arrangement::acquire_position(
+            crate::service::stopped_arrangement::acquire_recoverable_position(
                 sink,
                 source,
                 input.shutdown,
                 input.wake,
-                None,
-                true,
-                None,
             )
         })
         .transpose()?;

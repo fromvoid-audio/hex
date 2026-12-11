@@ -9,7 +9,6 @@ use super::ForeignArrangement;
 #[cfg(test)]
 use super::FrameContext;
 use crate::session_inventory::EffectiveSessionMidi;
-use hex_lattice_contract::ForeignProcessorBinding;
 #[cfg(test)]
 use hex_project::TrackId;
 use std::sync::Arc;
@@ -20,7 +19,7 @@ pub(in crate::session_playback) struct Handoff {
     pub(super) old_indices: [Option<usize>; MAX_TRACKS],
     pub(super) held_session_for_old: [bool; MAX_TRACKS],
     pub(super) reconciled_gates: [bool; MAX_TRACKS],
-    pub(super) retired_instrument: Option<ForeignProcessorBinding>,
+    pub(super) retired_instruments: [bool; MAX_TRACKS],
     fresh_move_receiver: Option<usize>,
     retimed_cursor: bool,
     pub(in crate::session_playback) requires_clock_continuity: bool,
@@ -46,7 +45,7 @@ impl Handoff {
             old_indices: [None; MAX_TRACKS],
             held_session_for_old: [false; MAX_TRACKS],
             reconciled_gates: [false; MAX_TRACKS],
-            retired_instrument: None,
+            retired_instruments: [false; MAX_TRACKS],
             fresh_move_receiver: None,
             retimed_cursor: false,
             requires_clock_continuity: false,
@@ -63,7 +62,7 @@ impl Handoff {
         self.old_indices.fill(None);
         self.held_session_for_old.fill(false);
         self.reconciled_gates.fill(false);
-        self.retired_instrument = None;
+        self.retired_instruments.fill(false);
         self.fresh_move_receiver = fresh_move_receiver;
         self.retimed_cursor = retimed_cursor;
         self.requires_clock_continuity = false;
@@ -155,6 +154,7 @@ impl ForeignArrangement {
                 revisions,
                 cut,
                 fresh,
+                baked_restart: false,
                 may_offer_device_cut,
                 hosted_cut,
                 held_removal,
@@ -176,7 +176,11 @@ impl ForeignArrangement {
         plan: &Handoff,
         keep_clock: bool,
     ) {
-        old.retired_instrument = plan.retired_instrument;
+        for (generator, retired) in old.generators.iter_mut().zip(plan.retired_instruments) {
+            if let Some(generator) = generator {
+                generator.retires_on_return = retired;
+            }
+        }
         if let Some(receiver) = plan.fresh_move_receiver
             && let Some(generator) = self.generators.get_mut(receiver).and_then(Option::as_mut)
         {

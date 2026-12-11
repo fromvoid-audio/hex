@@ -306,6 +306,28 @@ pub(super) fn acquire_position(
     }
 }
 
+/// Bounce adoption starts after rendering. A known rejected publication can
+/// leave the canonical project ahead of the installed runtime on this output.
+pub(super) fn acquire_recoverable_position(
+    sink: &mut dyn WorkerAudioSink,
+    context: hex_engine::AudioSourceContext,
+    shutdown: &AtomicBool,
+    wake: &WakeSignal,
+) -> Result<ArrangementEditPosition, SessionError> {
+    sink.begin_recoverable_section_edit(context)
+        .map_err(SessionError::NativeAudio)?;
+    wait_for_position(
+        sink,
+        shutdown,
+        wake,
+        None,
+        FenceTiming {
+            deadline: FENCE_DEADLINE,
+            poll_interval: FENCE_POLL,
+        },
+    )
+}
+
 struct FenceTiming {
     deadline: Duration,
     poll_interval: Duration,
@@ -322,6 +344,16 @@ fn acquire_position_within(
 ) -> Result<ArrangementEditPosition, SessionError> {
     sink.begin_section_edit(context, allow_playing)
         .map_err(SessionError::NativeAudio)?;
+    wait_for_position(sink, shutdown, wake, cancel, timing)
+}
+
+fn wait_for_position(
+    sink: &mut dyn WorkerAudioSink,
+    shutdown: &AtomicBool,
+    wake: &WakeSignal,
+    cancel: Option<&hex_export::ExportControl>,
+    timing: FenceTiming,
+) -> Result<ArrangementEditPosition, SessionError> {
     let deadline = Instant::now() + timing.deadline;
     loop {
         let seq = wake.snapshot();
