@@ -3354,7 +3354,9 @@ fn assert_cursor_keeps_clip_detail(cx: &mut TestAppContext, midi: bool) {
 }
 
 #[gpui::test]
-fn u_sets_arrangement_play_start_and_moves_the_locked_marker(cx: &mut TestAppContext) {
+fn u_moves_arrangement_play_start_and_unlocks_only_on_another_press_at_the_same_position(
+    cx: &mut TestAppContext,
+) {
     cx.update(super::bind_editor_keys);
     let (project, _, track, _) = audio_project();
     let (handle, editor) = editor_window(cx, project, Arc::default());
@@ -3383,6 +3385,14 @@ fn u_sets_arrangement_play_start_and_moves_the_locked_marker(cx: &mut TestAppCon
         .unwrap()
         .center()
         .x;
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("u").unwrap(),
+        is_held: true,
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.valid_locked_play_start().unwrap().frame, first);
+    });
 
     visual.simulate_click(at(0.5), Modifiers::default());
     visual.run_until_parked();
@@ -3415,6 +3425,22 @@ fn u_sets_arrangement_play_start_and_moves_the_locked_marker(cx: &mut TestAppCon
             .x
             > marker_x
     );
+
+    visual.simulate_keystrokes("u");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("locked-play-start-top").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.valid_locked_play_start().is_none());
+        assert_eq!(v.interaction.edit_cursor.unwrap().frame, second);
+        assert_eq!(v.playback_start_frame(), second);
+        assert!(v.test_probes.last_transport_command.is_none());
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+    });
+    visual.simulate_keystrokes("u");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.valid_locked_play_start().unwrap().frame, second);
+    });
 
     visual.simulate_click(at(0.75), Modifiers::default());
     editor.update(&mut visual, |v, cx| {

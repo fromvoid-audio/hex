@@ -514,6 +514,10 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            if view.handle_arrangement_play_start_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if view.handle_mute_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
