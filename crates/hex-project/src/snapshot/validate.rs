@@ -121,7 +121,7 @@ impl Project {
         if self.mark_types.len() > crate::MAX_MARK_TYPES {
             return Err(Invalid("mark type limit reached"));
         }
-        let mut mark_type_ids = BTreeSet::new();
+        let mut mark_type_ids = BTreeSet::from([crate::MarkTypeId::MUTE.value()]);
         for mark_type in self.mark_types.iter() {
             insert_id(mark_type.id().value(), &mut ids, &mut max_id)?;
             name_valid(mark_type.name())?;

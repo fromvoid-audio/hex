@@ -178,6 +178,10 @@ impl Project {
                 self.remove_track_focal_range(track, start, end)?;
                 Ok(Created::None)
             }
+            TrackCommand::ClearTrackMarks { track, mark_type } => {
+                self.clear_track_marks(track, mark_type)?;
+                Ok(Created::None)
+            }
             TrackCommand::SeedDefaultMarkTypes => {
                 self.seed_default_mark_types()?;
                 Ok(Created::None)

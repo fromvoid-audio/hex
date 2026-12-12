@@ -54,6 +54,55 @@ fn aligned_tap(session: &Session, frames: usize) -> Vec<hex_engine::Frame> {
 }
 
 #[test]
+fn mute_mark_gates_playback_and_new_track_bounce_and_clears_live() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 80_000).unwrap();
+    let track = audio_track(&mut session, &folder, "marked", [0.25, -0.5]);
+    let mark_type = hex_project::MarkTypeId::MUTE;
+    let beat = |frame| session.project().tempo_map().frame_to_beat(frame).unwrap();
+    session
+        .command(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: beat(4_032),
+                end: beat(4_160),
+                mark_type: hex_project::FocalMarkTarget::Existing(mark_type),
+            },
+        ))
+        .unwrap();
+    let before = aligned_tap(&session, 4_192);
+    for (i, sample) in before[4_000..].iter().enumerate() {
+        assert_eq!(
+            *sample,
+            if (32..160).contains(&i) {
+                [0.0; 2]
+            } else {
+                [0.25, -0.5]
+            }
+        );
+    }
+    session
+        .bounce_arrangement_adopting(
+            BounceTarget::Range(TimeRange::new(vec![track], 4_000, 4_192).unwrap()),
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(aligned_tap(&session, 4_192), before);
+    assert!(session.undo());
+    session
+        .command(Command::from(hex_project::TrackCommand::ClearTrackMarks {
+            track,
+            mark_type,
+        }))
+        .unwrap();
+    assert_eq!(aligned_tap(&session, 4_192)[4_032], [0.25, -0.5]);
+}
+
+#[test]
 fn merged_bounces_play_the_original_stereo_mix_once_inside_a_shared_group() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 80_000).unwrap();

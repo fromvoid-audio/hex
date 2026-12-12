@@ -280,7 +280,7 @@ impl Project {
             return Err(Invalid("mark type limit reached"));
         }
         let mut mark_types = Vec::with_capacity(snapshot.mark_types.len());
-        let mut mark_type_ids = BTreeSet::new();
+        let mut mark_type_ids = BTreeSet::from([crate::MarkTypeId::MUTE.value()]);
         for mark_type in snapshot.mark_types {
             insert_id(mark_type.id, &mut ids, &mut max_id)?;
             mark_type_ids.insert(mark_type.id);

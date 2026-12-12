@@ -40,18 +40,23 @@ pub enum TrackCommand {
     /// Copy a group's color to every descendant track in its subtree in one
     /// undoable edit. Rejects missing or non-group targets before mutation.
     ApplyGroupColorToTracks(TrackId),
-    /// Toggle or paint a visual Arrangement mark range across the selected tracks.
+    /// Toggle or paint an Arrangement mark range across the selected tracks.
     ToggleTrackFocalRange {
         tracks: Vec<TrackId>,
         start: crate::BeatTime,
         end: crate::BeatTime,
         mark_type: crate::FocalMarkTarget,
     },
-    /// Remove any visual Arrangement mark overlap across `[start, end)` on one track.
+    /// Remove any Arrangement mark overlap across `[start, end)` on one track.
     RemoveTrackFocalRange {
         track: TrackId,
         start: crate::BeatTime,
         end: crate::BeatTime,
+    },
+    /// Clear just this type on one track, keeping the project catalog intact.
+    ClearTrackMarks {
+        track: TrackId,
+        mark_type: crate::MarkTypeId,
     },
     /// Seed starter mark types when a project has none.
     SeedDefaultMarkTypes,

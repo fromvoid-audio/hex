@@ -355,6 +355,7 @@ impl Command {
                 | TrackCommand::ApplyGroupColorToTracks(..)
                 | TrackCommand::ToggleTrackFocalRange { .. }
                 | TrackCommand::RemoveTrackFocalRange { .. }
+                | TrackCommand::ClearTrackMarks { .. }
                 | TrackCommand::SeedDefaultMarkTypes
                 | TrackCommand::AddMarkType { .. }
                 | TrackCommand::UpdateMarkType { .. }

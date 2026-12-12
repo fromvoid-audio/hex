@@ -1627,6 +1627,40 @@ fn schema_135_migrates_legacy_untyped_focal_ranges_and_refuses_downgrade() {
 }
 
 #[test]
+fn schema149_builtin_mute_roundtrips_without_a_catalog_and_refuses_downgrade() {
+    use hex_project::{
+        BeatTime, Command, Created, Editor, FocalMarkTarget, MarkTypeId, TrackCommand,
+    };
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::AddTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(Command::from(TrackCommand::ToggleTrackFocalRange {
+            tracks: vec![track],
+            start: BeatTime::ZERO,
+            end: BeatTime::ONE,
+            mark_type: FocalMarkTarget::Existing(MarkTypeId::MUTE),
+        }))
+        .unwrap();
+    let encoded = crate::encode(editor.project()).unwrap();
+    assert_eq!(crate::decode(&encoded).unwrap(), *editor.project());
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::TRACK_MUTE_MARKS_SCHEMA_VERSION);
+    json["version"] = serde_json::json!(148);
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "track_mute_marks");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
 fn schema_137_round_trips_track_mark_types_refuses_downgrade_and_rejects_malformed() {
     use hex_project::{
         BeatTime, Command, Created, Editor, ElementColor, FocalMarkTarget, FocalRange, Project,

@@ -1,9 +1,8 @@
 //! Authored half-open track mark ranges and custom mark types in Arrangement beat time.
 //!
-//! Track marks are purely visual arrangement annotations tagging sections of a track
-//! with a project-defined [`MarkType`] (name + semantic color). They follow track
-//! identity through edits, song-wide section/time transforms, history, and
-//! persistence, without affecting DSP or real-time audio callbacks.
+//! Custom types are visual only. The built-in mute is a reserved reference
+//! outside the editable catalog. It follows the same beat transforms, history
+//! and clipboard rules, and is projected into output mutes during preparation.
 use crate::{BeatTime, ElementColor, Invalid, MAX_TRACKS, MarkTypeId, Project, Track, TrackId};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -37,7 +36,21 @@ pub struct MarkType {
     color: ElementColor,
 }
 
+impl MarkTypeId {
+    /// Reserved built-in reference. Authored project IDs are always nonzero.
+    pub const MUTE: Self = Self(0);
+}
+
 impl MarkType {
+    pub fn mute() -> &'static Self {
+        static MUTE: std::sync::LazyLock<MarkType> = std::sync::LazyLock::new(|| MarkType {
+            id: MarkTypeId::MUTE,
+            name: "mute".into(),
+            color: ElementColor::Red,
+        });
+        &MUTE
+    }
+
     pub fn id(&self) -> MarkTypeId {
         self.id
     }
@@ -159,6 +172,24 @@ pub(crate) fn from_mark_type_snapshot(snapshot: MarkTypeSnapshot) -> Result<Mark
 }
 
 impl Track {
+    fn clear_marks(&mut self, id: MarkTypeId) {
+        if self.focal_ranges.iter().any(|r| r.mark_type == id) {
+            self.focal_ranges = self
+                .focal_ranges
+                .iter()
+                .copied()
+                .filter(|r| r.mark_type != id)
+                .collect();
+        }
+    }
+
+    pub fn mute_marks(&self) -> impl Iterator<Item = FocalRange> + '_ {
+        self.focal_ranges
+            .iter()
+            .copied()
+            .filter(|r| r.mark_type == MarkTypeId::MUTE)
+    }
+
     /// Sorted, nonoverlapping beat intervals tagging chunks on this track.
     /// Adjacent intervals with the same [`MarkTypeId`] are represented by their union;
     /// adjacent intervals with different mark types remain distinct and flush.
@@ -189,6 +220,9 @@ impl Project {
 
     /// Look up a project mark type by stable ID.
     pub fn mark_type(&self, id: MarkTypeId) -> Option<&MarkType> {
+        if id == MarkTypeId::MUTE {
+            return Some(MarkType::mute());
+        }
         self.mark_types.iter().find(|mt| mt.id == id)
     }
 
@@ -252,16 +286,20 @@ impl Project {
         };
         Arc::make_mut(&mut self.mark_types).remove(index);
         for track in &mut self.tracks {
-            if track.focal_ranges.iter().any(|range| range.mark_type == id) {
-                let retained: Vec<FocalRange> = track
-                    .focal_ranges
-                    .iter()
-                    .copied()
-                    .filter(|range| range.mark_type != id)
-                    .collect();
-                track.focal_ranges = retained.into();
-            }
+            track.clear_marks(id);
         }
+        Ok(())
+    }
+
+    pub(crate) fn clear_track_marks(
+        &mut self,
+        track: TrackId,
+        id: MarkTypeId,
+    ) -> Result<(), Invalid> {
+        if self.mark_type(id).is_none() {
+            return Err(Invalid("mark type no longer exists"));
+        }
+        self.track_mut(track)?.clear_marks(id);
         Ok(())
     }
 
@@ -446,6 +484,36 @@ mod tests {
             panic!("mark type");
         };
         id
+    }
+
+    #[test]
+    fn clear_only_one_type_on_one_track_and_undo() {
+        let (mut editor, a, b) = fixture();
+        let visual = add_type(&mut editor, "mute", ElementColor::Red);
+        for (start, id) in [(0, MarkTypeId::MUTE), (1, visual), (2, MarkTypeId::MUTE)] {
+            editor
+                .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
+                    tracks: vec![a, b],
+                    start: q(start),
+                    end: q(start + 1),
+                    mark_type: FocalMarkTarget::Existing(id),
+                }))
+                .unwrap();
+        }
+        let before = editor.project().clone();
+        editor
+            .execute(Command::from(crate::TrackCommand::ClearTrackMarks {
+                track: a,
+                mark_type: MarkTypeId::MUTE,
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(a).unwrap().focal_ranges(),
+            &[FocalRange::new(q(1), q(2), visual).unwrap()]
+        );
+        assert_eq!(editor.project().track(b), before.track(b));
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
     }
 
     #[test]

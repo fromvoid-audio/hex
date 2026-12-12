@@ -676,6 +676,28 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             },
         },
     ),
+    SchemaFeature::manifest(
+        "track_mute_marks",
+        crate::TRACK_MUTE_MARKS_SCHEMA_VERSION,
+        "older schema cannot save active mute marks",
+        |project| {
+            project
+                .tracks()
+                .iter()
+                .any(|track| track.mute_marks().next().is_some())
+        },
+        ManifestGate::Dto {
+            refusal: "schemas before 149 cannot carry active mute marks",
+            present: |project| {
+                project.track_focal_ranges.iter().any(|entry| {
+                    entry
+                        .ranges
+                        .iter()
+                        .any(|range| range.mark_type == Some(hex_project::MarkTypeId::MUTE.value()))
+                })
+            },
+        },
+    ),
     SchemaFeature::legacy(
         "track_tags",
         crate::TRACK_TAGS_SCHEMA_VERSION,

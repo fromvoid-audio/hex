@@ -43,6 +43,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::RemoveTrackFocalRange { track, start, end } => {
             describe!("remove_track_focal_range"; ["track" => track.value(), "start_raw" => start.raw(), "end_raw" => end.raw()]; omitted="")
         }
+        TrackCommand::ClearTrackMarks { track, mark_type } => {
+            describe!("clear_track_marks"; ["track" => track.value(), "mark_type" => mark_type.value()]; omitted="")
+        }
         TrackCommand::SeedDefaultMarkTypes => {
             describe!("seed_default_mark_types"; []; omitted="")
         }

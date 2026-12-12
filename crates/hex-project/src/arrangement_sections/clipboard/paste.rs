@@ -457,6 +457,7 @@ pub(in crate::arrangement_sections) fn paste(
         .mark_types()
         .iter()
         .map(crate::MarkType::id)
+        .chain([crate::MarkTypeId::MUTE])
         .collect();
     let valid_returns: std::collections::BTreeSet<_> = project
         .return_tracks()

@@ -112,6 +112,24 @@ pub(super) fn sidechain_key_dependencies(
         .collect()
 }
 
+/// Keep only audible marks for the tracks being printed. An in-place
+/// destination retains its own live marks, so never bake those into its clips.
+pub(super) fn project_mute_marks(
+    snapshot: &mut hex_project::Snapshot,
+    include: impl Fn(u64) -> bool,
+) {
+    snapshot.mark_types.clear();
+    snapshot.track_focal_ranges.retain_mut(|entry| {
+        if !include(entry.track) {
+            return false;
+        }
+        entry
+            .ranges
+            .retain(|range| range.mark_type == hex_project::MarkTypeId::MUTE.value());
+        !entry.ranges.is_empty()
+    });
+}
+
 /// Include intermediate source buses even when their headers weren't selected.
 /// Stop at the destination's live ancestors, which will process the sum once.
 pub(super) fn merge_render_tracks(
@@ -680,8 +698,11 @@ fn isolate_item(
     snapshot
         .track_midi_processors
         .retain(|entry| kept.contains(&entry.track));
-    snapshot.mark_types.clear();
-    snapshot.track_focal_ranges.clear();
+    project_mute_marks(&mut snapshot, |track| {
+        kept.contains(&track)
+            && !target.is_clip_render()
+            && (!in_place || track != selected_track_id)
+    });
     snapshot.group_track_limits.clear();
     snapshot.solo_locked_tracks.clear();
     snapshot

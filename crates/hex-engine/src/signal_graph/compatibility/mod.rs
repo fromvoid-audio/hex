@@ -10,8 +10,13 @@ impl SignalGraph {
     /// Retain immutable topology even at zero arrival; runtime allocation and
     /// compensated execution follow the actual latency/typed-routing requirement.
     pub(crate) fn needs_runtime(&self) -> bool {
-        self.plan.max_latency_frames() != 0
-            || !self.key_stages.is_empty()
+        self.plan.max_latency_frames() != 0 || self.requires_routed_mix()
+    }
+
+    /// Output mute intervals are evaluated by the stamped post-device fader,
+    /// even on an otherwise flat, zero-latency Arrangement.
+    fn requires_routed_mix(&self) -> bool {
+        !self.key_stages.is_empty()
             || self.has_group_outputs
             || self.has_custom_outputs
             || self.tracks.iter().any(|track| {
@@ -173,15 +178,7 @@ impl SignalGraph {
     /// all upstream sources and effects one sample at a time. Typed audio feeds
     /// and pre-Main latency still use the general compensated routing kernel.
     pub(crate) fn needs_upstream_frame_routing(&self) -> bool {
-        self.main_latency() != 0
-            || !self.key_stages.is_empty()
-            || self.has_group_outputs
-            || self.has_custom_outputs
-            || self
-                .tracks
-                .iter()
-                .any(|track| !track.audio_feeds.is_empty() || track.printed_merge.is_some())
-            || self.returns.iter().any(|bus| !bus.audio_feeds.is_empty())
+        self.main_latency() != 0 || self.requires_routed_mix()
     }
     /// A flat graph has no consumer of a track's unaligned fader output.
     /// Its independent Main alignment edges can advance in a different owner
