@@ -117,6 +117,7 @@ macro_rules! impl_default_inline_runtime_state {
 
 impl_default_inline_runtime_state!(
     crate::channel_eq::ChannelEqRuntime,
+    crate::declick::DeclickRuntime,
     crate::eq_three::EqThreeRuntime,
     crate::erosion::ErosionRuntime,
     crate::external_audio_effect::ExternalAudioEffectRuntime,
@@ -209,6 +210,7 @@ impl_inline_owned_factory!(
     crate::auto_pan::PreparedAutoPan,
     crate::channel_eq::PreparedChannelEq,
     crate::compressor::PreparedCompressor,
+    crate::declick::PreparedDeclick,
     crate::eq_three::PreparedEqThree,
     crate::erosion::PreparedErosion,
     crate::external_audio_effect::PreparedExternalAudioEffect,

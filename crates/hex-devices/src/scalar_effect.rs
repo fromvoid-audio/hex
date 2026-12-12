@@ -1,0 +1,219 @@
+//! Strict version-1 state and control-side preparation for native effects
+//! whose parameters are entirely bounded floating-point values.
+
+use crate::inline_owned::owned_factory;
+use hex_lattice::{
+    DevicePreparationContext, NativeDeviceDefinition, PreparedNativeProcessor,
+    PreparedOwnedProcessorRuntime, PreparedProcessorFactory, StereoMatrix,
+};
+use hex_lattice_contract::{
+    DeviceContractError as Error, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
+    ParameterDescriptor, ParameterId, ParameterKind, ParameterLabel, ParameterPresentation,
+    ParameterValue,
+};
+use std::marker::PhantomData;
+
+pub(crate) const fn float_parameter(
+    id: u32,
+    label: &'static str,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &'static str,
+) -> ParameterDescriptor {
+    ParameterDescriptor {
+        id: ParameterId::from_static(id),
+        label: ParameterLabel::from_static(label),
+        kind: ParameterKind::Float {
+            min,
+            max,
+            unit: Some(unit),
+        },
+        default: ParameterValue::Float(default),
+        presentation: ParameterPresentation::Linear,
+    }
+}
+
+pub trait PrepareScalars<const N: usize>:
+    PreparedNativeProcessor + PreparedOwnedProcessorRuntime + Sized + 'static
+{
+    const TYPE_ID: DeviceTypeId;
+    const NAME: &'static str;
+    const PARAMETERS: &'static [ParameterDescriptor; N];
+
+    fn prepare(values: [f32; N], rate: u32) -> Result<Self, Error>;
+}
+
+/// A registered native effect with a fixed-width state payload.
+pub struct ScalarEffectDefinition<P, const N: usize>(PhantomData<fn() -> P>);
+
+impl<P: PrepareScalars<N>, const N: usize> ScalarEffectDefinition<P, N> {
+    pub(crate) const fn new() -> Self {
+        Self(PhantomData)
+    }
+
+    fn decode(state: &NativeDeviceState) -> Result<[f32; N], Error> {
+        if state.type_id() != P::TYPE_ID {
+            return Err(Error::WrongDeviceType);
+        }
+        if state.state_version() != 1 {
+            return Err(Error::UnsupportedStateVersion);
+        }
+        if state.payload().len() != N * size_of::<f32>() {
+            return Err(Error::MalformedState);
+        }
+        let mut values = [0.0; N];
+        for ((bytes, value), parameter) in state
+            .payload()
+            .chunks_exact(4)
+            .zip(&mut values)
+            .zip(P::PARAMETERS)
+        {
+            let bytes = bytes.try_into().map_err(|_| Error::MalformedState)?;
+            *value = f32::from_le_bytes(bytes);
+            parameter.validate(ParameterValue::Float(*value))?;
+        }
+        Ok(values)
+    }
+
+    fn encode(values: [f32; N]) -> Result<NativeDeviceState, Error> {
+        NativeDeviceState::new(
+            P::TYPE_ID,
+            1,
+            values.into_iter().flat_map(f32::to_le_bytes).collect(),
+        )
+    }
+
+    fn index(id: ParameterId) -> Result<usize, Error> {
+        P::PARAMETERS
+            .iter()
+            .position(|parameter| parameter.id == id)
+            .ok_or(Error::UnknownParameter)
+    }
+
+    /// Validate saved settings and prepare a fixed-size factory on control.
+    pub(crate) fn prepare_owned(
+        state: &NativeDeviceState,
+        rate: u32,
+        automated: &[ParameterId],
+    ) -> Result<P, Error> {
+        state.require_asset_free_processing()?;
+        if !automated.is_empty() {
+            return Err(Error::UnsupportedProcessingClass);
+        }
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
+            return Err(Error::InvalidParameterValue);
+        }
+        P::prepare(Self::decode(state)?, rate)
+    }
+}
+
+impl<P: PrepareScalars<N>, const N: usize> NativeDeviceMetadata for ScalarEffectDefinition<P, N> {
+    fn type_id(&self) -> DeviceTypeId {
+        P::TYPE_ID
+    }
+
+    fn display_name(&self) -> Option<&'static str> {
+        Some(P::NAME)
+    }
+
+    fn state_version(&self) -> u32 {
+        1
+    }
+
+    fn descriptors(&self) -> &'static [ParameterDescriptor] {
+        P::PARAMETERS
+    }
+
+    fn descriptors_for_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Vec<ParameterDescriptor>, Error> {
+        Self::decode(state)?;
+        Ok(P::PARAMETERS.to_vec())
+    }
+
+    fn static_descriptors_for_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Option<&'static [ParameterDescriptor]>, Error> {
+        Self::decode(state)?;
+        Ok(Some(P::PARAMETERS))
+    }
+
+    fn default_state(&self) -> Result<NativeDeviceState, Error> {
+        let mut payload = Vec::with_capacity(N * size_of::<f32>());
+        for parameter in P::PARAMETERS {
+            let ParameterValue::Float(value) = parameter.default else {
+                return Err(Error::InvalidParameterValue);
+            };
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        NativeDeviceState::new(P::TYPE_ID, 1, payload)
+    }
+
+    fn migrate_state(&self, state: &NativeDeviceState) -> Result<NativeDeviceState, Error> {
+        Self::encode(Self::decode(state)?)?.with_host_metadata_from(state)
+    }
+
+    fn read_parameter(
+        &self,
+        state: &NativeDeviceState,
+        id: ParameterId,
+    ) -> Result<ParameterValue, Error> {
+        Ok(ParameterValue::Float(
+            Self::decode(state)?[Self::index(id)?],
+        ))
+    }
+
+    fn patch_parameter(
+        &self,
+        state: &NativeDeviceState,
+        id: ParameterId,
+        value: ParameterValue,
+    ) -> Result<NativeDeviceState, Error> {
+        let index = Self::index(id)?;
+        P::PARAMETERS[index].validate(value)?;
+        let ParameterValue::Float(value) = value else {
+            return Err(Error::InvalidParameterValue);
+        };
+        let mut values = Self::decode(state)?;
+        values[index] = value;
+        Self::encode(values)?.with_host_metadata_from(state)
+    }
+}
+
+impl<P: PrepareScalars<N>, const N: usize> NativeDeviceDefinition for ScalarEffectDefinition<P, N> {
+    fn prepare_matrix(&self, _: &NativeDeviceState) -> Result<StereoMatrix, Error> {
+        Err(Error::UnsupportedProcessingClass)
+    }
+
+    fn prepare_effect_matrix(&self, state: &NativeDeviceState) -> Result<StereoMatrix, Error> {
+        Self::decode(state)?;
+        Ok(StereoMatrix::identity())
+    }
+
+    fn prepare_processor(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<Option<Box<dyn PreparedNativeProcessor>>, Error> {
+        Ok(Some(Box::new(Self::prepare_owned(
+            state,
+            context.sample_rate,
+            &[],
+        )?)))
+    }
+
+    fn prepare_runtime_factory(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<Option<PreparedProcessorFactory>, Error> {
+        Ok(Some(owned_factory(Self::prepare_owned(
+            state,
+            context.sample_rate,
+            &[],
+        )?)))
+    }
+}

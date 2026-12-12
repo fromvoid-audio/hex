@@ -31,6 +31,7 @@ pub mod auto_pan;
 pub mod channel_eq;
 pub mod chorus;
 pub mod compressor;
+pub mod declick;
 pub mod delay;
 pub mod device_previews;
 pub mod device_view;
@@ -67,6 +68,7 @@ pub mod redux;
 pub mod reverb;
 pub mod sampler;
 pub mod saturator;
+mod scalar_effect;
 pub mod shifter;
 pub mod subtractive;
 mod transactional_ring;
@@ -92,7 +94,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 23] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 24] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -103,6 +105,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 23] = 
     &gate::GATE_DEFINITION,
     &filter::DEFINITION,
     &limiter::DEFINITION,
+    &declick::DEFINITION,
     &auto_pan::AUTO_PAN_DEFINITION,
     &chorus::CHORUS_DEFINITION,
     &phaser_flanger::PHASER_FLANGER_DEFINITION,
