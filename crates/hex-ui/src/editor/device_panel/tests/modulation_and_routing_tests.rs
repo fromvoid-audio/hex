@@ -171,10 +171,10 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     };
     let gain_overlay = || format!("map-target-{}-{}", device.value(), parameter::GAIN.value());
     for (index, output) in [1, 3].into_iter().enumerate() {
-        click(
+        drag_modulator_field(
             &mut visual,
-            format!("macro-4-{}-{output}-more", source.value()),
-            true,
+            format!("macro-4-{}-{output}-value", source.value()),
+            5.0,
         );
         pump_until(&editor, cx, |view| controls(view)[output - 1] == 0.05);
         visual.run_until_parked();
@@ -189,10 +189,10 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     }
     let second = editor.read_with(cx, |view, _| bank(view).routes()[1]);
     for expected in [0.05_f32, 0.0, -0.05] {
-        click(
+        drag_modulator_field(
             &mut visual,
-            format!("modulation-route-{}-less", second.id.value()),
-            true,
+            format!("modulation-route-{}-depth", second.id.value()),
+            -5.0,
         );
         pump_until(&editor, cx, |view| {
             bank(view).routes()[1].amount.get() == expected
@@ -283,10 +283,10 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
         settings(view).operation == math::Operation::Add
     });
     visual.run_until_parked();
-    click(&mut visual, key("a-more"), true);
+    drag_modulator_field(&mut visual, key("a"), 5.0);
     pump_until(&editor, cx, |view| settings(view).inputs[0] == 0.05);
     visual.run_until_parked();
-    click(&mut visual, key("b-less"), true);
+    drag_modulator_field(&mut visual, key("b"), -5.0);
     pump_until(&editor, cx, |view| settings(view).inputs[1] == 0.95);
     visual.run_until_parked();
     for (index, (name, upstream, input)) in [("lfo", lfo, "a"), ("macro", manual, "b")]
@@ -449,21 +449,21 @@ fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppCon
         |view: &EditorView| mix::Settings::decode(&bank(view).sources()[3].state).unwrap();
     let edits = [
         (
-            "a-more",
+            "a",
             mix::Settings {
                 inputs: [0.05, 1.0],
                 blend: 0.5,
             },
         ),
         (
-            "b-less",
+            "b",
             mix::Settings {
                 inputs: [0.05, 0.95],
                 blend: 0.5,
             },
         ),
         (
-            "blend-more",
+            "blend",
             mix::Settings {
                 inputs: [0.05, 0.95],
                 blend: 0.55,
@@ -471,7 +471,11 @@ fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppCon
         ),
     ];
     for (suffix, expected) in edits {
-        click(&mut visual, key(suffix), true);
+        drag_modulator_field(
+            &mut visual,
+            key(suffix),
+            if suffix == "b" { -5.0 } else { 5.0 },
+        );
         pump_until(&editor, cx, |view| settings(view) == expected);
         visual.run_until_parked();
     }
@@ -745,10 +749,10 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
         }
     );
     for expected in [0.05, 0.0, -0.05] {
-        click(
+        drag_modulator_field(
             &mut visual,
-            format!("modulation-route-{}-less", rate_route.id.value()),
-            true,
+            format!("modulation-route-{}-depth", rate_route.id.value()),
+            -5.0,
         );
         pump_until(&editor, cx, |view| {
             (bank(view).routes()[0].amount.get() - expected).abs() < 1e-6
@@ -1257,6 +1261,7 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
 fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base_and_roundtrips(
     cx: &mut TestAppContext,
 ) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     use hex_devices::fm4::device::{FM4_DEFINITION, parameter as fm4};
     use hex_devices::modulation::note_snapshots;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
@@ -1417,10 +1422,10 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     visual.run_until_parked();
 
     // Increase glide time via UI control (0 -> 5 ms).
-    click_modulator_control(
+    type_modulator_field(
         &mut visual,
-        format!("note snapshots-{}-glide-more", source_id.value()),
-        true,
+        format!("note snapshots-{}-glide", source_id.value()),
+        "5",
     );
     pump_until(&editor, cx, |view| {
         note_snapshots::Settings::decode(&bank(view).sources()[0].state)

@@ -1,5 +1,6 @@
 //! Modulation route destination labels and per-route row controls.
 use super::super::*;
+use super::field::Domain;
 use super::source_controls::PanelRowCtx;
 
 pub(super) fn append_source_route_rows(
@@ -52,18 +53,15 @@ pub(super) fn append_source_route_rows(
                         .child(theme::text(label))
                         .children(live),
                 )
-                .child(ctx.button(
+                .child(ctx.field(
                     cx,
-                    key("less"),
-                    theme::text("−"),
-                    Edit::Adjust(route.id, -0.05),
-                ))
-                .child(theme::text(format!("{:+.0}%", route.amount.get() * 100.0)))
-                .child(ctx.button(
-                    cx,
-                    key("more"),
-                    theme::text("+"),
-                    Edit::Adjust(route.id, 0.05),
+                    key("depth"),
+                    Domain::Percent { signed: true },
+                    f64::from(route.amount.get() * 100.0),
+                    {
+                        let id = route.id;
+                        move |v| Edit::SetDepth(id, (v / 100.0) as f32)
+                    },
                 ))
                 .children(
                     (!manual_button::uses_identity_range(source.state.type_id())

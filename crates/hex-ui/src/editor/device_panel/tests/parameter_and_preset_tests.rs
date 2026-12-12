@@ -520,6 +520,7 @@ fn modulation_panel_drags_host_input_and_output_depths_independently(cx: &mut Te
 
 #[gpui::test]
 fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     use hex_devices::modulation::steps::{Direction, Settings, Timing};
     use hex_devices::utility::parameter::GAIN;
 
@@ -549,25 +550,29 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
     assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
     type Edit = fn(&mut Settings);
     let edits: [(&str, Edit); 5] = [
-        ("step time-shorter", |settings| {
+        ("step time", |settings| {
             settings.timing = Timing::FreeMicros(62_500)
         }),
         ("direction", |settings| {
             settings.direction = Direction::Backward
         }),
-        ("length-more", |settings| settings.pattern.push(0)),
-        ("step-1-more", |settings| settings.pattern[0] += 3277),
-        ("step-2-less", |settings| settings.pattern[1] -= 3277),
+        ("length", |settings| settings.pattern.push(0)),
+        ("step-1", |settings| settings.pattern[0] += 3277),
+        ("step-2", |settings| settings.pattern[1] -= 3277),
     ];
     visual.run_until_parked();
     for (suffix, edit) in edits {
-        click(
-            &mut visual,
-            format!("steps-{}-{suffix}", source.value()),
-            true,
-        );
+        let key = format!("steps-{}-{suffix}", source.value());
+        match suffix {
+            "step time" => type_modulator_field(&mut visual, key, "62.5"),
+            "length" => type_modulator_field(&mut visual, key, "5"),
+            "step-1" => drag_modulator_field(&mut visual, key, 10.0),
+            "step-2" => drag_modulator_field(&mut visual, key, -10.0),
+            _ => click(&mut visual, key, true),
+        }
         edit(&mut expected);
-        pump_until(&editor, cx, |view| read(view) == expected);
+        pump_until(&editor, cx, |view| !view.edit_pending());
+        assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
         visual.run_until_parked();
     }
     click(&mut visual, format!("steps-{}-map", source.value()), true);
@@ -598,19 +603,21 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
         true,
     );
     expected.timing = Timing::DEFAULT_ARRANGEMENT;
-    pump_until(&editor, cx, |view| read(view) == expected);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
     visual.run_until_parked();
     let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
     assert!(visual.debug_bounds(key("arrangement-time")).is_some());
-    assert!(visual.debug_bounds(key("step time-shorter")).is_none());
+    assert!(visual.debug_bounds(key("step time")).is_none());
 
-    click(
+    type_modulator_field(
         &mut visual,
-        format!("steps-{}-division-shorter", source.value()),
-        true,
+        format!("steps-{}-arrangement-time", source.value()),
+        "32",
     );
     expected.timing = Timing::Arrangement { steps_per_beat: 8 };
-    pump_until(&editor, cx, |view| read(view) == expected);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
     editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         assert_eq!(bank(view).routes(), free.routes());
@@ -624,7 +631,8 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     expected.timing = Timing::DEFAULT_ARRANGEMENT;
-    pump_until(&editor, cx, |view| read(view) == expected);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(&editor, cx, |view| bank(view) == free);
 }

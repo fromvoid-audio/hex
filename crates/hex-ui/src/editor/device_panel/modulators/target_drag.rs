@@ -10,9 +10,7 @@ use gpui::{
     Context, CursorStyle, Div, FocusHandle, InteractiveElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Stateful, Styled, Window, canvas,
 };
-use hex_project::{
-    DeviceId, DeviceModulation, DeviceModulationRoute, ModulationAmount, ModulationRouteId,
-};
+use hex_project::{DeviceId, DeviceModulation, DeviceModulationRoute, ModulationRouteId};
 use hex_session::service::{Event, Request};
 
 const CURSOR: CursorStyle = CursorStyle::ResizeUpDown;
@@ -281,10 +279,7 @@ fn update(
     let target = origin.target;
     let (edit, depth) = match gesture.route {
         Some(id) if gesture.depth != gesture.start_depth => {
-            let Ok(depth) = ModulationAmount::new(gesture.depth) else {
-                return;
-            };
-            (Edit::SetDepth(id, depth), gesture.depth)
+            (Edit::SetDepth(id, gesture.depth), gesture.depth)
         }
         Some(_) => return,
         None if !gesture.dragged && sideways >= DRAG_THRESHOLD => return,

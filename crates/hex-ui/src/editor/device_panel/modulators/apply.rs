@@ -97,43 +97,18 @@ pub(in crate::editor) fn apply(
             let mut settings =
                 note_counter::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                CounterEdit::Steps(delta) => {
-                    settings.steps = settings.steps.saturating_add_signed(delta).clamp(2, 128);
-                }
-                CounterEdit::Increment(delta) => {
-                    settings.increment = settings
-                        .increment
-                        .saturating_add_signed(delta)
-                        .clamp(1, 128);
-                }
+                CounterEdit::Steps(value) => settings.steps = value,
+                CounterEdit::Increment(value) => settings.increment = value,
                 CounterEdit::TogglePolarity => settings.bipolar = !settings.bipolar,
             }
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::NoteSnapshots(id, edit) => {
-            const GLIDE_STEPS_MICROS: [u32; 10] = [
-                0, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000,
-            ];
             let source = find_source(&mut sources, id)?;
             let mut settings =
                 note_snapshots::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                NoteSnapshotsEdit::Glide { longer } => {
-                    settings.glide_micros = if longer {
-                        GLIDE_STEPS_MICROS
-                            .iter()
-                            .copied()
-                            .find(|&step| step > settings.glide_micros)
-                            .unwrap_or(note_snapshots::MAX_GLIDE_MICROS)
-                    } else {
-                        GLIDE_STEPS_MICROS
-                            .iter()
-                            .copied()
-                            .rev()
-                            .find(|&step| step < settings.glide_micros)
-                            .unwrap_or(0)
-                    };
-                }
+                NoteSnapshotsEdit::Glide(micros) => settings.glide_micros = micros,
                 NoteSnapshotsEdit::RemoveNote(pitch) => {
                     settings.remove_note(pitch);
                 }
@@ -144,10 +119,7 @@ pub(in crate::editor) fn apply(
             let source = find_source(&mut sources, id)?;
             let mut settings = ramp::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                RampEdit::Duration { longer } => {
-                    settings.duration_micros =
-                        duration_step(settings.duration_micros, longer).max(ramp::MIN_MICROS);
-                }
+                RampEdit::Duration(micros) => settings.duration_micros = micros,
                 RampEdit::Curve(curve) => settings.curve = curve,
                 RampEdit::ToggleDirection => settings.falling = !settings.falling,
                 RampEdit::ToggleLoop => settings.looping = !settings.looping,
@@ -158,12 +130,12 @@ pub(in crate::editor) fn apply(
             let source = find_source(&mut sources, id)?;
             let mut settings = ahd_release::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                AhdEdit::Duration { segment, longer } => {
-                    let micros = settings
+                AhdEdit::Duration { segment, micros } => {
+                    let duration = settings
                         .durations_micros
                         .get_mut(segment)
                         .ok_or(Invalid("envelope segment is unsupported"))?;
-                    *micros = duration_step(*micros, longer);
+                    *duration = micros;
                     if settings.durations_micros == [0; 3] {
                         settings.durations_micros[segment] = ramp::MIN_MICROS;
                     }
@@ -183,15 +155,15 @@ pub(in crate::editor) fn apply(
             let source = find_source(&mut sources, id)?;
             let mut settings = adsr::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                AdsrEdit::Duration { segment, longer } => {
+                AdsrEdit::Duration { segment, micros } => {
                     let duration = settings
                         .durations_micros
                         .get_mut(segment)
                         .ok_or(Invalid("envelope segment is unsupported"))?;
-                    *duration = duration_step(*duration, longer);
+                    *duration = micros;
                 }
-                AdsrEdit::Sustain(delta) => {
-                    settings.sustain = (settings.sustain + delta).clamp(0.0, 1.0);
+                AdsrEdit::Sustain(value) => {
+                    settings.sustain = value;
                 }
                 AdsrEdit::ToggleSingleTrigger => settings.single_trigger = !settings.single_trigger,
             }
@@ -201,40 +173,21 @@ pub(in crate::editor) fn apply(
             let source = find_source(&mut sources, id)?;
             let mut settings = steps::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
-                StepsEdit::Time { longer } => {
-                    settings.timing = match settings.timing {
-                        steps::Timing::FreeMicros(micros) => steps::Timing::FreeMicros(
-                            duration_step(micros, longer).max(ramp::MIN_MICROS),
-                        ),
-                        steps::Timing::Arrangement { steps_per_beat } => {
-                            let steps_per_beat = if longer {
-                                (steps_per_beat / 2).max(1)
-                            } else {
-                                (steps_per_beat * 2).min(steps::MAX_STEPS_PER_BEAT)
-                            };
-                            steps::Timing::Arrangement { steps_per_beat }
-                        }
-                    };
-                }
+                StepsEdit::Time(timing) => settings.timing = timing,
                 StepsEdit::ToggleTiming => {
                     settings.timing = match settings.timing {
                         steps::Timing::FreeMicros(_) => steps::Timing::DEFAULT_ARRANGEMENT,
                         steps::Timing::Arrangement { .. } => steps::Timing::DEFAULT_FREE,
                     };
                 }
-                StepsEdit::Length { add } => {
-                    let count = settings.pattern.len();
-                    let count = if add { count + 1 } else { count - 1 };
-                    settings
-                        .pattern
-                        .resize(count.clamp(1, steps::MAX_MODULATION_STEPS), 0);
-                }
-                StepsEdit::Value { index, delta } => {
-                    let value = settings
+                StepsEdit::Length(count) => settings
+                    .pattern
+                    .resize(count.clamp(1, steps::MAX_MODULATION_STEPS), 0),
+                StepsEdit::Value { index, value } => {
+                    *settings
                         .pattern
                         .get_mut(index)
-                        .ok_or(Invalid("step is unsupported"))?;
-                    *value = value.saturating_add(delta).max(-i16::MAX);
+                        .ok_or(Invalid("step is unsupported"))? = value;
                 }
                 StepsEdit::CycleDirection => {
                     settings.direction = match settings.direction {
@@ -261,14 +214,12 @@ pub(in crate::editor) fn apply(
                     && !matches!(route.destination, ModulationDestination::Modulator { source, .. } if source == id)
             });
         }
-        Edit::Rate(id, factor) => {
+        Edit::Rate(id, value) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
             settings.rate = match settings.rate {
-                lfo::Rate::Hertz(rate) => lfo::Rate::Hertz((rate * factor).clamp(0.01, maximum_hz)),
-                lfo::Rate::BeatsPerCycle(rate) => {
-                    lfo::Rate::BeatsPerCycle((rate / factor).clamp(0.0625, 64.0))
-                }
+                lfo::Rate::Hertz(_) => lfo::Rate::Hertz(value),
+                lfo::Rate::BeatsPerCycle(_) => lfo::Rate::BeatsPerCycle(value),
             };
             source.state = settings.encode().map_err(unsupported)?;
         }
@@ -282,6 +233,7 @@ pub(in crate::editor) fn apply(
                     .micro_bpm(),
             ) / 60e6;
             settings.rate = match settings.rate {
+                lfo::Rate::Hertz(0.0) => lfo::Rate::BeatsPerCycle(64.0),
                 lfo::Rate::Hertz(rate) => {
                     lfo::Rate::BeatsPerCycle((beats_per_second / rate).clamp(0.0625, 64.0))
                 }
@@ -297,13 +249,16 @@ pub(in crate::editor) fn apply(
             settings.waveform = waveform;
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::MacroValue(id, change) => {
+        Edit::MacroValue(id, change) | Edit::SetMacroValue(id, change) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = manual::Settings::decode(&source.state).map_err(unsupported)?;
-            settings.value = (settings.value + change).clamp(0.0, 1.0);
+            settings.value = match edit {
+                Edit::SetMacroValue(_, value) => value,
+                _ => (settings.value + change).clamp(0.0, 1.0),
+            };
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::MacroFourValue(id, parameter, change) => {
+        Edit::MacroFourValue(id, parameter, next) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = macro_four::Settings::decode(&source.state).map_err(unsupported)?;
             let index = macro_four::VALUE_PARAMETERS
@@ -314,10 +269,10 @@ pub(in crate::editor) fn apply(
                 .values
                 .get_mut(index)
                 .ok_or(Invalid("macro-4 control is unsupported"))?;
-            *value = (*value + change).clamp(0.0, 1.0);
+            *value = next.clamp(0.0, 1.0);
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::CompositionValue(id, parameter, change) => {
+        Edit::CompositionValue(id, parameter, next) => {
             let source = find_source(&mut sources, id)?;
             let unsupported_input = Invalid("modulator input is unsupported");
             source.state = match source.state.type_id() {
@@ -329,7 +284,7 @@ pub(in crate::editor) fn apply(
                         math::INPUT_B => &mut settings.inputs[1],
                         _ => return Err(unsupported_input),
                     };
-                    *value = (*value + change).clamp(-1.0, 1.0);
+                    *value = next.clamp(-1.0, 1.0);
                     settings.encode()
                 }
                 mix::TYPE_ID => {
@@ -340,7 +295,7 @@ pub(in crate::editor) fn apply(
                         mix::BLEND => (&mut settings.blend, 0.0),
                         _ => return Err(unsupported_input),
                     };
-                    *value = (*value + change).clamp(minimum, 1.0);
+                    *value = next.clamp(minimum, 1.0);
                     settings.encode()
                 }
                 _ => return Err(unsupported_input),
@@ -356,7 +311,7 @@ pub(in crate::editor) fn apply(
         Edit::FollowerTime {
             source,
             attack,
-            factor,
+            seconds,
         } => {
             let source = find_source(&mut sources, source)?;
             let mut settings = follower::Settings::decode(&source.state).map_err(unsupported)?;
@@ -365,13 +320,13 @@ pub(in crate::editor) fn apply(
             } else {
                 &mut settings.release_seconds
             };
-            *time = (*time * factor).clamp(0.0001, 10.0);
+            *time = seconds;
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::RandomRate(id, factor) => {
+        Edit::RandomRate(id, rate) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = random::Settings::decode(&source.state).map_err(unsupported)?;
-            settings.rate_hz = (settings.rate_hz * factor).clamp(0.01, maximum_hz);
+            settings.rate_hz = rate;
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::Reseed(id) => {
@@ -475,10 +430,8 @@ pub(in crate::editor) fn apply(
                 enabled: true,
             });
         }
-        Edit::SetDepth(id, depth) => find_route(&mut routes, id)?.amount = depth,
-        Edit::Adjust(id, change) => {
-            let route = find_route(&mut routes, id)?;
-            route.amount = ModulationAmount::new((route.amount.get() + change).clamp(-1.0, 1.0))?;
+        Edit::SetDepth(id, depth) => {
+            find_route(&mut routes, id)?.amount = ModulationAmount::new(depth)?
         }
         Edit::Range(id) => {
             let route = find_route(&mut routes, id)?;
