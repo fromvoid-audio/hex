@@ -222,6 +222,14 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                     )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0));
             }
+            let instrument_context = crate::track::TrackInstrumentContext {
+                paste: route.midi_paste,
+                performance_frame,
+                suppressions,
+                continuations,
+                timing: Some(revision.session().timing()),
+                interactive_onset_floor,
+            };
             if let Some(fade) =
                 loop_fade.filter(|fade| fade.intersects(arrangement_frame, output.len()))
             {
@@ -258,14 +266,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                         .render_instrument_additive_with_suppressions(
                             arrangement_frame,
                             output,
-                            crate::track::TrackInstrumentContext {
-                                paste: route.midi_paste,
-                                performance_frame,
-                                suppressions,
-                                continuations,
-                                timing: Some(revision.session().timing()),
-                                interactive_onset_floor,
-                            },
+                            instrument_context,
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
@@ -281,18 +282,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
             }
             if raw && matches!(stage, SourceStage::Instrument) {
                 return track
-                    .render_raw_instrument(
-                        arrangement_frame,
-                        output,
-                        crate::track::TrackInstrumentContext {
-                            paste: route.midi_paste,
-                            performance_frame: performance_frame,
-                            suppressions: suppressions,
-                            continuations: continuations,
-                            timing: Some(revision.session().timing()),
-                            interactive_onset_floor: interactive_onset_floor,
-                        },
-                    )
+                    .render_raw_instrument(arrangement_frame, output, instrument_context)
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0));
             }
             let has_active_suppression = suppressions
@@ -309,14 +299,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                             arrangement_frame,
                             output,
                             pages.as_deref_mut(),
-                            crate::track::TrackInstrumentContext {
-                                paste: route.midi_paste,
-                                performance_frame,
-                                suppressions,
-                                continuations,
-                                timing: Some(revision.session().timing()),
-                                interactive_onset_floor,
-                            },
+                            instrument_context,
                         )
                     } else if let Some(page_provider) = pages.as_deref_mut() {
                         track.render_additive_with_pages(
@@ -351,14 +334,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                 SourceStage::Instrument => track.render_instrument_additive_with_suppressions(
                     arrangement_frame,
                     output,
-                    crate::track::TrackInstrumentContext {
-                        paste: route.midi_paste,
-                        performance_frame,
-                        suppressions,
-                        continuations,
-                        timing: Some(revision.session().timing()),
-                        interactive_onset_floor,
-                    },
+                    instrument_context,
                 ),
             }
             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;

@@ -748,21 +748,23 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
     for block in heard.chunks_mut(128) {
         next.render(block).unwrap();
     }
-    if epoch != 1 {
-        assert!(
-            heard[..512].iter().all(|f| f[0] == 0.0),
-            "stale paste retriggered"
-        );
-        return;
-    }
-    next.apply(PlaybackCommand::Seek(target));
+    // A stale gesture must match ordinary playback at the inherited position,
+    // including any existing release tail, instead of restarting the chord.
+    let reference_start = if epoch == 1 {
+        target
+    } else {
+        target + lateness
+    };
+    next.apply(PlaybackCommand::Seek(reference_start));
     next.apply(PlaybackCommand::Play);
     let mut reference = vec![[0.0; 2]; heard.len()];
     for block in reference.chunks_mut(128) {
         next.render(block).unwrap();
     }
-    assert!(reference[..512].iter().any(|f| f[0].abs() > 0.001));
-    assert!(reference[6_000..6_512].iter().any(|f| f[0].abs() > 0.001));
+    if epoch == 1 {
+        assert!(reference[..512].iter().any(|f| f[0].abs() > 0.001));
+        assert!(reference[6_000..6_512].iter().any(|f| f[0].abs() > 0.001));
+    }
     let error = reference
         .iter()
         .zip(heard)
@@ -770,6 +772,6 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
         .fold(0.0_f32, f32::max);
     assert!(
         error < 0.0001,
-        "late MIDI paste differed from replay by {error}"
+        "MIDI paste at delay {lateness}, epoch {epoch} differed from replay by {error}"
     );
 }

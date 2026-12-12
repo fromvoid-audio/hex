@@ -1,19 +1,13 @@
-//! One resident browser-triggered clip. The immutable clip and its PCM stay
+//! Resident browser and V-paste auditions. The immutable clip and its PCM stay
 //! with the prepared revision. Only source timing moves onto the performance
-//! clock, so an Arrangement loop or late publication cannot shorten the read.
+//! clock for audio. MIDI uses a temporary clip offset until a transport
+//! discontinuity, leaving the canonical notes and subsequent passes intact.
 use super::{SessionPlayback, TrackRoute};
 use crate::{Clip, Frame, Invalid, MediaPages, Project, Track, playback::BrowserAuditionTiming};
 use hex_project::TrackId;
 
-struct PendingMidi {
-    track: TrackId,
-    clip: hex_project::ClipId,
-    start: u64,
-    output_identity: u64,
-    epoch: u64,
-}
-
 struct Pending {
+    midi_clip: Option<hex_project::ClipId>,
     track: TrackId,
     start: u64,
     timing: BrowserAuditionTiming,
@@ -64,7 +58,6 @@ pub(super) struct VoiceState {
 #[derive(Default)]
 pub(super) struct BrowserAudition {
     pending: Option<Pending>,
-    midi: Option<PendingMidi>,
     output_identity: u64,
     output_epoch: u64,
     pub(super) voices: VoiceState,
@@ -90,12 +83,11 @@ impl SessionPlayback {
         start: u64,
         timing: &BrowserAuditionTiming,
     ) {
-        self.aux_routers.browser_audition.midi = Some(PendingMidi {
+        self.aux_routers.browser_audition.pending = Some(Pending {
             track,
-            clip,
+            midi_clip: Some(clip),
             start,
-            output_identity: timing.output_identity,
-            epoch: timing.transport_epoch,
+            timing: timing.clone(),
         });
     }
 
@@ -109,6 +101,7 @@ impl SessionPlayback {
         if audition_clip(project, track, start).is_some_and(|clip| !clip.is_streamed()) {
             self.aux_routers.browser_audition.pending = Some(Pending {
                 track,
+                midi_clip: None,
                 start,
                 timing,
             });
@@ -127,11 +120,13 @@ impl SessionPlayback {
         }
         let project = self.revision.arrangement();
         let audition = &self.aux_routers.browser_audition;
-        if let Some(midi) = &audition.midi
-            && midi.output_identity != 0
-            && midi.output_identity == audition.output_identity
-            && midi.epoch != 0
-            && midi.epoch == audition.output_epoch
+        let pending = audition.pending.as_ref().filter(|pending| {
+            pending
+                .timing
+                .matches_transport(audition.output_identity, audition.output_epoch)
+        });
+        if let Some(midi) = pending
+            && let Some(clip) = midi.midi_clip
             && self.clocks.arrangement_frame > midi.start
             && let Some(route) = self
                 .route_state
@@ -140,7 +135,7 @@ impl SessionPlayback {
                 .find(|route| route.id == midi.track)
         {
             route.midi_paste = Some(crate::track::MidiPaste {
-                clip: midi.clip,
+                clip,
                 delay: self.clocks.arrangement_frame - midi.start,
                 arrangement: self.clocks.arrangement_frame,
                 performance: self.clocks.performance_frame,
@@ -204,11 +199,7 @@ impl SessionPlayback {
         };
         voices.active = prior.active.and_then(carry_voice);
         voices.pending = prior.pending.and_then(carry_voice);
-        if let Some(pending) = &self.aux_routers.browser_audition.pending
-            && pending.timing.matches_transport(
-                self.aux_routers.browser_audition.output_identity,
-                self.aux_routers.browser_audition.output_epoch,
-            )
+        if let Some(pending) = pending.filter(|p| p.midi_clip.is_none())
             && let Some(clip) = audition_clip(project, pending.track, pending.start)
         {
             let delay = if let Some(tempo) = &project.tempo_map {
