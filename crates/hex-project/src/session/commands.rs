@@ -283,8 +283,27 @@ pub(super) fn ensure_note_room(project: &crate::Project, additional: usize) -> R
     }
 }
 
-// Keep the copy law shared: source processing refusal, fresh identities and all
-// source-owned metadata are independent of which normal track receives it.
+/// A Console one-shot can reproduce an untransformed frame interval, with the
+/// Arrangement clip's gain and active state. A fade or repeat would change sound.
+pub(super) fn console_audio_copy_end(clip: &crate::Clip) -> Result<u64, Invalid> {
+    if clip.audio_edit().is_some() {
+        return Err(Invalid(
+            "transformed or musically anchored arrangement audio cannot yet transfer to an unwarped session one-shot",
+        ));
+    }
+    if clip.repeats() || clip.duration() > clip.source_length() {
+        return Err(Invalid("console one-shots cannot retain repeating audio"));
+    }
+    if clip.fade() != crate::ClipFade::neutral(clip.duration())? {
+        return Err(Invalid(
+            "console audio clips cannot yet retain arrangement fades",
+        ));
+    }
+    clip.source_offset()
+        .checked_add(clip.duration())
+        .ok_or(Invalid("source end overflow"))
+}
+
 pub(super) fn copy_arrangement_audio_to_session(
     project: &mut crate::Project,
     source: ClipId,
@@ -302,11 +321,7 @@ pub(super) fn copy_arrangement_audio_to_session(
                 .map(|clip| (track.id(), clip.clone()))
         })
         .ok_or(Invalid("arrangement audio clip no longer exists"))?;
-    if original.audio_edit().is_some() {
-        return Err(Invalid(
-            "transformed or musically anchored arrangement audio cannot yet transfer to an unwarped session one-shot",
-        ));
-    }
+    let source_end = console_audio_copy_end(&original)?;
     let track = destination.unwrap_or(track);
     require_known_cell_key(project, track, scene)?;
     ensure_empty(project, track, scene)?;
@@ -327,10 +342,7 @@ pub(super) fn copy_arrangement_audio_to_session(
             gain: original.gain(),
             asset: original.asset(),
             source_start: original.source_offset(),
-            source_end: original
-                .source_offset()
-                .checked_add(original.source_length())
-                .ok_or(Invalid("source end overflow"))?,
+            source_end,
         }),
     });
     Ok(Created::SessionClip(id))

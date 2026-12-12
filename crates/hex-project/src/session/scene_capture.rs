@@ -1,7 +1,7 @@
 //! Exact Arrangement-to-Console imports within the current single-clip cell model.
 
 use super::{Created, Invalid, SceneId, SessionCellContent, commands};
-use crate::{ClipCommand, ClipFade, ClipId, Project, SectionId, TrackId};
+use crate::{ClipCommand, ClipId, Project, SectionId, TrackId};
 
 pub(super) fn copy(
     project: &mut Project,
@@ -39,15 +39,7 @@ pub(super) fn copy(
                     "console scene cannot yet retain offset or crossing clips",
                 ));
             }
-            if clip.audio_edit().is_some()
-                || clip.repeats()
-                || clip.duration() != clip.source_length()
-                || clip.fade() != ClipFade::neutral(clip.duration())?
-            {
-                return Err(Invalid(
-                    "console scene cannot yet retain processed arrangement audio",
-                ));
-            }
+            commands::console_audio_copy_end(clip)?;
             cell = Some((track.id(), clip.id(), true));
         }
         for clip in midi {
