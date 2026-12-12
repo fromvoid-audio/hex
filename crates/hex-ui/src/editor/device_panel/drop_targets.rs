@@ -9,6 +9,8 @@ mod selection;
 mod tests;
 mod track_drop;
 
+pub(super) use render::with_device_drag;
+
 pub(in crate::editor) use geometry::{
     DeviceCardDropCandidates, DeviceCardDropGeometry, DeviceCardDropHit, device_card_width,
     device_move_would_be_noop_in_section, is_track_vst3_replacement_leaf, replace_pad_bounds,

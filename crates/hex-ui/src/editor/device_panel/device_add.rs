@@ -843,6 +843,10 @@ fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> St
             device_picker::open(view, window, cx);
         }))
         .child(button)
+        .map(|bar| match slot {
+            AddSlot::Nested(parent) => nested::drop_target(bar, parent, cx),
+            _ => bar,
+        })
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

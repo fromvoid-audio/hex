@@ -143,6 +143,36 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
             .unwrap()
             .bypassed()
     });
+    visual.run_until_parked();
+    let arrow = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-add-nested", instrument.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(title.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        title.center() + point(px(12.0), px(0.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(arrow, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(arrow, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        view.pending_requests.is_empty() && view.worker_requests_pending == 0
+    });
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let effect = project.device(source_effect).unwrap();
+        assert_eq!(
+            effect.parent(),
+            Some(instrument),
+            "{:?}",
+            view.device_panel.message
+        );
+        assert!(effect.bypassed());
+        assert_eq!(effect.active_variant(), hex_project::DeviceVariant::B);
+    });
 }
 
 macro_rules! source_matrix_case {

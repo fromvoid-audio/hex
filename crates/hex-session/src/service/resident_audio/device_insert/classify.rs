@@ -294,6 +294,7 @@ pub(super) fn catalog_graph_edit_operation(
             | DeviceCommand::RemoveDevices { .. }
             | DeviceCommand::RemoveInstrument { .. } => Some(GraphEditOperation::RemoveDevice),
             DeviceCommand::MoveDevice { .. }
+            | DeviceCommand::ReparentDevice { .. }
             | DeviceCommand::MoveMainDevice { .. }
             | DeviceCommand::MoveReturnDevice { .. }
             | DeviceCommand::MoveTrackDevice { .. }

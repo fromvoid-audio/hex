@@ -417,18 +417,6 @@ pub(in crate::editor) fn device_drag_title(
     let id = device.id();
     let generation = view.project_generation;
     let owner = view.device_panel.owner;
-    let payload = drag::NativeDeviceDrag {
-        project_generation: view.project_generation,
-        revision: view.state.as_ref().map_or(0, |state| state.revision),
-        source: drag::NativeDeviceDragSource::Existing {
-            device: id,
-            class,
-            type_id: device.state().type_id(),
-        },
-        destination: std::rc::Rc::new(std::cell::Cell::new(None)),
-        return_destination: std::rc::Rc::new(std::cell::Cell::new(None)),
-    };
-    let entity = cx.entity();
     let duplicate = if class == NativeDeviceClass::Effect {
         " · duplicate · d"
     } else {
@@ -437,7 +425,7 @@ pub(in crate::editor) fn device_drag_title(
     let help = theme::text(format!(
         "{title} · double-click to collapse or expand · drag to reorder or save to a browser folder{duplicate}"
     ));
-    div()
+    let title = div()
         .id(("device-drag-title", id.value()))
         .debug_selector(move || format!("device-drag-title-{}", id.value()))
         .w_full()
@@ -445,7 +433,6 @@ pub(in crate::editor) fn device_drag_title(
         .flex()
         .items_center()
         .truncate()
-        .cursor(gpui::CursorStyle::OpenHand)
         .tooltip(move |_, cx| {
             let help = help.clone();
             cx.new(|_| crate::editor::transport::MiniTooltip {
@@ -473,7 +460,32 @@ pub(in crate::editor) fn device_drag_title(
             {
                 fold::toggle_header(view, id, cx);
             }
-        }))
+        }));
+    with_device_drag(view, cx, device, class, title)
+}
+
+/// Source-stage effects use a separate title for focus and selection.
+pub(in crate::editor::device_panel) fn with_device_drag(
+    view: &EditorView,
+    cx: &Context<EditorView>,
+    device: &hex_project::Device,
+    class: NativeDeviceClass,
+    title: Stateful<Div>,
+) -> Stateful<Div> {
+    let payload = drag::NativeDeviceDrag {
+        project_generation: view.project_generation,
+        revision: view.state.as_ref().map_or(0, |state| state.revision),
+        source: drag::NativeDeviceDragSource::Existing {
+            device: device.id(),
+            class,
+            type_id: device.state().type_id(),
+        },
+        destination: std::rc::Rc::new(std::cell::Cell::new(None)),
+        return_destination: std::rc::Rc::new(std::cell::Cell::new(None)),
+    };
+    let entity = cx.entity();
+    title
+        .cursor(gpui::CursorStyle::OpenHand)
         .on_drag(payload, move |payload, _, window, cx| {
             cx.set_active_drag_cursor_style(
                 if window.modifiers().alt {

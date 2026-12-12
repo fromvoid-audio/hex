@@ -3,7 +3,7 @@
 //! Canonical ownership stays in `hex-project` (`Device::parent`, `DeviceLocation`),
 //! admission in `hex-engine`, and worker edits in `hex-session`. This module owns
 //! only UI collapse state queries, membership markers, effective-bypass display,
-//! and the right-end nested-device widget (expand/close + picker/browser drop).
+//! and nested insertion controls for picker, browser and existing effects.
 use super::*;
 use hex_project::{
     Device, DeviceId, DeviceOwner, DeviceUnitClass, MAX_SERIAL_DEVICE_DEPTH, Project,
@@ -324,7 +324,6 @@ pub(in crate::editor) fn end_slot_controls(
 
     if can_add {
         let add_selector = format!("device-{}-add-nested", id.value());
-        let drop_style_color = theme::color_in(active_theme, theme::PaletteRole::Secondary);
         let add_button = hex_widgets::action(theme::text("↳"), theme::action_style(active_theme))
             .id(ElementId::Name(add_selector.clone().into()))
             .debug_selector(move || add_selector.clone())
@@ -333,9 +332,6 @@ pub(in crate::editor) fn end_slot_controls(
             .rounded_sm()
             .text_size(px(8.0))
             .line_height(px(10.0))
-            .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
-                style.bg(rgb(drop_style_color))
-            })
             .tooltip(|_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -359,73 +355,160 @@ pub(in crate::editor) fn end_slot_controls(
                 view.device_panel.add_menu_target =
                     Some(device_add::Target::nested(generation, owner, id));
                 device_picker::open(view, window, cx);
-            }))
-            .on_drop(
-                cx.listener(move |view, payload: &drag::NativeDeviceDrag, _, cx| {
-                    cx.stop_propagation();
-                    view.drop_browser_device_into_nested(payload, id, cx);
-                }),
-            );
-        column = column.child(add_button);
+            }));
+        column = column.child(drop_target(add_button, id, cx));
     }
-
     Some(column)
 }
 
+/// Both the parent's arrow and the trailing bar own their drop, ahead of
+/// the surrounding card's ordinary reorder target.
+pub(super) fn drop_target(
+    element: Stateful<Div>,
+    parent: DeviceId,
+    cx: &Context<EditorView>,
+) -> Stateful<Div> {
+    let color = theme::color_in(theme::ActiveTheme::get(cx), theme::PaletteRole::Secondary);
+    element
+        .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| style.bg(rgb(color)))
+        .on_drop(
+            cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
+                cx.stop_propagation();
+                cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                view.drop_device_into_nested(payload, parent, window.modifiers().alt, cx);
+            }),
+        )
+}
+
 impl EditorView {
-    /// Atomic browser-device drop onto one canonical parent's nested insertion target.
-    /// Uses the same `Request::InsertNestedCatalogDevice` contract as the searchable picker.
-    pub(in crate::editor) fn drop_browser_device_into_nested(
+    pub(super) fn drop_device_into_nested(
         &mut self,
         payload: &drag::NativeDeviceDrag,
         parent: DeviceId,
+        copy: bool,
         cx: &mut Context<Self>,
     ) {
-        self.device_panel.active_native_drag = None;
-        let Some(state) = self.state.as_ref() else {
-            return;
-        };
-        if payload.project_generation != self.project_generation
-            || payload.revision != state.revision
-        {
-            self.device_panel.message =
-                Some("nested device drop canceled · project changed".into());
-            cx.notify();
-            return;
-        }
-        let drag::NativeDeviceDragSource::Browser { class, type_id } = payload.source else {
-            self.device_panel.message =
-                Some("nested slot accepts compatible browser effects only".into());
-            cx.notify();
-            return;
-        };
-        if class != NativeDeviceClass::Effect {
-            self.device_panel.message =
-                Some("nested device slots accept compatible effects only".into());
-            cx.notify();
-            return;
-        }
-        if let Err(reason) =
-            hex_engine::native_effect_admitted_for_nested_parent(&state.project, parent, type_id)
-        {
-            self.device_panel.message = Some(reason.into());
-            cx.notify();
-            return;
-        }
-        let request = Request::InsertNestedCatalogDevice {
-            project_generation: self.project_generation,
-            revision: state.revision,
-            parent,
-            class,
-            type_id,
-            control: Some(Arc::new(
-                hex_session::service::PluginEffectControl::default(),
-            )),
-        };
-        if finalize_controls(self, cx) && self.enqueue_catalog_device(request) {
-            self.device_panel.collapsed_children.remove(&parent);
-            self.device_panel.message = None;
+        let request = self.nested_drop_request(payload, parent, copy, cx);
+        self.clear_native_device_drag(payload);
+        match request {
+            Err(message) => self.device_panel.message = Some(message.into()),
+            Ok(request) => {
+                if finalize_controls(self, cx) && self.enqueue_catalog_device(request) {
+                    self.device_panel.collapsed_children.remove(&parent);
+                    self.device_panel.message = None;
+                }
+            }
         }
         cx.notify();
+    }
+
+    fn nested_drop_request(
+        &self,
+        payload: &drag::NativeDeviceDrag,
+        parent: DeviceId,
+        copy: bool,
+        cx: &Context<Self>,
+    ) -> Result<Request, &'static str> {
+        use drag::NativeDeviceDragSource;
+        let stale = "nested device drop canceled · project or source changed";
+        if self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || payload.project_generation != self.project_generation
+        {
+            return Err(stale);
+        }
+        let state = self.state.as_ref().ok_or(stale)?;
+        if state.revision != payload.revision {
+            return Err(stale);
+        }
+        let project = &state.project;
+        match payload.source {
+            NativeDeviceDragSource::Browser {
+                class: NativeDeviceClass::Effect,
+                type_id,
+            } => {
+                hex_engine::native_effect_admitted_for_nested_parent(project, parent, type_id)?;
+                Ok(Request::InsertNestedCatalogDevice {
+                    project_generation: self.project_generation,
+                    revision: state.revision,
+                    parent,
+                    class: NativeDeviceClass::Effect,
+                    type_id,
+                    control: Some(Arc::new(
+                        hex_session::service::PluginEffectControl::default(),
+                    )),
+                })
+            }
+            NativeDeviceDragSource::Existing {
+                device,
+                class: NativeDeviceClass::Effect,
+                type_id,
+            } => {
+                if !self
+                    .device_panel
+                    .active_native_drag
+                    .as_ref()
+                    .is_some_and(|active| {
+                        std::rc::Rc::ptr_eq(&active.destination, &payload.destination)
+                            && active.source == payload.source
+                    })
+                {
+                    return Err(stale);
+                }
+                if copy {
+                    return Err("release option to move an effect into the nested chain");
+                }
+                if self
+                    .device_drag_selection(payload)
+                    .is_some_and(|(_, ids)| ids.ids().len() > 1)
+                {
+                    return Err("drag one effect and its children at a time");
+                }
+                if self.persistence.export_pending
+                    || self.worker_requests_pending != 0
+                    || !self.pending_requests.is_empty()
+                    || !self.device_panel.gesture_barriers.is_empty()
+                    || self.device_panel.gesture.snapshot().is_some()
+                    || self.device_panel.has_pending_draft(cx)
+                {
+                    return Err("device edit is still applying · drag again");
+                }
+                let owner = self
+                    .device_panel
+                    .owner
+                    .and_then(project_owner)
+                    .ok_or(stale)?;
+                let source = project.device_in_chain(owner, device).ok_or(stale)?;
+                let target = project.device_in_chain(owner, parent).ok_or(stale)?;
+                if source.class != DeviceUnitClass::Effect
+                    || source.device.state().type_id() != type_id
+                {
+                    return Err(stale);
+                }
+                if source.owner != target.owner {
+                    return Err("move effects within the same track, bus or shared source");
+                }
+                if device == parent || is_descendant_of(project, parent, device) {
+                    return Err("an effect cannot contain itself or an ancestor");
+                }
+                if target.class == DeviceUnitClass::MidiProcessor {
+                    return Err("midi processors cannot host audio effects");
+                }
+                Ok(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::ReparentDevice {
+                        device,
+                        parent: Some(parent),
+                    },
+                )))
+            }
+            NativeDeviceDragSource::PluginEffect(ref selection)
+                if selection.role == hex_plugin_catalog::PluginRole::Effect =>
+            {
+                Err(
+                    "add the plug-in to this chain first, then drag its title into the nested chain",
+                )
+            }
+            _ => Err("nested device slots accept audio effects only"),
+        }
     }
 }

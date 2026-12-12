@@ -344,6 +344,12 @@ fn device_playback_fixture(cx: &mut TestAppContext) -> (WorkerUiFixture, TrackId
         state: hex_project::default_instrument_state().unwrap(),
     });
     let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    // Match the worker's startup scene before deriving the track identity.
+    project
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "scene 1".into(),
+        }))
+        .unwrap();
     let Created::Track(track) = project.execute(insert.clone()).unwrap() else {
         panic!("expected an instrument track");
     };
