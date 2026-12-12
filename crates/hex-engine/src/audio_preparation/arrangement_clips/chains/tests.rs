@@ -522,3 +522,56 @@ fn transient_shaper_catalog_insert_prepares_an_owned_track_effect() {
     chain.commit_block();
     assert_eq!(output, input);
 }
+
+#[test]
+fn clipper_catalog_insert_prepares_an_owned_track_effect() {
+    use hex_project::{Command, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "test effect".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let id = hex_devices::clipper::TYPE_ID;
+    assert!(
+        crate::native_device_catalog()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.type_id == id)
+    );
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::default_native_device_state(id).unwrap(),
+        }))
+        .unwrap();
+
+    let devices = editor.project().track(track).unwrap().devices();
+    let mut custody = super::ChainCustody::default();
+    let (quoted, overlap) = custody.quote_with_input(devices, 48_000, None).unwrap();
+    let prepared = custody.prepare(devices, track, 48_000).unwrap();
+    assert!(custody.bytes(&prepared).unwrap() <= quoted);
+    assert!(custody.construction_overlap() <= overlap);
+    let factory = prepared[0].definition.as_ref().unwrap();
+    assert_eq!(factory.algorithmic_latency_frames(), Some(11));
+    let mut input = [[0.125; 2]; 96];
+    input[24..72].fill([1.25, -1.25]);
+    for bypassed in [false, true] {
+        let mut prepared = prepared.to_vec();
+        prepared[0].bypassed = bypassed;
+        let mut chain = hex_lattice::NativeRuntimeChain::new_prepared(prepared).unwrap();
+        let mut output = input;
+        chain.begin_block();
+        chain.process_block(&mut output).unwrap();
+        chain.commit_block();
+        assert_eq!(output[..11], [[0.0; 2]; 11]);
+        assert_eq!(output[19], input[8]);
+        let expected = if bypassed { 1.25 } else { 1.0 };
+        assert!((output[60][0] - expected).abs() < 1e-5);
+        assert_eq!(output[60][0], -output[60][1]);
+    }
+}

@@ -30,6 +30,7 @@ pub use response::{NativeResponseError, native_effect_frequency_response};
 pub mod auto_pan;
 pub mod channel_eq;
 pub mod chorus;
+pub mod clipper;
 pub mod compressor;
 pub mod declick;
 pub mod delay;
@@ -95,7 +96,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 25] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 26] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -107,6 +108,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 25] = 
     &filter::DEFINITION,
     &limiter::DEFINITION,
     &declick::DEFINITION,
+    &clipper::DEFINITION,
     &transient_shaper::DEFINITION,
     &auto_pan::AUTO_PAN_DEFINITION,
     &chorus::CHORUS_DEFINITION,
