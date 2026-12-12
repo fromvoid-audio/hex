@@ -237,6 +237,14 @@ fn console_browser_drop_real_empty_cell_retires_ghost_and_imports_audio(cx: &mut
             "actual browser drag began"
         )
     });
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.mode, mode);
+            assert!(view.browser.active_audio_drag.is_some());
+        });
+    }
     visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |view, _| {
@@ -888,14 +896,12 @@ fn begin_arrangement_clip_in_console(
         assert!(view.drag_start_is_current(drag));
     });
     assert!(visual.update(|_, app| app.has_active_drag()));
-    // The pinned420 source predates419's Tab binding. Use the SAME production
-    // mode setter as its toolbar, retaining the real native drag payload; do not
-    // manufacture a ClipDrag or claim this source has a keyboard binding.
-    editor.update(&mut visual, |view, cx| {
-        view.set_mode(EditorMode::Session);
-        cx.notify();
-    });
+    visual.simulate_keystrokes("tab");
     visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.mode, EditorMode::Session)
+    });
+    assert!(visual.update(|_, app| app.has_active_drag()));
     visual
 }
 

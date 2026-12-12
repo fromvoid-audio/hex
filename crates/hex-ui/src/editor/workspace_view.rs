@@ -148,10 +148,17 @@ impl EditorView {
                 shift: true,
                 ..Modifiers::default()
             };
-        if event.keystroke.key != "tab"
-            || (event.keystroke.modifiers != Modifiers::default() && !reverse)
-            || event.is_held
-            || !(self.focus.is_focused(window)
+        if event.keystroke.key != "tab" || event.is_held {
+            return false;
+        }
+        let carrying = self.interaction.active_clip_drag.is_some()
+            || self.session_grid.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some();
+        let switching_drag = carrying && !reverse && cx.has_active_drag();
+        if (event.keystroke.modifiers != Modifiers::default() && !reverse)
+            || (carrying && (!switching_drag || self.any_drag_bounce_active()))
+            || !(switching_drag
+                || self.focus.is_focused(window)
                 || self.track_header_focused(window)
                 || (!reverse && self.idle_numeric_focus(window, cx)))
             || self.tracks.name.is_editing()
@@ -179,8 +186,6 @@ impl EditorView {
             || self.device_panel.navigation.is_active()
             || self.clip_paint_held()
             || self.focal_brush_held()
-            || self.interaction.active_clip_drag.is_some()
-            || self.browser.active_audio_drag.is_some()
             || self.device_panel.active_native_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()
@@ -197,13 +202,41 @@ impl EditorView {
             return super::device_panel::focus_source_picker_from_workspace(self, window)
                 || super::device_panel::focus_source_manager_from_workspace(self, window);
         }
-        self.set_mode(match self.mode {
-            EditorMode::Arrangement => EditorMode::Session,
-            EditorMode::Session => EditorMode::Arrangement,
-        });
+        self.switch_workspace();
         // The focused header or numeric control may unmount when switching views.
         self.focus.focus(window);
         cx.notify();
         true
+    }
+
+    fn switch_workspace(&mut self) {
+        // The GPUI payload outlives the old surface. Retain the source and
+        // viewport, but never reuse a drop target from the unmounted view.
+        let sample = self.browser.active_audio_drag.take();
+        if let Some(drag) = &sample {
+            drag.preview.set(None);
+            drag.destination.set(None);
+            drag.insertion_line_y.set(None);
+            drag.lane_hovered.set(false);
+            drag.last_pointer.set(None);
+            self.device_panel.sampler_load.header_insertion_line_y = None;
+        }
+        if let Some(drag) = &self.interaction.active_clip_drag {
+            drag.group.borrow_mut().invalidate();
+            drag.preview.set(None);
+            drag.destination.set(None);
+            drag.insertion_line_y.set(None);
+            drag.lane_hovered.set(false);
+            drag.last_pointer.set(None);
+        }
+        self.session_grid.clip_drag_preview = None;
+        self.set_mode(match self.mode {
+            EditorMode::Arrangement => EditorMode::Session,
+            EditorMode::Session => EditorMode::Arrangement,
+        });
+        self.browser.active_audio_drag = sample;
+        if self.interaction.active_clip_drag.is_some() {
+            self.sync_held_clip_move_audition();
+        }
     }
 }
