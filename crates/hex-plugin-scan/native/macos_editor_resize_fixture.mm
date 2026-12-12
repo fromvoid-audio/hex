@@ -986,6 +986,20 @@ static void check_plugin_popup_order() {
     assert([normal_popup level]==NSNormalWindowLevel);
     assert_above(normal_popup,panel);
 
+    // A menu that adjusts its level in response to its owner must settle.
+    // Once the panel yields, lifting the menu must not lift the panel too.
+    for(int pass=0;pass<6;++pass) {
+        const auto level=[panel level]==NSNormalWindowLevel
+            ? NSFloatingWindowLevel+1 : NSNormalWindowLevel;
+        [normal_popup setLevel:level];
+        assert(editor.pump(false,[] {}));
+        assert([normal_popup level]==level && normal_popup->order_front_calls==0);
+        assert_above(normal_popup,panel);
+        assert([panel level]==NSNormalWindowLevel);
+    }
+    [normal_popup setLevel:NSNormalWindowLevel];
+    assert(editor.pump(false,[] {}));
+
     // Nested tracking preserves the plug-in's own submenu stacking.
     auto* submenu_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(180,20,140,90)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
@@ -1003,7 +1017,13 @@ static void check_plugin_popup_order() {
     assert(editor.pump(false,[] {}));
     assert_above(submenu_popup,panel);
 
-    // Ordering the panel front must not cover an existing menu.
+    assert([panel level]==NSNormalWindowLevel);
+    [submenu_popup orderOut:nil];
+    assert(editor.pump(false,[] {}));
+    assert([panel level]==NSFloatingWindowLevel);
+
+    // Ordering the panel front must not cover existing same-level menus.
+    [submenu_popup orderFrontRegardless];
     auto* late_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(40,40,120,80)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [late_popup setLevel:NSFloatingWindowLevel];
@@ -1018,6 +1038,16 @@ static void check_plugin_popup_order() {
     assert(editor.pump(false,[] {}));
     assert([panel level]==NSFloatingWindowLevel);
     assert(!has_visible_plugin_popup(panel));
+
+    // A mouse-transparent decoration can outlive a menu or appear and
+    // disappear as the pointer crosses rows. It must not move the panel.
+    [normal_popup setIgnoresMouseEvents:YES];
+    [normal_popup orderFrontRegardless];
+    assert(editor.pump(false,[] {}));
+    assert(!has_visible_plugin_popup(panel));
+    assert([panel level]==NSFloatingWindowLevel);
+    [normal_popup orderOut:nil];
+    [normal_popup setIgnoresMouseEvents:NO];
 
     // Titled dialogs retain their elevation. Background surfaces, hidden
     // windows, tiny windows and file pickers do not affect panel ordering.
