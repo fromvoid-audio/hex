@@ -277,14 +277,14 @@ impl EditorView {
                 f64::from(DEFAULT_SILENCE_THRESHOLD_DBFS),
                 NumericScale::Linear,
                 1,
-                Some("db"),
+                Some("dbfs"),
             )
             .ok()
             .and_then(|spec| {
                 Self::build_silence_slider(
                     SilenceSliderSpec {
                         id: "silence-removal-threshold",
-                        label: "silence threshold · db",
+                        label: "remove silence sensitivity · dbfs",
                         field: Field::Threshold,
                         spec,
                         initial: f64::from(active.threshold_dbfs()),
@@ -380,7 +380,7 @@ impl EditorView {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().text_xs().child(theme::text("silence removal")))
+            .child(div().text_xs().child(theme::text("remove silence")))
             .child(
                 hex_widgets::action(theme::text("reset"), theme::action_style(active_theme))
                     .id("reset-silence-removal")
@@ -399,7 +399,13 @@ impl EditorView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(header);
+            .child(header)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(style.muted))
+                    .child(theme::text("higher sensitivity removes more quiet audio")),
+            );
 
         if let Some(bindings) = &state.bindings {
             let sync = |binding: &Binding, value: f64, cx: &mut Context<Self>| {
@@ -423,7 +429,7 @@ impl EditorView {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .w(px(74.0))
+                            .w(px(88.0))
                             .flex_shrink_0()
                             .text_xs()
                             .text_color(rgb(style.muted))
@@ -438,7 +444,7 @@ impl EditorView {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(cell("threshold", bindings.threshold.control.clone()))
+                        .child(cell("sensitivity", bindings.threshold.control.clone()))
                         .child(cell("min silence", bindings.min_silence.control.clone())),
                 )
                 .child(
@@ -498,23 +504,39 @@ mod tests {
 
     #[gpui::test]
     fn silence_removal_settings_render_persist_and_reset(cx: &mut TestAppContext) {
+        cx.update(crate::editor::bind_editor_keys);
         let (project, _, _, _) = audio_project();
         let (handle, editor) = editor_window(cx, project, Arc::default());
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.0), px(800.0)));
         wait(&editor, &mut visual);
 
-        editor.update(&mut visual, |view, cx| {
+        editor.read_with(&visual, |view, _| {
             assert_eq!(
                 view.settings.silence_removal.active_scan_config(),
                 SilenceScanConfig::default()
             );
-            view.settings.theme.open = true;
-            cx.notify();
         });
-        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-,");
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-editing");
         assert!(visual.debug_bounds("silence-removal-settings").is_some());
         assert!(visual.debug_bounds("reset-silence-removal").is_some());
+
+        let value = visual
+            .debug_bounds("silence-removal-threshold-value")
+            .unwrap();
+        visual.simulate_click(value.center(), gpui::Modifiers::default());
+        visual.simulate_input("-42");
+        visual.simulate_keystrokes("enter");
+        wait(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let state = &view.settings.silence_removal;
+            assert_eq!(state.active_scan_config().threshold_dbfs, -42.0);
+            let saved =
+                hex_preferences::load_silence_removal_preferences(state.path.as_ref().unwrap())
+                    .unwrap();
+            assert_eq!(saved.threshold_dbfs(), -42.0);
+        });
 
         // Tune all four parameters and confirm they persist to disk and update active_scan_config.
         editor.update(&mut visual, |view, cx| {

@@ -306,7 +306,7 @@ mod tests {
             view.settings.theme.open = true;
             cx.notify();
         });
-        visual.run_until_parked();
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-appearance");
         assert!(visual.debug_bounds("waveform-threshold-status").is_some());
 
         // Live preview updates waveform data immediately and cancel reverts it.

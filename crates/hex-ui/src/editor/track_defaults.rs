@@ -757,7 +757,7 @@ mod tests {
         visual.simulate_resize(gpui::size(px(1_250.0), px(1_300.0)));
         wait(&editor, &mut visual);
         visual.simulate_keystrokes("cmd-,");
-        visual.run_until_parked();
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-editing");
         let toggle = visual.debug_bounds("auto-fade-on-split").unwrap().center();
         visual.simulate_click(toggle, Modifiers::default());
         wait(&editor, &mut visual);
@@ -800,7 +800,7 @@ mod tests {
             assert_eq!(p.tracks()[0].gain(), original.tracks()[0].gain());
         });
         visual.simulate_keystrokes("cmd-,");
-        visual.run_until_parked();
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-editing");
         let value = visual
             .debug_bounds("new-track-volume-value")
             .expect("settings gain control")
@@ -912,7 +912,7 @@ mod tests {
         });
 
         visual.simulate_keystrokes("cmd-,");
-        visual.run_until_parked();
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-editing");
         let toggle = visual
             .debug_bounds("auto color group tracks")
             .expect("auto color group tracks toggle")

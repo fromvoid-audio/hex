@@ -772,7 +772,9 @@ select the time range to render and press **`command+shift+e`** (or choose **fil
 
 # audio, midi and application settings
 
-open **hex → settings…** or press `command+,`.
+open **hex → settings…** or press `command+,`. choose **audio** for devices and project audio, **playback** for live mode and recording, **editing** for clip and track defaults, **midi & plug-ins** for controllers and plug-in editors, or **appearance** for colors and waveform display.
+
+under **editing → remove silence**, drag **sensitivity** or click the value to enter a threshold in dbfs. raising it from `-60` to `-40` treats more quiet audio as silence. lower it to preserve softer sounds. **min silence** sets how long the audio must stay below the threshold. **lead pad** and **trail pad** keep a margin before and after each sound. changes are saved automatically and apply the next time you run **remove silence**. **reset** restores all four defaults.
 
 - **audio output** — choose the macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). for output recovery, open the toolbar's sample-rate or **offline** pill and choose **restart audio engine**.
 - **audio input and monitoring** — select an input device or **system default** under **audio input**, refresh the device list if needed, and choose **hardware** or **software** monitoring. finish recording before changing these settings.

@@ -1,5 +1,5 @@
-//! Theme settings modal overlay, color swatches, and action bindings.
-use super::model::{HsbChannel, RgbChannel, ThemeChannel, ThemeRole};
+//! Tabbed settings overlay, color swatches, and action bindings.
+use super::model::{HsbChannel, RgbChannel, SettingsTab, ThemeChannel, ThemeRole};
 use super::{EditorView, ThemeSettingsEscape};
 use crate::theme::{self, PaletteRole};
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
@@ -36,18 +36,10 @@ impl EditorView {
             .child(theme::text(role.name()))
     }
 
-    pub(in super::super) fn render_theme_settings(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        if !self.settings.theme.open {
-            return None;
-        }
+    fn appearance_settings(&mut self, cx: &mut Context<Self>) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
         let colors = self.settings.theme.draft;
         let style = crate::theme::control_style(active_theme);
-        let error = self.settings.theme.error.clone();
-        let writable = self.settings.theme.writable;
         let saving = self.settings.theme.saving;
         let mut rows = div().flex().gap(px(6.0));
         for role in ThemeRole::CORE {
@@ -140,48 +132,138 @@ impl EditorView {
                     )
                     .child(controls),
             );
-        let audio_output = self.audio_device_settings_row(cx);
-        let audio_input = self.audio_input_settings_row(cx);
-        let audio_rates = self.project_rate_settings_row(cx);
-        let project_target_gain = self.project_target_gain_row(cx);
-        let live_mode = self.live_mode_settings_row(cx);
-        let start_playback_on_record = self.start_playback_on_record_settings_row(cx);
-        let settings = self.audio_import_settings_row(cx);
-        let track_defaults = self.track_defaults_row(cx);
-        let default_template = self.default_template_settings_row(cx);
-        let waveform_threshold = self.waveform_threshold_row(cx);
-        let silence_removal = self.silence_removal_settings_row(cx);
-        let controls = div()
+        div()
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .gap(px(8.0))
-            .children([
-                audio_output,
-                audio_input,
-                audio_rates,
-                project_target_gain,
-                live_mode,
-                start_playback_on_record,
-                settings,
-                track_defaults,
-                default_template,
-                waveform_threshold,
-            ])
-            .child(self.controller_input_settings(cx));
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let controls = {
-            let row = self.vst3_editor_settings_row(cx);
-            controls.child(row)
+            .gap(px(6.0))
+            .child(div().text_sm().child(theme::text("theme colors")))
+            .child(rows)
+            .child(element_swatches)
+            .child(content)
+            .child(self.waveform_threshold_row(cx))
+    }
+
+    fn select_settings_tab(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.theme.tab != tab {
+            self.cancel_active_settings_numeric_controls(cx);
+            self.settings.theme.tab = tab;
+            cx.notify();
+        }
+        self.settings.theme.focus.focus(window);
+    }
+
+    pub(in super::super) fn render_theme_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.settings.theme.open {
+            return None;
+        }
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
+        let tab = self.settings.theme.tab;
+        let mut tabs = div().flex().flex_shrink_0().gap(px(4.0));
+        let pages = [
+            (SettingsTab::Audio, "audio", "settings-tab-audio"),
+            (SettingsTab::Playback, "playback", "settings-tab-playback"),
+            (SettingsTab::Editing, "editing", "settings-tab-editing"),
+            (
+                SettingsTab::Midi,
+                if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                    "midi & plug-ins"
+                } else {
+                    "midi"
+                },
+                "settings-tab-midi",
+            ),
+            (
+                SettingsTab::Appearance,
+                "appearance",
+                "settings-tab-appearance",
+            ),
+        ];
+        for (page, label, id) in pages {
+            let mut action = theme::action_style(active_theme);
+            if tab == page {
+                action.background = style.accent;
+                action.text = theme::readable_text(style.accent, style.text);
+                action.hover_background = action.background;
+                action.hover_text = Some(action.text);
+            }
+            tabs = tabs.child(
+                hex_widgets::toggle_action(theme::text(label), action)
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .flex_grow()
+                    .h(px(26.0))
+                    .text_xs()
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.select_settings_tab(page, window, cx)
+                    })),
+            );
+        }
+        let page = div().flex().flex_col().flex_shrink_0().gap(px(12.0));
+        let controls = match tab {
+            SettingsTab::Audio => page.children([
+                self.audio_device_settings_row(cx),
+                self.audio_input_settings_row(cx),
+                self.project_rate_settings_row(cx),
+                self.project_target_gain_row(cx),
+            ]),
+            SettingsTab::Playback => page.children([
+                self.live_mode_settings_row(cx),
+                self.start_playback_on_record_settings_row(cx),
+            ]),
+            SettingsTab::Editing => page.children([
+                self.silence_removal_settings_row(cx),
+                self.audio_import_settings_row(cx),
+                self.track_defaults_row(cx),
+                self.default_template_settings_row(cx),
+            ]),
+            SettingsTab::Midi => {
+                let page = page.child(self.controller_input_settings(cx));
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                let page = page.child(self.vst3_editor_settings_row(cx));
+                page
+            }
+            SettingsTab::Appearance => page.child(self.appearance_settings(cx)),
         };
-        let controls = controls.child(silence_removal);
+        let state = &self.settings.theme;
+        let saving = state.saving;
+        let writable = state.writable;
+        let editing_theme = tab == SettingsTab::Appearance || state.draft != state.before_open;
         let mut card = div()
             .id("theme settings panel")
             .debug_selector(|| "theme settings panel".into())
             .track_focus(&self.settings.theme.focus)
             .key_context("hex_theme_settings")
+            .on_key_down(
+                cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                    if !view.settings.theme.focus.is_focused(window)
+                        || event.keystroke.modifiers != gpui::Modifiers::default()
+                    {
+                        return;
+                    }
+                    let Some(index) = pages.iter().position(|page| page.0 == tab) else {
+                        return;
+                    };
+                    let next = match event.keystroke.key.as_str() {
+                        "left" => (index + pages.len() - 1) % pages.len(),
+                        "right" => (index + 1) % pages.len(),
+                        _ => return,
+                    };
+                    view.select_settings_tab(pages[next].0, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .w(px(560.0))
-            .max_w(px(600.0))
+            .max_w(gpui::relative(1.0))
+            .h(px(430.0))
             .max_h(gpui::relative(1.0))
             .p(px(10.0))
             .gap(px(6.0))
@@ -193,19 +275,17 @@ impl EditorView {
             .font_family(theme::FONT_FAMILY)
             .text_color(rgb(style.text))
             .shadow_lg()
+            .child(tabs)
             .child(
                 div()
-                    .id("settings preferences scroll")
+                    .id(("settings preferences scroll", tab as usize))
+                    .flex_1()
                     .debug_selector(|| "settings preferences scroll".into())
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(controls),
-            )
-            .child(div().text_sm().child(theme::text("theme colors")))
-            .child(rows)
-            .child(element_swatches)
-            .child(content);
-        if let Some(error) = error {
+            );
+        if let Some(error) = state.error.clone() {
             card = card.child(
                 div()
                     .id("theme settings status")
@@ -218,34 +298,37 @@ impl EditorView {
                     .child(theme::text(error)),
             );
         }
-        let save_label = if saving { "saving…" } else { "save" };
-        card = card.child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(4.0))
-                .child(self.theme_button(
-                    "reset",
-                    "reset theme colors",
-                    |view, _, cx| view.reset_theme_settings(cx),
+        let mut footer = div().flex().flex_shrink_0().justify_end().gap(px(4.0));
+        if tab == SettingsTab::Appearance {
+            footer = footer.child(self.theme_button(
+                "reset theme",
+                "reset theme colors",
+                |view, _, cx| view.reset_theme_settings(cx),
+                cx,
+            ));
+        }
+        footer = footer.child(self.theme_button(
+            if editing_theme {
+                "cancel theme"
+            } else {
+                "close"
+            },
+            "cancel theme changes",
+            |view, window, cx| view.cancel_theme_settings(window, cx),
+            cx,
+        ));
+        if editing_theme {
+            footer = footer.child(
+                self.theme_button(
+                    if saving { "saving…" } else { "save theme" },
+                    "save theme settings",
+                    |view, window, cx| view.save_theme_settings(window, cx),
                     cx,
-                ))
-                .child(self.theme_button(
-                    "cancel",
-                    "cancel theme changes",
-                    |view, window, cx| view.cancel_theme_settings(window, cx),
-                    cx,
-                ))
-                .child(
-                    self.theme_button(
-                        save_label,
-                        "save theme settings",
-                        |view, window, cx| view.save_theme_settings(window, cx),
-                        cx,
-                    )
-                    .opacity(if writable && !saving { 1.0 } else { 0.45 }),
-                ),
-        );
+                )
+                .opacity(if writable && !saving { 1.0 } else { 0.45 }),
+            );
+        }
+        card = card.child(footer);
         Some(
             div()
                 .modal_mouse()

@@ -294,7 +294,7 @@ impl EditorView {
         })
     }
 
-    fn cancel_active_settings_numeric_controls(&self, cx: &mut gpui::App) {
+    pub(super) fn cancel_active_settings_numeric_controls(&self, cx: &mut gpui::App) {
         for control in self.settings_numeric_controls() {
             let active = {
                 let state = control.read(cx);

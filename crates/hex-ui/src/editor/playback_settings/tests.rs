@@ -1074,7 +1074,7 @@ fn start_playback_on_record_settings_toggle_persists_and_reloads(cx: &mut TestAp
     visual.run_until_parked();
 
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-playback");
     assert!(
         visual
             .debug_bounds("automation record with record settings")

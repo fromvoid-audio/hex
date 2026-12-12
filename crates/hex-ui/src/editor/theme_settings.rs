@@ -1,4 +1,4 @@
-//! Application-wide four-color theme preview and background persistence.
+//! Settings navigation, theme preview and background persistence.
 use super::{EditorView, ThemeSettingsEscape};
 
 mod controls;
@@ -14,3 +14,11 @@ pub(super) use model::ThemeSettingsState;
 #[cfg(not(test))]
 pub(super) use model::default_preferences_path;
 pub(super) use view::{handle_escape_action, overlay};
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(super) fn click_tab(visual: &mut gpui::VisualTestContext, id: &'static str) {
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds(id).expect("settings tab");
+    visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+}

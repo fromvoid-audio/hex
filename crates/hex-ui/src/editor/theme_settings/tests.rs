@@ -169,6 +169,7 @@ fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppCon
     visual.run_until_parked();
     assert!(visual.debug_bounds("theme settings panel").is_some());
     assert!(visual.debug_bounds("settings sample rates").is_some());
+    click_tab(&mut visual, "settings-tab-appearance");
 
     let slider = visual
         .debug_bounds("theme-primary-r-slider")
@@ -188,6 +189,8 @@ fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppCon
     });
 
     let draft = editor.read_with(cx, |view, _| view.settings.theme.draft);
+    click_tab(&mut visual, "settings-tab-audio");
+    assert!(visual.debug_bounds("save theme settings").is_some());
     visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
@@ -215,7 +218,7 @@ fn valid_theme_save_persists_and_returns_focus_to_editor(cx: &mut TestAppContext
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     editor.update(cx, |view, cx| {
         view.update_theme_channel(
             ThemeChannel::new(ThemeRole::Primary, RgbChannel::Red),
@@ -286,7 +289,7 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     visual.simulate_resize(size(px(880.0), px(540.0)));
     visual.run_until_parked();
     let panel = visual
@@ -332,21 +335,23 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
         assert!(control.origin.y + control.size.height <= backdrop.origin.y + backdrop.size.height);
     }
 
-    // Scroll the general preferences at minimum height while the picker and
-    // the footer remain available for the live theme edit.
+    // Navigation stays in place at minimum window size, with only the active page mounted.
+    let tabs = visual.debug_bounds("settings-tab-appearance").unwrap();
+    click_tab(&mut visual, "settings-tab-editing");
+    assert!(visual.debug_bounds("theme-color-picker-field").is_none());
     let viewport = visual.debug_bounds("settings preferences scroll").unwrap();
-    let top = visual.debug_bounds("settings audio output").unwrap();
-    assert!(top.top() >= viewport.top() && top.bottom() <= viewport.bottom());
-    let footer = visual.debug_bounds("save theme settings").unwrap();
-    visual.simulate_event(gpui::ScrollWheelEvent {
-        position: viewport.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.0))),
-        ..Default::default()
-    });
+    let sensitivity = visual.debug_bounds("silence-removal-settings").unwrap();
+    assert!(sensitivity.top() >= viewport.top() && sensitivity.bottom() <= viewport.bottom());
+    click_tab(&mut visual, "settings-tab-audio");
+    assert!(visual.debug_bounds("silence-removal-settings").is_none());
+    assert!(visual.debug_bounds("settings audio output").is_some());
+    assert_eq!(
+        visual.debug_bounds("settings-tab-appearance").unwrap(),
+        tabs
+    );
+    visual.simulate_keystrokes("left");
     visual.run_until_parked();
-    let bottom = visual.debug_bounds("silence-removal-settings").unwrap();
-    assert!(bottom.top() >= viewport.top() && bottom.bottom() <= viewport.bottom());
-    assert_eq!(visual.debug_bounds("save theme settings").unwrap(), footer);
+    assert!(visual.debug_bounds("theme-color-picker-field").is_some());
 
     let center = visual
         .debug_bounds("theme-role-secondary")
@@ -447,7 +452,7 @@ fn element_color_swatches_preview_save_and_reset_in_settings(cx: &mut TestAppCon
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
 
     let default_red_accent = theme::element_colors(&visual, hex_project::ElementColor::Red).accent;
     click_bounds(&mut visual, "theme-role-red");
@@ -491,7 +496,7 @@ fn element_color_swatches_preview_save_and_reset_in_settings(cx: &mut TestAppCon
 
     // Reopen and reset restores shipped element colors too.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     click_bounds(&mut visual, "reset theme colors");
     visual.run_until_parked();
     assert_eq!(theme::preferences_in(&visual), defaults);
@@ -509,7 +514,7 @@ fn changing_picker_role_with_equal_rgb_retires_the_old_pointer(cx: &mut TestAppC
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     editor.update(cx, |view, cx| {
         view.select_theme_role(ThemeRole::Primary, cx)
     });
@@ -548,7 +553,7 @@ fn picker_contrast_error_keeps_last_legible_preview_until_cancel(cx: &mut TestAp
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
 
     editor.update(cx, |view, cx| {
         view.select_theme_role(ThemeRole::Text, cx);
@@ -593,7 +598,7 @@ fn window_close_is_refused_while_theme_preferences_are_saving(cx: &mut TestAppCo
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     editor.update(cx, |view, cx| {
         view.update_theme_channel(
             ThemeChannel::new(ThemeRole::Secondary, RgbChannel::Blue),
@@ -628,7 +633,7 @@ fn failed_theme_save_keeps_the_editable_preview_and_error_visible(cx: &mut TestA
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     editor.update(cx, |view, cx| {
         // Loading used the valid missing-file path; point the save at a directory so the
         // asynchronous atomic publisher deterministically reports a recoverable I/O error.
@@ -673,7 +678,7 @@ fn contrast_invalid_saved_palette_is_preserved_but_not_applied(cx: &mut TestAppC
 
     assert_eq!(theme::preferences_in(&visual), initial);
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     editor.read_with(cx, |view, _| {
         assert_eq!(view.settings.theme.draft, invalid);
         assert!(
@@ -727,7 +732,7 @@ fn auto_warp_setting_click_persists_reloads_and_save_refusal_keeps_active_policy
         "loading defaults must not publish a settings file"
     );
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-editing");
     assert!(visual.debug_bounds("theme settings panel").is_some());
     click_bounds(&mut visual, "auto warp imports");
     visual.run_until_parked();
@@ -746,7 +751,7 @@ fn auto_warp_setting_click_persists_reloads_and_save_refusal_keeps_active_policy
         hex_project::AudioImportWarp::Beats
     );
     reopened.simulate_keystrokes("cmd-,");
-    reopened.run_until_parked();
+    click_tab(&mut reopened, "settings-tab-editing");
     // A directory at the independent preference-file path deterministically
     // refuses publication without changing the active import policy.
     std::fs::remove_file(&path).unwrap();
@@ -791,6 +796,7 @@ fn vst3_space_setting_defaults_on_and_reopens_with_the_saved_choice(cx: &mut Tes
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_keystrokes("cmd-,");
+    click_tab(&mut visual, "settings-tab-midi");
     wait_for_choice(&editor, cx, true);
     assert!(!path.exists());
 
@@ -805,6 +811,7 @@ fn vst3_space_setting_defaults_on_and_reopens_with_the_saved_choice(cx: &mut Tes
     let (handle, reopened_editor) = editor_fixture(cx, &directory);
     let mut reopened = VisualTestContext::from_window(handle, cx);
     reopened.simulate_keystrokes("cmd-,");
+    click_tab(&mut reopened, "settings-tab-midi");
     wait_for_choice(&reopened_editor, cx, false);
     click_bounds(&mut reopened, "vst3 space transport");
     wait_for_choice(&reopened_editor, cx, true);
@@ -843,7 +850,7 @@ fn escape_inside_settings_numeric_control_cancels_edit_without_closing_settings(
     visual.run_until_parked();
 
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
 
     let (red_control, initial_red) = editor.read_with(&visual, |view, _| {
         assert!(view.settings.theme.open);
@@ -904,7 +911,7 @@ fn escape_inside_settings_numeric_control_cancels_edit_without_closing_settings(
     // Reopen, enter text editing again, and cancel Settings via button:
     // the active numeric edit must cancel rather than committing on blur.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    click_tab(&mut visual, "settings-tab-appearance");
     let red_control = editor.read_with(&visual, |view, _| {
         let role = view.settings.theme.selected_role;
         let channel = ThemeChannel::new(role, RgbChannel::Red);
