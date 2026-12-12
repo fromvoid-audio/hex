@@ -10,7 +10,7 @@ use super::*;
 pub(in crate::editor) use effect::{render_automation_trim, render_effect, render_midi_processor};
 pub(in crate::editor) use instrument::render_instrument;
 pub(in crate::editor) use source::{finish_source_housing, render_source, source_summary_card};
-pub(in crate::editor) use track::render_track;
+pub(in crate::editor) use track::{render_track, track_chain};
 pub(in crate::editor) use vst3::{
     audible_vst3_processor, trace_vst3_track_panel, vst3_status_body,
 };

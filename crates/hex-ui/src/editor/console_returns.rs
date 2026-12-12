@@ -364,6 +364,16 @@ impl EditorView {
                 .items_center()
                 .child(peak)
                 .child(
+                    self.console_device_slots(
+                        ("console-return-devices", id.value()),
+                        track
+                            .devices()
+                            .iter()
+                            .map(hex_project::TrackDeviceRef::Effect),
+                        active_theme,
+                    ),
+                )
+                .child(
                     div()
                         .flex()
                         .flex_col()

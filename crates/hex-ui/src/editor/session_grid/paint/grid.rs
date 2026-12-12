@@ -511,8 +511,7 @@ impl EditorView {
                         let wheel_entity = pan_entity.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollWheelEvent, phase, _, cx| {
-                                if !phase.capture()
-                                    || !bounds.contains(&event.position)
+                                if !bounds.contains(&event.position)
                                     || event.position.x >= tracks_right
                                 {
                                     return;
@@ -522,6 +521,15 @@ impl EditorView {
                                 let dy = f32::from(delta.y);
                                 let over_scene_rows = event.position.y > header_bottom
                                     && event.position.y < mixer_top;
+                                // Let the device list consume vertical scrolling before
+                                // falling back to panning the mixer. Keep horizontal
+                                // and shift-wheel gestures on the Console itself.
+                                let defer_to_slots = event.position.y >= mixer_top
+                                    && !event.modifiers.shift
+                                    && dy.abs() >= dx.abs();
+                                if phase.bubble() != defer_to_slots {
+                                    return;
+                                }
                                 let horizontal = if event.modifiers.shift && dy.abs() >= dx.abs() {
                                     -dy
                                 } else if dx.abs() > dy.abs() && dx != 0.0 {

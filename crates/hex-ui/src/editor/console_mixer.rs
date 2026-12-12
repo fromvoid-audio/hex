@@ -1,5 +1,7 @@
 //! Ableton-style Console mixer presentation reusing canonical controls, gestures and meters.
 //! The page is shared with the clip grid; no numeric entity is mounted twice.
+mod device_slots;
+
 use super::{
     EditorView,
     console_track_page::TrackPage,
@@ -562,6 +564,11 @@ impl EditorView {
                 .justify_between()
                 .items_center()
                 .child(peak_box)
+                .child(self.console_device_slots(
+                    ("console-track-devices", id.value()),
+                    super::device_panel::track_chain(&state.project, track),
+                    active_theme,
+                ))
                 .child(
                     div()
                         .flex()
@@ -682,6 +689,17 @@ impl EditorView {
                             .justify_between()
                             .items_center()
                             .child(main_peak)
+                            .child(
+                                self.console_device_slots(
+                                    "console-main-devices",
+                                    state
+                                        .project
+                                        .main_devices()
+                                        .iter()
+                                        .map(hex_project::TrackDeviceRef::Effect),
+                                    active_theme,
+                                ),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -920,6 +938,106 @@ mod tests {
                 .clone()),
             model.project().clone().into(),
             "presentation and canceled drafts do not edit the project"
+        );
+    }
+
+    #[gpui::test]
+    fn device_slots_follow_chain_order_and_scroll_without_moving_the_mixer(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::{Command, DeviceCommand, TrackCommand};
+        let (project, track, _, _) = audio_project();
+        let mut model = hex_project::Editor::new(project, 8).unwrap();
+        let effect = hex_engine::default_native_device_state(
+            hex_engine::native_device_catalog().unwrap()[0].type_id,
+        )
+        .unwrap();
+        model
+            .execute(Command::from(DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            }))
+            .unwrap();
+        for _ in 0..12 {
+            model
+                .execute(Command::from(DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: effect.clone(),
+                }))
+                .unwrap();
+        }
+        for i in 0..10 {
+            model
+                .execute(Command::from(TrackCommand::AddTrack {
+                    name: format!("track {i}"),
+                }))
+                .unwrap();
+        }
+        model
+            .execute(Command::from(TrackCommand::AddReturnTrack {
+                name: "send".into(),
+            }))
+            .unwrap();
+        let return_track = model.project().return_tracks()[0].id();
+        for command in [
+            DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: effect.clone(),
+            },
+            DeviceCommand::InsertMainDevice {
+                before: None,
+                state: effect,
+            },
+        ] {
+            model.execute(Command::from(command)).unwrap();
+        }
+        let project = model.project();
+        let (handle, editor) = editor_window(cx, project.clone(), Default::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = super::super::EditorMode::Session;
+            cx.notify();
+        });
+        visual.simulate_resize(size(px(1200.0), px(800.0)));
+        visual.run_until_parked();
+        let slot = |device: &hex_project::Device| -> &'static str {
+            Box::leak(format!("console-device-slot-{}", device.id().value()).into_boxed_str())
+        };
+        let strip = project.track(track).unwrap();
+        let first = visual
+            .debug_bounds(slot(strip.instrument().unwrap()))
+            .unwrap();
+        let next = visual.debug_bounds(slot(&strip.devices()[0])).unwrap();
+        let last = slot(strip.devices().last().unwrap());
+        let pan = Box::leak(format!("track-pan-{}", track.value()).into_boxed_str());
+        let controls = visual.debug_bounds(pan).unwrap();
+        assert!(first.bottom() <= next.top() && next.bottom() <= controls.top());
+        let bus = visual
+            .debug_bounds(slot(&project.return_tracks()[0].devices()[0]))
+            .unwrap();
+        let main = visual
+            .debug_bounds(slot(&project.main_devices()[0]))
+            .unwrap();
+        assert!(first.right() < bus.left() && bus.right() < main.left());
+        assert!(visual.debug_bounds(last).unwrap().bottom() > controls.top());
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: first.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-400.0))),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        let end = visual.debug_bounds(last).unwrap();
+        assert!(
+            end.top() >= first.top() && end.bottom() <= controls.top(),
+            "{first:?} {end:?} {controls:?}"
+        );
+        assert_eq!(visual.debug_bounds(pan).unwrap(), controls);
+        assert_eq!(
+            editor.read_with(&visual, |view, _| view.console_scroll_px()),
+            0.0
         );
     }
 
