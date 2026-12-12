@@ -7,6 +7,15 @@ fn main_window(cx: &mut TestAppContext) -> (Entity<EditorView>, VisualTestContex
     visual.update(|window, _| window.activate_window());
     visual.simulate_resize(size(px(1600.), px(900.)));
     pump(&editor, &mut visual);
+    // Match desktop New so replacing the project can reuse the same device
+    // ID even though the default scene consumes the first identity.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.begin_open_request(Request::NewWithAudioMode {
+            mode: hex_session::DocumentAudioMode::Resident,
+            reservation: None,
+        }));
+    });
+    pump(&editor, &mut visual);
     focus_bus(&mut visual, EffectBusOwner::Main);
     click_bus_add(&editor, &mut visual, EffectBusOwner::Main);
     pump(&editor, &mut visual);

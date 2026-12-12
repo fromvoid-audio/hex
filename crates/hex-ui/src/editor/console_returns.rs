@@ -658,11 +658,12 @@ mod ui_tests {
             );
             let main_mixer = visual.debug_bounds("console-main-mixer-column").unwrap();
             let bank = visual.debug_bounds("console-return-bank").unwrap();
-            let tail = visual.debug_bounds("console-column-header-tail").unwrap();
-            assert!(tail.right() <= bank.left());
+            // The regular strip is clipped at the bank. GPUI reports its
+            // unclipped layout, so exercise the actual hit target below.
             assert_eq!(bank.right(), main.left());
             assert_eq!(bank.top(), main.top());
-            assert_eq!(bank.bottom(), main_mixer.bottom());
+            let scrollbar = visual.debug_bounds("console-horizontal-scrollbar").unwrap();
+            assert_eq!(bank.bottom(), main_mixer.bottom() + scrollbar.size.height);
             assert!(main.right() <= px(880.0));
             for index in range.clone() {
                 let header = visual
@@ -698,7 +699,9 @@ mod ui_tests {
         let header = visual
             .debug_bounds(selector("console-return-header", ids[14], ""))
             .unwrap();
-        visual.simulate_click(header.center(), Modifiers::default());
+        let tail = visual.debug_bounds("console-column-header-tail").unwrap();
+        assert!(header.contains(&tail.center()));
+        visual.simulate_click(tail.center(), Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.session_grid.focused_return, Some(ids[14]))
