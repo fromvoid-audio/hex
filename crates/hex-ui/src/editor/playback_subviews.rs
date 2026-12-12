@@ -370,8 +370,7 @@ impl PlaybackSubviews {
         let arrangement_edit_cursor = cx.new(|_| {
             ArrangementEditCursorView::new(editor.clone(), Rc::clone(&slots), active_theme)
         });
-        let arrangement_playhead =
-            cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots), active_theme));
+        let arrangement_playhead = cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots)));
         let piano_roll_playhead =
             cx.new(|_| PianoRollPlayheadView::new(Rc::clone(&slots), active_theme));
         let audio_detail_playhead = cx.new(|_| AudioDetailPlayheadView::new(Rc::clone(&slots)));

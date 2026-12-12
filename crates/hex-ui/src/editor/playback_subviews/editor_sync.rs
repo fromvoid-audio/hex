@@ -225,7 +225,7 @@ impl EditorView {
             .arrangement_playhead
             .clone();
         let arrangement_changed = arrangement_entity.update(cx, |view, cx| {
-            let changed = view.sync(arrangement_position, text_color);
+            let changed = view.sync(arrangement_position);
             if changed && notify {
                 cx.notify();
             }
