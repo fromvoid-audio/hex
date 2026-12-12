@@ -13,10 +13,17 @@ pub enum ProjectSampleRate {
     Fixed(u32),
 }
 
+/// Desktop startup and New share this blank project. Seed the scene before
+/// rebuilding the editor so it never becomes the user's first undo step.
 pub(super) fn new_following_interface(
     mut session: Session,
     history_capacity: usize,
 ) -> Result<Session, crate::SessionError> {
+    session.editor.execute(hex_project::Command::from(
+        hex_project::ClipCommand::AddScene {
+            name: "scene 1".into(),
+        },
+    ))?;
     let project = session
         .project()
         .clone()
