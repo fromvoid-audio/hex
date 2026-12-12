@@ -215,7 +215,7 @@ fn arrangement_midi(
     })
 }
 
-fn arrangement_midi_duration(midi: &SessionMidiClip) -> Result<u64, Invalid> {
+pub(crate) fn arrangement_midi_duration(midi: &SessionMidiClip) -> Result<u64, Invalid> {
     let source = midi.source();
     let pass = source.effective_end().raw() - source.source_start().raw();
     let offset = midi.playback_offset().raw();

@@ -42,6 +42,7 @@ use std::sync::Arc;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod beyond_end_tests;
 mod clipboard;
+mod console_capture;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod drop_tests;
 

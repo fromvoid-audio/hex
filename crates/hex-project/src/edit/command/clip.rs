@@ -530,6 +530,12 @@ pub enum ClipCommand {
         source: ClipId,
         scene: crate::SceneId,
     },
+    /// Insert an independent Console scene from an Arrangement scene whose
+    /// entire clip layout can be represented by the single-clip grid.
+    CopyArrangementSceneToConsole {
+        section: crate::SectionId,
+        before: Option<crate::SceneId>,
+    },
     /// Copy an Arrangement audio or MIDI clip into an empty Console cell.
     CopyArrangementClipToConsoleCell {
         clip: ClipId,

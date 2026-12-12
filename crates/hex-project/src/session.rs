@@ -415,6 +415,9 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
+        ClipCommand::CopyArrangementSceneToConsole { section, before } => {
+            scene_capture::copy(project, section, before)
+        }
         ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
             if project.clip(clip).is_some() {
                 copy_arrangement_audio_to_session(project, clip, scene, Some(track))
@@ -695,6 +698,7 @@ pub(crate) fn apply(
 }
 
 mod commands;
+mod scene_capture;
 use commands::*;
 #[cfg(test)]
 mod scene_command_tests {

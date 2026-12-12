@@ -337,3 +337,73 @@ fn console_scene_drop_rejects_main_bus_other_track_overlap_cancel_stale_and_repl
         );
     });
 }
+
+#[gpui::test]
+fn arranger_scene_drag_copies_an_exact_scene_into_the_console(cx: &mut TestAppContext) {
+    let (handle, editor, chorus) = console_scene_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        view.service
+            .submit(Request::EditArrangementSection {
+                project_generation: view.project_generation,
+                revision: state.revision,
+                command: Command::from(
+                    hex_project::SectionCommand::CopyConsoleSceneToArrangement {
+                        scene: chorus,
+                        start: BeatTime::ZERO,
+                        color: ElementColor::Blue,
+                    },
+                ),
+            })
+            .unwrap();
+    });
+    let event = editor.update(&mut visual, |view, _| next(&view.service));
+    assert!(event.error.is_none(), "{:?}", event.error);
+    editor.update(&mut visual, |view, cx| {
+        view.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let header = visual.debug_bounds("arrangement-section-header-0").unwrap();
+    let source = gpui::point(header.left() + gpui::px(30.0), header.center().y);
+    let modifiers = Modifiers {
+        shift: true,
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(source, gpui::MouseButton::Left, modifiers);
+    visual.simulate_mouse_move(
+        gpui::point(source.x + gpui::px(12.0), source.y),
+        gpui::MouseButton::Left,
+        modifiers,
+    );
+    visual.run_until_parked();
+    assert!(visual.update(|_, cx| cx.has_active_drag()));
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    let target = visual
+        .debug_bounds("console-append-scene-drop")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_move(target, gpui::MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(target, gpui::MouseButton::Left, Modifiers::default());
+    let event = editor.update(&mut visual, |view, _| next(&view.service));
+    assert!(event.error.is_none(), "{:?}", event.error);
+    let Some(Created::Scene(scene)) = event.created else {
+        panic!("console scene");
+    };
+    let project = &event.state.project;
+    let track = &project.tracks()[0];
+    let arranger = &track.midi_clips()[0];
+    let Some(hex_project::SessionCellContent::Midi(copied)) =
+        project.session_cell(track.id(), scene)
+    else {
+        panic!("console clip");
+    };
+    assert_ne!(scene, chorus);
+    assert_ne!(copied.id(), arranger.id());
+    assert_eq!(copied.name(), arranger.name());
+    assert_eq!(copied.source().source_length(), arranger.length());
+    assert_eq!(project.session_cells().len(), 2);
+}
