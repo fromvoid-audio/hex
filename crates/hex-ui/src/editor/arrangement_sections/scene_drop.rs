@@ -13,6 +13,8 @@ pub(in crate::editor) struct ConsoleSceneDrag {
     pub(in crate::editor) project_generation: u64,
     pub(in crate::editor) revision: u64,
     pub(in crate::editor) scene: SceneId,
+    /// Row in the captured revision, used only to choose the insertion edge.
+    pub(in crate::editor) row: usize,
     pub(in crate::editor) name: String,
     pub(in crate::editor) color: ElementColor,
 }

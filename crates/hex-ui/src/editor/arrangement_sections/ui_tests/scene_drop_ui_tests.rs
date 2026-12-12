@@ -1,4 +1,4 @@
-//! Rendered GPUI tests for dragging a Console scene onto the Arrangement Main track (#3444).
+//! Rendered GPUI tests for Console scene reordering and Arrangement transfers.
 
 use super::*;
 use hex_project::SceneId;
@@ -152,6 +152,7 @@ fn drag_console_scene_to_main_track_copies_contents_undoes_and_persists(cx: &mut
             project_generation: view.project_generation,
             revision: state.revision,
             scene: chorus,
+            row: 0,
             name: "chorus".into(),
             color: ElementColor::Rose,
         }
@@ -262,6 +263,7 @@ fn console_scene_drop_rejects_main_bus_other_track_overlap_cancel_stale_and_repl
             project_generation: view.project_generation,
             revision: state.revision,
             scene: chorus,
+            row: 0,
             name: "chorus".into(),
             color: ElementColor::Blue,
         }
@@ -406,4 +408,56 @@ fn arranger_scene_drag_copies_an_exact_scene_into_the_console(cx: &mut TestAppCo
     assert_eq!(copied.name(), arranger.name());
     assert_eq!(copied.source().source_length(), arranger.length());
     assert_eq!(project.session_cells().len(), 2);
+}
+
+#[gpui::test]
+fn drag_console_scene_names_reorders_rows_in_both_directions(cx: &mut TestAppContext) {
+    let (handle, editor, chorus) = console_scene_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(EditorMode::Session);
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "verse".into()
+            },
+        ))));
+        cx.notify();
+    });
+    settle(&editor, &mut visual);
+    let initial = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.clone()
+    });
+    let verse = initial.scenes()[1].id();
+    let name = |id: SceneId| -> &'static str {
+        Box::leak(format!("console-scene-menu-{}", id.value()).into_boxed_str())
+    };
+    let source = name(chorus);
+    let target = name(verse);
+    for expected in [[verse, chorus], [chorus, verse]] {
+        let start = visual.debug_bounds(source).unwrap().center();
+        let end = visual.debug_bounds(target).unwrap().center();
+        let modifiers = Modifiers::default();
+        visual.simulate_mouse_down(start, MouseButton::Left, modifiers);
+        visual.simulate_mouse_move(
+            point(start.x - px(10.0), start.y),
+            MouseButton::Left,
+            modifiers,
+        );
+        visual.run_until_parked();
+        visual.simulate_mouse_move(end, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+        visual.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        settle(&editor, &mut visual);
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(
+                project.scenes().iter().map(|s| s.id()).collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(project.session_cells(), initial.session_cells());
+            assert_eq!(view.session_grid.selected_scene, Some(chorus));
+        });
+    }
 }

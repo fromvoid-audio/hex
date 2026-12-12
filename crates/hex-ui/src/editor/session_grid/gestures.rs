@@ -196,9 +196,18 @@ impl EditorView {
         revision: u64,
         generation: u64,
     ) -> bool {
-        self.mode == EditorMode::Session
-            && self.session_grid.selected_cell.is_none()
+        self.session_grid.selected_cell.is_none()
             && self.session_grid.selected_scene == Some(scene)
+            && self.scene_move_allowed(scene, revision, generation)
+    }
+
+    pub(super) fn scene_move_allowed(
+        &self,
+        scene: SceneId,
+        revision: u64,
+        generation: u64,
+    ) -> bool {
+        self.mode == EditorMode::Session
             && self.project_generation == generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == revision
