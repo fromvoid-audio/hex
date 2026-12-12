@@ -287,7 +287,7 @@ impl ArrangementEditCursorView {
         let active_theme = theme.active_theme();
         Self {
             editor,
-            cursor_color: active_theme.color(theme::PaletteRole::Text),
+            cursor_color: crate::editor::edit_cursor::CURSOR_WHITE,
             locked_color: theme::locked_time_position_marker_color(active_theme, 0.0),
             marker_color: theme::time_position_marker_color(active_theme),
             project_point_frame: None,

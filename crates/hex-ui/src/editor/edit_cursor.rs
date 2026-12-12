@@ -17,6 +17,9 @@ mod split;
 pub(super) use hover::{TimelineCursorHover, TimelineHoverSurface};
 pub(super) use locked_play_start::LockedPlayStartDrag;
 
+// Match the white Arrangement playhead, with a bright floor over colored clips.
+pub(super) const CURSOR_WHITE: u32 = 0xffffff;
+const PULSE_DEPTH: f64 = 40.0;
 const PULSE_PERIOD: Duration = Duration::from_millis(1_200);
 // Quantize both cursor pulses to 100 ms steps (10 Hz) matching `IDLE_INTERVAL`
 // so idle pulsing advances smoothly without 60 Hz wakeups or full-window renders.
@@ -48,8 +51,17 @@ pub(super) struct DropCursor {
     pub(super) epoch: u64,
 }
 
+impl super::EditorView {
+    pub(super) fn edit_cursor_color(&self) -> u32 {
+        self.interaction
+            .edit_cursor
+            .as_ref()
+            .map_or(CURSOR_WHITE, EditCursor::color)
+    }
+}
+
 impl EditCursor {
-    fn new(track: Option<TrackId>, frame: u64, generation: u64) -> Self {
+    pub(super) fn new(track: Option<TrackId>, frame: u64, generation: u64) -> Self {
         Self {
             track,
             frame,
@@ -66,31 +78,23 @@ impl EditCursor {
                 .is_none_or(|track| project.track(track).is_some())
     }
 
-    fn pulse(&mut self, now: Instant, theme: impl theme::ThemeSource) -> bool {
-        let active_theme = theme.active_theme();
+    fn pulse(&mut self, now: Instant) -> bool {
         let elapsed = now
             .saturating_duration_since(self.pulse_started)
             .as_millis();
         let step = (elapsed % PULSE_PERIOD.as_millis()) / PULSE_STEP_MS;
         let phase = (step * PULSE_STEP_MS) as f64 / PULSE_PERIOD.as_millis() as f64;
         let blend = (1.0 - (phase * std::f64::consts::TAU).cos()) * 0.5;
-        let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
-        let secondary_color = theme::color_in(active_theme, theme::PaletteRole::Secondary);
-        let mut color = 0;
-        for shift in [16, 8, 0] {
-            let white = f64::from((text_color >> shift) & 0xff);
-            let cyan = f64::from((secondary_color >> shift) & 0xff);
-            let channel = (white + (cyan - white) * blend).round() as u32;
-            color |= channel << shift;
-        }
-        let previous = self.color(active_theme);
+        let shade = (255.0 - PULSE_DEPTH * blend).round() as u32;
+        let color = shade * 0x010101;
+        let previous = self.color();
         self.pulse_color = color;
         color != previous
     }
 
-    pub(super) fn color(&self, theme: impl theme::ThemeSource) -> u32 {
+    pub(super) fn color(&self) -> u32 {
         if self.pulse_color == UNRESOLVED_PULSE_COLOR {
-            theme::color_in(theme, theme::PaletteRole::Text)
+            CURSOR_WHITE
         } else {
             self.pulse_color
         }
@@ -122,63 +126,25 @@ impl EditCursor {
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
-    use hex_project::Command;
 
     #[test]
     fn cursor_pulse_interpolates_smoothly_and_uses_elapsed_time_without_drift() {
-        let now = Instant::now();
-        let mut editor =
-            hex_project::Editor::new(hex_project::Project::new(48_000).expect("project"), 4)
-                .expect("editor");
-        let hex_project::Created::Track(track) = editor
-            .execute(Command::from(hex_project::TrackCommand::AddTrack {
-                name: "track".into(),
-            }))
-            .expect("track")
-        else {
-            panic!("track");
-        };
-        let active_theme = theme::ActiveTheme::default();
-        let mut cursor = EditCursor {
-            track: Some(track),
-            frame: 0,
-            generation: 0,
-            pulse_color: theme::color_in(active_theme, theme::PaletteRole::Text),
-            pulse_started: now,
-        };
-        assert!(!cursor.pulse(now, active_theme));
-        assert_eq!(
-            cursor.color(active_theme),
-            theme::color_in(active_theme, theme::PaletteRole::Text)
-        );
-        assert!(cursor.pulse(now + Duration::from_millis(300), active_theme));
-        let midpoint = cursor.color(active_theme);
-        assert_ne!(
-            midpoint,
-            theme::color_in(active_theme, theme::PaletteRole::Text)
-        );
-        assert_ne!(
-            midpoint,
-            theme::color_in(active_theme, theme::PaletteRole::Secondary)
-        );
-        assert!(cursor.pulse(now + Duration::from_millis(600), active_theme));
-        assert_eq!(
-            cursor.color(active_theme),
-            theme::color_in(active_theme, theme::PaletteRole::Secondary)
-        );
-        assert!(cursor.pulse(now + Duration::from_millis(900), active_theme));
-        assert_eq!(cursor.color(active_theme), midpoint);
-        assert!(cursor.pulse(now + Duration::from_millis(1_200), active_theme));
-        assert_eq!(
-            cursor.color(active_theme),
-            theme::color_in(active_theme, theme::PaletteRole::Text)
-        );
+        let mut cursor = EditCursor::new(None, 0, 0);
+        let now = cursor.pulse_started;
+        assert_eq!(cursor.color(), 0xffffff);
+        assert!(!cursor.pulse(now));
+        assert!(cursor.pulse(now + Duration::from_millis(300)));
+        let midpoint = cursor.color();
+        assert!(midpoint > 0xd7d7d7 && midpoint < 0xffffff);
+        assert!(cursor.pulse(now + Duration::from_millis(600)));
+        assert_eq!(cursor.color(), 0xd7d7d7);
+        assert!(cursor.pulse(now + Duration::from_millis(900)));
+        assert_eq!(cursor.color(), midpoint);
+        assert!(cursor.pulse(now + Duration::from_millis(1_200)));
+        assert_eq!(cursor.color(), 0xffffff);
         // A skipped timer tick resumes the same phase, rather than toggling once.
-        assert!(cursor.pulse(now + Duration::from_millis(3_000), active_theme));
-        assert_eq!(
-            cursor.color(active_theme),
-            theme::color_in(active_theme, theme::PaletteRole::Secondary)
-        );
-        assert!(!cursor.pulse(now + Duration::from_millis(3_000), active_theme));
+        assert!(cursor.pulse(now + Duration::from_millis(3_000)));
+        assert_eq!(cursor.color(), 0xd7d7d7);
+        assert!(!cursor.pulse(now + Duration::from_millis(3_000)));
     }
 }

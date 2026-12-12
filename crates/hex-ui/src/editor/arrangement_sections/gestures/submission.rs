@@ -2,6 +2,21 @@
 use super::super::*;
 
 impl EditorView {
+    fn place_time_edit_cursor(&mut self, frame: u64, project: &hex_project::Project) {
+        let track = self
+            .interaction
+            .edit_cursor
+            .and_then(|cursor| cursor.track)
+            .or_else(|| project.tracks().first().map(|track| track.id()));
+        self.interaction.time_selection = None;
+        self.interaction.time_selection_project_scope = false;
+        self.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor::new(
+            track,
+            frame,
+            self.project_generation,
+        ));
+    }
+
     pub(in crate::editor::arrangement_sections) fn submit_section(
         &mut self,
         command: Command,
@@ -183,19 +198,7 @@ impl EditorView {
                     if cut_time_start.is_some()
                         && let Ok(frame) = event.state.project.tempo_map().beat_to_frame(beat)
                     {
-                        self.interaction.time_selection = None;
-                        self.interaction.time_selection_project_scope = false;
-                        self.interaction.edit_cursor =
-                            Some(crate::editor::edit_cursor::EditCursor {
-                                track: self.interaction.edit_cursor.and_then(|c| c.track).or_else(
-                                    || event.state.project.tracks().first().map(|t| t.id()),
-                                ),
-                                frame,
-                                generation: self.project_generation,
-                                pulse_color: theme::ActiveTheme::default()
-                                    .color(theme::PaletteRole::Text),
-                                pulse_started: std::time::Instant::now(),
-                            });
+                        self.place_time_edit_cursor(frame, &event.state.project);
                     }
                 }
                 self.status = if cut_time_start.is_some() {
@@ -213,19 +216,7 @@ impl EditorView {
                     revision: event.state.revision,
                 });
                 if let Ok(frame) = event.state.project.tempo_map().beat_to_frame(beat) {
-                    self.interaction.time_selection = None;
-                    self.interaction.time_selection_project_scope = false;
-                    self.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor {
-                        track: self
-                            .interaction
-                            .edit_cursor
-                            .and_then(|c| c.track)
-                            .or_else(|| event.state.project.tracks().first().map(|t| t.id())),
-                        frame,
-                        generation: self.project_generation,
-                        pulse_color: theme::ActiveTheme::default().color(theme::PaletteRole::Text),
-                        pulse_started: std::time::Instant::now(),
-                    });
+                    self.place_time_edit_cursor(frame, &event.state.project);
                 }
                 self.status = "time deleted".into();
             }
@@ -280,19 +271,7 @@ impl EditorView {
                     } else if kind == "paste"
                         && let Ok(end_frame) = tempo.beat_to_frame(created_section.end())
                     {
-                        self.interaction.time_selection = None;
-                        self.interaction.time_selection_project_scope = false;
-                        self.interaction.edit_cursor =
-                            Some(crate::editor::edit_cursor::EditCursor {
-                                track: self.interaction.edit_cursor.and_then(|c| c.track).or_else(
-                                    || event.state.project.tracks().first().map(|t| t.id()),
-                                ),
-                                frame: end_frame,
-                                generation: self.project_generation,
-                                pulse_color: theme::ActiveTheme::default()
-                                    .color(theme::PaletteRole::Text),
-                                pulse_started: std::time::Instant::now(),
-                            });
+                        self.place_time_edit_cursor(end_frame, &event.state.project);
                     }
                 }
                 if self.device_panel.main_selected == Some(self.project_generation) {
