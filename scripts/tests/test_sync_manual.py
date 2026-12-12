@@ -153,29 +153,20 @@ class SyncManualTests(unittest.TestCase):
                 [{"action": "append_section", "target_heading": "does not exist", "content": "x"}],
             )
 
-    def test_invoke_ai_parses_agy_stream_json_and_codex_output(self):
+    def test_auto_uses_only_codex(self):
+        with patch.dict("os.environ", {}, clear=True), patch.object(sync_manual.shutil, "which") as which:
+            which.side_effect = lambda name: "/bin/" + name
+            self.assertEqual(sync_manual.detect_provider("auto", None), ("codex", "/bin/codex"))
+            which.side_effect = lambda name: None if name == "codex" else "/bin/" + name
+            with self.assertRaisesRegex(sync_manual.SyncError, "codex"):
+                sync_manual.detect_provider("auto", None)
+
+    def test_invoke_ai_parses_codex_output(self):
         payload = {
             "whats_new_markdown": "### highlights\n\n- added quantized paste in place.",
             "section_updates": [],
             "summary": "documented quantized paste.",
         }
-        stream_out = "\n".join(
-            [
-                json.dumps({"event": "init", "conversation_id": "abc"}),
-                json.dumps({"event": "result", "result": {"status": "SUCCESS", "structured_output": payload}}),
-            ]
-        )
-        with patch.object(
-            sync_manual.subprocess,
-            "run",
-            return_value=SimpleNamespace(returncode=0, stdout=stream_out, stderr=""),
-        ) as mocked:
-            parsed = sync_manual.invoke_ai("agy", "/usr/local/bin/agy", "prompt", Path("."))
-            self.assertEqual(parsed, payload)
-            argv = mocked.call_args[0][0]
-            self.assertIn("--input-format", argv)
-            self.assertIn("stream-json", argv)
-            self.assertIn("--json-schema", argv)
 
         def fake_codex(cmd, **_kwargs):
             out_idx = cmd.index("--output-last-message") + 1
@@ -204,7 +195,7 @@ class SyncManualTests(unittest.TestCase):
             args = sync_manual.build_parser().parse_args(
                 ["update", "--version", "0.1.1", "--previous-version", "0.1.0"]
             )
-            with patch.object(sync_manual, "detect_provider", return_value=("agy", "/bin/agy")), \
+            with patch.object(sync_manual, "detect_provider", return_value=("codex", "/bin/codex")), \
                     patch.object(sync_manual, "invoke_ai", return_value=bad_ai_payload):
                 with self.assertRaisesRegex(sync_manual.SyncError, "failed validation"):
                     sync_manual.run_update(root, args)
@@ -223,7 +214,7 @@ class SyncManualTests(unittest.TestCase):
                 ],
                 "summary": "added 0.1.1 release highlights and shortcut.",
             }
-            with patch.object(sync_manual, "detect_provider", return_value=("agy", "/bin/agy")), \
+            with patch.object(sync_manual, "detect_provider", return_value=("codex", "/bin/codex")), \
                     patch.object(sync_manual, "invoke_ai", return_value=good_ai_payload) as mock_ai:
                 res = sync_manual.run_update(root, args)
                 self.assertEqual(res["status"], "updated")

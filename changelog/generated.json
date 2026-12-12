@@ -6,11 +6,11 @@
       "input": {
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "e836dcf77d0c3918bcab6cb3398aa340bdaa793d3d75fed3a8c716a036d459ce",
+        "section_sha256": "3fa69e91dd70f6f6dc2d9de7b249638d2e51f089e300e5f6c389141170d64cd2",
         "source": "59782abc8b53610b5baac2e291f3c6bd1a9b9ee7",
         "version": "0.1.0"
       },
-      "input_sha256": "51d5601d6395c4e1b5bc9fd4e7724160eda70223aa09cb21253184c680227f3d",
+      "input_sha256": "ba299cdc797dd33d40a918349c5c4685f8bdf4b737299ddcf2ec0432cfd3760f",
       "result": {
         "entries": [
           {
@@ -19,7 +19,7 @@
           },
           {
             "category": "features",
-            "text": "core workspaces: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (command+d), non-destructive event-container clip grouping (g), and 6 audio warp modes (beats, re-pitch, tones, texture, complex, complex pro)."
+            "text": "core workspaces: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (command+d), non-destructive event-container clip grouping (g), and 6 audio warp modes (beats, re-pitch, tones, texture, complex, complex+)."
           },
           {
             "category": "features",

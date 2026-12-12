@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -50,7 +49,7 @@ from sync_manual_content import (  # noqa: E402, F401
 
 
 def detect_provider(requested: str, ai_cmd: str | None) -> tuple[str, str]:
-    """Resolve the AI CLI backend ('agy', 'codex', 'claude', or 'custom')."""
+    """Resolve the AI CLI backend (Codex by default)."""
     env_provider = os.environ.get("HEX_DOCS_AI_PROVIDER") or os.environ.get("SHIP_DOCS_AI_PROVIDER")
     choice = (requested if requested != "auto" else (env_provider or "auto")).strip().lower()
 
@@ -60,18 +59,14 @@ def detect_provider(requested: str, ai_cmd: str | None) -> tuple[str, str]:
             raise SyncError("provider 'custom' requires --ai-cmd or HEX_DOCS_AI_CMD")
         return ("custom", cmd)
 
-    candidates = (choice,) if choice in ("agy", "codex", "claude") else ("agy", "codex", "claude")
-    for name in candidates:
-        binary = shutil.which(name)
-        if binary:
-            return (name, binary)
-
-    raise SyncError(
-        "no supported AI CLI found on PATH (checked: "
-        + ", ".join(candidates)
-        + "). Install Antigravity CLI (`agy`) or Codex CLI (`codex`), "
-        + "or configure --provider custom / HEX_DOCS_AI_CMD."
-    )
+    if choice == "auto":
+        choice = "codex"
+    if choice not in ("codex", "claude"):
+        raise SyncError(f"unsupported manual provider: {choice}")
+    binary = shutil.which(choice)
+    if not binary:
+        raise SyncError(f"manual generation requires {choice} on PATH")
+    return (choice, binary)
 
 
 def invoke_ai(
@@ -91,57 +86,6 @@ def invoke_ai(
         schema_json = json.dumps(RESPONSE_SCHEMA, indent=2, sort_keys=True)
         schema_path.write_text(schema_json + "\n", encoding="utf-8")
         prompt_path.write_text(prompt_text, encoding="utf-8")
-
-        if provider == "agy":
-            cmd = [
-                executable,
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--json-schema",
-                str(schema_path),
-                "--disable-slash-commands",
-            ]
-            if model:
-                cmd.extend(["--model", model])
-            stream_payload = json.dumps({"event": "user", "message": {"content": prompt_text}}) + "\n"
-            proc = subprocess.run(
-                cmd,
-                input=stream_payload,
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-            if proc.returncode != 0:
-                raise SyncError(f"agy failed (exit {proc.returncode}): {proc.stderr[-2000:]}")
-            parsed_result = None
-            for raw_line in proc.stdout.splitlines():
-                raw_line = raw_line.strip()
-                if not raw_line:
-                    continue
-                try:
-                    event = json.loads(raw_line)
-                except ValueError:
-                    continue
-                if event.get("event") == "result":
-                    parsed_result = event.get("result") or {}
-            if not isinstance(parsed_result, dict):
-                raise SyncError("agy produced no terminal result event")
-            if parsed_result.get("status") not in (None, "SUCCESS"):
-                raise SyncError(
-                    f"agy returned status={parsed_result.get('status')}: {parsed_result.get('error', '')}"
-                )
-            structured = parsed_result.get("structured_output")
-            if isinstance(structured, dict):
-                return structured
-            response_text = parsed_result.get("response", "")
-            try:
-                return json.loads(response_text)
-            except ValueError as exc:
-                raise SyncError(f"agy output was not valid JSON: {exc}") from exc
 
         if provider == "codex":
             cmd = [
@@ -485,7 +429,7 @@ def run_status(root: Path) -> dict:
     head_sha = resolve_head(root, None)
     state = load_state(root)
     synced = state is not None and state.get("last_synced_commit") == head_sha
-    available_providers = [name for name in ("agy", "codex", "claude") if shutil.which(name)]
+    available_providers = [name for name in ("codex", "claude") if shutil.which(name)]
     pending_commits = 0
     if state and isinstance(state.get("last_synced_commit"), str):
         base = state["last_synced_commit"]
@@ -512,8 +456,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_update.add_argument(
         "--provider",
         default="auto",
-        choices=("auto", "agy", "codex", "claude", "custom"),
-        help="AI CLI backend (default: auto -> agy, then codex, then claude).",
+        choices=("auto", "codex", "claude", "custom"),
+        help="AI CLI backend (default: codex).",
     )
     p_update.add_argument("--ai-cmd", help="Custom AI command template when --provider=custom.")
     p_update.add_argument("--model", help="Optional model override passed to the AI CLI.")
