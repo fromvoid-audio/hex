@@ -397,3 +397,30 @@ fn generated_roots_relative_collects_symlinked_take_paths() {
         Some(PathBuf::from("recorded/take-01/take.wav"))
     );
 }
+
+#[test]
+fn slow_optional_media_read_does_not_hold_save_or_cancel_publication() {
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
+    let files = Files::new();
+    let source = files.0.join("long.wav");
+    fs::write(&source, b"external audio").unwrap();
+    let request = super::RequestCancellation::new(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU64::new(0)),
+        0,
+    );
+    let mut budget = super::FingerprintBudget::new(&request);
+    let (sender, stalled) = std::sync::mpsc::sync_channel(1);
+    budget.worker = Some(sender);
+    budget.deadline = std::time::Instant::now() + Duration::from_millis(20);
+    assert_eq!(budget.for_file(&source), None);
+    let late = stalled.try_recv().unwrap();
+    assert!(late.cancellation.is_cancelled());
+    assert!(late.reply.send((0, None)).is_err());
+    assert!(!request.is_cancelled());
+    assert!(budget.for_file(&source.with_extension("other")).is_none());
+    assert!(stalled.try_recv().is_err());
+}
