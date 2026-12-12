@@ -6,7 +6,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
     window: ClipWindow,
     field: Field,
     label: &'static str,
-    stacked: bool,
+    time_width: Option<f32>,
     cx: &mut Context<EditorView>,
 ) -> Div {
     sync(view, window);
@@ -45,10 +45,10 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
             NumericControl::from_config(
                 cx,
                 config
-                    .with_presentation(if field == Field::Pitch {
-                        NumericControlPresentation::CompactDial
-                    } else {
-                        NumericControlPresentation::FilledSlider
+                    .with_presentation(match field {
+                        Field::Pitch => NumericControlPresentation::CompactDial,
+                        Field::Gain => NumericControlPresentation::FilledSlider,
+                        _ => NumericControlPresentation::InlineValue,
                     })
                     .with_command_fine_steps(),
             )
@@ -198,6 +198,9 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         _ => true,
     };
     binding.entity.update(cx, |n, cx| {
+        if let Some(width) = time_width {
+            let _ = n.set_inline_value_width(width, cx);
+        }
         n.set_availability(
             hex_widgets::ControlAvailability::for_edit(available, view.edit_pending()),
             cx,
@@ -219,27 +222,33 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         .text_xs()
         .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
         .child(theme::text(label));
-    let value = div()
-        .min_w_0()
-        .debug_selector(move || format!("audio-clip-{field:?}-value").to_lowercase())
-        .child(binding.entity.clone());
-    if stacked {
-        div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .child(caption.h(px(14.)).line_height(px(14.)))
-            .child(value.h(px(18.)))
-    } else {
-        div()
-            .h(px(20.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(caption.w(px(if field == Field::Gain { 34. } else { 74. })))
-            .child(value.flex_1())
+    let row = div()
+        .h(px(20.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.));
+    if time_width.is_some() {
+        let control = binding.entity.clone();
+        return div().child(
+            row.id(("clip-time", field as usize))
+                .justify_between()
+                .child(caption)
+                .child(control.clone())
+                .tooltip(move |_, cx| {
+                    let frames = control.read(cx).value().round() as u64;
+                    cx.new(|_| crate::editor::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text(format!(
+                            "{frames} frames · type frames or seconds with s"
+                        )),
+                    })
+                    .into()
+                }),
+        );
     }
+    row.child(caption.w(px(34.)))
+        .child(div().flex_1().min_w_0().child(binding.entity.clone()))
 }
 pub(in crate::editor::arrangement_audio_panel) fn toggle(
     view: &mut EditorView,

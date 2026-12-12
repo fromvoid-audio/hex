@@ -466,6 +466,19 @@ fn clip_detail_small_window_returns_scroll_useful_piano_instead_of_crushing_trac
         cx.notify();
     });
     visual.run_until_parked();
+    // The compact return rows can now fit the default velocity lane.
+    // Expand it to exercise the scroll fallback at the supported minimum.
+    let grip = visual
+        .debug_bounds("midi-velocity-resize")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(
+        grip - point(px(0.), px(64.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
     let viewport = visual
         .debug_bounds("clip-detail-viewport")
         .expect("scroll viewport below useful piano minimum");

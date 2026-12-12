@@ -365,6 +365,26 @@ fn frame_value(value: f64) -> Option<u64> {
     (value.is_finite() && (0.0..=MAX_EXACT_FRAME as f64).contains(&value))
         .then(|| value.round() as u64)
 }
+
+/// Keep the usual millisecond readout short, but never round an unchanged
+/// text edit onto a different sample. Extreme coordinates can fall back to frames.
+fn format_clip_time(frames: u64, rate: u32) -> String {
+    let seconds = frames as f64 / f64::from(rate);
+    for decimals in 3..=6 {
+        let mut text = format!("{seconds:.decimals$}");
+        if text
+            .parse::<f64>()
+            .ok()
+            .and_then(|v| frame_value(v * f64::from(rate)))
+            == Some(frames)
+        {
+            text.push('s');
+            return text;
+        }
+    }
+    frames.to_string()
+}
+
 fn value(window: ClipWindow, field: Field) -> u64 {
     match field {
         Field::Position => window.position,
@@ -468,9 +488,7 @@ fn spec(window: ClipWindow, field: Field, horizon: u64) -> Option<NumericSpec> {
     .ok()
     .map(|s| {
         s.with_codec(
-            move |v| {
-                frame_value(v).map_or_else(String::new, |v| format_frame_time(i128::from(v), rate))
-            },
+            move |v| frame_value(v).map_or_else(String::new, |v| format_clip_time(v, rate)),
             move |s| {
                 let s = s.trim();
                 let frames = if let Some(seconds) = s.strip_suffix('s').filter(|_| !s.contains('·'))
@@ -627,6 +645,28 @@ mod tests {
     fn clip_slider_units_and_conversion_preserve_exact_frames_and_bounds() {
         let window = super::super::tests::window();
         let position = spec(window, Field::Position, 96_000).unwrap();
+        assert_eq!(position.format(0.).unwrap(), "0.000s");
+        assert_eq!(position.format(24_000.).unwrap(), "0.500s");
+        assert_eq!(position.parse("123").unwrap(), 123.);
+        for rate in [44_100, 48_000, 192_000, 384_000] {
+            let spec = spec(
+                ClipWindow {
+                    sample_rate: rate,
+                    ..window
+                },
+                Field::Position,
+                MAX_EXACT_FRAME,
+            )
+            .unwrap();
+            for frame in [1, 123, 330_750, MAX_EXACT_FRAME - 1, MAX_EXACT_FRAME] {
+                let text = spec.format(frame as f64).unwrap();
+                assert_eq!(
+                    spec.parse(&text).unwrap(),
+                    frame as f64,
+                    "{rate} hz · {text}"
+                );
+            }
+        }
         assert_eq!(position.parse("0.5s").unwrap(), 24_000.0);
         assert_eq!(position.parse("123 · 0.002s").unwrap(), 123.0);
         assert!(position.parse("nan").is_err());
