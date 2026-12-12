@@ -4,7 +4,7 @@
 //! rendered. Both header and body share that scope.
 use crate::{
     ActionStyle, ControlStyle, DEVICE_CORNER_RADIUS, DEVICE_FRAME_BORDER_WIDTH,
-    DEVICE_HEADER_ACTION_SIZE, DeviceFrameStyle, toggle_action,
+    DEVICE_HEADER_ACTION_SIZE, DeviceFrameStyle, action_surface,
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, MouseButton,
@@ -549,6 +549,46 @@ fn paint_slot_graphic(
     }
 }
 
+#[derive(Clone, Copy)]
+enum PanelIcon {
+    Dial,
+    Wave,
+}
+
+fn panel_icon(icon: PanelIcon, color: u32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let center = bounds.center();
+            let at = |x, y| center + point(px(x), px(y));
+            let mut path = PathBuilder::stroke(px(1.35));
+            match icon {
+                PanelIcon::Dial => {
+                    let polar = |angle: f32| at(3.9 * angle.cos(), 3.9 * angle.sin());
+                    let start = std::f32::consts::FRAC_PI_4 * 3.0;
+                    path.move_to(polar(start));
+                    for step in 1..=24 {
+                        path.line_to(polar(start * (1.0 + step as f32 / 12.0)));
+                    }
+                    path.move_to(center);
+                    path.line_to(at(2.6, -2.6));
+                }
+                PanelIcon::Wave => {
+                    path.move_to(at(-4.5, 0.0));
+                    for step in 1..=20 {
+                        let t = step as f32 / 20.0;
+                        path.line_to(at(9.0 * t - 4.5, -3.0 * (t * std::f32::consts::TAU).sin()));
+                    }
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, rgb(color));
+            }
+        },
+    )
+    .size_full()
+}
+
 struct Panels {
     visible: [bool; 2],
     focus: [FocusHandle; 2],
@@ -589,10 +629,10 @@ impl RenderOnce for Housing {
             .flex_shrink_0()
             .items_center()
             .gap(px(crate::DEVICE_FRAME_HEADER_GAP));
-        for (index, (id, glyph, label)) in [
+        for (index, (id, icon, label)) in [
             (
                 "device-macro-toggle",
-                "m",
+                PanelIcon::Dial,
                 if self.macro_panel.is_some() {
                     "macros"
                 } else {
@@ -601,7 +641,7 @@ impl RenderOnce for Housing {
             ),
             (
                 "device-modulator-toggle",
-                "~",
+                PanelIcon::Wave,
                 if self.modulator_panel.is_some() {
                     "modulators"
                 } else {
@@ -624,20 +664,18 @@ impl RenderOnce for Housing {
                 style.text
             };
             controls = controls.child(
-                toggle_action(
-                    glyph.into(),
-                    ActionStyle {
-                        background,
-                        text,
-                        hover_background: background,
-                        hover_text: Some(text),
-                    },
-                )
+                action_surface(ActionStyle {
+                    background,
+                    text,
+                    hover_background: background,
+                    hover_text: Some(text),
+                })
                 .id(id)
                 .debug_selector(move || id.into())
                 .size(px(DEVICE_HEADER_ACTION_SIZE))
                 .flex_shrink_0()
-                .text_size(px(8.0))
+                .rounded(px(crate::TOGGLE_CORNER_RADIUS))
+                .child(panel_icon(icon, text))
                 .track_focus(&focus)
                 .border_1()
                 .border_color(rgb(background))
