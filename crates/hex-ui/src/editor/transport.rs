@@ -123,7 +123,10 @@ impl EditorView {
         let left_zone = div()
             .id("transport-left-zone")
             .debug_selector(|| "transport-left-zone".into())
-            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
+            .when(
+                cfg!(any(target_os = "macos", target_os = "windows")),
+                |zone| zone.occlude(),
+            )
             .on_click(|_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
@@ -342,7 +345,10 @@ impl EditorView {
         let center_zone = div()
             .id("transport-center-zone")
             .debug_selector(|| "transport-center-zone".into())
-            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
+            .when(
+                cfg!(any(target_os = "macos", target_os = "windows")),
+                |zone| zone.occlude(),
+            )
             .on_click(|_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
@@ -434,6 +440,8 @@ impl EditorView {
             .h(px(header::toolbar_height(f32::from(
                 window.viewport_size().width,
             ))));
+        #[cfg(target_os = "macos")]
+        let row = row.child(header::drag_backdrop(cx));
         #[cfg(target_os = "windows")]
         let controls = self.windows_caption_controls(window, cx);
         #[cfg(not(target_os = "windows"))]
@@ -471,7 +479,10 @@ impl EditorView {
             let right_zone = div()
                 .id("transport-right-zone")
                 .debug_selector(|| "transport-right-zone".into())
-                .when(cfg!(target_os = "windows"), |zone| zone.occlude())
+                .when(
+                    cfg!(any(target_os = "macos", target_os = "windows")),
+                    |zone| zone.occlude(),
+                )
                 .flex()
                 .items_center()
                 .justify_end()

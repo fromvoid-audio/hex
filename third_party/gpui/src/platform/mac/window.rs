@@ -1619,6 +1619,22 @@ impl PlatformWindow for MacWindow {
             .detach()
     }
 
+    fn start_window_move(&self) {
+        let window = self.0.lock().native_window;
+        // SAFETY: GPUI owns this NSWindow on the main thread. Only hand off
+        // its current left press, synchronously, without retaining the event
+        // or holding the window-state lock across AppKit calls.
+        unsafe {
+            let event: id = msg_send![window, currentEvent];
+            if !event.is_null()
+                && event.eventType() == cocoa::appkit::NSEventType::NSLeftMouseDown
+                && event.window() == window
+            {
+                let _: () = msg_send![window, performWindowDragWithEvent: event];
+            }
+        }
+    }
+
     fn titlebar_double_click(&self) {
         let this = self.0.lock();
         let window = this.native_window;

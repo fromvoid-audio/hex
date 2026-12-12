@@ -5002,7 +5002,7 @@ index ee393fb..5c12b7d 100644
      let path: *mut c_char = msg_send![url, fileSystemRepresentation];
      anyhow::ensure!(!path.is_null(), "url is not a file path: {}", unsafe {
 diff --git a/src/platform/mac/window.rs b/src/platform/mac/window.rs
-index 95efffa..f20ba19 100644
+index 95efffa3e..1c56586df 100644
 --- a/src/platform/mac/window.rs
 +++ b/src/platform/mac/window.rs
 @@ -1,3 +1,5 @@
@@ -5229,7 +5229,27 @@ index 95efffa..f20ba19 100644
      fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
          self.0.lock().renderer.sprite_atlas().clone()
      }
-@@ -1608,6 +1729,7 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
+@@ -1501,3 +1622,19 @@ impl PlatformWindow for MacWindow {
++    fn start_window_move(&self) {
++        let window = self.0.lock().native_window;
++        // SAFETY: GPUI owns this NSWindow on the main thread. Only hand off
++        // its current left press, synchronously, without retaining the event
++        // or holding the window-state lock across AppKit calls.
++        unsafe {
++            let event: id = msg_send![window, currentEvent];
++            if !event.is_null()
++                && event.eventType() == cocoa::appkit::NSEventType::NSLeftMouseDown
++                && event.window() == window
++            {
++                let _: () = msg_send![window, performWindowDragWithEvent: event];
++            }
++        }
++    }
++
+     fn titlebar_double_click(&self) {
+         let this = self.0.lock();
+         let window = this.native_window;
+@@ -1608,6 +1745,7 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
  
  extern "C" fn dealloc_window(this: &Object, _: Sel) {
      unsafe {
@@ -5237,7 +5257,7 @@ index 95efffa..f20ba19 100644
          drop_window_state(this);
          let _: () = msg_send![super(this, class!(NSWindow)), dealloc];
      }
-@@ -1615,6 +1737,7 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
+@@ -1615,6 +1753,7 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
  
  extern "C" fn dealloc_view(this: &Object, _: Sel) {
      unsafe {
@@ -5245,7 +5265,7 @@ index 95efffa..f20ba19 100644
          drop_window_state(this);
          let _: () = msg_send![super(this, class!(NSView)), dealloc];
      }
-@@ -2056,6 +2179,7 @@ extern "C" fn window_should_close(this: &Object, _: Sel, _: id) -> BOOL {
+@@ -2056,6 +2195,7 @@ extern "C" fn window_should_close(this: &Object, _: Sel, _: id) -> BOOL {
  }
  
  extern "C" fn close_window(this: &Object, _: Sel) {
@@ -5253,7 +5273,7 @@ index 95efffa..f20ba19 100644
      unsafe {
          let close_callback = {
              let window_state = get_window_state(this);
-@@ -2292,13 +2416,14 @@ extern "C" fn attributed_substring_for_proposed_range(
+@@ -2292,13 +2432,14 @@ extern "C" fn attributed_substring_for_proposed_range(
          let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
          if let Some(adjusted) = adjusted
              && adjusted != range
@@ -5269,7 +5289,7 @@ index 95efffa..f20ba19 100644
          }
      })
      .flatten()
-@@ -2401,11 +2526,14 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
+@@ -2401,11 +2542,14 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
  extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -> BOOL {
      let window_state = unsafe { get_window_state(this) };
      let position = drag_event_position(&window_state, dragging_info);
@@ -5287,7 +5307,7 @@ index 95efffa..f20ba19 100644
  }
  
  fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths> {
-@@ -2427,6 +2555,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
+@@ -2427,6 +2571,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
  
  extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
      let window_state = unsafe { get_window_state(this) };
@@ -5295,7 +5315,7 @@ index 95efffa..f20ba19 100644
      send_new_event(
          &window_state,
          PlatformInput::FileDrop(FileDropEvent::Exited),
-@@ -2451,6 +2580,8 @@ async fn synthetic_drag(
+@@ -2451,6 +2596,8 @@ async fn synthetic_drag(
              } else {
                  break;
              }

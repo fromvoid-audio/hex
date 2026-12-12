@@ -660,3 +660,9 @@ Confined to `src/window.rs`.
   headless GPUI tests enforce the same UTF-8 char-boundary invariant as native
   shapers.
 Confined to `src/elements/text.rs` and `src/platform.rs`.
+
+Custom titlebar dragging on macOS: implement the existing
+`PlatformWindow::start_window_move` hook using the receiving window's current
+left mouse-down event and AppKit's `performWindowDragWithEvent:`. The editor
+disables automatic titlebar dragging and owns the empty-space hit test.
+No event is retained and the native handoff does not depend on mouse-up.
