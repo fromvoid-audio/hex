@@ -265,7 +265,7 @@ fn priority_stop_reopens_after_a_retained_vst3_endpoint_was_staged() {
     }
 }
 
-fn run_restart_fixture(variant: &str) {
+pub(super) fn run_restart_fixture(variant: &str) {
     let files = Files::new();
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([

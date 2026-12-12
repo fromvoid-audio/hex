@@ -291,12 +291,27 @@ impl Plugins {
         &self,
         context: AudioSourceContext,
     ) -> Option<Arc<PluginEffectControl>> {
-        let pending = self.pending.as_ref()?;
-        (pending.canonical_context.project_generation == context.project_generation
-            && pending.canonical_context.editor_revision.checked_add(1)
-                == Some(context.editor_revision)
-            && matches!(pending.result, Some(Ok(_))))
-        .then(|| Arc::clone(&pending.operation))
+        self.ready_insert(context)
+            .map(|pending| Arc::clone(&pending.operation))
+    }
+
+    fn ready_insert(&self, context: AudioSourceContext) -> Option<&Pending> {
+        self.pending.as_ref().filter(|pending| {
+            pending.canonical_context.project_generation == context.project_generation
+                && pending.canonical_context.editor_revision.checked_add(1)
+                    == Some(context.editor_revision)
+                && matches!(pending.result, Some(Ok(_)))
+        })
+    }
+
+    pub(in crate::native_audio) fn verified_insert_binding(
+        &self,
+        context: AudioSourceContext,
+        proposal: &Arc<PluginEffectControl>,
+    ) -> Option<Binding> {
+        self.ready_insert(context)
+            .filter(|pending| Arc::ptr_eq(proposal, &pending.operation) && !proposal.is_cancelled())
+            .map(|pending| pending.binding)
     }
 
     /// Select installed sources and workers prepared for this exact proposal
@@ -308,16 +323,11 @@ impl Plugins {
         staged_sources: bool,
     ) -> Result<Vec<Binding>, String> {
         let context = input.context();
-        let staged = staged_sources && self.edit == Some(context);
-        let pending = self.pending.as_ref().filter(|pending| {
-            proposal.is_some_and(|proposal| Arc::ptr_eq(proposal, &pending.operation))
-                && pending.canonical_context.project_generation
-                    == input.context().project_generation
-                && pending.canonical_context.editor_revision.checked_add(1)
-                    == Some(input.context().editor_revision)
-                && matches!(pending.result, Some(Ok(_)))
-                && !pending.operation.is_cancelled()
-        });
+        let pending =
+            proposal.and_then(|operation| self.verified_insert_binding(context, operation));
+        // Projection and publication must select the same private workers,
+        // including on the confirmed retry before the proposal is accepted.
+        let staged = (staged_sources || pending.is_some()) && self.edit == Some(context);
         let mut bindings = Vec::new();
         input.visit_plugin_devices(|destination, device, _| {
             let authored = edits::requested_selection(&input, device)?;
@@ -331,7 +341,7 @@ impl Plugins {
                         && source.device == device
                         && !source.retiring
                         && (source.accepted
-                            || pending.is_some_and(|pending| source.binding == pending.binding)
+                            || pending == Some(source.binding)
                             || (staged && source.operation.edit_context() == Some(context)))
                         && edits::source_covers_selection(
                             source.authored.as_ref(),

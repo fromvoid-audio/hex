@@ -666,25 +666,14 @@ fn assert_verified_replacement_history(
     restored
 }
 
-#[test]
-#[ignore = "explicit original SDK helper and source fixtures required"]
-fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
-    use hex_project::{DeviceChainOwner, DeviceSelectionIds};
-    use hex_session::service::{DeviceClipboardAction, DeviceInsertOutcome};
-
-    fn status(h: &Harness) -> &hex_audio::prepared::Status {
-        h.audio.as_ref().unwrap().status().unwrap()
-    }
-
-    let _native = native_fixture();
-    let progress = Arc::new(Mutex::new(
-        crate::native_audio::plugins::PreparationObservation::default(),
-    ));
+fn verified_main_effect(
+    files: &Files,
+    progress: &Arc<Mutex<crate::native_audio::plugins::PreparationObservation>>,
+) -> (Harness, Event) {
     let mut h = super::super::verified_gain::native_harness_with(|sink| {
         sink.plugins = crate::native_audio::plugins::Plugins::with_fixture(host(), None);
-        sink.plugins.progress = Some(Arc::clone(&progress));
+        sink.plugins.progress = Some(Arc::clone(progress));
     });
-    let files = Files::new();
     h.next();
     h.open();
     h.run(Request::NewWithAudioMode {
@@ -708,6 +697,123 @@ fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
             break event;
         }
     };
+    (h, inserted)
+}
+
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn verified_running_main_vst3_prepend_refreshes_the_downstream_worker() {
+    // Variant 37 saves restorable latency instead of the default block counter.
+    if std::env::var("HEX_ORIGINAL_INSTANCE_VARIANT").as_deref() != Ok("37") {
+        return super::state::run_restart_fixture("37");
+    }
+    let _native = native_fixture();
+    let files = Files::new();
+    let progress = Arc::new(Mutex::new(
+        crate::native_audio::plugins::PreparationObservation::default(),
+    ));
+    let (mut h, inserted) = verified_main_effect(&files, &progress);
+    let predecessor = h.applied(h.context.unwrap());
+    let original = &inserted.state.project.main_devices()[0];
+    wait(|| progress.lock().unwrap().source_bindings[0].is_some());
+    let old = progress.lock().unwrap().source_bindings[0].unwrap().1;
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let status = h.audio.as_ref().unwrap().status().unwrap();
+    let render = || {
+        let sample = render_hosted_quantum(&h);
+        wait(|| {
+            h.backend
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .native_workers_idle_on_control()
+                == Some(true)
+        });
+        sample
+    };
+    wait(|| {
+        render();
+        status.performance_frame.load(Acquire) >= 1024
+    });
+
+    let mut prepend = request(&inserted.state, PluginEffectDestination::Main);
+    prepend.before = Some(original.id());
+    h.service
+        .as_ref()
+        .unwrap()
+        .submit(Request::InsertPluginEffect(prepend))
+        .unwrap();
+    let mut installed = None;
+    wait(|| {
+        if let Ok(event) = h.service.as_ref().unwrap().try_event() {
+            assert!(event.error.is_none(), "{:?}", event.error);
+            if let Some(terminal) = event.plugin_effect_complete.first() {
+                assert!(terminal.accepted);
+                installed = Some(event);
+                return true;
+            }
+            assert_eq!(event.state.revision, inserted.state.revision);
+            if let Some(offer) = event.device_insert_confirmation {
+                assert_eq!(status.applied_audio_source(), Some(predecessor));
+                assert!(offer.proceed());
+            }
+        }
+        render();
+        std::thread::sleep(Duration::from_millis(1));
+        false
+    });
+    let installed = installed.unwrap();
+    let [first, downstream] = installed.state.project.main_devices() else {
+        panic!("expected two Main effects");
+    };
+    assert_eq!(installed.created, Some(Created::Device(first.id())));
+    assert_eq!(downstream, original);
+    assert_eq!(installed.state.revision, inserted.state.revision + 1);
+    let receipt = installed.device_insert_complete.unwrap();
+    assert_eq!(
+        status.applied_audio_source().unwrap().audio_revision,
+        receipt.submission.audio_revision
+    );
+    assert!(status.playing.load(Acquire));
+    wait(|| {
+        progress
+            .lock()
+            .unwrap()
+            .source_bindings
+            .iter()
+            .flatten()
+            .any(|&(device, binding, _)| device == original.id().value() && binding != old)
+    });
+    let cut = status.performance_frame.load(Acquire);
+    wait(|| {
+        let sample = render();
+        status.performance_frame.load(Acquire) >= cut + 1536 && sample.abs() > 0.001
+    });
+}
+
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
+    use hex_project::{DeviceChainOwner, DeviceSelectionIds};
+    use hex_session::service::{DeviceClipboardAction, DeviceInsertOutcome};
+
+    fn status(h: &Harness) -> &hex_audio::prepared::Status {
+        h.audio.as_ref().unwrap().status().unwrap()
+    }
+
+    let _native = native_fixture();
+    let progress = Arc::new(Mutex::new(
+        crate::native_audio::plugins::PreparationObservation::default(),
+    ));
+    let files = Files::new();
+    let (mut h, inserted) = verified_main_effect(&files, &progress);
+    let submit = |h: &Harness, request| h.service.as_ref().unwrap().submit(request).unwrap();
     let predecessor = h.applied(h.context.unwrap());
     let original = &inserted.state.project.main_devices()[0];
     let binding = || progress.lock().unwrap().source_bindings[0];
