@@ -1,10 +1,13 @@
 #!/bin/sh
-# Open the local macOS bundle, or update and run from source.
+# Pull, build and launch, or open the previously installed macOS bundle.
 set -e
 cd "$(dirname "$0")"
-if [ "${1-}" = --source ]; then
+if [ "${1-}" = --installed ]; then
     shift
-elif [ "$(uname -s)" = Darwin ]; then
+    if [ "$(uname -s)" != Darwin ]; then
+        printf 'hex: --installed requires macos\n' >&2
+        exit 1
+    fi
     if [ "${HEX_DEV_APP_PATH+x}" ]; then
         app=$HEX_DEV_APP_PATH
     else
@@ -20,7 +23,7 @@ elif [ "$(uname -s)" = Darwin ]; then
     esac
     executable="$app/Contents/MacOS/hex"
     if [ ! -f "$executable" ] || [ ! -x "$executable" ]; then
-        printf 'hex: no runnable macOS bundle at %s\nuse ./launch --source to build and run from this checkout\n' "$app" >&2
+        printf 'hex: no runnable macOS bundle at %s\nuse ./launch to build and run from this checkout\n' "$app" >&2
         exit 1
     fi
     exec "$executable" "$@"

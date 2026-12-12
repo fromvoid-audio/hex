@@ -9,27 +9,29 @@ Supply optimized exact-source builds for user testing. Save and quit hex first;
 never force-quit, discard unsaved projects or claim replacing a file reloads a
 running process. Preserve projects, media, preferences and historical artifacts.
 
-## Launch the local app or run from source
+## Run from the checkout
 
 ```sh
-./launch                    # run the local macOS hex.app
+./launch                    # pull, build, and run a fresh local macOS hex.app
 ./launch --diagnostics=off  # forward arguments to hex
-./launch --source           # git pull, then cargo run -r
+./launch --installed        # run the previously installed macOS hex.app
+./launch --source           # pull and run the bare optimized executable
 ```
 
-On macOS, `./launch` runs the configured local `hex.app`, by default
-`artifacts/hex.app` in the primary checkout, including when launched from a
-linked worktree. Set `HEX_DEV_APP_PATH` to open a different local bundle.
-If the bundle is missing, use `./launch --source` to run from the checkout.
-The installed app's build and Dock icon come from that bundle.
+On macOS, `./launch` pulls into its checkout, builds the optimized desktop,
+and runs it inside a temporary `hex.app` with the Dock icon from that checkout.
+The bundle is removed when the process exits. It is separate from signed
+test and release installations. On other platforms, `./launch` runs the bare
+optimized executable. Git and Cargo use their normal configuration, including
+`CARGO_TARGET_DIR` when set. A failed pull or build stops the launch.
 
-The source launch runs in its own checkout. It stops on a failed pull and
-forwards arguments to the release binary. Git and Cargo use their normal
-configuration, including `CARGO_TARGET_DIR` when set. On other platforms,
-`./launch` runs from source by default.
+`./launch --installed` opens the configured macOS app directly, without a pull
+or build. The default is `artifacts/hex.app` in the primary checkout, including
+when invoked from a linked worktree. Set `HEX_DEV_APP_PATH` to select a different
+installed bundle.
 
-On macOS arm64, `./launch --source` also makes VST3 discovery available in the source
-build. Set `HEX_VST3_SDK` to a pinned clean SDK checkout, or place it at
+On macOS arm64, both source launch modes prepare the verified VST3 helpers.
+Set `HEX_VST3_SDK` to a pinned clean SDK checkout, or place it at
 `artifacts/vst3-sdk` in the primary checkout. The first preparation for a new
 native helper source needs committed native helper files and the configured
 Developer ID signing identity. With unrelated local changes, the launcher builds

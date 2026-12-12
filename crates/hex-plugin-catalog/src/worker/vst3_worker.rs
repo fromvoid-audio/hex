@@ -25,7 +25,12 @@ pub(super) fn discovery_app_path(
     executable: &Path,
     launch_app: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    if let Some(contents) = executable.parent().and_then(Path::parent)
+    // `hex-desktop` is the Cargo binary, including in the disposable local
+    // bundle. The installed `hex` executable uses its own signed tools.
+    if executable
+        .file_name()
+        .is_none_or(|name| name != "hex-desktop")
+        && let Some(contents) = executable.parent().and_then(Path::parent)
         && contents.file_name().and_then(|name| name.to_str()) == Some("Contents")
     {
         return contents

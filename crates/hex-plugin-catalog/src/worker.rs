@@ -53,6 +53,9 @@ mod tests {
         assert_eq!(discovery_app_path(raw, Some(tools)).unwrap(), tools);
         assert!(discovery_app_path(raw, Some(Path::new("hex.app"))).is_err());
         assert!(discovery_app_path(raw, None).is_err());
+        let local = Path::new("/tmp/hex.app/Contents/MacOS/hex-desktop");
+        assert_eq!(discovery_app_path(local, Some(tools)).unwrap(), tools);
+        assert!(discovery_app_path(local, None).is_err());
         let packaged = Path::new("/Applications/hex.app/Contents/MacOS/hex");
         assert_eq!(
             discovery_app_path(packaged, Some(tools)).unwrap(),
