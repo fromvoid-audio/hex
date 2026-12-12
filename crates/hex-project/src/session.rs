@@ -415,6 +415,13 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
+        ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
+            if project.clip(clip).is_some() {
+                copy_arrangement_audio_to_session(project, clip, scene, Some(track))
+            } else {
+                copy_arrangement_midi_to_session(project, clip, scene, Some(track))
+            }
+        }
         ClipCommand::CopyArrangementAudioClipToSession { source, scene } => {
             copy_arrangement_audio_to_session(project, source, scene, None)
         }

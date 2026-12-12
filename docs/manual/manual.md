@@ -376,6 +376,7 @@ press `tab` to switch to **console view**, which presents one scene/clip grid ce
 
 - double-click an empty track cell to create a midi clip and open its editor.
 - drag a console clip, press `tab` while holding it, and drop onto a track lane in the arranger to copy it. the console slot keeps its original clip.
+- drag a forward arranger midi clip or a plain audio clip, press `tab` while holding it, and drop onto any empty console track cell. the arranger keeps its original clip.
 - select a clip cell or scene and press `return` to launch it quantized to the toolbar's launch dropdown. outgoing audio clips fade briefly when replaced by a new launch.
 - duplicating a clip in console places the copy in the next empty cell on the same track and adds a scene when needed.
 - the lower clip editor follows the launched cell's live playhead position and loop wrap while that cell owns its track.

@@ -530,6 +530,12 @@ pub enum ClipCommand {
         source: ClipId,
         scene: crate::SceneId,
     },
+    /// Copy an Arrangement audio or MIDI clip into an empty Console cell.
+    CopyArrangementClipToConsoleCell {
+        clip: ClipId,
+        track: TrackId,
+        scene: crate::SceneId,
+    },
     /// Copy the current clip from one Console cell into the Arrangement.
     CopyConsoleClipToArrangement {
         source_track: TrackId,

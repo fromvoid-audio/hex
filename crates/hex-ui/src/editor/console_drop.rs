@@ -1,7 +1,7 @@
 //! Console hit surfaces reuse the existing atomic audio-import worker.
 use super::{
     EditorMode, EditorView,
-    drag::{BrowserAudioDrag, BrowserDropDestination, ClipDrag, ClipPosition},
+    drag::{BrowserAudioDrag, BrowserDropDestination, ClipDrag},
 };
 use crate::theme;
 use gpui::{Context, Div, Stateful, prelude::*, rgb};
@@ -215,40 +215,32 @@ impl EditorView {
         }
         let command = if current
             && let ConsoleDestination::Cell { track, scene } = target
-            && track == drag.source_track
             && self.console_target_exists(target)
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.project.session_cell(track, scene).is_none())
         {
-            self.state.as_ref().and_then(|state| match drag.position {
-                ClipPosition::Audio { .. }
-                    if state.project.session_cell(track, scene).is_none() =>
-                {
-                    Some(Command::from(
-                        hex_project::ClipCommand::CopyArrangementAudioClipToSession {
-                            source: drag.clip,
-                            scene,
-                        },
-                    ))
-                }
-                ClipPosition::Midi { .. } if state.project.session_cell(track, scene).is_none() => {
-                    Some(Command::from(
-                        hex_project::ClipCommand::CopyArrangementMidiToSession {
-                            source: drag.clip,
-                            scene,
-                        },
-                    ))
-                }
-                _ => None,
-            })
+            Some(Command::from(
+                hex_project::ClipCommand::CopyArrangementClipToConsoleCell {
+                    clip: drag.clip,
+                    track,
+                    scene,
+                },
+            ))
         } else {
             None
         };
+        let revision = drag.effective_revision();
         self.retire_console_clip_drag(drag);
         if let Some(command) = command {
-            self.enqueue(Request::Edit(command));
+            self.enqueue(Request::MoveExistingClips {
+                project_generation: drag.project_generation,
+                revision,
+                command,
+            });
         } else {
-            self.error = Some(
-                "clip copy requires an existing empty console cell on its source track".into(),
-            );
+            self.error = Some("clip copy requires an existing empty console cell".into());
         }
         cx.notify();
     }
