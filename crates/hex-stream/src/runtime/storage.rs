@@ -210,7 +210,6 @@ fn pair_data_with_handles(
         || Arc::weak_count(&control.owner) != 0
         || Arc::weak_count(&control.pair_id) != 0
         || Arc::weak_count(&control.owner.stop) != 0
-        || Arc::strong_count(&control.owner.stop) != 2
     {
         return Err(AudioStreamStorageError::UnregisteredLease);
     }
@@ -221,7 +220,14 @@ fn pair_data_with_handles(
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .ok_or(AudioStreamStorageError::UnknownData)?;
-        if Arc::strong_count(catalog) != 1 || Arc::weak_count(catalog) != 0 {
+        // The catalog is published only after the parent worker starts its
+        // optional granular worker. That worker retains one wake-signal
+        // handle alongside the parent worker and control owner.
+        let stop_handles = 2 + usize::from(catalog.data.granular.is_some());
+        if Arc::strong_count(&control.owner.stop) != stop_handles
+            || Arc::strong_count(catalog) != 1
+            || Arc::weak_count(catalog) != 0
+        {
             return Err(AudioStreamStorageError::UnregisteredLease);
         }
     }
