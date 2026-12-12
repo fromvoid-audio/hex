@@ -16,8 +16,9 @@ Requires macOS arm64 (Xcode Command Line Tools) and the Rust toolchain pinned in
 cargo run --release --locked            # build and run hex
 cargo run --release --locked -- --demo  # launch with the demo session
 cargo build --release --locked          # build release binary only
-./launch                                # run the installed local macOS hex.app
-./launch --source                       # pull latest, prepare VST3 helpers, and run
+./launch                                # pull, build, and run a local macOS hex.app
+./launch --installed                    # run the previously installed macOS hex.app
+./launch --source                       # pull and run the bare optimized executable
 ```
 
 Run `python3 scripts/local-ci.py` to execute local checks.

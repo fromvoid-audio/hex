@@ -1,8 +1,10 @@
 """Exercise the launcher using fixture-owned git and cargo commands."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -68,9 +70,28 @@ class LaunchTests(unittest.TestCase):
             '{"app_path": "artifacts/stable builds/hex.app"}\n'
         )
         self.bundled_executable = self.install_fixture_bundle(self.root / default_bundle)
+        (self.root / "assets/app-icon").mkdir(parents=True)
+        (self.root / "assets/app-icon/hex.icns").write_bytes(b"fixture icon")
+        shutil.copy2(REPO / "scripts/run-source-bundle.py", self.root / RUNNER.parent)
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()
         self.trace = Path(self.temp.name) / "trace"
+        self.artifact = self.bin / "nonstandard cargo target/hex-desktop"
+        self.artifact.parent.mkdir()
+        self.artifact.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, os, plistlib, sys\n"
+            "from pathlib import Path\n"
+            "exe = Path(sys.argv[0])\n"
+            "contents = exe.parents[1]\n"
+            "info = plistlib.loads((contents / 'Info.plist').read_bytes())\n"
+            "icon = (contents / 'Resources' / info['CFBundleIconFile']).read_bytes()\n"
+            "with open(os.environ['BUNDLE_TRACE'], 'w') as stream:\n"
+            "    json.dump([str(exe), info, icon.decode(), sys.argv[1:]], stream)\n"
+            "sys.exit(int(os.environ.get('APP_EXIT', '0')))\n"
+        )
+        self.artifact.chmod(0o755)
+        self.bundle_trace = self.bin / "bundle-trace"
         for name in ("git", "cargo"):
             fake = self.bin / name
             fake.write_text(
@@ -80,6 +101,8 @@ class LaunchTests(unittest.TestCase):
                    if name == "git" else '')
                 + ('printf "%s\\n" "$HEX_LAUNCH_DISCOVERY_APP" "$HEX_LAUNCH_INSTANCE_APP" > "$TOOLS_TRACE"\n'
                    if name == "cargo" else '')
+                + ('if [ "$1" = build ] && [ "${CARGO_EXIT:-0}" = 0 ]; then cat "$ARTIFACT_EVENT"; fi\n'
+                   if name == "cargo" else '')
                 + 'exit "${' + name.upper() + '_EXIT:-0}"\n'
             )
             fake.chmod(0o755)
@@ -87,7 +110,7 @@ class LaunchTests(unittest.TestCase):
             '#!/bin/sh\ncase "$1" in -s) echo "${HOST_OS:-Darwin}";; -m) echo arm64;; esac\n'
         )
         (self.bin / "python3").write_text(
-            '#!/bin/sh\nif [ "$1" = -c ]; then exec "$REAL_PYTHON" "$@"; fi\n'
+            '#!/bin/sh\ncase "$1" in -c|scripts/run-source-bundle.py) exec "$REAL_PYTHON" "$@";; esac\n'
             'printf "%s\\n" "$*" >> "$PREPARE_TRACE"\n'
             'if [ "$2" = --instance ]; then\n'
             '    [ "$INSTANCE_EXIT" = 1 ] && exit 1\n'
@@ -103,8 +126,16 @@ class LaunchTests(unittest.TestCase):
         self.prepare_trace = Path(self.temp.name) / "prepare-trace"
         self.tools_app = self.root / "discovery tools" / "hex.app"
         self.instance_app = self.root / "instance tools" / "hex.app"
+        artifact_event = self.bin / "cargo-artifact.json"
+        artifact_event.write_text(json.dumps({
+            "reason": "compiler-artifact",
+            "target": {"name": "hex-desktop"},
+            "profile": {"opt_level": "3"},
+            "executable": str(self.artifact),
+        }) + "\n")
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", TRACE=str(self.trace),
-                        REAL_PYTHON=shutil.which("python3"),
+                        REAL_PYTHON=sys.executable, PYTHONPATH=str(REPO / "scripts"),
+                        ARTIFACT_EVENT=str(artifact_event), BUNDLE_TRACE=str(self.bundle_trace),
                         TOOLS_TRACE=str(self.tools_trace), PREPARE_TRACE=str(self.prepare_trace),
                         TOOLS_APP=str(self.tools_app), INSTANCE_APP=str(self.instance_app),
                         HEX_LAUNCH_DISCOVERY_APP="", HEX_LAUNCH_INSTANCE_APP="")
@@ -125,8 +156,34 @@ class LaunchTests(unittest.TestCase):
         return subprocess.run([str(self.root / "launch"), *args], cwd=self.bin,
                               env=dict(self.env, **env), capture_output=True, text=True)
 
-    def test_runs_configured_macos_bundle_without_pull_or_build(self):
+    def test_macos_default_pulls_builds_and_runs_the_new_bundle(self):
         result = self.run_launch("--diagnostics=off", "project with spaces.hex", APP_EXIT="24")
+        self.assertEqual(result.returncode, 24, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), [
+            "git", str(self.root), "pull", "--end--",
+            "cargo", str(self.root), "build", "--release", "--locked", "-p", "hex-desktop",
+            "--bin", "hex-desktop", "--message-format=json-render-diagnostics", "--end--",
+        ])
+        executable, info, icon, args = json.loads(self.bundle_trace.read_text())
+        self.assertEqual(Path(executable).parts[-4:], ("hex.app", "Contents", "MacOS", "hex-desktop"))
+        self.assertEqual(info["CFBundleExecutable"], "hex-desktop")
+        self.assertEqual(info["CFBundleIdentifier"], "org.portalsurfer.hex.source")
+        self.assertEqual(icon, "fixture icon")
+        self.assertEqual(args, ["--diagnostics=off", "project with spaces.hex"])
+        self.assertEqual(self.tools_trace.read_text().splitlines(), [
+            str(self.tools_app), str(self.instance_app),
+        ])
+        self.assertFalse(Path(executable).parents[2].exists())
+        self.assertTrue(self.bundled_executable.is_file())
+
+    def test_macos_bundle_is_not_started_after_a_build_failure(self):
+        result = self.run_launch(CARGO_EXIT="23")
+        self.assertEqual(result.returncode, 23)
+        self.assertFalse(self.bundle_trace.exists())
+        self.assertTrue(self.bundled_executable.is_file())
+
+    def test_runs_configured_macos_bundle_without_pull_or_build(self):
+        result = self.run_launch("--installed", "--diagnostics=off", "project with spaces.hex", APP_EXIT="24")
         self.assertEqual(result.returncode, 24, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [
             "git", str(self.root), "rev-parse", "--git-common-dir", "--end--",
@@ -138,7 +195,7 @@ class LaunchTests(unittest.TestCase):
     def test_runs_explicit_macos_bundle_from_environment(self):
         app = self.bin / "custom hex.app"
         executable = self.install_fixture_bundle(app)
-        result = self.run_launch(HEX_DEV_APP_PATH=str(app))
+        result = self.run_launch("--installed", HEX_DEV_APP_PATH=str(app))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [str(executable), str(self.root)])
 
@@ -147,17 +204,17 @@ class LaunchTests(unittest.TestCase):
         common = primary / ".git"
         common.mkdir(parents=True)
         executable = self.install_fixture_bundle(primary / "artifacts/stable builds/hex.app")
-        result = self.run_launch(FIXTURE_COMMON_DIR=str(common))
+        result = self.run_launch("--installed", FIXTURE_COMMON_DIR=str(common))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines()[-2:],
                          [str(executable.resolve()), str(self.root)])
 
     def test_missing_bundle_reports_the_path_and_how_to_run_from_source(self):
         self.bundled_executable.unlink()
-        result = self.run_launch()
+        result = self.run_launch("--installed")
         self.assertEqual(result.returncode, 1)
         self.assertIn(str(self.bundled_executable.parents[2].resolve()), result.stderr)
-        self.assertIn("./launch --source", result.stderr)
+        self.assertIn("use ./launch to build", result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [
             "git", str(self.root), "rev-parse", "--git-common-dir", "--end--",
         ])
@@ -190,7 +247,8 @@ class LaunchTests(unittest.TestCase):
         (self.root / RUNNER).write_text("#!/bin/sh\nexit 19\n")
         updated = self.root / "incoming runner"
         updated.write_text(
-            '#!/bin/sh\nexport HEX_LAUNCH_INSTANCE_APP="$INSTANCE_APP"\n'
+            '#!/bin/sh\n[ "$1" != --source ] || shift\n'
+            'export HEX_LAUNCH_INSTANCE_APP="$INSTANCE_APP"\n'
             'exec cargo run -r -- "$@"\n'
         )
         result = self.run_launch("--source", "path with spaces", UPDATED_RUNNER=str(updated))

@@ -19,8 +19,8 @@ pub struct InstancePackage {
 }
 impl InstancePackage {
     /// Resolve the running app's own package, or the explicit signed instance
-    /// package prepared by the optimized source launcher. Only the raw
-    /// desktop may use the launch setting. Verify on control before exposure.
+    /// package prepared by the optimized source launcher. Only the source
+    /// executable may use the launch setting. Verify on control before exposure.
     pub fn current_on_control() -> Result<Self, String> {
         let executable = std::env::current_exe()
             .map_err(|error| format!("app executable unavailable: {error}"))?;
@@ -110,18 +110,20 @@ fn hosting_app<'a>(
     executable: &'a Path,
     launch: Option<&'a Path>,
 ) -> Result<(&'a Path, bool), String> {
-    if let Some(contents) = executable
-        .parent()
-        .and_then(Path::parent)
-        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some("Contents"))
+    // The local launcher keeps the Cargo executable name inside its bundle.
+    // Installed builds use their own package and never use this override.
+    let source_desktop = executable
+        .file_name()
+        .is_some_and(|name| name == "hex-desktop");
+    if !source_desktop
+        && let Some(contents) = executable
+            .parent()
+            .and_then(Path::parent)
+            .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some("Contents"))
     {
         return Ok((contents.parent().ok_or("app bundle unavailable")?, false));
     }
-    if cfg!(debug_assertions)
-        || executable
-            .file_name()
-            .is_none_or(|name| name != "hex-desktop")
-    {
+    if cfg!(debug_assertions) || !source_desktop {
         return Err("packaged vst3 hosting tools unavailable in this build".into());
     }
     launch
@@ -205,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn only_optimized_raw_desktop_can_use_explicit_absolute_launch_tools() {
+    fn only_optimized_source_desktop_can_use_explicit_absolute_launch_tools() {
         let tools = Path::new("/checkout/artifacts/tools/hex.app");
         let raw = Path::new("/checkout/target/release/hex-desktop");
         let packaged = Path::new("/Applications/hex.app/Contents/MacOS/hex");
@@ -216,10 +218,14 @@ mod tests {
         assert!(hosting_app(raw, None).is_err());
         assert!(hosting_app(raw, Some(Path::new("hex.app"))).is_err());
         assert!(hosting_app(Path::new("/checkout/test-helper"), Some(tools)).is_err());
-        if cfg!(debug_assertions) {
-            assert!(hosting_app(raw, Some(tools)).is_err());
-        } else {
-            assert_eq!(hosting_app(raw, Some(tools)).unwrap(), (tools, true));
+        let local = Path::new("/tmp/hex.app/Contents/MacOS/hex-desktop");
+        assert!(hosting_app(local, None).is_err());
+        for source in [raw, local] {
+            if cfg!(debug_assertions) {
+                assert!(hosting_app(source, Some(tools)).is_err());
+            } else {
+                assert_eq!(hosting_app(source, Some(tools)).unwrap(), (tools, true));
+            }
         }
     }
 
