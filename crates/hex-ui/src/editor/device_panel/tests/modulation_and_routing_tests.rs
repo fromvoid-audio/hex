@@ -11,7 +11,7 @@ fn modulation_panel_maps_authored_fm4_connection_depths(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn modulation_panel_maps_vector_output_and_preserves_the_authored_state(cx: &mut TestAppContext) {
+fn modulation_panel_maps_vector_attack_and_preserves_the_authored_state(cx: &mut TestAppContext) {
     exercise_vector_modulation_mapper(cx, Some("lfo"));
 }
 

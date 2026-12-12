@@ -500,16 +500,17 @@ pub(super) fn filter_detail(
         parameters,
     };
     for (parameter, label, width) in [
-        (20_003, "slope", 52.0),
-        (20_004, "circuit", 64.0),
-        (20_007, "morph", 56.0),
+        (20_003, "slope", 42.0),
+        (20_004, "circuit", 54.0),
+        (20_007, "morph", 46.0),
+        (671, "env st", 46.0),
     ] {
         let control = compact_control(
             view,
             cx,
             binding,
             id(parameter),
-            if parameter < 20_005 {
+            if matches!(parameter, 20_003 | 20_004) {
                 ControlPresentation::CompactSelector
             } else {
                 ControlPresentation::InlineValue
@@ -525,6 +526,35 @@ pub(super) fn filter_detail(
             control,
         ));
     }
+    let mut envelope = div().flex().flex_shrink_0().gap(px(4.0));
+    for (parameter, label) in [
+        (676, "attack"),
+        (677, "decay"),
+        (674, "sust"),
+        (678, "release"),
+    ] {
+        let control = compact_control_with_codec(
+            view,
+            cx,
+            binding,
+            id(parameter),
+            ControlPresentation::InlineValue,
+            ControlText {
+                label: None,
+                codec: (parameter != 674).then_some(
+                    crate::editor::device_panel::numeric_display::NumericDisplayCodec::Seconds,
+                ),
+            },
+        );
+        envelope = envelope.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            controls::FIELD_WIDTH,
+            control,
+        ));
+    }
     div()
         .w_full()
         .h_full()
@@ -533,6 +563,7 @@ pub(super) fn filter_detail(
         .gap(px(2.0))
         .child(graph)
         .child(row)
+        .child(envelope)
         .id(ElementId::Name(
             format!("operator-filter-detail-{}", device.value()).into(),
         ))

@@ -137,6 +137,7 @@ struct SubBlockRenderFlags {
 
 #[derive(Clone, Copy)]
 struct SubBlockSliceParams<'a> {
+    envelopes: &'a [EnvelopeFrame],
     sub_start: usize,
     gains: &'a [hex_lattice::NativeInstrumentOccurrenceGain],
     voices_changed: bool,
@@ -200,6 +201,58 @@ fn voice_is_finished(
         voice
             .gate
             .is_some_and(|gate| voice.age >= gate.saturating_add(release_frames))
+    }
+}
+
+// Group order matches the private target catalog. Only a mapped patch
+// needs these values, shared across every voice at a given sample.
+#[derive(Clone, Copy, Default)]
+struct EnvelopeFrame([[f32; 4]; 7]);
+
+impl EnvelopeFrame {
+    fn read(
+        groups: u8,
+        values: Option<&dyn NativeParameterAutomation>,
+        mask: u64,
+        offset: usize,
+        base: &[f32; automation::TARGET_COUNT],
+    ) -> Self {
+        let mut frame = Self::default();
+        for (group, adsr) in frame.0.iter_mut().enumerate() {
+            if groups & (1 << group) == 0 {
+                continue;
+            }
+            for (field, value) in adsr.iter_mut().enumerate() {
+                let index = automation::CORE_COUNT + group * 4 + field;
+                *value = Runtime::read_target(values, mask, index, offset).unwrap_or(base[index]);
+            }
+        }
+        frame
+    }
+
+    fn apply(&self, voice: &mut Voice, factory: &Factory) {
+        let groups = factory.envelope_groups;
+        for (i, machine) in voice.machines.iter_mut().enumerate() {
+            if groups & (1 << i) != 0
+                && let Some(machine) = machine
+            {
+                machine.set_adsr(self.0[i], factory.rate);
+            }
+        }
+        for (i, machine) in [
+            &mut voice.pitch_env,
+            &mut voice.filter_env,
+            &mut voice.lfo_env,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if groups & (1 << (i + OPERATORS)) != 0
+                && let Some(machine) = machine
+            {
+                machine.set_adsr(self.0[i + OPERATORS], factory.rate);
+            }
+        }
     }
 }
 
@@ -385,8 +438,20 @@ impl Runtime {
                     None
                 };
                 if companion_active || pitch_env_active || filter_env_active || lfo_env_active {
+                    let envelopes = (self.factory.envelope_groups != 0).then(|| {
+                        EnvelopeFrame::read(
+                            self.factory.envelope_groups,
+                            values,
+                            mask,
+                            sub_start,
+                            &base_targets,
+                        )
+                    });
                     for voice in self.voices.iter_mut().take(voice_state.voice_end) {
                         if voice.id != 0 {
+                            if let Some(frame) = &envelopes {
+                                frame.apply(voice, &self.factory);
+                            }
                             let obs_age = if quality {
                                 voice.envelope_age as u64
                             } else {
@@ -440,6 +505,7 @@ impl Runtime {
             let sub_len = sub_end - sub_start;
 
             let uniform_subblock = mask == 0
+                && self.factory.envelope_groups == 0
                 && !law.active()
                 && !needs_companion_beat
                 && !needs_companion_transport
@@ -448,6 +514,7 @@ impl Runtime {
                 && self.filter.is_settled();
 
             let slice_params = SubBlockSliceParams {
+                envelopes: &[],
                 sub_start,
                 gains,
                 voices_changed,

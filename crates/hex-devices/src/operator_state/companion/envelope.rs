@@ -9,6 +9,7 @@ pub(in crate::operator_state) struct Machine {
     cycle: PreparedOperatorEnvelope,
     shape: OperatorEnvelopeShape,
     levels: [f64; 3],
+    time_scale: f64,
     mode: u32,
     loop_frames: u64,
     interval: u64,
@@ -24,6 +25,21 @@ pub(in crate::operator_state) struct MachineTiming {
     pub(in crate::operator_state) running: Option<bool>,
     pub(in crate::operator_state) note_hz: f64,
     pub(in crate::operator_state) loop_note_ratio: f64,
+}
+
+fn fit_cycle(envelope: PreparedOperatorEnvelope, period: u64) -> PreparedOperatorEnvelope {
+    let raw_a = envelope.attack_frames();
+    let raw_d = envelope.decay_frames();
+    let raw_ad = raw_a.saturating_add(raw_d);
+    let scaled_a = if raw_ad == 0 {
+        0
+    } else {
+        ((period as f64) * (raw_a as f64 / raw_ad as f64))
+            .round()
+            .clamp(0.0, period as f64) as u64
+    };
+    let scaled_d = period.saturating_sub(scaled_a);
+    envelope.with_ad_frames(scaled_a, scaled_d)
 }
 
 impl Machine {
@@ -74,18 +90,7 @@ impl Machine {
             let period = (f64::from(rate) / (hz * ratio))
                 .round()
                 .clamp(2.0, f64::from(rate) * 60.0) as u64;
-            let raw_a = envelope.attack_frames();
-            let raw_d = envelope.decay_frames();
-            let raw_ad = raw_a.saturating_add(raw_d);
-            let scaled_a = if raw_ad == 0 {
-                0
-            } else {
-                ((period as f64) * (raw_a as f64 / raw_ad as f64))
-                    .round()
-                    .clamp(0.0, period as f64) as u64
-            };
-            let scaled_d = period.saturating_sub(scaled_a);
-            (envelope.with_ad_frames(scaled_a, scaled_d), period)
+            (fit_cycle(envelope, period), period)
         } else {
             (
                 envelope,
@@ -97,6 +102,7 @@ impl Machine {
             cycle,
             shape,
             levels,
+            time_scale: 1.0,
             mode,
             loop_frames,
             interval,
@@ -132,6 +138,37 @@ impl Machine {
             },
         )
     }
+    pub fn set_time_scale(&mut self, scale: f64) {
+        self.time_scale = scale;
+    }
+
+    /// Keep the loop clock and retrigger level. A released voice retains the
+    /// exact envelope captured on its note-off, even while the source moves.
+    pub fn set_adsr(&mut self, [sustain, attack, decay, release]: [f32; 4], rate: u32) {
+        if self.release.is_some() {
+            return;
+        }
+        let scaled = |seconds: f32, limit: f64| (f64::from(seconds) * self.time_scale).min(limit);
+        let Ok(next) = OperatorEnvelope::new(
+            self.levels[0],
+            self.levels[1],
+            f64::from(sustain),
+            scaled(attack, 20.0),
+            scaled(decay, 60.0),
+            scaled(release, 60.0),
+        )
+        .and_then(|env| env.prepare(rate)) else {
+            return;
+        };
+        self.levels[2] = f64::from(sustain);
+        self.envelope = next;
+        if self.mode == 5 {
+            self.cycle = fit_cycle(next, self.loop_frames);
+        } else if matches!(self.mode, 2 | 3) {
+            self.cycle = next.with_initial(self.cycle.initial_level());
+        }
+    }
+
     pub fn observe(
         &mut self,
         age: u64,

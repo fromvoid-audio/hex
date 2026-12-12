@@ -251,6 +251,18 @@ fn fm4_output_trim_renders_handoffs_and_detaches_without_callback_allocations() 
 }
 
 #[test]
+fn vector_attack_modulation_survives_callback_handoff_without_allocations() {
+    use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
+    probe_saved_instrument_bank(
+        OPERATOR_METADATA.default_state().unwrap(),
+        hex_project::DeviceAutomationTarget::Parameter(parameter::envelope(
+            1,
+            parameter::EnvelopeField::Attack,
+        )),
+    );
+}
+
+#[test]
 fn operator_output_trim_renders_handoffs_and_detaches_without_callback_allocations() {
     probe_saved_instrument_bank(
         hex_devices::operator_state::OPERATOR_METADATA
@@ -1074,13 +1086,18 @@ fn vector_operator_modulation_renders_with_zero_callback_allocations() {
     let prepared = OPERATOR_METADATA
         .prepare_instrument(&state, &context)
         .unwrap();
-    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let mut factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
 
     let ids = [
         op_param::oscillator_level(1),
+        op_param::envelope(1, op_param::EnvelopeField::Attack),
         op_param::fine_offset(1),
+        op_param::FILTER_ENV_DECAY,
         op_param::FILTER_FREQUENCY,
     ];
+    for id in ids {
+        factory.configure_modulation_target(id);
+    }
     let declared = ids.map(|id| ModulationTarget {
         descriptor: *factory
             .parameter_automation_descriptors()
@@ -1090,26 +1107,16 @@ fn vector_operator_modulation_renders_with_zero_callback_allocations() {
         semantics: factory.parameter_modulation_semantics(id).unwrap(),
         base: OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
     });
-    let routes = [
-        ModulationRoute {
-            source: 0,
-            target: ids[0],
-            amount: 0.25,
-            range: [-1.0, 1.0],
+    let routes = ids.map(|target| ModulationRoute {
+        source: 0,
+        target,
+        amount: if target == op_param::fine_offset(1) {
+            0.1
+        } else {
+            0.25
         },
-        ModulationRoute {
-            source: 0,
-            target: ids[1],
-            amount: 0.1,
-            range: [-1.0, 1.0],
-        },
-        ModulationRoute {
-            source: 0,
-            target: ids[2],
-            amount: 0.25,
-            range: [-1.0, 1.0],
-        },
-    ];
+        range: [-1.0, 1.0],
+    });
     let source = PreparedModulationSource::free_with_waveform(
         ModulationSourceId::new(1).unwrap(),
         48_000.0,

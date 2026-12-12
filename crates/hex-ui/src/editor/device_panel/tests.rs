@@ -995,13 +995,37 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
     visual.run_until_parked();
     let source = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
     click_modulator_control(&mut visual, format!("{kind}-{}-map", source.value()), true);
+    if kind == "lfo" {
+        for field in [
+            parameter::EnvelopeField::Attack,
+            parameter::EnvelopeField::Decay,
+            parameter::EnvelopeField::Sustain,
+            parameter::EnvelopeField::Release,
+        ] {
+            let id = parameter::envelope(1, field);
+            let name =
+                Box::leak(format!("map-target-{}-{}", device.value(), id.value()).into_boxed_str());
+            assert!(visual.debug_bounds(name).is_some(), "missing {name}");
+        }
+    }
     let input = Box::leak(format!("map-input-gain-{}", device.value()).into_boxed_str());
     assert!(visual.debug_bounds(input).is_none());
-    click_modulator_control(
-        &mut visual,
-        format!("map-output-gain-{}", device.value()),
-        true,
-    );
+    let target = if kind == "lfo" {
+        let attack = parameter::envelope(1, parameter::EnvelopeField::Attack);
+        click_modulator_control(
+            &mut visual,
+            format!("map-target-{}-{}", device.value(), attack.value()),
+            false,
+        );
+        DeviceAutomationTarget::Parameter(attack)
+    } else {
+        click_modulator_control(
+            &mut visual,
+            format!("map-output-gain-{}", device.value()),
+            true,
+        );
+        DeviceAutomationTarget::HostOutputGain
+    };
     pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
     editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -1012,7 +1036,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
             route.destination,
             ModulationDestination::Device {
                 device_type: OPERATOR_TYPE_ID,
-                target: DeviceAutomationTarget::HostOutputGain,
+                target,
                 vst3_class: None,
             }
         );

@@ -1,6 +1,6 @@
 //! Core Operator (Vector) parameter automation and sample-rate modulation target catalog.
 //!
-//! Targets are listed in strictly ascending `ParameterId` order as required by
+//! The public grants are sorted by `ParameterId` as required by
 //! `hex-lattice`'s `InstrumentParameterRuntime` and `hex-engine`'s instrument
 //! automation compiler.
 use super::*;
@@ -15,7 +15,13 @@ pub const FILTER_RESONANCE: ParameterId =
     ParameterId::from_static(crate::operator_filter::FIRST + 5);
 pub const FILTER_MORPH: ParameterId = ParameterId::from_static(crate::operator_filter::FIRST + 6);
 
-pub(super) const TARGET_COUNT: usize = 33;
+// Preserve the core render indices. Each optional ADSR group follows in
+// sustain, attack, decay, release order, matching the authored fields.
+pub(super) const CORE_COUNT: usize = 33;
+pub(super) const ENV_COUNT: usize = 28;
+pub(super) const TARGET_COUNT: usize = CORE_COUNT + ENV_COUNT;
+const _: () = assert!(TARGET_COUNT <= u64::BITS as usize);
+use parameter::EnvelopeField::{Attack, Decay, Release, Sustain};
 pub(super) const PAN_IDX: usize = 14;
 pub(super) const FINE_OFFSET_BASE_IDX: usize = 15;
 pub(super) const TIME_IDX: usize = 19;
@@ -67,6 +73,34 @@ pub(super) const TARGET_IDS: [ParameterId; TARGET_COUNT] = [
     FILTER_FREQUENCY,               // 20_005
     FILTER_RESONANCE,               // 20_006
     FILTER_MORPH,                   // 20_007
+    parameter::envelope(1, Sustain),
+    parameter::envelope(1, Attack),
+    parameter::envelope(1, Decay),
+    parameter::envelope(1, Release),
+    parameter::envelope(2, Sustain),
+    parameter::envelope(2, Attack),
+    parameter::envelope(2, Decay),
+    parameter::envelope(2, Release),
+    parameter::envelope(3, Sustain),
+    parameter::envelope(3, Attack),
+    parameter::envelope(3, Decay),
+    parameter::envelope(3, Release),
+    parameter::envelope(4, Sustain),
+    parameter::envelope(4, Attack),
+    parameter::envelope(4, Decay),
+    parameter::envelope(4, Release),
+    parameter::PITCH_ENV_SUSTAIN,
+    parameter::PITCH_ENV_ATTACK,
+    parameter::PITCH_ENV_DECAY,
+    parameter::PITCH_ENV_RELEASE,
+    parameter::FILTER_ENV_SUSTAIN,
+    parameter::FILTER_ENV_ATTACK,
+    parameter::FILTER_ENV_DECAY,
+    parameter::FILTER_ENV_RELEASE,
+    parameter::LFO_ENV_SUSTAIN,
+    parameter::LFO_ENV_ATTACK,
+    parameter::LFO_ENV_DECAY,
+    parameter::LFO_ENV_RELEASE,
 ];
 
 const fn find_descriptor(id: ParameterId) -> ParameterDescriptor {
@@ -80,20 +114,25 @@ const fn find_descriptor(id: ParameterId) -> ParameterDescriptor {
     panic!("operator automation target missing from descriptor table")
 }
 
-const fn build_targets() -> [ParameterDescriptor; TARGET_COUNT] {
-    let mut out = [find_descriptor(TARGET_IDS[0]); TARGET_COUNT];
+const fn build_targets<const N: usize>() -> [ParameterDescriptor; N] {
+    let mut out = [find_descriptor(TARGET_IDS[0]); N];
     let mut i = 0;
-    while i < TARGET_COUNT {
-        out[i] = find_descriptor(TARGET_IDS[i]);
-        if i > 0 && out[i].id.value() <= out[i - 1].id.value() {
-            panic!("operator automation targets must be strictly ascending");
+    while i < N {
+        let descriptor = find_descriptor(TARGET_IDS[i]);
+        let mut j = i;
+        while j > 0 && out[j - 1].id.value() > descriptor.id.value() {
+            out[j] = out[j - 1];
+            j -= 1;
         }
+        assert!(j == 0 || out[j - 1].id.value() < descriptor.id.value());
+        out[j] = descriptor;
         i += 1;
     }
     out
 }
 
-pub(super) static TARGETS: [ParameterDescriptor; TARGET_COUNT] = build_targets();
+pub(super) static TARGETS: [ParameterDescriptor; CORE_COUNT] = build_targets();
+pub(super) static WITH_ENVELOPES: [ParameterDescriptor; TARGET_COUNT] = build_targets();
 
 pub(super) const fn target_index(id: ParameterId) -> Option<usize> {
     let mut i = 0;
@@ -106,8 +145,19 @@ pub(super) const fn target_index(id: ParameterId) -> Option<usize> {
     None
 }
 
+pub(super) const COPY_ORDER: [usize; TARGET_COUNT] = {
+    let sorted = build_targets::<TARGET_COUNT>();
+    let mut order = [0; TARGET_COUNT];
+    let mut i = 0;
+    while i < TARGET_COUNT {
+        order[i] = target_index(sorted[i].id).expect("catalog contains each grant");
+        i += 1;
+    }
+    order
+};
+
 pub(super) fn parameter_semantics(id: ParameterId) -> Option<ParameterSemantics> {
-    target_index(id)?;
+    let index = target_index(id)?;
     let normalization =
         if id == parameter::LFO_RATE || id == parameter::GLIDE_TIME || id == FILTER_FREQUENCY {
             ParameterNormalization::PositiveLogarithmic
@@ -118,7 +168,11 @@ pub(super) fn parameter_semantics(id: ParameterId) -> Option<ParameterSemantics>
         access: ParameterAccess::ReadWrite,
         normalization,
         stepping: ParameterStepping::Continuous,
-        automation: ParameterAutomation::DeviceArrangementEnvelope,
+        automation: if index < CORE_COUNT {
+            ParameterAutomation::DeviceArrangementEnvelope
+        } else {
+            ParameterAutomation::Unsupported
+        },
         modulation: ParameterModulation::SampleRate,
         smoothing: ParameterSmoothing::None,
         change_impact: ParameterChangeImpact::ValueOnly,
@@ -130,7 +184,8 @@ pub(super) fn base_target_values(settings: &OperatorSettings) -> [f32; TARGET_CO
         Some(ParameterValue::Float(v)) => v,
         _ => 0.0,
     };
-    [
+    let mut values = [0.0; TARGET_COUNT];
+    values[..CORE_COUNT].copy_from_slice(&[
         settings.fields[0],
         settings.fields[1],
         settings.fields[3],
@@ -164,7 +219,21 @@ pub(super) fn base_target_values(settings: &OperatorSettings) -> [f32; TARGET_CO
         read_f32(settings.filter.read(FILTER_FREQUENCY)),
         read_f32(settings.filter.read(FILTER_RESONANCE)),
         read_f32(settings.filter.read(FILTER_MORPH)),
-    ]
+    ]);
+    for (op, group) in values[CORE_COUNT..].chunks_exact_mut(4).enumerate() {
+        if op < OPERATORS {
+            let start = CORE_FIELDS + op * ENVELOPE_FIELDS + 2;
+            group.copy_from_slice(&settings.fields[start..start + 4]);
+        } else {
+            let spec = match op {
+                4 => settings.pitch_env.spec(),
+                5 => settings.filter_env.spec(),
+                _ => settings.lfo_ext.spec(),
+            };
+            group.copy_from_slice(&[spec.sustain, spec.attack, spec.decay, spec.release]);
+        }
+    }
+    values
 }
 
 #[cfg(test)]
@@ -208,7 +277,7 @@ mod tests {
         state = OPERATOR_METADATA
             .patch_parameter(&state, parameter::ALGORITHM, ParameterValue::Choice(11))
             .unwrap();
-        for &id in &TARGET_IDS {
+        for &id in &TARGET_IDS[..CORE_COUNT] {
             let sem = OPERATOR_METADATA
                 .parameter_semantics_for_state(&state, id)
                 .unwrap()
@@ -233,10 +302,7 @@ mod tests {
             .prepare_mutable_runtime()
             .unwrap()
             .expect("consolidated mutable runtime");
-        assert_eq!(
-            factory.parameter_automation_descriptors().len(),
-            TARGET_COUNT
-        );
+        assert_eq!(factory.parameter_automation_descriptors().len(), CORE_COUNT);
 
         let limits = NativeInstrumentRuntimeLimits {
             max_pair_bytes: 2 * 1024 * 1024,
@@ -268,8 +334,8 @@ mod tests {
             )
             .unwrap();
             pair.commit_block();
-            let mut targets = [None; TARGET_COUNT];
-            pair.copy_committed_parameter_targets(&TARGET_IDS, &mut targets)
+            let mut targets = [None; CORE_COUNT];
+            pair.copy_committed_parameter_targets(&TARGET_IDS[..CORE_COUNT], &mut targets)
                 .unwrap();
             (out, targets)
         };
@@ -303,6 +369,98 @@ mod tests {
         let (no_fb, _) = render_with(parameter::feedback(1), 0.0);
         let (hi_fb, _) = render_with(parameter::feedback(1), 0.8);
         assert_ne!(no_fb, hi_fb);
+    }
+
+    #[test]
+    fn mapped_adsr_matches_authored_audio_and_latches_release_at_note_off() {
+        let context = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &hex_lattice::TuningTable::default(),
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        };
+        let mut state = OPERATOR_METADATA.default_state().unwrap();
+        for (id, value) in [
+            (parameter::ALGORITHM, ParameterValue::Choice(11)),
+            (ParameterId::from_static(20_001), ParameterValue::Bool(true)),
+            (FILTER_FREQUENCY, ParameterValue::Float(350.0)),
+            (parameter::FILTER_ENV_AMOUNT, ParameterValue::Float(48.0)),
+        ] {
+            state = OPERATOR_METADATA
+                .patch_parameter(&state, id, value)
+                .unwrap();
+        }
+        let render = |state: &NativeDeviceState, id, values: Vec<f32>| {
+            let prepared = OPERATOR_METADATA
+                .prepare_instrument(state, &context)
+                .unwrap();
+            let mut factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+            factory.configure_modulation_target(id);
+            let mut pair = NativeInstrumentRuntimePair::new(
+                factory.as_ref(),
+                NativeInstrumentRuntimeLimits {
+                    max_pair_bytes: 2 * 1024 * 1024,
+                    max_events_per_block: 259,
+                    max_active_occurrences: 64,
+                    max_tail_frames: 48_000 * 600,
+                },
+            )
+            .unwrap();
+            let mut out = vec![[0.0; 2]; values.len()];
+            let events = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 127,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 511,
+                    occurrence_id: 1,
+                },
+            ];
+            pair.begin_block();
+            pair.process_block_with_clock_and_automation(
+                &events,
+                &mut out,
+                None,
+                &[],
+                &SingleParam { id: [id], values },
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+            pair.commit_block();
+            out
+        };
+        let dry = render(&state, FILTER_FREQUENCY, vec![350.0; 1024]);
+        for (id, value) in [
+            (parameter::envelope(1, Attack), 0.02),
+            (parameter::envelope(1, Decay), 0.001),
+            (parameter::envelope(1, Sustain), 0.1),
+            (parameter::envelope(1, Release), 0.002),
+            (parameter::FILTER_ENV_ATTACK, 0.02),
+            (parameter::FILTER_ENV_DECAY, 0.001),
+            (parameter::FILTER_ENV_SUSTAIN, 10.0),
+            (parameter::FILTER_ENV_RELEASE, 0.002),
+        ] {
+            let authored = OPERATOR_METADATA
+                .patch_parameter(&state, id, ParameterValue::Float(value))
+                .unwrap();
+            let expected = render(&authored, FILTER_FREQUENCY, vec![350.0; 1024]);
+            let mut values = vec![value; 1024];
+            if id == parameter::envelope(1, Release) || id == parameter::FILTER_ENV_RELEASE {
+                values.fill(1.0);
+                values[511] = value;
+            }
+            let actual = render(&state, id, values);
+            assert!(actual != dry, "inaudible target {id:?}");
+            let error = actual
+                .iter()
+                .flatten()
+                .zip(expected.iter().flatten())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(error < 1e-5, "target {id:?} error {error}");
+        }
     }
 
     #[test]

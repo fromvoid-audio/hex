@@ -61,6 +61,13 @@ fn native_filter_display_fits_reuses_cache_and_follows_real_control_history(
         .debug_bounds(selector(format!("operator-body-{}", device.value())))
         .unwrap();
     assert!(body.size.height <= px(200.0));
+    for id in [671, 676, 677, 674, 678] {
+        let field = visual
+            .debug_bounds(selector(format!("operator-field-{}-{id}", device.value())))
+            .unwrap();
+        assert!(field.left() >= graph.left() && field.right() <= graph.right());
+        assert!(field.top() >= graph.bottom() && field.bottom() <= body.bottom());
+    }
     assert!(
         graph.size.height >= px(60.0)
             && graph.top() >= body.top()

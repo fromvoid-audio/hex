@@ -234,6 +234,11 @@ pub struct NativeInstrumentRuntimeLimits {
 /// envelope release and internal feedback/output state; the runtime must
 /// become quiescent by that bound.
 pub trait PreparedMutableInstrumentRuntime: Send + Sync {
+    /// Control-side notice of a mapped provider parameter before the host
+    /// snapshots grants, tail bounds and storage. Repeated notices are idempotent.
+    /// The host still validates every destination against the resulting grants.
+    fn configure_modulation_target(&mut self, _parameter: hex_lattice_contract::ParameterId) {}
+
     /// Exact sorted, unique parameter grants for the borrowed automation view.
     /// Empty keeps the existing unsupported path. Both actual twins must expose
     /// these same immutable descriptors for their entire lifetime.

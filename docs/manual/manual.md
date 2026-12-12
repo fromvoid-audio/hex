@@ -661,6 +661,7 @@ hex's flagship four-operator fm and additive synthesizer with a complete custom 
 - **operators & routing**: classic fm routing algorithms plus free oscillator-to-oscillator and oscillator-to-pitch fm modulation matrix; per-operator adsr envelopes with adjustable slopes, end levels, and loop-sync.
 - **filter & shaper**: resonant multimode filter with nonlinear circuit drive, waveshaper, dedicated filter envelope, and velocity/key tracking.
 - **pitch & modulation**: bipolar pitch envelope, extended lfo with envelope, global voice count, time scaling, tone, transpose, and volume, plus full automation and device-local modulator bank support.
+- **modulating envelopes** — activate **map** on a modulator and select attack, decay, sustain or release on an oscillator, filter, pitch or lfo envelope. for the filter, turn it on and set **env st** above or below zero to hear the envelope. release time is taken at note-off, so later changes leave the ringing note alone.
 - *note*: the custom harmonic-drawing toolbar inside `vector` is currently disabled in the ui while its interaction contract is finalized.
 
 ## sampler

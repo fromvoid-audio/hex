@@ -122,6 +122,16 @@ impl Machine {
         })
     }
 
+    pub(super) fn set_adsr(&mut self, [sustain, attack, decay, release]: [f32; 4], rate: u32) {
+        if self.release.is_none() {
+            let frames = |seconds: f32| (f64::from(seconds) * f64::from(rate)).round() as u32;
+            self.sustain = sustain;
+            self.attack_frames = frames(attack);
+            self.decay_frames = frames(decay);
+            self.release_frames = frames(release);
+        }
+    }
+
     pub(super) fn observe(
         &mut self,
         age: u64,

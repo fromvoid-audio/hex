@@ -142,17 +142,22 @@ impl Runtime {
 
 impl InstrumentParameterRuntime for Runtime {
     fn descriptors(&self) -> &[ParameterDescriptor] {
-        &automation::TARGETS
+        self.factory.parameter_automation_descriptors()
     }
     fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
         automation::parameter_semantics(parameter)
     }
     fn copy_targets(&self, output: &mut [Option<ParameterValue>]) -> Result<(), Error> {
-        if output.len() != automation::TARGET_COUNT {
+        if output.len() != self.descriptors().len() {
             return Err(Error::InvalidParameterAutomation);
         }
-        for (slot, value) in output.iter_mut().zip(self.last_targets) {
-            *slot = Some(ParameterValue::Float(value));
+        for (i, slot) in output.iter_mut().enumerate() {
+            let index = if self.factory.envelope_groups == 0 {
+                i
+            } else {
+                automation::COPY_ORDER[i]
+            };
+            *slot = Some(ParameterValue::Float(self.last_targets[index]));
         }
         Ok(())
     }
