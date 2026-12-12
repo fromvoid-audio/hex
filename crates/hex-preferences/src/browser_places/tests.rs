@@ -197,14 +197,21 @@ fn non_utf8_unix_path_bytes_round_trip() {
 }
 
 #[test]
-fn excess_paths_are_rejected_without_truncation() {
-    let paths = (0..=MAX_USER_PLACES).map(|index| PathBuf::from(format!("/place-{index}")));
-    assert!(matches!(
-        BrowserPlaces::new(paths),
-        Err(PreferencesError::TooManyPlaces {
-            maximum: MAX_USER_PLACES
-        })
-    ));
+fn many_places_round_trip_in_order_with_icons_and_visibility() {
+    let directory = TestDirectory::new("hex-browser-places");
+    let config = directory.0.join("browser.json");
+    let paths = (0..48)
+        .map(|index| PathBuf::from(format!("/place-{index}")))
+        .collect::<Vec<_>>();
+    let mut places = BrowserPlaces::new(paths.clone()).unwrap();
+    for path in &paths {
+        places.set_icon(path, Some("samples")).unwrap();
+        places.set_place_hidden(path, true).unwrap();
+    }
+    save(&config, &places).unwrap();
+    let loaded = load(&config).unwrap();
+    assert_eq!(loaded.additional(), paths);
+    assert_eq!(loaded, places);
 }
 
 #[test]

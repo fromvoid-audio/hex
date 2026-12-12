@@ -95,9 +95,6 @@ impl EditorView {
                         ));
                     }
                     Ok(()) if view.browser.places.contains(&drag.path) => {}
-                    Ok(()) if view.browser.places.len() >= PLACE_CAPACITY => {
-                        view.browser.places_status = Some("browser folder limit reached".into());
-                    }
                     Ok(()) if view.browser.preferences_writable => {
                         view.browser.places.push(drag.path);
                         view.queue_browser_places_save(cx);

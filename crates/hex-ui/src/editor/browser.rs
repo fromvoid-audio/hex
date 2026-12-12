@@ -70,8 +70,6 @@ fn places_error(prefix: &str, error: &hex_preferences::PreferencesError) -> Stri
 
 pub(super) const DEFAULT_WIDTH: f32 = 480.0;
 const COLLAPSED_WIDTH: f32 = 28.0;
-const PLACE_CAPACITY: usize = 16;
-const DEFAULT_PLACE_COUNT: usize = 2;
 /// Uniform virtual height, including plugin groups and history scroll restoration.
 const ROW_HEIGHT: f32 = 18.0;
 const PREVIEW_CACHE_CAPACITY: usize = 16;

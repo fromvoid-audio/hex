@@ -31,7 +31,6 @@ use std::{
 };
 use vst3_scan::{StoredVst3ScanSources, decode_vst3_scan_sources, encode_vst3_scan_sources};
 
-pub const MAX_USER_PLACES: usize = 14;
 const MAX_PLACE_ICON_ID_BYTES: usize = 64;
 
 /// Stable app-support location shared by development and review bundles.
@@ -87,11 +86,6 @@ impl BrowserPlaces {
                 if total_path_bytes > MAX_TOTAL_PATH_BYTES {
                     return Err(PreferencesError::DocumentTooLarge {
                         maximum: MAX_DOCUMENT_BYTES,
-                    });
-                }
-                if additional.len() == MAX_USER_PLACES {
-                    return Err(PreferencesError::TooManyPlaces {
-                        maximum: MAX_USER_PLACES,
                     });
                 }
                 additional.push(path);
@@ -295,7 +289,7 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
         if let Some(scan) = document.vst3_scan_sources {
             places.set_vst3_scan_sources(decode_vst3_scan_sources(scan)?)?;
         }
-        if document.place_icons.len() > MAX_USER_PLACES {
+        if document.place_icons.len() > places.additional.len() {
             return Err(PreferencesError::InvalidDocument(
                 "too many place icons".into(),
             ));
@@ -310,7 +304,9 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
             }
             places.set_icon(&path, Some(&icon.id))?;
         }
-        if document.builtin_sources.len() > 3 || document.hidden_places.len() > MAX_USER_PLACES {
+        if document.builtin_sources.len() > 3
+            || document.hidden_places.len() > places.additional.len()
+        {
             return Err(PreferencesError::InvalidDocument(
                 "too many source preferences".into(),
             ));
@@ -365,11 +361,6 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
 
 /// Atomically publish the latest complete preferences document.
 pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError> {
-    if places.additional.len() > MAX_USER_PLACES {
-        return Err(PreferencesError::TooManyPlaces {
-            maximum: MAX_USER_PLACES,
-        });
-    }
     let mut total_path_bytes = 0_usize;
     for path in &places.additional {
         validate_saved_path(path)?;

@@ -233,7 +233,27 @@ fn nested_selected_root_keeps_the_first_discovered_alias_spelling() {
 }
 
 #[test]
-fn bounded_depth_and_roots_are_visible_and_cache_excludes_removed_roots() {
+fn scans_and_searches_many_places_even_when_their_parent_is_selected() {
+    let fixture = Fixture::new();
+    let mut roots = (0..72)
+        .map(|i| {
+            fixture.file(&format!("place-{i}/sample.wav"));
+            fixture.0.join(format!("place-{i}"))
+        })
+        .collect::<Vec<_>>();
+    let last = fixture.file("place-71/unique.wav");
+    let expected = roots.len() + 1;
+    roots.insert(0, fixture.0.clone());
+    for selected in [&roots[1..], &roots[..]] {
+        let scan = scan_samples(selected);
+        assert!(!scan.truncated);
+        assert_eq!(scan.catalog.entries().len(), expected);
+        assert_eq!(scan.catalog.filtered("unique", None)[0].path, last);
+    }
+}
+
+#[test]
+fn bounded_depth_is_visible_and_cache_excludes_removed_roots() {
     let fixture = Fixture::new();
     let nested = format!("{}sample.wav", "d/".repeat(MAX_SCAN_DEPTH + 1));
     fixture.file(&nested);
@@ -241,8 +261,6 @@ fn bounded_depth_and_roots_are_visible_and_cache_excludes_removed_roots() {
     let scan = scan_samples(std::slice::from_ref(fixture.0.path_buf()));
     assert!(scan.truncated);
     assert_eq!(scan.catalog.entries().len(), 1);
-    let roots = vec![fixture.0.clone(); MAX_ROOTS + 1];
-    assert!(scan_samples(&roots).truncated);
     let mut catalog = scan.catalog;
     catalog.retain_roots(&[fixture.0.join("elsewhere")]);
     assert!(catalog.entries().is_empty());

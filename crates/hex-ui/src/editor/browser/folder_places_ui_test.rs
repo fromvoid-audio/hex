@@ -123,11 +123,19 @@ fn drag_captions_keep_the_native_file_or_directory_name_through_paint() {
 }
 
 #[gpui::test]
-fn folders_drag_to_places_persists_without_import_or_navigation(cx: &mut TestAppContext) {
+fn long_places_list_supports_drag_scrolling_selection_and_picker(cx: &mut TestAppContext) {
     let (handle, editor, environment, samples) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     settle(&editor, visual);
+    let mut added = (0..32)
+        .map(|i| {
+            let folder = environment.root().join(format!("place-{i}"));
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        })
+        .collect::<Vec<_>>();
     editor.update(visual, |view, cx| {
+        view.browser_places_loaded(Ok(BrowserPlaces::new(added.clone()).unwrap()), cx);
         view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
     });
     settle(&editor, visual);
@@ -146,23 +154,11 @@ fn folders_drag_to_places_persists_without_import_or_navigation(cx: &mut TestApp
     });
     let target = visual.debug_bounds("browser-place-0").unwrap().center();
     drag_row(visual, row, target);
-    let deadline = crate::test_wait::hang_deadline();
-    loop {
-        settle(&editor, visual);
-        if editor.read_with(visual, |view, _| {
-            view.browser.places.contains(&samples.join("outer"))
-        }) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "folder drag did not create a bookmark"
-        );
-        std::thread::yield_now();
-    }
     settle(&editor, visual);
     let saved = hex_preferences::load(&environment.root().join("config/browser.json")).unwrap();
-    assert!(saved.additional().contains(&samples.join("outer")));
+    added.insert(0, samples.clone());
+    added.push(samples.join("outer"));
+    assert_eq!(saved.additional(), added);
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.section, BrowserSection::Place(samples.clone()));
         assert_eq!(view.browser.search.read(cx).text(), "");
@@ -177,6 +173,36 @@ fn folders_drag_to_places_persists_without_import_or_navigation(cx: &mut TestApp
         assert!(view.pending_requests.is_empty());
         assert!(view.audio_pub.pending_audio_commands.is_empty());
     });
+
+    visual.simulate_resize(gpui::size(px(960.), px(600.)));
+    let sources = visual.debug_bounds("browser-sidebar-sources").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: sources.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    let last = visual.debug_bounds("browser-place-33").unwrap();
+    assert!(sources.contains(&last.center()));
+    visual.simulate_click(last.center(), Modifiers::default());
+    settle(&editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.browser.section,
+            BrowserSection::Place(samples.join("outer"))
+        );
+    });
+
+    let picked = samples.join("outer/nested");
+    let add = visual.debug_bounds("browser-control-+").unwrap().center();
+    assert!(sources.contains(&add));
+    visual.simulate_click(add, Modifiers::default());
+    assert!(visual.did_prompt_for_paths());
+    visual.simulate_paths_selection(Some(vec![picked.clone()]));
+    settle(&editor, visual);
+    added.push(picked);
+    let saved = hex_preferences::load(&environment.root().join("config/browser.json")).unwrap();
+    assert_eq!(saved.additional(), added);
 }
 
 #[gpui::test]

@@ -1,7 +1,7 @@
 //! Bounded recursive directory scanner with TCC exclusion, symlink protection, and incremental reuse.
 use super::{
-    CatalogScan, Fingerprint, MAX_CATALOG_BYTES, MAX_DIRECTORIES, MAX_PATH_BYTES, MAX_ROOTS,
-    MAX_SAMPLES, MAX_SCAN_DEPTH, MAX_SCAN_ENTRIES, SampleRecord, ScanControl, directory,
+    CatalogScan, Fingerprint, MAX_CATALOG_BYTES, MAX_DIRECTORIES, MAX_PATH_BYTES, MAX_SAMPLES,
+    MAX_SCAN_DEPTH, MAX_SCAN_DIAGNOSTICS, MAX_SCAN_ENTRIES, SampleRecord, ScanControl, directory,
 };
 use crate::{EntryKind, LibraryEntry, display_name, is_hidden, is_wav, sort_entries};
 use std::{
@@ -28,7 +28,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
             fs::canonicalize(&path).unwrap_or(path)
         })
     });
-    let roots_to_scan = &roots[..roots.len().min(MAX_ROOTS)];
+    let roots_to_scan = &roots[..roots.len().min(MAX_DIRECTORIES)];
     let selected_roots = (roots_to_scan.len() > 1).then(|| {
         roots_to_scan
             .iter()
@@ -50,7 +50,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
         inspected: 0,
         path_bytes: 0,
         result: CatalogScan {
-            truncated: roots.len() > MAX_ROOTS,
+            truncated: roots.len() > MAX_DIRECTORIES,
             ..CatalogScan::default()
         },
     };
@@ -140,12 +140,14 @@ impl Walk<'_> {
             } else {
                 &mut self.result.permission_denied_subdirs
             };
-            if bucket.len() < MAX_ROOTS && !bucket.iter().any(|existing| existing == path) {
+            if bucket.len() < MAX_SCAN_DIAGNOSTICS
+                && !bucket.iter().any(|existing| existing == path)
+            {
                 bucket.push(path.to_path_buf());
             }
             return;
         }
-        if self.result.errors.len() < MAX_ROOTS {
+        if self.result.errors.len() < MAX_SCAN_DIAGNOSTICS {
             self.result
                 .errors
                 .push(format!("could not scan {}: {error}", path.display()));
@@ -242,6 +244,11 @@ impl Walk<'_> {
             .is_some_and(|roots| roots.remove(&identity))
             && depth > 0
         {
+            // Bound open handles for wide trees. Remaining selected folders
+            // will be visited directly by the outer root loop.
+            if self.deferred_roots.len() >= MAX_SCAN_DEPTH {
+                return;
+            }
             self.deferred_roots.push_back(DeferredRoot {
                 display: directory.to_path_buf(),
                 identity,
