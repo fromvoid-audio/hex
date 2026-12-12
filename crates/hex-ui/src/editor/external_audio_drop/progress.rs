@@ -242,6 +242,7 @@ impl EditorView {
 
     pub(in crate::editor) fn poll_background_import(&mut self, cx: &mut Context<Self>) -> bool {
         use std::sync::mpsc::{TryRecvError, sync_channel};
+        let reorder_active = self.track_reorder_active();
         let Some(display) = self.persistence.import_display.as_mut() else {
             return false;
         };
@@ -263,9 +264,11 @@ impl EditorView {
                 Err(_) => return false,
             },
             BackgroundStage::Reading(receive) => {
-                // The bounded mailbox retains ownership during an active
-                // gesture. Submit on the first eligible tick after the read.
-                if self.device_panel.gesture.snapshot().is_some()
+                // Installing a read advances the revision frozen by a track drag.
+                // Keep the result in the one-slot mailbox through release and
+                // acknowledgement, or until the gesture is cancelled.
+                if reorder_active
+                    || self.device_panel.gesture.snapshot().is_some()
                     || self.device_panel.gesture.has_pending_terminal()
                     || !self.device_panel.gesture_barriers.is_empty()
                 {
