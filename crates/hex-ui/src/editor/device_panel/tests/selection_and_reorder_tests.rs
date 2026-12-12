@@ -683,7 +683,7 @@ fn settled_device_removal_has_no_stale_warning_or_empty_instrument_block(cx: &mu
         "removing the instrument leaves the chain without a placeholder block"
     );
     let panel_after_instrument = visual.debug_bounds("device-panel").expect("device panel");
-    assert_eq!(panel_after_instrument.size.height, px(229.0));
+    assert_eq!(panel_after_instrument.size.height, px(207.0));
     assert_eq!(panel_after_instrument.size.height, panel_before.size.height);
 
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
@@ -917,7 +917,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
     let panel_before = visual
         .debug_bounds("device-panel")
         .expect("fixed device panel");
-    assert_eq!(panel_before.size.height, px(229.0));
+    assert_eq!(panel_before.size.height, px(207.0));
     let source = visual
         .debug_bounds("browser-device-instrument-hex.instrument.fm4")
         .expect("registered FM4 browser entry after sine");
@@ -1011,7 +1011,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
         "FM4's real carrier descriptor is rendered"
     );
     let panel_after = visual.debug_bounds("device-panel").expect("device panel");
-    assert_eq!(panel_after.size.height, px(229.0));
+    assert_eq!(panel_after.size.height, px(207.0));
     assert_eq!(panel_after.size.height, panel_before.size.height);
 }
 
@@ -3046,7 +3046,7 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let panel = visual.debug_bounds("device-panel").expect("device panel");
-    assert_eq!(panel.size.height, px(229.0));
+    assert_eq!(panel.size.height, px(207.0));
     let frame_selector = Box::leak(format!("effect-device-{}", device.value()).into_boxed_str());
     let frame = visual.debug_bounds(frame_selector).expect("utility frame");
     assert_eq!(
@@ -3100,7 +3100,9 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
         assert!(dial.size.height >= px(24.0) && dial.size.height <= px(26.0));
         let readout = parameter_bounds(id, "-value");
         assert_eq!(readout.size.width, px(64.0));
-        assert_eq!(readout.size.height, px(14.0));
+        // The compact dial's value field shares the 52px column with its
+        // label and knob. Its laid-out height differs from a standalone field.
+        assert_eq!(readout.size.height, px(13.5));
     }
     let cutoff = parameter_bounds(13, "");
     assert_eq!(cutoff.size.width, px(46.0));
@@ -3406,5 +3408,218 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
             ),
             Ok(ParameterValue::Float(-0.4))
         );
+    });
+}
+
+fn console_slot(visual: &mut VisualTestContext, id: DeviceId) -> gpui::Bounds<gpui::Pixels> {
+    visual
+        .debug_bounds(Box::leak(
+            format!("console-device-slot-{}", id.value()).into_boxed_str(),
+        ))
+        .expect("console device")
+}
+
+fn drag_console_slot(
+    visual: &mut VisualTestContext,
+    id: DeviceId,
+    dest: gpui::Point<gpui::Pixels>,
+) {
+    let start = console_slot(visual, id).center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(start.x + px(8.), start.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    visual.simulate_mouse_move(dest, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(dest, MouseButton::Left, Modifiers::default());
+}
+
+#[gpui::test]
+fn console_slots_move_to_unselected_track_and_paste_into_empty_chain(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, _, track, first, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let Created::Track(dest) = event.created.unwrap() else {
+        panic!("new track")
+    };
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(980.)));
+    visual.run_until_parked();
+    let end = Box::leak(
+        format!("console-device-end-{:?}", DevicePanelOwner::Track(dest)).into_boxed_str(),
+    );
+    let pos = visual.debug_bounds(end).unwrap().center();
+    drag_console_slot(&mut visual, first, pos);
+    let idle = |v: &EditorView| v.worker_requests_pending == 0 && v.pending_requests.is_empty();
+    pump_until(&editor, cx, idle);
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(
+            project.track(track).unwrap().devices().is_empty(),
+            "{:?}",
+            v.error
+        );
+        assert_eq!(project.track(dest).unwrap().devices()[0].id(), first);
+    });
+    let pos = console_slot(&mut visual, first).center();
+    visual.simulate_click(pos, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-x");
+    pump_until(&editor, cx, idle);
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| {
+        assert!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(dest)
+                .unwrap()
+                .devices()
+                .is_empty()
+        )
+    });
+    let pos = visual.debug_bounds(end).unwrap().center();
+    visual.simulate_click(pos, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-v");
+    pump_until(&editor, cx, idle);
+    editor.read_with(cx, |v, _| {
+        assert_eq!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(dest)
+                .unwrap()
+                .devices()
+                .len(),
+            1,
+            "{:?}",
+            v.error
+        )
+    });
+}
+
+#[gpui::test]
+fn console_slots_reorder_then_select_copy_paste_and_remove(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(state.project.device(first).unwrap().state().type_id()),
+            before: None,
+        })
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    editor.update(cx, |view, cx| {
+        view.audio_detail.clip_view_open = false;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(980.)));
+    visual.run_until_parked();
+    let end = console_slot(&mut visual, second);
+    drag_console_slot(
+        &mut visual,
+        first,
+        point(end.center().x, end.bottom() - px(2.)),
+    );
+    let idle = |v: &EditorView| v.worker_requests_pending == 0 && v.pending_requests.is_empty();
+    let order = |v: &EditorView| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .iter()
+            .map(|d| d.id())
+            .collect::<Vec<_>>()
+    };
+    pump_until(&editor, cx, idle);
+    editor.read_with(cx, |v, _| {
+        assert_eq!(order(v), [second, first], "{:?}", v.error)
+    });
+    visual.run_until_parked();
+    for (id, shift) in [(second, false), (first, true)] {
+        let pos = console_slot(&mut visual, id).center();
+        visual.simulate_click(
+            pos,
+            Modifiers {
+                shift,
+                ..Default::default()
+            },
+        );
+        visual.run_until_parked();
+    }
+    editor.read_with(cx, |v, _| {
+        assert_eq!(v.device_panel.selected_device, Some(first));
+        assert!(v.device_panel.is_selected(second));
+    });
+    for (keys, count) in [("cmd-c", 2), ("cmd-v", 4), ("backspace", 2)] {
+        visual.simulate_keystrokes(keys);
+        pump_until(&editor, cx, idle);
+        visual.run_until_parked();
+        editor.read_with(cx, |v, _| {
+            assert_eq!(order(v).len(), count, "{keys} {:?}", v.error)
+        });
+    }
+}
+
+#[gpui::test]
+fn console_slots_switch_between_return_and_main(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, bus, effect, _) = actor_return_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.project.device(effect).unwrap().state().clone(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let main = state.project.main_devices()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(980.)));
+    visual.run_until_parked();
+    for (id, owner) in [
+        (effect, DevicePanelOwner::Return(bus)),
+        (main, DevicePanelOwner::Main),
+    ] {
+        let pos = console_slot(&mut visual, id).center();
+        visual.simulate_click(pos, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(cx, |v, _| {
+            assert_eq!(v.device_panel.owner, Some(owner));
+            assert_eq!(v.device_panel.selected_device, Some(id));
+        });
+    }
+    visual.simulate_keystrokes("backspace");
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+    });
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(project.main_devices().is_empty());
+        assert!(project.device(effect).is_some());
     });
 }

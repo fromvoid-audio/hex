@@ -18,6 +18,19 @@ use super::EditorView;
 use crate::theme;
 use gpui::{Context, MouseButton, Window, div, prelude::*, rgb};
 
+impl EditorView {
+    pub(super) fn reconcile_device_panel_owner(&mut self, cx: &mut Context<Self>) {
+        let initial_hovered_meter = self.surfaces.device_panel.read(cx).state.hovered_meter;
+        let mut hovered_meter = initial_hovered_meter;
+        super::device_panel::reconcile_owner(self, &mut hovered_meter, cx);
+        if hovered_meter != initial_hovered_meter {
+            self.surfaces.device_panel.update(cx, |surface, _| {
+                surface.state.hovered_meter = hovered_meter;
+            });
+        }
+    }
+}
+
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
@@ -100,14 +113,7 @@ impl Render for EditorView {
         let detail_plan = self.reconcile_clip_detail_layout(window, cx);
         self.surfaces.sync_detail_plan(detail_plan, cx);
         if detail_plan.open && detail_plan.device_panel_active {
-            let initial_hovered_meter = self.surfaces.device_panel.read(cx).state.hovered_meter;
-            let mut hovered_meter = initial_hovered_meter;
-            super::device_panel::reconcile_owner(self, &mut hovered_meter, cx);
-            if hovered_meter != initial_hovered_meter {
-                self.surfaces.device_panel.update(cx, |surface, _| {
-                    surface.state.hovered_meter = hovered_meter;
-                });
-            }
+            self.reconcile_device_panel_owner(cx);
         }
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);

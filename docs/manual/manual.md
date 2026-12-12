@@ -402,6 +402,8 @@ press `tab` to switch to **console view**, which presents one scene/clip grid ce
 - **current scope**: arrangement view is currently the primary deep-editing surface; some directed-clip transfers (such as reversed midi clips) and live audio recording remain arrangement-only.
 
 - each mixer strip lists devices in chain order below the peak readout. scroll over the list to see more devices, or hover over a slot to read its full name. dimmed slots indicate bypassed devices.
+- click a device slot to select it and reveal its controls. use shift-click for a range or command-click to toggle individual devices. use `command+c`, `command+x`, `command+v`, `d` and `backspace` to copy, cut, paste, duplicate and remove. click the blank space below the list to paste at the end.
+- drag to the upper or lower half of a slot to place a device before or after it. option-drag to copy. to move several devices to another track, drop at the end of its chain.
 - scroll or pan horizontally to reach offscreen console tracks. drag a column edge to resize the track column.
 
 - drag an arrangement time selection, press `tab` while holding it, and release over an empty console track cell to copy the selected material. multitrack ranges map across adjacent tracks. each populated destination cell must be empty and receive one representable clip without a leading gap; unsupported transfers are refused. the arrangement originals remain in place.

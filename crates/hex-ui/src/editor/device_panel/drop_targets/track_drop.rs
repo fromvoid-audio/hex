@@ -66,13 +66,8 @@ impl EditorView {
             return false;
         }
 
-        let Some(track) = self.selected_track else {
-            self.error = Some("select a track before dropping a device".into());
-            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
-            self.clear_native_device_drag(drag);
-            cx.notify();
-            return false;
-        };
+        // A Console slot can belong to a different track than the open rail.
+        let track = drop_target.track;
         let Some(state) = self.state.as_ref() else {
             self.clear_native_device_drag(drag);
             return false;
@@ -168,8 +163,7 @@ impl EditorView {
         if let Some(replacement) = drop_target.replace {
             let (valid_target, message) = if drag.source.is_catalog_vst3_effect() {
                 (
-                    track == drop_target.track
-                        && is_track_vst3_replacement_leaf(target_track, replacement),
+                    is_track_vst3_replacement_leaf(target_track, replacement),
                     "effect replacement target changed · drag again",
                 )
             } else {
@@ -189,21 +183,39 @@ impl EditorView {
                 return false;
             }
         }
-        if window.modifiers().alt
+        let copy = window.modifiers().alt;
+        let transfer_group = self
+            .device_drag_selection(drag)
+            .is_some_and(|(source, ids)| {
+                source != DevicePanelOwner::Track(track) && ids.ids().len() > 1
+            });
+        if (copy || transfer_group)
             && matches!(drag.source, drag::NativeDeviceDragSource::Existing { .. })
         {
-            let request = self.duplicate_device_drag_request(
-                drag,
-                hex_project::DeviceChainOwner::Track(track),
-                target_section,
-                before,
-            );
+            let request = if copy {
+                self.duplicate_device_drag_request(
+                    drag,
+                    hex_project::DeviceChainOwner::Track(track),
+                    target_section,
+                    before,
+                )
+            } else if before.is_none() && target_section == hex_project::DeviceChainSection::Main {
+                // A cross-track group transfer appends the entire selection atomically.
+                self.existing_track_device_append_request(drag, track, false, cx)
+            } else {
+                Err("drop selected devices at the end of the destination track")
+            };
             self.clear_native_device_drag(drag);
             let admitted = match request {
                 Ok(request) => {
                     if self.enqueue_device_barrier(request) {
                         self.error = None;
-                        self.status = "copying devices".into();
+                        self.status = if copy {
+                            "copying devices"
+                        } else {
+                            "moving devices"
+                        }
+                        .into();
                         true
                     } else {
                         false

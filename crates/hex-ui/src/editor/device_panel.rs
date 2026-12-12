@@ -46,6 +46,7 @@ pub(super) use gesture_adapter::{
     dispatch_bound_numeric_gesture, dispatch_numeric_gesture, owns_numeric_gesture,
 };
 mod chain_window;
+mod console_slots;
 mod effect_bus;
 mod out_section;
 pub(super) use effect_bus::{EffectBusOwner, select_main, selected_owner};

@@ -366,11 +366,13 @@ impl EditorView {
                 .child(
                     self.console_device_slots(
                         ("console-return-devices", id.value()),
+                        super::device_panel::DevicePanelOwner::Return(id),
                         track
                             .devices()
                             .iter()
                             .map(hex_project::TrackDeviceRef::Effect),
                         active_theme,
+                        cx,
                     ),
                 )
                 .child(
