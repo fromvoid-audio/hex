@@ -208,6 +208,18 @@ impl EditorView {
         {
             return;
         }
+        let Some(name) = source.file_name() else {
+            return;
+        };
+        self.transfer_browser_file(source, directory.join(name), cx);
+    }
+
+    pub(super) fn transfer_browser_file(
+        &mut self,
+        source: &Path,
+        destination: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let project = self.state.as_ref().map(|state| Arc::clone(&state.project));
         let document = self
             .state
@@ -215,7 +227,6 @@ impl EditorView {
             .and_then(|state| state.document_path.clone());
         self.browser.file_transfer_pending = true;
         let source = source.to_owned();
-        let directory = directory.to_owned();
         #[cfg(test)]
         let environment = Arc::clone(&self.test_environment);
         cx.spawn(async move |this, cx| {
@@ -233,7 +244,8 @@ impl EditorView {
                         .flat_map(|project| project.assets())
                         .map(|asset| base.join(asset.path()));
                     let protected = document.iter().cloned().chain(assets);
-                    let result = hex_library::file_move::move_file(&source, &directory, protected);
+                    let result =
+                        hex_library::file_move::move_file_to(&source, destination, protected);
                     (source, result)
                 })
                 .await;

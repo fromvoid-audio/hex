@@ -17,6 +17,16 @@ pub fn move_file(
     let name = source
         .file_name()
         .ok_or_else(|| io::Error::other("missing file name"))?;
+    move_file_to(source, directory.join(name), protected)
+}
+
+/// Move or rename one regular file to an exact path with the same protection
+/// and no-replacement guarantees as [`move_file`].
+pub fn move_file_to(
+    source: &Path,
+    destination: PathBuf,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(source)?.is_file() {
         return Err(io::Error::other("source is no longer a regular file"));
     }
@@ -30,7 +40,6 @@ pub fn move_file(
             return Err(io::Error::other("the open project uses this file"));
         }
     }
-    let destination = directory.join(name);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};

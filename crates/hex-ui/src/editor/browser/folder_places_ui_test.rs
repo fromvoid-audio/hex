@@ -482,6 +482,52 @@ fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias
 }
 
 #[gpui::test]
+fn browser_rename_edits_the_selected_file_and_preserves_its_suffix(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let source = samples.join("first.hexpreset");
+    let other = samples.join("other.hexpreset");
+    std::fs::write(&source, b"original").unwrap();
+    std::fs::write(&other, b"existing").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    let index = row_for(&editor, visual, &source);
+    let row = Box::leak(format!("browser-entry-{index}").into_boxed_str());
+    let start = visual.debug_bounds(row).unwrap().center();
+    visual.simulate_click(start, Modifiers::default());
+    visual.run_until_parked();
+    for (name, key) in [
+        ("cancelled", "escape"),
+        ("first", "enter"),
+        ("other", "enter"),
+        ("warm", "enter"),
+    ] {
+        visual.simulate_keystrokes("f2");
+        visual.run_until_parked();
+        let field = visual.debug_bounds("browser-file-rename").unwrap();
+        assert_eq!(field.center().y, start.y);
+        visual.simulate_input(name);
+        visual.simulate_keystrokes(key);
+        settle(&editor, visual);
+        if name == "other" {
+            assert!(visual.debug_bounds("browser-file-rename").is_some());
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+        }
+    }
+    assert_eq!(std::fs::read(other).unwrap(), b"existing");
+    assert_eq!(
+        std::fs::read(samples.join("warm.hexpreset")).unwrap(),
+        b"original"
+    );
+    assert!(!source.exists());
+    assert!(!samples.join("cancelled.hexpreset").exists());
+}
+
+#[gpui::test]
 fn project_file_drop_reports_collision_and_can_be_retried(cx: &mut TestAppContext) {
     let (handle, editor, _environment, samples) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

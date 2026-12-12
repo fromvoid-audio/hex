@@ -534,6 +534,18 @@ impl EditorView {
 
         div()
             .track_focus(&self.browser.results_focus)
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "f2"
+                    && !event.keystroke.modifiers.modified()
+                    && view.browser.results_focus.is_focused(window)
+                    && view.browser.results_focused
+                {
+                    cx.stop_propagation();
+                    if let Some(entry) = view.browser_selected_entry(cx) {
+                        view.begin_file_rename(&entry, window, cx);
+                    }
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| {
