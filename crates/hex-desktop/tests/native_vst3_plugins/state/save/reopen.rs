@@ -1071,3 +1071,135 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
     );
     assert_eq!(render_steady(&reopened, "reopened canonical base"), 0.5);
 }
+
+#[test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn audio_restart_preserves_live_editor_state_for_the_next_save() {
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return run_restart_fixture("147");
+    }
+    let _native = native_fixture();
+    let fixture = nondefault_fixture();
+    let mut h = open_saved(&fixture);
+    let release = PathBuf::from(std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap());
+    let trace = PathBuf::from(std::env::var_os("HEX_ORIGINAL_INSTANCE_TRACE").unwrap());
+    fs::write(&release, b"edit").unwrap();
+    wait(|| fs::read(&trace).is_ok_and(|data| data.starts_with(&25_i32.to_le_bytes())));
+    fs::remove_file(release).unwrap();
+
+    let saved = h.run(Request::SaveCurrent);
+    assert!(
+        saved.save_complete && saved.error.is_none(),
+        "{:?}",
+        saved.error
+    );
+    let gain =
+        || captured_gain(hex_storage::load(&fixture.path).unwrap().main_devices()[0].state());
+    assert_eq!(gain(), 3.0);
+    restart_and_save(&mut h, &saved.state, true);
+    assert_eq!(gain(), 3.0);
+}
+
+#[test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn audio_restart_keeps_refused_runtime_bytes_for_save() {
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return run_restart_fixture("0");
+    }
+    let _native = native_fixture();
+    let fixture = nondefault_fixture();
+    let mut h = open_saved(&fixture);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for block in 0..4 {
+        h.render_plugin_block();
+        wait(|| h.plugin_completed.load(Acquire) > block);
+    }
+    let saved = h.run(Request::SaveCurrent);
+    let state = || {
+        hex_storage::load(&fixture.path).unwrap().main_devices()[0]
+            .state()
+            .clone()
+    };
+    let before = state();
+    assert_ne!(before, fixture.expected);
+    restart_and_save(&mut h, &saved.state, false);
+    assert_eq!(state(), before);
+}
+
+fn restart_and_save(
+    h: &mut ResidentHarness,
+    before: &hex_session::service::ViewState,
+    hosted: bool,
+) {
+    let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();
+    let restarted = h.run(Request::RestartAudio {
+        project_generation: before
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation,
+        request_id: 1,
+    });
+    assert_eq!(restarted.state.project, before.project);
+    h.release_relinquished_output();
+    h.wait_fresh_output(old);
+    h.run(Request::RestorePlayback { generation: 2 });
+    h.applied(0);
+    let device = &before.project.main_devices()[0];
+    assert_eq!(
+        h.submitted_observation()
+            .unwrap()
+            .foreign_processor(device.id().value(), device.state().type_id()),
+        Some(hosted)
+    );
+    h.service.submit(Request::SaveCurrent).unwrap();
+    let again = edits::ordinary_terminal(h);
+    assert!(
+        again.save_complete && again.error.is_none(),
+        "{:?}",
+        again.error
+    );
+}
+
+#[test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn audio_restart_capture_refusal_keeps_original_output() {
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return run_restart_fixture("95");
+    }
+    let _native = native_fixture();
+    let (mut h, files, before) = fixture(Start::Unsaved);
+    let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();
+    h.service
+        .submit(Request::RestartAudio {
+            project_generation: before
+                .canonical_audio_source
+                .as_ref()
+                .unwrap()
+                .context()
+                .project_generation,
+            request_id: 1,
+        })
+        .unwrap();
+    let refused = h.next();
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("plugin state exceeds")),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(
+        h.audio.as_ref().unwrap().control.output_identity(),
+        Some(old)
+    );
+    let saved = h.run(Request::SaveNew(files.0.join("retry.hex")));
+    assert!(saved.save_complete);
+}

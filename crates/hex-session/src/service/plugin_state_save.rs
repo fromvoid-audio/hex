@@ -11,6 +11,7 @@ mod tests;
 /// controller bytes. The native adapter must obtain these from that device's
 /// actual matching Root source, drain every admitted request to its terminal,
 /// and preserve source/request cancellation. This is data, not source authority.
+#[derive(Clone)]
 pub struct PluginStateCapture {
     pub owner: ProcessorChainOwner,
     pub device_id: u64,
@@ -28,6 +29,24 @@ pub struct PluginStateCaptureInput<'a> {
     /// contributes MIDI to a shared instrument.
     pub(super) device_filter: Option<&'a BTreeMap<u64, ProcessorChainOwner>>,
 }
+impl CanonicalAudioSourceSnapshot {
+    /// Capture the current output before a restart using the same stopped
+    /// editor flush and exact document identity as Save. This is not a save
+    /// acknowledgement and does not change the project or its history.
+    pub fn restart_plugin_capture<'a>(
+        &'a self,
+        cancellation: &'a RequestCancellation,
+    ) -> PluginStateCaptureInput<'a> {
+        PluginStateCaptureInput {
+            project: self.project_metadata(),
+            context: self.context(),
+            cancellation,
+            flush_idle_editor_input: true,
+            device_filter: None,
+        }
+    }
+}
+
 impl PluginStateCaptureInput<'_> {
     pub fn context(&self) -> hex_engine::AudioSourceContext {
         self.context
@@ -35,8 +54,8 @@ impl PluginStateCaptureInput<'_> {
     pub fn cancellation(&self) -> &RequestCancellation {
         self.cancellation
     }
-    /// Save may advance the existing editor reader before capturing a stopped
-    /// source. Other capture consumers keep their ordinary capture policy.
+    /// Save and audio restart may advance the existing editor reader before
+    /// capturing a stopped source.
     pub fn flush_idle_editor_input(&self) -> bool {
         self.flush_idle_editor_input
     }

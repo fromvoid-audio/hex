@@ -1,4 +1,5 @@
-//! Fresh-output restore borrows one canonical snapshot. Source, child, worker
+//! Fresh-output restore pairs the canonical snapshot with any live state captured
+//! before an explicit output restart. Source, child, worker
 //! and endpoint custody remain in that output's existing Root. At most one
 //! source advances per poll; no old-output binding or default instance is reused.
 use super::*;
@@ -32,7 +33,54 @@ impl Source {
     }
 }
 
+impl NativeAudioSink {
+    pub(in crate::native_audio) fn preserve_restart_states(
+        &mut self,
+        snapshot: &CanonicalAudioSourceSnapshot,
+    ) -> Result<(), String> {
+        let context = snapshot.context();
+        if self.output.is_none()
+            || self.plugins.hold_reopen(context)
+            || !self.plugins.sources.iter().any(|s| {
+                s.accepted && s.project_generation == context.project_generation && !s.retiring
+            })
+        {
+            return Ok(());
+        }
+        let cancellation = self
+            .request_cancellation
+            .clone()
+            .ok_or("missing audio restart request")?
+            .for_audio_restart();
+        let captured =
+            self.capture_current_plugin_states(snapshot.restart_plugin_capture(&cancellation));
+        self.finish_current_plugin_state_save(context, false);
+        let mut captured = captured?;
+        edits::check_cancel(Some(&cancellation))?;
+        captured.retain(|entry| !entry.expected.processing_eq(&entry.captured));
+        self.plugins.restart_states =
+            (!captured.is_empty()).then_some((context.project_generation, captured));
+        Ok(())
+    }
+}
+
 impl Plugins {
+    pub(super) fn restart_capture(
+        &self,
+        generation: u64,
+        owner: ProcessorChainOwner,
+        device: u64,
+        state: &NativeDeviceState,
+    ) -> Option<&hex_session::service::PluginStateCapture> {
+        let (saved_generation, captures) = self.restart_states.as_ref()?;
+        if *saved_generation != generation {
+            return None;
+        }
+        captures.iter().find(|entry| {
+            entry.owner == owner && entry.device_id == device && entry.expected.processing_eq(state)
+        })
+    }
+
     pub(super) fn saved_catalog_selection(
         &self,
         state: &NativeDeviceState,
@@ -83,6 +131,13 @@ impl Plugins {
         &mut self,
         snapshot: &CanonicalAudioSourceSnapshot,
     ) {
+        if self
+            .restart_states
+            .as_ref()
+            .is_some_and(|(generation, _)| *generation != snapshot.context().project_generation)
+        {
+            self.restart_states = None;
+        }
         let input = snapshot.effect_preparation();
         self.saved_off_document = input
             .powered_off_main()
@@ -159,6 +214,20 @@ impl Plugins {
             return false;
         };
         if accepted {
+            if let Some((generation, captures)) = &mut self.restart_states {
+                captures.retain(|capture| {
+                    !self.sources.iter().any(|source| {
+                        source.is_reopening_for(*generation)
+                            && source.accepted
+                            && !source.retiring
+                            && source.owner == capture.owner
+                            && source.device == capture.device_id
+                    })
+                });
+                if captures.is_empty() {
+                    self.restart_states = None;
+                }
+            }
             self.reopen = None;
             self.installed_removals_checked = None;
         } else {
@@ -334,6 +403,10 @@ impl Plugins {
             let authored = edits::requested_selection(&input, device)
                 .map_err(hex_audio::prepared::NativeControlError::failed)?;
 
+            let live = self
+                .restart_capture(generation, owner, device, state)
+                .map(|entry| entry.captured.clone());
+            let (restore_state, canonical) = edits::select_edit_restore_states(state, live);
             self.host
                 .as_ref()
                 .ok_or_else(|| {
@@ -341,7 +414,7 @@ impl Plugins {
                         "qualified vst3 helper unavailable",
                     )
                 })?
-                .begin_on_control(
+                .begin_with_canonical_state_on_control(
                     control,
                     hex_audio::plugin_effects::BeginEffectRequest {
                         selection: catalog_selection(&selected),
@@ -350,9 +423,10 @@ impl Plugins {
                         graph: restore.context.editor_revision.max(1),
                         sample_rate: output.sample_rate,
                         profile: hosting_profile(destination),
-                        restore: Some(state.clone()),
+                        restore: Some(restore_state),
                         timings: None,
                     },
+                    canonical,
                 )
                 .map(|binding| (binding, authored))
         });

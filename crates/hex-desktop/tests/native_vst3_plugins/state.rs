@@ -265,9 +265,37 @@ fn priority_stop_reopens_after_a_retained_vst3_endpoint_was_staged() {
     }
 }
 
+fn run_restart_fixture(variant: &str) {
+    let files = Files::new();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("HEX_RESTART_FIXTURE_CHILD", "1")
+        .env("HEX_ORIGINAL_INSTANCE_VARIANT", variant)
+        .env("HEX_ORIGINAL_INSTANCE_TRACE", files.0.join("trace"))
+        .env("HEX_ORIGINAL_INSTANCE_RELEASE", files.0.join("release"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{stderr}"
+    );
+}
+
 #[test]
 #[ignore = "explicit original SDK helper/source receipts; variant37 additionally exercises controller state"]
 fn native_effect_saved_state_restores_fresh_instance_and_nondefault_pcm() {
+    // Variant 55 is the component-only fixture with round-trippable live
+    // state. The default fixture writes a block counter it refuses to load.
+    if std::env::var_os("HEX_ORIGINAL_INSTANCE_VARIANT").is_none() {
+        return run_restart_fixture("55");
+    }
     let _native = native_fixture();
     let SavedEffectFixture {
         files,

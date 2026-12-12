@@ -46,6 +46,7 @@ pub struct RequestCancellation {
     shutdown: Arc<AtomicBool>,
     document_intent: Arc<AtomicU64>,
     expected_intent: u64,
+    restart_capture: bool,
     publication_waited: bool,
     bounce: Option<hex_export::ExportControl>,
     audio_batch: Option<Arc<AudioBatchControl>>,
@@ -61,6 +62,7 @@ impl RequestCancellation {
             shutdown,
             document_intent,
             expected_intent,
+            restart_capture: false,
             publication_waited: false,
             bounce: None,
             audio_batch: None,
@@ -101,9 +103,18 @@ impl RequestCancellation {
         self.preparation_deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
+    /// RestartAudio itself advances document intent immediately after enqueue.
+    /// Its capture can run on either side of that store. A later replacement
+    /// still cancels the capture before the old output is relinquished.
+    pub fn for_audio_restart(mut self) -> Self {
+        self.restart_capture = true;
+        self
+    }
     pub fn is_cancelled(&self) -> bool {
+        let intent = self.document_intent.load(Ordering::Acquire);
         self.is_shutting_down()
-            || self.document_intent.load(Ordering::Acquire) != self.expected_intent
+            || (intent != self.expected_intent
+                && !(self.restart_capture && self.expected_intent.checked_add(1) == Some(intent)))
             || self
                 .bounce
                 .as_ref()
@@ -404,6 +415,17 @@ mod tests {
         assert!(cancellation.is_cancelled());
         let next = receiver.recv().unwrap();
         assert!(matches!(next.request, Request::RestartAudio { .. }));
+        let restart = RequestCancellation::new(
+            Arc::clone(&shutdown),
+            Arc::clone(&sender.document_intent),
+            next.document_intent,
+        )
+        .for_audio_restart();
+        assert!(!restart.is_cancelled());
+        sender
+            .submit(Request::Open(PathBuf::from("newer.hex")))
+            .unwrap();
+        assert!(restart.is_cancelled());
         let cancellation = RequestCancellation::new(
             Arc::clone(&shutdown),
             Arc::clone(&sender.document_intent),

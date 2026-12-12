@@ -70,7 +70,26 @@ impl NativeAudioSink {
         // tag. A pending gain/loop publication may retain those same instances;
         // refusing it would break Save queued behind an accepted state edit.
         self.plugins.required_capture_sources(&input)?;
-        self.plugins.capture_states(self.output.as_mut(), input)
+        let mut captures = self.plugins.capture_states(self.output.as_mut(), &input)?;
+        // A helper can reject its own state on the fresh output. Preserve
+        // those exact bytes only when no live capture superseded them.
+        if self.plugins.restart_states.is_some() {
+            let generation = input.context().project_generation;
+            input.visit_plugin_devices(|owner, device, state| {
+                if let Some(saved) = self
+                    .plugins
+                    .restart_capture(generation, owner, device, state)
+                    && !captures.iter().any(|capture| capture.device_id == device)
+                {
+                    captures
+                        .try_reserve(1)
+                        .map_err(|_| "vst3 restart state allocation failed")?;
+                    captures.push(saved.clone());
+                }
+                Ok(())
+            })?;
+        }
+        Ok(captures)
     }
 
     pub(in crate::native_audio) fn finish_current_plugin_state_save(
@@ -143,7 +162,7 @@ impl Plugins {
     fn capture_states(
         &mut self,
         output: Option<&mut WorkerPreparedOutput>,
-        input: PluginStateCaptureInput<'_>,
+        input: &PluginStateCaptureInput<'_>,
     ) -> Result<Vec<PluginStateCapture>, String> {
         if input.flush_idle_editor_input() {
             self.pending_save_frontiers = None;
