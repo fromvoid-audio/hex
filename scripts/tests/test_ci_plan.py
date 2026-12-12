@@ -2277,17 +2277,25 @@ class SingleRunFeatureTests(unittest.TestCase):
             recognized.write_text('#[cfg(not(feature = "ui-test-support"))]\nfn runtime() {}\n')
             self.assertEqual(plan.single_run_packages(root, ["hex-ui"], inventory), {})
 
-    def test_real_hex_ui_retains_single_run_with_screenshot_showcase_units(self):
+    def test_real_hex_ui_keeps_default_unit_and_rendered_test_commands(self):
         root = SCRIPTS.parent
         inventory = [{"name": "hex-ui", "manifest": "crates/hex-ui/Cargo.toml",
                       "features": {"ui-test-support": [], "ui-unit-tier": []}, "dependencies": [],
                       "targets": [{"kind": ["lib"]}]}]
         self.assertEqual(plan.single_run_packages(root, ["hex-ui"], inventory),
                          {"hex-ui": "ui-test-support"})
-        self.assertEqual(
-            plan.UI_DEFAULT_LIB_UNIT_MODULES.get("src/editor/screenshot_showcase.rs"),
-            ("editor::screenshot_showcase::tests::",),
-        )
+        path = "crates/hex-ui/src/lib.rs"
+        boundary = plan.boundary_selection(root, [path], inventory, ["hex-ui"])
+        steps = {step.step_id: step for step in ci.planned_steps({
+            "scope": "rust", "affected_packages": ["hex-ui"], "boundary": boundary,
+            "cargo_inventory": inventory, "paths": [path],
+        })}
+        unit = steps["ui-default-lib-unit-tests"].argv
+        for prefix in ("editor::screenshot_showcase::tests::",
+                       "editor::audio_event_editor::intent_epoch_tests::",
+                       "editor::transport::controls::tests::"):
+            self.assertIn(prefix, unit)
+        self.assertIn("ui-test-support", steps["ui-feature-tests"].argv)
 
     def test_hex_ci_helper_modules_classify_as_tooling_not_full(self):
         inventory = [{"name": "hex-ui", "manifest": "crates/hex-ui/Cargo.toml",
