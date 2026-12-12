@@ -27,13 +27,22 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
     let (service, state, track, _, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
     for (iteration, dimensions) in [(880.0, 540.0), (1440.0, 800.0)].into_iter().enumerate() {
         visual.simulate_resize(size(px(dimensions.0), px(dimensions.1)));
         visual.run_until_parked();
         let original = editor.read_with(&visual, |view, _| {
             view.state.as_ref().unwrap().project.snapshot()
         });
+        assert!(!visual.update(|window, _| window.modal_panel_raised()));
         open_add_picker(&editor, &mut visual);
+        assert!(visual.update(|window, _| window.modal_panel_raised()));
+        visual.deactivate_window();
+        assert!(!visual.update(|window, _| window.modal_panel_raised()));
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        assert!(visual.update(|window, _| window.modal_panel_raised()));
         let panel = visual.debug_bounds("device-picker-modal").unwrap();
         let popup = visual.debug_bounds("device-add-menu").unwrap();
         let input = visual.debug_bounds("device-picker-search").unwrap();
@@ -94,13 +103,16 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         assert!(visual.debug_bounds("device-add-menu").is_none());
+        assert!(!visual.update(|window, _| window.modal_panel_raised()));
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original)
         });
         open_add_picker(&editor, &mut visual);
+        assert!(visual.update(|window, _| window.modal_panel_raised()));
         visual.simulate_input("hex.utility");
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
+        assert!(!visual.update(|window, _| window.modal_panel_raised()));
         assert!(
             visual.debug_bounds("device-chain-loading-slot").is_some(),
             "the Track picker must paint while the worker result is held"

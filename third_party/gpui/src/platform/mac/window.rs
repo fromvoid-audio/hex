@@ -67,6 +67,8 @@ const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
 #[allow(non_upper_case_globals)]
 const NSNormalWindowLevel: NSInteger = 0;
 #[allow(non_upper_case_globals)]
+const NSModalPanelWindowLevel: NSInteger = 8;
+#[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[allow(non_upper_case_globals)]
 const NSTrackingMouseEnteredAndExited: NSUInteger = 0x01;
@@ -1414,6 +1416,23 @@ impl PlatformWindow for MacWindow {
                     ];
                     this.blurred_view = Some(blur_view.autorelease());
                 }
+            }
+        }
+    }
+
+    fn set_modal_panel_level(&mut self, raised: bool) {
+        let window = self.0.lock().native_window;
+        let (from, to) = if raised {
+            (NSNormalWindowLevel, NSModalPanelWindowLevel)
+        } else {
+            (NSModalPanelWindowLevel, NSNormalWindowLevel)
+        };
+        // Leave popups and system-managed levels alone. Changing the level
+        // can re-enter AppKit, so do not hold the window state lock here.
+        unsafe {
+            let current: NSInteger = msg_send![window, level];
+            if current == from {
+                window.setLevel_(to);
             }
         }
     }
