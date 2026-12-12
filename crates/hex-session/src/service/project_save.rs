@@ -7,7 +7,8 @@ use hex_project::{AssetFingerprint, Project};
 use hex_storage::project_folder::{self, Destination, SAMPLES};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 pub(super) fn save_as(
     path: PathBuf,
@@ -302,38 +303,107 @@ impl Image {
     }
 }
 
-/// Fingerprinting is optional recovery metadata. Bound additional save reads
-/// to four GiB total and hash each source only once per save.
-struct FingerprintBudget<'a> {
-    remaining: u64,
-    observed: BTreeMap<PathBuf, Option<AssetFingerprint>>,
-    cancellation: &'a RequestCancellation,
+/// Optional recovery metadata must never keep the session worker waiting on
+/// an external file read. One process-wide reader, at most one queued path,
+/// and one private reply per request. A stalled reader cannot publish a save
+/// or accumulate threads, and late results cannot reach a subsequent save.
+struct FingerprintRead {
+    path: PathBuf,
+    limit: u64,
+    cancellation: RequestCancellation,
+    reply: mpsc::SyncSender<(u64, Option<AssetFingerprint>)>,
 }
 
-impl<'a> FingerprintBudget<'a> {
-    fn new(cancellation: &'a RequestCancellation) -> Self {
+impl FingerprintRead {
+    fn run(self) {
+        if self.cancellation.is_cancelled() {
+            return;
+        }
+        let bytes = std::fs::metadata(&self.path)
+            .ok()
+            .filter(|metadata| metadata.is_file() && metadata.len() <= self.limit)
+            .map_or(0, |metadata| metadata.len());
+        let fingerprint = if bytes == 0 {
+            None
+        } else {
+            hex_media::source_file_fingerprint(&self.path, bytes, || {
+                self.cancellation.is_cancelled()
+            })
+            .ok()
+        };
+        let _ = self.reply.try_send((bytes, fingerprint));
+    }
+}
+
+fn fingerprint_worker() -> Option<mpsc::SyncSender<FingerprintRead>> {
+    static WORKER: OnceLock<Option<mpsc::SyncSender<FingerprintRead>>> = OnceLock::new();
+    WORKER
+        .get_or_init(|| {
+            let (sender, jobs) = mpsc::sync_channel::<FingerprintRead>(1);
+            std::thread::Builder::new()
+                .name("hex-save-fingerprint".into())
+                .spawn(move || {
+                    for job in jobs {
+                        job.run();
+                    }
+                })
+                .ok()?;
+            Some(sender)
+        })
+        .clone()
+}
+
+/// Limit optional hashing across all assets to four GiB and half a second.
+/// Only the reader receives a deadline. Required copies and publication
+/// keep the original cancellation token.
+struct FingerprintBudget {
+    remaining: u64,
+    observed: BTreeMap<PathBuf, Option<AssetFingerprint>>,
+    cancellation: RequestCancellation,
+    deadline: Instant,
+    worker: Option<mpsc::SyncSender<FingerprintRead>>,
+}
+
+impl FingerprintBudget {
+    fn new(cancellation: &RequestCancellation) -> Self {
         Self {
             remaining: AssetFingerprint::MAX_BYTE_LEN,
             observed: BTreeMap::new(),
-            cancellation,
+            cancellation: cancellation.clone(),
+            deadline: Instant::now() + Duration::from_millis(500),
+            worker: fingerprint_worker(),
         }
     }
 
     fn for_file(&mut self, path: &Path) -> Option<AssetFingerprint> {
-        if self.cancellation.is_cancelled() || self.remaining == 0 {
+        if let Some(result) = self.observed.get(path) {
+            return *result;
+        }
+        if self.cancellation.is_cancelled()
+            || self.remaining == 0
+            || Instant::now() >= self.deadline
+        {
             return None;
         }
-        *self.observed.entry(path.to_path_buf()).or_insert_with(|| {
-            let metadata = std::fs::metadata(path).ok()?;
-            if !metadata.is_file() || metadata.len() > self.remaining {
-                return None;
-            }
-            self.remaining -= metadata.len();
-            hex_media::source_file_fingerprint(path, metadata.len(), || {
-                self.cancellation.is_cancelled()
+        let (reply, result) = mpsc::sync_channel(1);
+        self.worker
+            .as_ref()?
+            .try_send(FingerprintRead {
+                path: path.to_path_buf(),
+                limit: self.remaining,
+                cancellation: self
+                    .cancellation
+                    .clone()
+                    .with_preparation_deadline(self.deadline),
+                reply,
             })
-            .ok()
-        })
+            .ok()?;
+        let (charged, fingerprint) = result
+            .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
+            .ok()?;
+        self.remaining -= charged;
+        self.observed.insert(path.to_path_buf(), fingerprint);
+        fingerprint
     }
 }
 
