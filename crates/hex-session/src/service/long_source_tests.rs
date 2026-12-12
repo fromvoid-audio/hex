@@ -548,6 +548,13 @@ fn long_plain_reverse_round_trips_while_other_transforms_refuse() {
     service.submit(Request::Open(project_path)).unwrap();
     let reopened = next(&service);
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    let mut expected = expected;
+    let [asset] = expected.assets.as_mut_slice() else {
+        panic!("one source asset");
+    };
+    let size = fs::metadata(&asset.path).unwrap().len();
+    asset.source_fingerprint =
+        Some(hex_media::source_file_fingerprint(&asset.path, size, || false).unwrap());
     assert_eq!(reopened.state.project.snapshot(), expected);
     assert_eq!(streamed_frames(&reopened), 20_000_000);
 }

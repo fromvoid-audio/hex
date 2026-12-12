@@ -31,6 +31,44 @@ fn request(service: &Service, request: Request) -> Event {
     next(service)
 }
 
+fn load_confirmed_upgrade(
+    path: &std::path::Path,
+    expected: &hex_project::Project,
+) -> hex_project::Project {
+    let bytes = fs::read(path).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        document["version"],
+        hex_storage::ASSET_FINGERPRINT_SCHEMA_VERSION
+    );
+    assert!(
+        document["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("asset_fingerprints"))
+    );
+    let fingerprints = expected
+        .assets()
+        .map(|asset| {
+            let path = asset.path();
+            let length = fs::metadata(path).unwrap().len();
+            (
+                asset.id(),
+                hex_media::source_file_fingerprint(path, length, || false).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let loaded = hex_storage::load(path).unwrap();
+    assert_eq!(
+        loaded,
+        expected
+            .clone()
+            .with_asset_fingerprints(fingerprints)
+            .unwrap()
+    );
+    loaded
+}
+
 #[test]
 fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() {
     let files = Files::new();
@@ -684,17 +722,13 @@ fn silent_repeat_gap_requires_format_upgrade_consent_before_overwrite() {
     assert!(saved.error.is_none(), "{:?}", saved.error);
     let written = fs::read(&path).unwrap();
     let document: serde_json::Value = serde_json::from_slice(&written).unwrap();
-    assert_eq!(
-        document["version"],
-        hex_storage::CAPABILITY_MANIFEST_SCHEMA_VERSION
-    );
     assert!(
         document["capabilities"]
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("silent_repeat"))
     );
-    assert_eq!(hex_storage::load(&path).unwrap(), *saved.state.project);
+    load_confirmed_upgrade(&path, &saved.state.project);
 }
 
 #[test]
@@ -733,9 +767,7 @@ fn importing_v2_media_into_a_schema63_file_requires_overwrite_consent() {
         },
     );
     assert!(saved.error.is_none(), "{:?}", saved.error);
-    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written["version"], hex_storage::SINC_V2_SCHEMA_VERSION);
-    assert_eq!(hex_storage::load(&path).unwrap(), *saved.state.project);
+    load_confirmed_upgrade(&path, &saved.state.project);
     let again = request(&service, Request::SaveCurrent);
     assert!(again.error.is_none() && !again.save_confirmation_required);
 }
@@ -777,13 +809,7 @@ fn pitching_a_clip_in_a_schema64_file_requires_overwrite_consent() {
         },
     );
     assert!(saved.error.is_none(), "{:?}", saved.error);
-    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(
-        written["version"],
-        hex_storage::WARP_RESAMPLER_SCHEMA_VERSION
-    );
-    let loaded = hex_storage::load(&path).unwrap();
-    assert_eq!(loaded, *saved.state.project);
+    let loaded = load_confirmed_upgrade(&path, &saved.state.project);
     let edit = loaded.clip(clip).unwrap().audio_edit().unwrap();
     assert_eq!(edit.domain.warp_resampler, hex_project::WarpResampler::V2);
     let again = request(&service, Request::SaveCurrent);
@@ -836,13 +862,7 @@ fn reversing_a_musical_clip_in_a_schema64_file_requires_overwrite_consent() {
         },
     );
     assert!(saved.error.is_none(), "{:?}", saved.error);
-    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(
-        written["version"],
-        hex_storage::CONTENT_VIEW_RESAMPLER_SCHEMA_VERSION
-    );
-    let loaded = hex_storage::load(&path).unwrap();
-    assert_eq!(loaded, *saved.state.project);
+    let loaded = load_confirmed_upgrade(&path, &saved.state.project);
     let view = loaded
         .clip(clip)
         .unwrap()
