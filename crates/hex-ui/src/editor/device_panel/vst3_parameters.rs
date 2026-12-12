@@ -560,7 +560,8 @@ pub(in crate::editor) use lifecycle::tick;
 use lifecycle::*;
 use mapping::*;
 pub(super) use mapping::{
-    MappingTarget, has_mapping_target, mapping_label, mapping_target, mapping_target_is_current,
+    MappingTarget, browser_target_current, browser_targets, has_mapping_target, mapping_label,
+    mapping_target, mapping_target_is_current,
 };
 use query::*;
 pub(in crate::editor) use query::{install_conversion_result, install_result};

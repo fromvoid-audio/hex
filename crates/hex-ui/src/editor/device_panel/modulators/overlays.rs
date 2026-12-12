@@ -442,11 +442,12 @@ pub(in crate::editor) fn depth_text(depth: f32) -> String {
     format!("{:+.0}%", depth * 100.0)
 }
 
-pub(in crate::editor) fn vst3_destination(
+pub(in crate::editor) fn vst3_route_destination(
     project: &hex_project::Project,
     id: DeviceId,
     parameter: u32,
     class: [u8; 16],
+    replacing: Option<ModulationRouteId>,
 ) -> Result<ModulationDestination, Invalid> {
     let unsupported = || Invalid("this vst3 parameter does not support sample-rate modulation");
     let location = project.device_location(id).ok_or_else(unsupported)?;
@@ -459,8 +460,12 @@ pub(in crate::editor) fn vst3_destination(
         || device
             .reading_automation()
             .any(|lane| lane.target == target)
-        || hex_engine::project_vst3_modulation_target(device)?
+        || (hex_engine::project_vst3_modulation_target(device)?
             .is_some_and(|selected| selected != (parameter, class))
+            // Only another route into the plug-in can keep its current target reserved.
+            && device.modulation().routes().iter().any(|route| {
+                Some(route.id) != replacing && matches!(route.destination, ModulationDestination::Device { .. })
+            }))
     {
         return Err(unsupported());
     }

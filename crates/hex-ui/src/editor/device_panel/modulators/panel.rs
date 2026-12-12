@@ -1,4 +1,6 @@
 //! Native and VST3 modulator strip panel layout and controls.
+mod browser;
+pub(in crate::editor) use browser::BrowserRemap;
 mod field;
 mod macro_strip;
 mod routes;

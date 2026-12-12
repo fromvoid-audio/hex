@@ -412,6 +412,7 @@ impl EditorView {
             BrowserSection::Projects => (true, true, false),
             BrowserSection::Instruments
             | BrowserSection::Plugins
+            | BrowserSection::Modulators
             | BrowserSection::ProjectSamples
             | BrowserSection::Collection(_) => (false, false, false),
         };

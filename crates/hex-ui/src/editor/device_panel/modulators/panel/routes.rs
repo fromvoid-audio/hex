@@ -53,16 +53,7 @@ pub(super) fn append_source_route_rows(
                         .child(theme::text(label))
                         .children(live),
                 )
-                .child(ctx.field(
-                    cx,
-                    key("depth"),
-                    Domain::Percent { signed: true },
-                    f64::from(route.amount.get() * 100.0),
-                    {
-                        let id = route.id;
-                        move |v| Edit::SetDepth(id, (v / 100.0) as f32)
-                    },
-                ))
+                .child(depth_field(ctx, cx, key("depth"), route))
                 .children(
                     (!manual_button::uses_identity_range(source.state.type_id())
                         && source.state.type_id() != note_snapshots::TYPE_ID)
@@ -87,7 +78,23 @@ pub(super) fn append_source_route_rows(
     body
 }
 
-fn route_destination_label(
+pub(super) fn depth_field(
+    ctx: &PanelRowCtx<'_>,
+    cx: &Context<EditorView>,
+    key: String,
+    route: &DeviceModulationRoute,
+) -> AnyElement {
+    let id = route.id;
+    ctx.field(
+        cx,
+        key,
+        Domain::Percent { signed: true },
+        f64::from(route.amount.get() * 100.0),
+        move |v| Edit::SetDepth(id, (v / 100.0) as f32),
+    )
+}
+
+pub(super) fn route_destination_label(
     ctx: &PanelRowCtx<'_>,
     view: &EditorView,
     view_data: Option<&NativeDeviceView>,

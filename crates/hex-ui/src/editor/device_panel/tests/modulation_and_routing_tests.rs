@@ -1466,3 +1466,97 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Redo)));
     pump_until(&editor, cx, |view| bank(view) == after_remove);
 }
+
+#[gpui::test]
+fn browser_modulators_follow_selection_scale_and_remap_in_one_edit(cx: &mut TestAppContext) {
+    use hex_devices::utility::parameter::{GAIN, WIDTH};
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.0), px(950.0)));
+    editor.update(cx, |view, cx| {
+        view.browser.open = true;
+        view.browser.width = 380.0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    add_modulator_from_menu(&mut visual, device, "lfo");
+    pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
+    let source = editor.update(cx, |view, cx| {
+        view.device_panel.select_only(Some(device));
+        cx.notify();
+        bank(view).sources()[0].id
+    });
+    visual.run_until_parked();
+    click_modulator_control(&mut visual, "browser-modulators".into(), false);
+    click_modulator_control(
+        &mut visual,
+        format!("browser-map-{}-1", source.value()),
+        false,
+    );
+    click_modulator_control(
+        &mut visual,
+        format!("browser-destination-parameter-{}", GAIN.value()),
+        false,
+    );
+    pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
+    visual.run_until_parked();
+    let first = editor.read_with(cx, |view, _| bank(view).routes()[0]);
+    let key = Box::leak(format!("browser-depth-{}", first.id.value()).into_boxed_str());
+    let start = visual.debug_bounds(key).unwrap().center();
+    let end = point(start.x, start.y + px(40.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |view, _| bank(view).routes()[0]),
+        first
+    );
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        bank(view).routes()[0].amount != first.amount
+    });
+    visual.run_until_parked();
+    let scaled = editor.read_with(cx, |view, _| bank(view));
+    assert!((scaled.routes()[0].amount.get() + 0.3).abs() < 0.001);
+    let remap = format!("browser-remap-{}", first.id.value());
+    click_modulator_control(&mut visual, remap.clone(), false);
+    click_modulator_control(&mut visual, "browser-remap-cancel".into(), false);
+    assert_eq!(editor.read_with(cx, |view, _| bank(view)), scaled);
+    click_modulator_control(&mut visual, remap, false);
+    click_modulator_control(
+        &mut visual,
+        format!("browser-destination-parameter-{}", WIDTH.value()),
+        false,
+    );
+    pump_until(&editor, cx, |view| bank(view) != scaled);
+    editor.read_with(cx, |view, _| {
+        let mut expected = scaled.routes()[0];
+        let hex_project::ModulationDestination::Device { target, .. } = &mut expected.destination
+        else {
+            panic!()
+        };
+        *target = hex_project::DeviceAutomationTarget::Parameter(WIDTH);
+        assert_eq!(bank(view).routes(), &[expected]);
+    });
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| bank(view) == scaled);
+    editor.update(cx, |view, cx| {
+        view.device_panel.select_only(None);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(key).is_none());
+}

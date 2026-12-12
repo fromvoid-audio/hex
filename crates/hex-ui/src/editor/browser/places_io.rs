@@ -245,6 +245,7 @@ impl EditorView {
         self.browser.error_permission_denied = false;
         self.browser.tree.source_changed();
         self.browser.file_name = None;
+        self.browser.remap = None;
         self.browser.section = source;
         self.reset_browser_results();
         match &self.browser.section {

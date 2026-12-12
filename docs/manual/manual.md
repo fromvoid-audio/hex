@@ -632,6 +632,8 @@ click the a/b control to switch slots, or right-click it to copy the active slot
 
 use the **dial** button for macros and the **wave** button for modulators. each open strip has a thin left border in its button’s color. click either empty `+` slot to add a macro or choose a modulator. once a source is in place, use the remaining `+` to add another.
 
+select a device, then open **project → modulators** in the browser to see its sources and destinations. drag a signed percentage up or down to preview the depth. use **map** on a free output or **remap** on an existing route, then choose a destination. **back** leaves the route unchanged. remapping keeps the depth, range and on/off state. undo restores the previous destination.
+
 eligible devices support up to **32 modulators** and **256 modulation routes per device** (including acyclic modulator-to-modulator routing, host input/output gain modulation, click-to-arm mapping overlays, and drag-depth adjustment).
 
 hex ships **16 built-in modulators**:

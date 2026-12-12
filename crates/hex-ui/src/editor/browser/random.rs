@@ -80,6 +80,7 @@ impl EditorView {
             BrowserSection::Projects
             | BrowserSection::Instruments
             | BrowserSection::Plugins
+            | BrowserSection::Modulators
             | BrowserSection::ProjectSamples => return Arc::new(Vec::new()),
         };
         if indexed
