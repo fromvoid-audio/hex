@@ -17,9 +17,9 @@ mod split;
 pub(super) use hover::{TimelineCursorHover, TimelineHoverSurface};
 pub(super) use locked_play_start::LockedPlayStartDrag;
 
-// Match the white Arrangement playhead, with a bright floor over colored clips.
+// Pulse from playhead white to vivid cyan, distinct from the red locked marker.
 pub(super) const CURSOR_WHITE: u32 = 0xffffff;
-const PULSE_DEPTH: f64 = 40.0;
+const CURSOR_CYAN: u32 = 0x00e5ff;
 const PULSE_PERIOD: Duration = Duration::from_millis(1_200);
 // Quantize both cursor pulses to 100 ms steps (10 Hz) matching `IDLE_INTERVAL`
 // so idle pulsing advances smoothly without 60 Hz wakeups or full-window renders.
@@ -85,8 +85,10 @@ impl EditCursor {
         let step = (elapsed % PULSE_PERIOD.as_millis()) / PULSE_STEP_MS;
         let phase = (step * PULSE_STEP_MS) as f64 / PULSE_PERIOD.as_millis() as f64;
         let blend = (1.0 - (phase * std::f64::consts::TAU).cos()) * 0.5;
-        let shade = (255.0 - PULSE_DEPTH * blend).round() as u32;
-        let color = shade * 0x010101;
+        // Ease out of white slowly so the bright peak lasts across several ticks.
+        let mut cyan = gpui::rgb(CURSOR_CYAN);
+        cyan.a = (blend * blend) as f32;
+        let color = u32::from(gpui::rgb(CURSOR_WHITE).blend(cyan)) >> 8;
         let previous = self.color();
         self.pulse_color = color;
         color != previous
@@ -135,16 +137,16 @@ mod tests {
         assert!(!cursor.pulse(now));
         assert!(cursor.pulse(now + Duration::from_millis(300)));
         let midpoint = cursor.color();
-        assert!(midpoint > 0xd7d7d7 && midpoint < 0xffffff);
+        assert_eq!(midpoint, 0xbff8ff);
         assert!(cursor.pulse(now + Duration::from_millis(600)));
-        assert_eq!(cursor.color(), 0xd7d7d7);
+        assert_eq!(cursor.color(), 0x00e5ff);
         assert!(cursor.pulse(now + Duration::from_millis(900)));
         assert_eq!(cursor.color(), midpoint);
         assert!(cursor.pulse(now + Duration::from_millis(1_200)));
         assert_eq!(cursor.color(), 0xffffff);
         // A skipped timer tick resumes the same phase, rather than toggling once.
         assert!(cursor.pulse(now + Duration::from_millis(3_000)));
-        assert_eq!(cursor.color(), 0xd7d7d7);
+        assert_eq!(cursor.color(), 0x00e5ff);
         assert!(!cursor.pulse(now + Duration::from_millis(3_000)));
     }
 }
