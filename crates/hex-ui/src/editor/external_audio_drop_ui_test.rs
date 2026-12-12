@@ -716,9 +716,13 @@ fn interrupted_stem_import_keeps_only_acknowledged_tracks_and_one_undo(cx: &mut 
     }
 }
 
-#[gpui::test]
-fn group_rename_keeps_focus_and_commits_while_external_audio_tracks_finish_importing(
+fn grouped_stem_import(
     cx: &mut TestAppContext,
+) -> (
+    VisualTestContext,
+    gpui::Entity<super::EditorView>,
+    BatchFiles,
+    hex_project::TrackId,
 ) {
     cx.update(crate::editor::bind_editor_keys);
     let files = BatchFiles::new();
@@ -796,6 +800,89 @@ fn group_rename_keeps_focus_and_commits_while_external_audio_tracks_finish_impor
     };
     visual.run_until_parked();
 
+    (visual, editor, files, group)
+}
+
+#[gpui::test]
+fn track_drag_into_group_survives_background_stem_read(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+
+    for cancel in [false, true] {
+        let (mut visual, editor, _files, group) = grouped_stem_import(cx);
+        first_part(&editor, cx, false);
+        // Receive the third file's plan without starting its read until the drag owns input.
+        let deadline = crate::test_wait::hang_deadline();
+        while editor.update(&mut visual, |view, cx| {
+            if let Ok(event) = view.service.try_event() {
+                view.receive(event);
+                cx.notify();
+            }
+            view.worker_requests_pending != 0
+        }) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        visual.run_until_parked();
+        let stem = editor.read_with(&visual, |view, _| {
+            let tracks = view.state.as_ref().unwrap().project.tracks();
+            assert_eq!(tracks.len(), 3);
+            tracks
+                .iter()
+                .find(|t| !t.is_group() && t.parent_group().is_none())
+                .unwrap()
+                .id()
+        });
+        let from = visual
+            .debug_bounds(Box::leak(
+                format!("track-name-{}", stem.value()).into_boxed_str(),
+            ))
+            .unwrap()
+            .center();
+        let to = visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-track-header-{}", group.value()).into_boxed_str(),
+            ))
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("track-group-drop-target").is_some());
+        assert!(editor.update(&mut visual, |view, cx| view.poll_background_import(cx)));
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("track-group-drop-target").is_some(),
+            "a finished read must not cancel the group drop"
+        );
+        if cancel {
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+        }
+        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        receive_worker(&editor, cx, false);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert!(!view.track_reorder_active());
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks().len(), 4);
+            assert_eq!(
+                project.track(stem).unwrap().parent_group(),
+                (!cancel).then_some(group)
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn group_rename_keeps_focus_and_commits_while_external_audio_tracks_finish_importing(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, _files, group) = grouped_stem_import(cx);
     // Start renaming the group and type the first half of the name.
     let name_area = visual
         .debug_bounds(Box::leak(
