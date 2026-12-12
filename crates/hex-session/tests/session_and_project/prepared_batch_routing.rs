@@ -101,7 +101,21 @@ fn invalid_public_batches_never_prepare_or_replace_continuing_valid_audio() {
                     source: Some(source),
                 }))
                 .unwrap();
-            Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination })
+            let Created::Track(track_without_instrument) = setup
+                .execute(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "empty".into(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("track");
+            };
+            Command::from(hex_project::RoutingCommand::SetMidiSource {
+                destination: track_without_instrument,
+                source: Some(source),
+            })
         };
         let before = setup.project().clone();
         let mut editor = Editor::new(before.clone(), 4).unwrap();
