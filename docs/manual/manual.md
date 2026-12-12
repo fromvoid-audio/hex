@@ -499,6 +499,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - enable **auto fade on split** in editing settings to fade both sides of each new audio event cut. press `e` at the cursor or with a time selection, or drag a selected range to a new position. short events limit the fade length to leave room for the opposite fade.
 - inside the audio event editor, hold `f` to display fade controls on an event, drag upper squares for fade length, diamonds for curve shape, lower squares for trimming (`command` opts into grid), or `option`-drag endpoints for floor gain. select an edge range and press `option+f` or `command+option+f` to fit a fade to the selection.
 - **clip and event gain**: hold `option` and drag vertically on an arrangement audio clip's top edge (between trim corners) or an event's top edge to adjust gain in db; hold `shift` for fine precision. when multiple audio clips are selected, gain changes apply relatively across the selection.
+- select an audio event or drag a time range, then click **random gain**. use **−** and **+** to set the range from 0 to ±24 db in 0.5 db steps. each click adjusts each touched event independently from its current gain, including the parts outside the selection. the default is ±3 db. undo restores the entire selection in one step and redo recalls the same gains.
 
 ## warping, warp pins, and audio clip pitch
 

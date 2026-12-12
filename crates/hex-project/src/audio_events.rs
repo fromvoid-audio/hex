@@ -81,6 +81,10 @@ pub enum AudioEventEdit {
         event: u64,
         gain: crate::ClipGain,
     },
+    /// Apply distinct authored gains in one edit. Each event must exist exactly once.
+    SetGains {
+        gains: Vec<(u64, crate::ClipGain)>,
+    },
     SetRetainedGain {
         sources: Vec<u64>,
         event: u64,
