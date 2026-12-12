@@ -209,30 +209,17 @@ impl EditorView {
             })
         });
         let status = if let Some((first, last)) = self.midi_time_selection_bounds() {
-            format!(
-                "time {}–{}b · cmd+d duplicate",
-                beat_label(first),
-                beat_label(last)
-            )
+            format!("time {}–{}b", beat_label(first), beat_label(last))
         } else if self.midi_editor.selection.len() > 1 {
-            format!(
-                "{} notes selected · drag to move · option-drag/cmd+d copy · backspace to delete · cmd+a select all",
-                self.midi_editor.selection.len()
-            )
+            format!("{} notes", self.midi_editor.selection.len())
         } else {
             selected_note_data.map_or_else(
-                || {
-                    format!(
-                        "{} beats · drag: time · shift-drag: notes · double-click: add",
-                        beat_label(beat_span.raw())
-                    )
-                },
+                || format!("{} beats", beat_label(beat_span.raw())),
                 |(pitch, start, duration, velocity)| {
                     format!(
-                        "p{pitch} · t{} · g{} · v{}",
+                        "pitch {pitch} · start {}b · length {}b · velocity {velocity}",
                         beat_label(start),
-                        beat_label(duration),
-                        velocity
+                        beat_label(duration)
                     )
                 },
             )

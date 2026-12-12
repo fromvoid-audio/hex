@@ -117,14 +117,8 @@ impl EditorView {
         const HINT: &str =
             "toggle note audition · selection plays up to 17 notes · live midi stays connected";
         let active_theme = theme::ActiveTheme::get(cx);
-        let mut style = theme::action_style(active_theme);
-        if self.midi_editor.audition.enabled {
-            let control = theme::control_style(active_theme);
-            style.background = control.accent;
-            style.text = control.accent_text;
-            style.hover_background = control.accent;
-            style.hover_text = Some(control.accent_text);
-        }
+        let style =
+            crate::editor::clip_chrome::mode_style(active_theme, self.midi_editor.audition.enabled);
         let ink = style.text;
         hex_widgets::action_surface(style)
             .id(HINT)
@@ -158,25 +152,27 @@ impl EditorView {
 
     pub(in crate::editor) fn midi_button(
         &self,
-        theme: impl theme::ThemeSource,
+        style: hex_widgets::ActionStyle,
         label: &'static str,
         tooltip: &'static str,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        self.midi_button_with_id(theme, tooltip, label, tooltip, click)
+        self.midi_button_with_id(style, tooltip, label, tooltip, click)
     }
 
     pub(in crate::editor) fn midi_button_with_id(
         &self,
-        theme: impl theme::ThemeSource,
+        style: hex_widgets::ActionStyle,
         id: &'static str,
         label: &'static str,
         tooltip: &'static str,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        let button = hex_widgets::action(theme::text(label), theme::action_style(theme))
+        let button = hex_widgets::action(theme::text(label), style)
             .id(id)
-            .w(px(25.0))
+            .min_w(px(22.0))
+            .px(px(5.))
+            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
             .h(px(22.0))
             .text_xs()
             .tooltip(move |_, cx| {

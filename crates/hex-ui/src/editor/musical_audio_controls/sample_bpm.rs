@@ -43,7 +43,11 @@ impl EditorView {
         }
     }
 }
-pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorView>) -> Div {
+pub(in crate::editor) fn field(
+    view: &mut EditorView,
+    id: ClipId,
+    cx: &mut Context<EditorView>,
+) -> Div {
     let Some(state) = view.state.as_ref() else {
         return div();
     };
@@ -167,11 +171,11 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
         .child(
             div()
                 .id("audio-sample-bpm-label")
-                .w(px(54.0))
+                .w(px(34.0))
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
