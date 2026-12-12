@@ -35,7 +35,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 ### highlights
 
 - save the current project as your default template for new projects, or reset the template to start blank again.
-- tap `l` to place a temporary review bookmark at the play point. click to jump to it, or hold `l` and click to remove it. use `w` to loop the selection and hold `w` while clicking a scene's play button to loop that scene.
+- tap `l` to place a temporary review bookmark at the play point. click to jump to it, or hold `l` and click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
 - press `shift+v` to paste the arrangement clipboard as bounced audio. hold `shift+b` while dragging clips or a time range to merge the bounce into the destination track, including its source track.
 - use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` on main to sum its output to mono. both controls save with the project.
 
@@ -58,7 +58,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 
 - opening a project now shows verification progress and lets you cancel. file-backed media checks run in parallel, and audio imports preserve track and group rename focus.
 - active bounces show progress and lock the affected clips or ranges. hex runs one bounce at a time, avoids unnecessary vst3 tail waits, and keeps grouped tracks together when adopting rendered audio.
-- fixed clicks, dropouts, and timing drift on quantized scene jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes.
+- fixed clicks, dropouts, and timing drift on quantized section jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes.
 - vst3 popups stay above the floating editor, plug-in settings survive device moves, and lane-only automation edits keep effect editors open. soloed destinations retain their sidechain keys, and the metronome keeps its enabled state across playback starts.
 
 ## what's new in 0.1.2
@@ -69,7 +69,7 @@ released 2026-12-06.
 
 - **project target gain headroom indicator**: set a project target headroom level and view the reference marker across all track, return, group, and main meters.
 - **multitrack and time-range silence removal**: remove silence directly from audio clips, whole tracks, multitrack selections, or active time ranges with configurable threshold and padding settings.
-- **sticky scene focus and track-mark brush mode**: scene focus (`q`) adds smart `q` sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with `'`, hold `'` to pick a brush, and right-click the toolbar to edit mark types.
+- **sticky section focus and track-mark brush mode**: section focus (`q`) adds smart `q` sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with `'`, hold `'` to pick a brush, and right-click the toolbar to edit mark types.
 - **automatable device bypass and unarmed live automation**: device bypass is now an automatable parameter across all devices, and native device and mixer parameters support unarmed live automation and concurrent recording.
 - **console mixer and device picker polish**: resizable console mixer faders, global recently used devices list (top 10), empty device chain `+` insertion section with left-edge hover reveal, and automatic scroll-to-head when creating group tracks.
 
@@ -113,7 +113,7 @@ released 2026-12-03.
 
 ### arrangement, browser, routing, and platform
 
-- **arrangement scenes**: scene 1 auto-creates and auto-sizes on new projects until manually edited; splitting a scene assigns a fresh random semantic color to the right scene; scene focus (`q`) keeps selected empty tracks visible during editing.
+- **arrangement sections**: section 1 auto-creates and auto-sizes on new projects until manually edited; splitting a section assigns a fresh random semantic color to the right section; section focus (`q`) keeps selected empty tracks visible during editing.
 - **collections and protected folders**: editable color-coded browser collections (up to 8 active collections supporting drag-and-drop for samples, native devices, and vst3 plug-ins), plus skipping protected apple media containers with folder access recovery ux.
 - **routing and export**: multi-output routing, vst3 processor midi output routing, offline vst3 export with captured mix/stems and real-time fallback, flac (16-bit and 24-bit) export alongside wav, and held-drag clip audition in verified-streaming mode.
 - **diagnostics and updates**: in-app redacted issue reporter (`command+shift+r`) with offline outbox and smart log slicing, plus next-launch local update installation.
@@ -125,7 +125,7 @@ released 2026-11-26.
 ### highlights
 
 - **initial signed and notarized macos apple silicon release**: native rust + gpui desktop architecture with compact lowercase interface and bundled ioskeley mono typography.
-- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement scenes, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex pro`).
+- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex pro`).
 - **fluid bouncing and capture**: per-track, muted-source, mixed-range, group-submix, in-place, and hold-`b` drag-drop bouncing with up to 30 seconds of automatic release-tail detection; always-on rolling audio recorder and retrospective **capture midi** (`command+option+c`).
 - **built-in sound engine**: 14 native audio effects (`mix`, `eq`, `eq8`, `compressor`, `limiter`, `gate`, `filter`, `saturator`, `overdrive`, `rattle`, `reverb`, `delay`, `chorus`, `pan`), 5 native instruments (`vector`, `sampler`, `fm4`, `subtractive`, `sine`), 16 device-local modulators, live pre/post fft spectra, universal a/b compare, and out-of-process vst3 plug-in hosting.
 - **microtonal tuning**: built-in repeating-scale tuning editor (`command+option+t`) with ji lattice snapping, harmonic analysis, audition synth, and live mts-esp master broadcasting.
