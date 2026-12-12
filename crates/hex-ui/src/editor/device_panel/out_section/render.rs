@@ -3,7 +3,7 @@ use super::*;
 
 struct PreparedOutRail<'a> {
     visible_devices: Vec<&'a hex_project::Device>,
-    geometry_len: usize,
+    geometry: device_add::RailGeometry,
     proposed: Option<usize>,
     out_width: f32,
 }
@@ -29,24 +29,24 @@ fn prepare_out_rail<'a>(
             })
         })
         .collect();
-    let geometry: Vec<_> = visible_devices
-        .iter()
-        .map(|device| {
+    let geometry = device_add::rail_geometry(
+        view,
+        visible_devices.iter().map(|device| {
             (
-                device.id(),
+                *device,
                 device_card_width(view, NativeDeviceClass::Effect, device),
             )
-        })
-        .collect();
+        }),
+    );
     let proposed = view.proposed_plugin_slot_index_in_section(
         panel_owner,
         DeviceChainSection::Out,
-        geometry.iter().map(|&(id, _)| id),
+        geometry.cards.iter().map(|&(id, _)| id),
     );
     view.device_panel
         .out_section
         .chain_window
-        .prepare(&geometry, proposed);
+        .prepare(&geometry.cards, proposed);
     if let Some(window) = window.as_deref_mut() {
         view.device_panel
             .out_section
@@ -78,7 +78,7 @@ fn prepare_out_rail<'a>(
     }
     PreparedOutRail {
         visible_devices,
-        geometry_len: geometry.len(),
+        geometry,
         proposed,
         out_width,
     }
@@ -239,8 +239,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
     ));
     let out_device_count = prepared.visible_devices.len();
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
-        let is_last =
-            index + 1 == out_device_count && prepared.proposed != Some(prepared.geometry_len);
+        let is_last = index + 1 == out_device_count && prepared.proposed != Some(out_device_count);
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -253,11 +252,8 @@ pub(in crate::editor::device_panel) fn render_track_out(
         );
         if !mounted {
             rail = rail.child(
-                chain_window::spacer(
-                    device.id(),
-                    device_card_width(view, NativeDeviceClass::Effect, device),
-                )
-                .mr(px(DEVICE_CHAIN_PADDING)),
+                chain_window::spacer(device.id(), prepared.geometry.cards[index].1)
+                    .mr(px(DEVICE_CHAIN_PADDING)),
             );
             continue;
         }
@@ -268,6 +264,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
             cx,
             device.id(),
             is_last,
+            &prepared.geometry,
         ));
         let focus = view
             .device_panel
@@ -301,7 +298,7 @@ pub(in crate::editor::device_panel) fn render_track_out(
         .track_focus(&focus);
         rail = rail.child(wrap_out_card(view, cx, device.id(), focus, card));
     }
-    if prepared.proposed == Some(prepared.geometry_len) {
+    if prepared.proposed == Some(out_device_count) {
         rail = rail.children([view.proposed_plugin_slot_card(cx)]);
     }
     let mut end = render_device_end_target(
@@ -389,8 +386,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
     ));
     let out_device_count = prepared.visible_devices.len();
     for (index, device) in prepared.visible_devices.iter().copied().enumerate() {
-        let is_last =
-            index + 1 == out_device_count && prepared.proposed != Some(prepared.geometry_len);
+        let is_last = index + 1 == out_device_count && prepared.proposed != Some(out_device_count);
         if prepared.proposed == Some(index) {
             rail = rail.children([view.proposed_plugin_slot_card(cx)]);
         }
@@ -416,6 +412,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                 cx,
                 device.id(),
                 is_last,
+                &prepared.geometry,
             ));
             rail = rail.child(
                 super::super::return_drag::render_return_drop_target_in_section(
@@ -433,15 +430,12 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                 ),
             );
         } else {
-            let card = chain_window::spacer(
-                device.id(),
-                device_card_width(view, NativeDeviceClass::Effect, device),
-            )
-            .mr(px(DEVICE_CHAIN_PADDING));
+            let card = chain_window::spacer(device.id(), prepared.geometry.cards[index].1)
+                .mr(px(DEVICE_CHAIN_PADDING));
             rail = rail.child(card);
         }
     }
-    if prepared.proposed == Some(prepared.geometry_len) {
+    if prepared.proposed == Some(out_device_count) {
         rail = rail.children([view.proposed_plugin_slot_card(cx)]);
     }
     let mut tail = div()

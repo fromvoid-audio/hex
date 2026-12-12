@@ -10,12 +10,13 @@ pub(super) const ADD_HIGHLIGHT_INSET_Y: f32 = hex_widgets::DEVICE_CORNER_RADIUS;
 pub(super) const ADD_HOVER_DELAY: Duration = Duration::from_millis(130);
 pub(super) const ADD_SLIDE_DURATION: Duration = Duration::from_millis(90);
 
-/// Identifies any hover-reveal `+` insertion slot across the Main and Out rails.
+/// Identifies a `+` insertion slot across the main and out rails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum AddSlot {
     First,
     OutFirst,
     After(DeviceId),
+    Nested(DeviceId),
 }
 
 impl AddSlot {
@@ -23,43 +24,21 @@ impl AddSlot {
         matches!(self, Self::First | Self::OutFirst)
     }
 
-    fn zone_id(self) -> gpui::SharedString {
+    fn part_id(self, part: &str) -> gpui::SharedString {
         match self {
-            Self::First => "device-chain-leading-add-zone".into(),
-            Self::OutFirst => "device-out-leading-add-zone".into(),
-            Self::After(device) => format!("device-{}-add-after-zone", device.value()).into(),
+            Self::First => format!("device-chain-leading-add-{part}"),
+            Self::OutFirst => format!("device-out-leading-add-{part}"),
+            Self::After(device) => format!("device-{}-add-after-{part}", device.value()),
+            Self::Nested(parent) => format!("device-{}-append-nested-{part}", parent.value()),
         }
-    }
-
-    fn trigger_id(self) -> gpui::SharedString {
-        match self {
-            Self::First => "device-chain-leading-add-trigger".into(),
-            Self::OutFirst => "device-out-leading-add-trigger".into(),
-            Self::After(device) => format!("device-{}-add-after-trigger", device.value()).into(),
-        }
-    }
-
-    fn highlight_id(self) -> gpui::SharedString {
-        match self {
-            Self::First => "device-chain-leading-add-highlight".into(),
-            Self::OutFirst => "device-out-leading-add-highlight".into(),
-            Self::After(device) => format!("device-{}-add-after-highlight", device.value()).into(),
-        }
-    }
-
-    fn slide_id(self) -> gpui::SharedString {
-        match self {
-            Self::First => "device-chain-leading-add-slide".into(),
-            Self::OutFirst => "device-out-leading-add-slide".into(),
-            Self::After(device) => format!("device-{}-add-after-slide", device.value()).into(),
-        }
+        .into()
     }
 
     fn section_id(self) -> gpui::SharedString {
         match self {
             Self::First => "device-chain-empty-section".into(),
             Self::OutFirst => "device-out-empty-section".into(),
-            Self::After(device) => format!("device-{}-add-after-section", device.value()).into(),
+            Self::After(_) | Self::Nested(_) => self.part_id("section"),
         }
     }
 
@@ -68,12 +47,14 @@ impl AddSlot {
             Self::First => "device-chain-empty-add".into(),
             Self::OutFirst => "device-out-empty-add".into(),
             Self::After(device) => format!("device-{}-add-after", device.value()).into(),
+            Self::Nested(parent) => format!("device-{}-append-nested", parent.value()).into(),
         }
     }
 
     fn tooltip(self) -> &'static str {
         match self {
             Self::OutFirst => "insert out effect here",
+            Self::Nested(_) => "append nested effect",
             Self::First | Self::After(_) => "insert device here",
         }
     }
@@ -249,7 +230,7 @@ impl AddBarSlides {
     pub(super) fn retain_devices(&mut self, alive: &HashSet<DeviceId>) {
         self.slides.retain(|slot, _| match slot {
             AddSlot::First | AddSlot::OutFirst => true,
-            AddSlot::After(id) => alive.contains(id),
+            AddSlot::After(id) | AddSlot::Nested(id) => alive.contains(id),
         });
     }
 
@@ -524,6 +505,51 @@ pub(super) fn leading_out_section(
     render_slot(view, window, cx, AddSlot::OutFirst, is_empty)
 }
 
+/// A visible card can close multiple nested chains. Reserve their bars in
+/// the same geometry used for scrolling and unmounted card placeholders.
+pub(super) struct RailGeometry {
+    pub(super) cards: Vec<(DeviceId, f32)>,
+    nested_ends: HashMap<DeviceId, Vec<DeviceId>>,
+}
+
+pub(super) fn rail_geometry<'a>(
+    view: &EditorView,
+    devices: impl Iterator<Item = (&'a hex_project::Device, f32)>,
+) -> RailGeometry {
+    let mut cards = Vec::with_capacity(devices.size_hint().0);
+    let mut nested_ends = HashMap::new();
+    let mut parents = Vec::new();
+    let mut devices = devices.peekable();
+    while let Some((device, mut width)) = devices.next() {
+        let next_parent = devices.peek().and_then(|(next, _)| next.parent());
+        // Visible devices are in depth-first order. Entering a child opens
+        // a chain, and leaving its last descendant closes it inside out.
+        if next_parent == Some(device.id()) {
+            parents.push(device.id());
+        } else {
+            while let Some(&parent) = parents.last() {
+                if next_parent == Some(parent) {
+                    break;
+                }
+                parents.pop();
+                if view
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| nested::can_accept_nested_child(&state.project, parent))
+                {
+                    nested_ends
+                        .entry(device.id())
+                        .or_insert_with(Vec::new)
+                        .push(parent);
+                    width += DEVICE_CHAIN_PADDING + ADD_BAR_WIDTH;
+                }
+            }
+        }
+        cards.push((device.id(), width));
+    }
+    RailGeometry { cards, nested_ends }
+}
+
 /// Post-meter `+` slot immediately to the right of `device`'s output meter.
 ///
 /// Owns the trailing `DEVICE_CHAIN_PADDING` gutter. The final slot in a chain
@@ -536,8 +562,20 @@ pub(super) fn after_device_section(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     is_last: bool,
+    geometry: &RailGeometry,
 ) -> Stateful<Div> {
-    render_slot(view, window, cx, AddSlot::After(device), is_last)
+    let outer = render_slot(view, window, cx, AddSlot::After(device), is_last);
+    let Some(parents) = geometry.nested_ends.get(&device) else {
+        return outer;
+    };
+    let mut bars = div()
+        .id(("device-append-bars", device.value()))
+        .flex()
+        .flex_shrink_0();
+    for &parent in parents {
+        bars = bars.child(add_bar(view, cx, AddSlot::Nested(parent)).ml(px(DEVICE_CHAIN_PADDING)));
+    }
+    bars.child(outer)
 }
 
 fn schedule_open_wakeup(
@@ -567,7 +605,7 @@ fn render_slot(
     slot: AddSlot,
     always_open: bool,
 ) -> Stateful<Div> {
-    let zone_id = slot.zone_id();
+    let zone_id = slot.part_id("zone");
     if always_open {
         view.device_panel.add_slides.reset_slot(slot);
         let zone_selector = zone_id.clone();
@@ -601,7 +639,7 @@ fn render_slot(
     let layout = add_bar_layout(progress, hovered, slot.is_leading());
 
     let hover_epoch = view.device_panel.add_slides.hover_epoch;
-    let trigger_id = slot.trigger_id();
+    let trigger_id = slot.part_id("trigger");
     let trigger_selector = trigger_id.clone();
     let trigger = div()
         .id((trigger_id, hover_epoch as usize))
@@ -644,7 +682,7 @@ fn render_slot(
     if layout.highlight_opacity > 0.0 {
         let active_theme = theme::ActiveTheme::get(cx);
         let highlight_left = (DEVICE_CHAIN_PADDING - ADD_HIGHLIGHT_WIDTH) * 0.5;
-        let highlight_id = slot.highlight_id();
+        let highlight_id = slot.part_id("highlight");
         let highlight = div()
             .debug_selector(move || highlight_id.to_string())
             .absolute()
@@ -664,7 +702,7 @@ fn render_slot(
     zone = zone.child(trigger);
 
     if layout.revealed_width > 0.0 {
-        let slide_id = slot.slide_id();
+        let slide_id = slot.part_id("slide");
         let slide_selector = slide_id.clone();
         let slide = div()
             .id(ElementId::Name(slide_id))
@@ -683,6 +721,34 @@ fn render_slot(
     zone
 }
 
+/// The instrument anchors the whole shared housing in the track chain.
+/// Resolve it when opening the outer picker so later collapse changes cannot
+/// turn a track insertion into a nested edit.
+fn after_anchor(view: &EditorView, owner: DevicePanelOwner, device: DeviceId) -> Option<DeviceId> {
+    let project = &view.state.as_ref()?.project;
+    if let DevicePanelOwner::Track(track) = owner
+        && let Some(source) = project
+            .track(track)?
+            .source_id()
+            .and_then(|id| project.native_source(id))
+        && let Some(last) = source.post_instrument_effects().iter().rfind(|effect| {
+            !nested::hidden_by_collapsed_ancestor(
+                &view.device_panel.collapsed_children,
+                project,
+                effect.id(),
+            )
+        })
+        && last.id() == device
+    {
+        return Some(source.instrument().id());
+    }
+    if chain_ids(project, owner).contains(&device) {
+        return Some(device);
+    }
+    let parent = project.device(device)?.parent()?;
+    nested::can_accept_nested_child(project, parent).then_some(device)
+}
+
 /// Compact `12px` insertion bar with a centered `+` button, shared by leading
 /// and post-meter slots across every chain rail.
 fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> Stateful<Div> {
@@ -694,6 +760,16 @@ fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> St
     let section_id = slot.section_id();
     let section_selector = section_id.clone();
     let tooltip_text = slot.tooltip();
+    let border = match slot {
+        AddSlot::Nested(parent) => {
+            let depth = view
+                .state
+                .as_ref()
+                .map_or(1, |state| nested::depth(&state.project, parent) + 1);
+            nested::membership_marker_color(active_theme, depth)
+        }
+        _ => theme::color_in(active_theme, theme::PaletteRole::Border),
+    };
     let button = hex_widgets::action(theme::text("+"), theme::action_style(active_theme))
         .id(ElementId::Name(button_id))
         .debug_selector(move || button_selector.to_string())
@@ -714,10 +790,7 @@ fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> St
         .justify_center()
         .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS))
         .border_1()
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )))
+        .border_color(rgb(border))
         .bg(rgb(theme::color_in(
             active_theme,
             theme::PaletteRole::Background,
@@ -747,24 +820,22 @@ fn add_bar(view: &EditorView, cx: &mut Context<EditorView>, slot: AddSlot) -> St
             let target = match slot {
                 AddSlot::First => Target::First { generation, owner },
                 AddSlot::OutFirst => Target::OutFirst { generation, owner },
-                AddSlot::After(device) => {
-                    let valid = view.state.as_ref().is_some_and(|state| {
-                        chain_ids(&state.project, owner).contains(&device)
-                            || state
-                                .project
-                                .device(device)
-                                .and_then(hex_project::Device::parent)
-                                .is_some_and(|parent| {
-                                    nested::can_accept_nested_child(&state.project, parent)
-                                })
-                    });
-                    if !valid {
+                AddSlot::Nested(parent) => {
+                    if !view.state.as_ref().is_some_and(|state| {
+                        nested::can_accept_nested_child(&state.project, parent)
+                    }) {
                         return;
                     }
+                    Target::nested(generation, owner, parent)
+                }
+                AddSlot::After(device) => {
+                    let Some(after) = after_anchor(view, owner, device) else {
+                        return;
+                    };
                     Target::After {
                         generation,
                         owner,
-                        after: device,
+                        after,
                     }
                 }
             };

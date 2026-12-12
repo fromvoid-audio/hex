@@ -102,6 +102,14 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
         assert!(prefix_bounds.origin.x + prefix_bounds.size.width <= housing.origin.x);
         assert!(housing.contains(&instrument_bounds.center()));
         assert!(housing.contains(&source_bounds.center()));
+        // A shared housing alone does not establish a nested parent.
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-append-nested", instrument.value()).into_boxed_str()
+                ))
+                .is_none()
+        );
         assert!(suffix_bounds.origin.x >= housing.origin.x + housing.size.width);
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project, original)
@@ -113,7 +121,7 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
         ))
         .expect("shared effect title");
     visual.simulate_click(title.center(), Modifiers::default());
-    visual.simulate_keystrokes(".");
+    visual.simulate_keystrokes("'");
     pump_until(&editor, cx, |view| {
         view.state
             .as_ref()

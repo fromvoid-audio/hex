@@ -378,9 +378,9 @@ pub(in crate::editor) fn render_track(
         DevicePanelOwner::Track(track_id),
         hex_project::DeviceChainSection::Main,
     );
-    let geometry: Vec<_> = nodes
-        .iter()
-        .map(|node| {
+    let geometry = device_add::rail_geometry(
+        view,
+        nodes.iter().map(|node| {
             let (device, class) = match node {
                 hex_project::TrackDeviceRef::MidiProcessor(device) => {
                     (*device, NativeDeviceClass::MidiProcessor)
@@ -402,14 +402,16 @@ pub(in crate::editor) fn render_track(
             } else {
                 device_card_width(view, class, device)
             };
-            (device.id(), width)
-        })
-        .collect();
+            (device, width)
+        }),
+    );
     let proposed = view.proposed_plugin_slot_index(
         DevicePanelOwner::Track(track_id),
-        geometry.iter().map(|&(id, _)| id),
+        geometry.cards.iter().map(|&(id, _)| id),
     );
-    view.device_panel.chain_window.prepare(&geometry, proposed);
+    view.device_panel
+        .chain_window
+        .prepare(&geometry.cards, proposed);
     if let Some(window) = window.as_deref_mut() {
         view.device_panel
             .chain_window
@@ -440,7 +442,7 @@ pub(in crate::editor) fn render_track(
         view,
         window_ref,
         cx,
-        geometry.is_empty() && proposed.is_none(),
+        geometry.cards.is_empty() && proposed.is_none(),
     ));
     let sample_drop = view.browser.active_audio_drag.as_ref().is_some_and(|drag| {
         view.browser_sampler_drop_track(drag, Some(track_id), cx)
@@ -474,10 +476,6 @@ pub(in crate::editor) fn render_track(
             } else {
                 device_card_width(view, NativeDeviceClass::Effect, device)
             };
-            let width = view
-                .device_panel
-                .chain_window
-                .source_effect_width_or(device.id(), default_width);
             let card = if mounted {
                 if is_utility {
                     modulators::source_effect_card(view, cx, device)
@@ -526,7 +524,7 @@ pub(in crate::editor) fn render_track(
                     )
                 }
             } else {
-                chain_window::spacer(device.id(), width)
+                chain_window::spacer(device.id(), geometry.cards[physical_index].1)
             };
             let card = if mounted {
                 let after = device_add::after_device_section(
@@ -535,6 +533,7 @@ pub(in crate::editor) fn render_track(
                     cx,
                     device.id(),
                     is_last,
+                    &geometry,
                 );
                 div()
                     .h(px(DEVICE_FRAME_HEIGHT))
@@ -563,7 +562,7 @@ pub(in crate::editor) fn render_track(
         let index = local_index;
         local_index += 1;
         if !mounted {
-            let card = chain_window::spacer(device.id(), device_card_width(view, class, device))
+            let card = chain_window::spacer(device.id(), geometry.cards[physical_index].1)
                 .mr(px(DEVICE_CHAIN_PADDING));
             if class == NativeDeviceClass::Instrument && track.source_id().is_some() {
                 source_housing = Some(vec![card.into_any_element()]);
@@ -584,7 +583,14 @@ pub(in crate::editor) fn render_track(
             }
         };
         let after_slot = (class != NativeDeviceClass::MidiProcessor).then(|| {
-            device_add::after_device_section(view, window.as_deref(), cx, device.id(), is_last)
+            device_add::after_device_section(
+                view,
+                window.as_deref(),
+                cx,
+                device.id(),
+                is_last,
+                &geometry,
+            )
         });
         let focus = view.device_panel.chain_window.focus(device.id(), cx);
         let card = render_device_card_target(
@@ -631,7 +637,7 @@ pub(in crate::editor) fn render_track(
         let group = finish_source_housing(active_theme, group);
         chain = chain.child(group);
     }
-    if proposed == Some(geometry.len()) {
+    if proposed == Some(geometry.cards.len()) {
         chain = chain.children([view.proposed_plugin_slot_card(cx)]);
     }
     let mut panel = render_device_end_target(
