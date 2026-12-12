@@ -171,13 +171,15 @@ fn midi_bus_selection_supports_source_only_tracks_root_resolution_and_fanout() {
     assert_eq!(editor.project().midi_source_track(c), a);
     assert_eq!(editor.project().midi_source_track(d), a);
     let before = editor.project().clone();
-    assert!(
-        editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::RemoveInstrument { track: b }
-            ))
-            .is_err()
-    );
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: b },
+        ))
+        .unwrap();
+    assert_eq!(editor.project().midi_routes().len(), 2);
+    assert_eq!(editor.project().midi_source_track(c), b);
+    assert_eq!(editor.project().midi_source_track(d), a);
+    assert!(editor.undo());
     assert_eq!(editor.project(), &before);
     assert!(
         editor

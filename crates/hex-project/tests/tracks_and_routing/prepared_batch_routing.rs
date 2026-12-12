@@ -130,9 +130,24 @@ fn batch_rejects_return_feed_track_input_send_cycle_before_preparation() {
 #[test]
 fn batch_rejects_midi_destination_without_instrument_before_preparation() {
     let (project, destination) = midi_fixture();
+    let mut setup = Editor::new(project, 4).unwrap();
+    let Created::Track(track_without_instrument) = setup
+        .execute(
+            hex_project::TrackCommand::AddTrack {
+                name: "empty".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track");
+    };
     refuses_without_preparation_or_history_change(
-        project,
-        Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination }),
+        setup.project().clone(),
+        Command::from(hex_project::RoutingCommand::SetMidiSource {
+            destination: track_without_instrument,
+            source: Some(destination),
+        }),
         "midi destination requires an instrument",
     );
 }
@@ -189,29 +204,21 @@ fn valid_final_audio_batch_can_pass_through_a_transient_cycle() {
     assert!(!e.can_undo() && e.can_redo());
 }
 #[test]
-fn valid_final_midi_batch_clears_route_after_removing_instrument() {
+fn removing_instrument_prunes_its_route_before_batch_preparation() {
     let (project, destination) = midi_fixture();
     let mut e = Editor::new(project.clone(), 4).unwrap();
-    assert!(
-        e.execute(Command::from(
-            hex_project::DeviceCommand::RemoveInstrument { track: destination }
-        ))
-        .is_err()
-    );
     let mut calls = 0;
     e.execute_many_prepared(
         vec![
             Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination }),
-            Command::from(hex_project::RoutingCommand::SetMidiSource {
-                destination,
-                source: None,
-            }),
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
         ],
         |candidate, results| {
             calls += 1;
             assert_eq!(results.len(), 2);
             assert!(candidate.midi_routes().is_empty());
             assert!(candidate.track(destination).unwrap().instrument().is_none());
+            assert_eq!(candidate.master_gain(), 0.5);
             assert_eq!(
                 Project::from_snapshot(candidate.snapshot()).unwrap(),
                 *candidate
