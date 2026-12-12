@@ -666,3 +666,12 @@ Custom titlebar dragging on macOS: implement the existing
 left mouse-down event and AppKit's `performWindowDragWithEvent:`. The editor
 disables automatic titlebar dragging and owns the empty-space hit test.
 No event is retained and the native handoff does not depend on mouse-up.
+
+12 December macOS save panel ownership. The existing native picker in
+`platform/mac/platform.rs` presents NSSavePanel as a sheet on the main GPUI
+window. It checks the initiating window again before presentation and reports
+a retryable error if it changed or already has a sheet. The asynchronous
+result, cancellation and extension handling remain unchanged. The application
+cannot attach a platform panel itself through the public GPUI API. AppKit
+stays inside the existing dependency boundary. Headless picker tests cover
+result handling only. Native ordering and Spaces require macOS acceptance.

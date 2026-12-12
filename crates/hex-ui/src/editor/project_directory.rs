@@ -3,7 +3,9 @@ use super::EditorView;
 use gpui::Context;
 use std::{
     path::PathBuf,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::Poll,
 };
 
 type PreferenceResult<T> = Result<T, hex_preferences::PreferencesError>;
@@ -232,7 +234,7 @@ impl EditorView {
         .detach();
     }
 
-    /// Wait for the initial bounded load, then validate access off the UI thread.
+    /// Limit the combined preference load and off-thread directory check.
     /// Missing/unavailable directories produce the existing picker default.
     pub(super) fn with_project_picker_directory(
         &mut self,
@@ -245,14 +247,14 @@ impl EditorView {
             ready(self, None, cx);
             return;
         }
-        cx.spawn(async move |this, cx| {
+        let mut lookup = cx.spawn(async move |this, cx| {
             let directory = loop {
                 match this.update(cx, |view, _| {
                     (!view.settings.project_directory.loading)
                         .then(|| view.settings.project_directory.directory.clone())
                 }) {
                     Ok(Some(directory)) => break directory,
-                    Err(_) => return,
+                    Err(_) => return None,
                     _ => {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(5))
@@ -263,17 +265,16 @@ impl EditorView {
             #[cfg(test)]
             let environment = match this.update(cx, |view, _| Arc::clone(&view.test_environment)) {
                 Ok(environment) => environment,
-                Err(_) => return,
+                Err(_) => return None,
             };
             #[cfg(test)]
             let gate = match this.update(cx, |view, _| {
                 view.settings.project_directory.directory_gate.take()
             }) {
                 Ok(gate) => gate,
-                Err(_) => return,
+                Err(_) => return None,
             };
-            let directory = cx
-                .background_executor()
+            cx.background_executor()
                 .spawn(async move {
                     #[cfg(test)]
                     let _environment = environment;
@@ -283,7 +284,21 @@ impl EditorView {
                     }
                     usable_directory(directory)
                 })
-                .await;
+                .await
+        });
+        // Only this task can open the picker. A slow or disconnected volume
+        // must not hold the dialog flag or launch a second picker later.
+        let mut timeout = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(1));
+        cx.spawn(async move |this, cx| {
+            let directory = std::future::poll_fn(|task| {
+                if let Poll::Ready(directory) = Pin::new(&mut lookup).poll(task) {
+                    return Poll::Ready(directory);
+                }
+                Pin::new(&mut timeout).poll(task).map(|()| None)
+            })
+            .await;
             let _ = this.update(cx, |view, cx| ready(view, directory, cx));
         })
         .detach();
@@ -301,7 +316,7 @@ struct TestGate {
 #[cfg(test)]
 impl TestGate {
     async fn wait(&self) {
-        use std::{sync::atomic::Ordering, task::Poll};
+        use std::sync::atomic::Ordering;
         self.reached.store(true, Ordering::Release);
         std::future::poll_fn(|cx| {
             let mut waker = self.waker.lock().expect("test gate");

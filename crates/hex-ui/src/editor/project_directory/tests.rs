@@ -1069,3 +1069,38 @@ fn project_directory_failed_named_save_during_startup_does_not_remember(cx: &mut
     finish_startup_jobs(cx, &gate, &writes);
     assert_eq!(std::fs::read(owned.preferences()).unwrap(), original);
 }
+
+#[gpui::test]
+fn stalled_folder_lookup_opens_one_save_picker_and_allows_retry(cx: &mut TestAppContext) {
+    let owned = Directory::new();
+    let folder = owned.folder("Remembered");
+    hex_preferences::save_project_directory(&owned.preferences(), &folder).unwrap();
+    let (mut visual, editor) = owned.window(cx);
+    let gate = Arc::new(TestGate::default());
+    editor.update(&mut visual, |view, _| {
+        view.settings.project_directory.directory_gate = Some(gate.clone());
+    });
+    visual.dispatch_action(SaveAsProject);
+    pump(&editor, &mut visual, |_| {
+        gate.reached.load(Ordering::Acquire)
+    });
+    assert!(cx.pending_save_options().is_none());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    visual.run_until_parked();
+    let fallback = cx.pending_save_options();
+    gate.release();
+    visual.run_until_parked();
+    assert_eq!(fallback.unwrap().0, PathBuf::from("."));
+    cx.simulate_new_path_selection(|_| None);
+    visual.run_until_parked();
+    assert!(cx.pending_save_options().is_none());
+    save_as(&mut visual, &editor, false);
+    assert_eq!(cx.pending_save_options().unwrap().0, folder);
+    cx.simulate_new_path_selection(|_| None);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.persistence.save_dialog_open)
+    });
+}

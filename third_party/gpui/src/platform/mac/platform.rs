@@ -885,9 +885,23 @@ impl Platform for MacPlatform {
         let directory = directory.to_owned();
         let suggested_name = suggested_name.map(|s| s.to_owned());
         let (done_tx, done_rx) = oneshot::channel();
+        let owner = MacWindow::active_window();
         self.foreground_executor()
             .spawn(async move {
                 unsafe {
+                    // Re-resolve on the main thread instead of retaining a raw
+                    // NSWindow across the deferred presentation.
+                    if owner.is_none() || MacWindow::active_window() != owner {
+                        let _ = done_tx.send(Err(anyhow!("activate the project window and try saving again")));
+                        return;
+                    }
+                    let app = NSApplication::sharedApplication(nil);
+                    let parent: id = msg_send![app, mainWindow];
+                    let sheet: id = msg_send![parent, attachedSheet];
+                    if sheet != nil {
+                        let _ = done_tx.send(Err(anyhow!("finish the current dialog and try saving again")));
+                        return;
+                    }
                     let panel = NSSavePanel::savePanel(nil);
                     match ns_directory_url(&directory) {
                         Ok(url) => panel.setDirectoryURL(url),
@@ -945,7 +959,11 @@ impl Platform for MacPlatform {
                         }
                     });
                     let block = block.copy();
-                    let _: () = msg_send![panel, beginWithCompletionHandler: block];
+                    parent.makeKeyAndOrderFront_(nil);
+                    let _: () = msg_send![panel,
+                        beginSheetModalForWindow: parent
+                        completionHandler: block
+                    ];
                 }
             })
             .detach();

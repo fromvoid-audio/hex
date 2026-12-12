@@ -4603,7 +4603,7 @@ index 938db4b..d4db4a6 100644
                              px(native_event.locationInWindow().x as f32),
                              window_height - px(native_event.locationInWindow().y as f32),
 diff --git a/src/platform/mac/platform.rs b/src/platform/mac/platform.rs
-index ee393fb..5c12b7d 100644
+index ee393fbce..2cff5508c 100644
 --- a/src/platform/mac/platform.rs
 +++ b/src/platform/mac/platform.rs
 @@ -19,12 +19,12 @@ use cocoa::{
@@ -4840,9 +4840,27 @@ index ee393fb..5c12b7d 100644
                      panel.setCanChooseDirectories_(options.directories.to_objc());
                      panel.setCanChooseFiles_(options.files.to_objc());
                      panel.setAllowsMultipleSelection_(options.multiple.to_objc());
-@@ -769,9 +889,13 @@ impl Platform for MacPlatform {
+@@ -765,13 +885,31 @@ impl Platform for MacPlatform {
+         let directory = directory.to_owned();
+         let suggested_name = suggested_name.map(|s| s.to_owned());
+         let (done_tx, done_rx) = oneshot::channel();
++        let owner = MacWindow::active_window();
+         self.foreground_executor()
              .spawn(async move {
                  unsafe {
++                    // Re-resolve on the main thread instead of retaining a raw
++                    // NSWindow across the deferred presentation.
++                    if owner.is_none() || MacWindow::active_window() != owner {
++                        let _ = done_tx.send(Err(anyhow!("activate the project window and try saving again")));
++                        return;
++                    }
++                    let app = NSApplication::sharedApplication(nil);
++                    let parent: id = msg_send![app, mainWindow];
++                    let sheet: id = msg_send![parent, attachedSheet];
++                    if sheet != nil {
++                        let _ = done_tx.send(Err(anyhow!("finish the current dialog and try saving again")));
++                        return;
++                    }
                      let panel = NSSavePanel::savePanel(nil);
 -                    let path = ns_string(directory.to_string_lossy().as_ref());
 -                    let url = NSURL::fileURLWithPath_isDirectory_(nil, path, true.to_objc());
@@ -4857,7 +4875,20 @@ index ee393fb..5c12b7d 100644
  
                      if let Some(suggested_name) = suggested_name {
                          let name_string = ns_string(&suggested_name);
-@@ -875,6 +999,39 @@ impl Platform for MacPlatform {
+@@ -821,7 +959,11 @@ impl Platform for MacPlatform {
+                         }
+                     });
+                     let block = block.copy();
+-                    let _: () = msg_send![panel, beginWithCompletionHandler: block];
++                    parent.makeKeyAndOrderFront_(nil);
++                    let _: () = msg_send![panel,
++                        beginSheetModalForWindow: parent
++                        completionHandler: block
++                    ];
+                 }
+             })
+             .detach();
+@@ -875,6 +1017,39 @@ impl Platform for MacPlatform {
          self.0.lock().quit = Some(callback);
      }
  
@@ -4897,7 +4928,7 @@ index ee393fb..5c12b7d 100644
      fn on_reopen(&self, callback: Box<dyn FnMut()>) {
          self.0.lock().reopen = Some(callback);
      }
-@@ -970,17 +1127,35 @@ impl Platform for MacPlatform {
+@@ -970,17 +1145,35 @@ impl Platform for MacPlatform {
                  return;
              }
  
@@ -4936,7 +4967,7 @@ index ee393fb..5c12b7d 100644
                  CursorStyle::ResizeColumn => msg_send![class!(NSCursor), resizeLeftRightCursor],
                  CursorStyle::ResizeRow => msg_send![class!(NSCursor), resizeUpDownCursor],
                  CursorStyle::ResizeUp => msg_send![class!(NSCursor), resizeUpCursor],
-@@ -1005,7 +1180,7 @@ impl Platform for MacPlatform {
+@@ -1005,7 +1198,7 @@ impl Platform for MacPlatform {
                  CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
                  CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
                  CursorStyle::None => unreachable!(),
@@ -4945,7 +4976,7 @@ index ee393fb..5c12b7d 100644
  
              let old_cursor: id = msg_send![class!(NSCursor), currentCursor];
              if new_cursor != old_cursor {
-@@ -1418,6 +1593,36 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
+@@ -1418,6 +1611,36 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
      }
  }
  
@@ -4982,7 +5013,7 @@ index ee393fb..5c12b7d 100644
  extern "C" fn will_terminate(this: &mut Object, _: Sel, _: id) {
      let platform = unsafe { get_mac_platform(this) };
      let mut lock = platform.0.lock();
-@@ -1536,6 +1741,18 @@ unsafe fn ns_string(string: &str) -> id {
+@@ -1536,6 +1759,18 @@ unsafe fn ns_string(string: &str) -> id {
      unsafe { NSString::alloc(nil).init_str(string).autorelease() }
  }
  
