@@ -29,6 +29,6 @@ if [ "${1-}" = --installed ]; then
     exec "$executable" "$@"
 fi
 
-git pull
+git pull --ff-only
 # Open the runtime steps from the updated checkout.
 exec /bin/sh ./scripts/run-desktop.sh "$@"
