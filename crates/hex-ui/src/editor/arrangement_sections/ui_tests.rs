@@ -1479,6 +1479,10 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
             ),
             (
                 point(body.right() - px(1.0), body.top() + body.size.height * 0.75),
+                gpui::CursorStyle::Arrow,
+            ),
+            (
+                point(header.right() - px(1.0), header.center().y),
                 gpui::CursorStyle::ResizeRightBracket,
             ),
         ] {

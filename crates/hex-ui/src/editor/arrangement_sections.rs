@@ -9,7 +9,7 @@
 //! Leaving the lane retains the last valid preview. Body moves/copies use the
 //! existing Window pointer lease; its painted cursor follows the held command,
 //! while released preview custody remains independent of input capture.
-//! Five-pixel inner edges resize one section; a touching seam resizes both, or
+//! Within the header, five-pixel inner edges resize one section. A seam resizes both, or
 //! the left marker's end under Option-Command. Paint and input share native bracket cursors.
 //! Shift-click selects the song-order range from the last plain-clicked anchor;
 //! Command+Shift-click toggles membership and moves the anchor. Header drags own
@@ -18,6 +18,7 @@
 //! paints a section at every height; existing sections retain their input owner.
 use super::{
     EditorMode, EditorView, ViewState, arrangement_map,
+    clip_name::CLIP_NAME_HEIGHT,
     musical_time::SnapGrid,
     pending_edit::{Disposition, Receipt},
     viewport::Viewport,

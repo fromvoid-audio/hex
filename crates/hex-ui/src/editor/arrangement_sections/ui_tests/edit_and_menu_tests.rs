@@ -499,7 +499,7 @@ fn g_merges_a_selected_span_outside_strict_section_focus_and_explains_empty(
         assert!(
             v.error
                 .as_ref()
-                .is_some_and(|e| e.contains("select a clip, a time range or two sections")),
+                .is_some_and(|e| e.contains("select a clip, a time range or two scenes")),
             "{:?}",
             v.error
         );

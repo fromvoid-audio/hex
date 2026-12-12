@@ -109,7 +109,7 @@ impl EditorView {
             }
             return hit;
         }
-        let edge = self.section_edge_hit(x);
+        let edge = self.section_edge_hit(x, y);
         let Some([_, top, _, height]) = self.section_layout() else {
             return false;
         };
@@ -123,7 +123,7 @@ impl EditorView {
             y,
             top,
             height,
-            crate::editor::clip_name::CLIP_NAME_HEIGHT,
+            CLIP_NAME_HEIGHT,
         ) else {
             return false;
         };
