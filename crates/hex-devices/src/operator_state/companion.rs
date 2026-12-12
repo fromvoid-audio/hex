@@ -160,6 +160,15 @@ impl Settings {
     pub fn needs_running(self) -> bool {
         self.words.iter().any(|row| row[5] == 3)
     }
+    pub fn time_scale(self, i: usize, velocity: u8) -> f64 {
+        let amount = self.float(i, 3);
+        if amount == 0.0 {
+            1.0
+        } else {
+            2.0_f64.powf(-4.0 * amount * f64::from(velocity) / 127.0)
+        }
+    }
+
     pub fn envelopes(
         self,
         fields: &[f32; FIELD_COUNT],
@@ -167,12 +176,7 @@ impl Settings {
     ) -> Result<[OperatorEnvelope; 4], DeviceContractError> {
         let envelopes = std::array::from_fn(|i| {
             let base = CORE_FIELDS + i * ENVELOPE_FIELDS;
-            let amount = self.float(i, 3);
-            let factor = if amount == 0.0 {
-                1.0
-            } else {
-                2.0_f64.powf(-4.0 * amount * f64::from(velocity) / 127.0)
-            };
+            let factor = self.time_scale(i, velocity);
             OperatorEnvelope::new(
                 f64::from(fields[base]),
                 f64::from(fields[base + 1]),

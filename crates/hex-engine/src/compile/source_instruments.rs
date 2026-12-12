@@ -84,7 +84,7 @@ pub(crate) fn prepare_source_instruments_with_cache(
             Some(0)
         };
         let pressure = crate::device_modulation::prepare_voice_pressure(device, registry)?;
-        let mutable_runtime = if let Some(receiver) = receiver.filter(|_| enabled) {
+        let mut mutable_runtime = if let Some(receiver) = receiver.filter(|_| enabled) {
             if let Some(pressure) = pressure {
                 config
                     .prepare_mutable_note_pressure(pressure.source, pressure.route)
@@ -98,6 +98,15 @@ pub(crate) fn prepare_source_instruments_with_cache(
         } else {
             None
         };
+        if let Some(factory) = mutable_runtime.as_mut() {
+            for route in device.modulation().routes() {
+                if let hex_project::ModulationDestination::Device { target, .. } = route.destination
+                    && let Some(parameter) = target.provider_parameter()
+                {
+                    factory.configure_modulation_target(parameter);
+                }
+            }
+        }
         let runtime_latency = mutable_runtime
             .as_deref()
             .map_or(latency, |factory| factory.algorithmic_latency_frames());

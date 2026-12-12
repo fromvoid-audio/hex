@@ -321,10 +321,39 @@ impl Runtime {
             self.local_frame = self.local_frame.saturating_add(1);
         }
 
+        let samples = SubBlockSamples::PerSample(&sub_samples[..sub_len]);
+        if self.factory.envelope_groups == 0 {
+            self.render_subblock_slice(sub_out, slice, samples, voice_state);
+        } else {
+            self.render_envelope_subblock(sub_out, slice, inputs, samples, voice_state);
+        }
+    }
+
+    // Keep the 7 KiB envelope scratch off the stack for other patches.
+    #[inline(never)]
+    fn render_envelope_subblock(
+        &mut self,
+        sub_out: &mut [StereoFrame],
+        slice: SubBlockSliceParams<'_>,
+        inputs: NonUniformInputs<'_>,
+        samples: SubBlockSamples<'_>,
+        voice_state: &mut SubBlockVoiceState,
+    ) {
+        let mut frames = [EnvelopeFrame::default(); SUB_BLOCK];
+        let envelopes = &mut frames[..sub_out.len()];
+        for (local, frame) in envelopes.iter_mut().enumerate() {
+            *frame = EnvelopeFrame::read(
+                self.factory.envelope_groups,
+                inputs.values,
+                inputs.mask,
+                slice.sub_start + local,
+                &inputs.base.base_targets,
+            );
+        }
         self.render_subblock_slice(
             sub_out,
-            slice,
-            SubBlockSamples::PerSample(&sub_samples[..sub_len]),
+            SubBlockSliceParams { envelopes, ..slice },
+            samples,
             voice_state,
         );
     }

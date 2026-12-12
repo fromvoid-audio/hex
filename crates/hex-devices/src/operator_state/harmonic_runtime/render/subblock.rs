@@ -12,6 +12,7 @@ impl Runtime {
     ) {
         let SubBlockSliceParams {
             sub_start,
+            envelopes,
             gains,
             voices_changed,
             flags,
@@ -363,6 +364,9 @@ impl Runtime {
                     continue;
                 }
                 let sample_ctx = samples.at(local);
+                if let Some(frame) = envelopes.get(local) {
+                    frame.apply(voice, factory);
+                }
                 if (companion_active || pitch_env_active || filter_env_active || lfo_env_active)
                     && !(local == 0 && voices_changed)
                 {

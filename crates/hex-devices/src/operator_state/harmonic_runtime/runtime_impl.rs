@@ -475,6 +475,17 @@ impl MutableInstrumentRuntime for Runtime {
         previous: &dyn MutableInstrumentRuntime,
         proof: &dyn PreparedInstrumentHistoryRetarget,
     ) -> bool {
+        if (self.factory.envelope_groups, self.factory.modulated_release)
+            != previous
+                .as_any()
+                .downcast_ref::<Self>()
+                .map_or((0, false), |p| {
+                    (p.factory.envelope_groups, p.factory.modulated_release)
+                })
+            && !previous.is_quiescent()
+        {
+            return false;
+        }
         if let Some(source) = previous.as_any().downcast_ref::<Self>()
             && source.factory.settings.global.active
             && !self.factory.settings.global.active

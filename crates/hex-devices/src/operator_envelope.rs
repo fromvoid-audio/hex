@@ -185,6 +185,11 @@ pub struct PreparedOperatorEnvelope {
 }
 
 impl PreparedOperatorEnvelope {
+    /// The actual cycle start, including when a zero-frame attack skips it.
+    pub(crate) fn initial_level(&self) -> f64 {
+        self.initial
+    }
+
     /// Restart a prepared attack from an already bounded envelope level.
     pub(crate) fn with_initial(mut self, level: f64) -> Self {
         self.initial = level;

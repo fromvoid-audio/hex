@@ -21,6 +21,7 @@ fn operator_metadata_inventory_covers_panel_and_preserved_legacy_parameters() {
     required_ids.extend([617, 618, 619, 640, 641, 642, 643]);
     // Registered pitch-envelope controls, including all five destination switches.
     required_ids.extend(650..=670);
+    required_ids.extend([671, 674, 676, 677, 678]);
     required_ids.extend(620..=639);
     required_ids.extend(82..=388);
     required_ids.extend(20_001..=20_007);
@@ -50,7 +51,7 @@ fn operator_metadata_inventory_covers_panel_and_preserved_legacy_parameters() {
     for id in &required_ids {
         assert!(registered_ids.contains(id), "missing Vector parameter {id}");
     }
-    assert_eq!(required_ids.len(), 460);
+    assert_eq!(required_ids.len(), 465);
     assert_eq!(required_ids.first(), Some(&1));
     assert_eq!(required_ids.last(), Some(&20_007));
     for diagonal in [13, 18, 23, 28] {

@@ -39,6 +39,8 @@ pub(super) struct Factory {
     parameters: [f64; 12],
     filter: FilterTrajectory,
     companion_active: bool,
+    envelope_groups: u8,
+    modulated_release: bool,
     // Identical authored machine laws start equal and receive the same
     // per-voice age, clock observations and note-off. Active history may only
     // transfer across compatible companion and envelope laws. Per-operator
@@ -119,6 +121,8 @@ impl Factory {
             } else {
                 FilterTrajectory::new(settings.filter, rate)?
             },
+            envelope_groups: 0,
+            modulated_release: false,
             companion_active: settings.companion.requires_runtime()
                 || !settings.osc_env_shape.is_neutral(),
             uniform_companion,
@@ -184,7 +188,12 @@ impl Factory {
                         loop_note_ratio: settings.osc_env_shape.loop_note_ratio(i),
                     },
                 )
-                .map(Some)
+                .map(|mut machine| {
+                    if self.envelope_groups & (1 << i) != 0 {
+                        machine.set_time_scale(settings.companion.time_scale(i, velocity));
+                    }
+                    Some(machine)
+                })
             });
             let [a, b, c, d] = machines;
             [a?, b?, c?, d?]
@@ -257,6 +266,8 @@ impl Factory {
     }
     fn compatible(&self, other: &Self) -> bool {
         self.rate == other.rate
+            && self.envelope_groups == other.envelope_groups
+            && self.modulated_release == other.modulated_release
             && self.settings.companion == other.settings.companion
             && self.settings.osc_env_shape == other.settings.osc_env_shape
             && compatible_base(&self.base, &other.base, self.settings.global.active)
@@ -455,8 +466,29 @@ impl PreparedInstrumentHistoryRetarget for Target {
     }
 }
 impl PreparedMutableInstrumentRuntime for Factory {
+    fn configure_modulation_target(&mut self, parameter: ParameterId) {
+        let Some(index) =
+            automation::target_index(parameter).and_then(|i| i.checked_sub(automation::CORE_COUNT))
+        else {
+            return;
+        };
+        let group = index / 4;
+        self.envelope_groups |= 1 << group;
+        if group < OPERATORS {
+            // Independent sample-rate envelopes invalidate all shared timing proofs.
+            self.modulated_release |= index % 4 == 3;
+            self.companion_active = true;
+            self.uniform_companion = false;
+            self.partial_companion = false;
+            self.shared_loop_timing = false;
+        }
+    }
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
-        &automation::TARGETS
+        if self.envelope_groups == 0 {
+            &automation::TARGETS
+        } else {
+            &automation::WITH_ENVELOPES
+        }
     }
     fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
         automation::parameter_semantics(parameter)
@@ -468,7 +500,8 @@ impl PreparedMutableInstrumentRuntime for Factory {
         &self,
         source: &dyn hex_lattice::PreparedSharedAnalyticContext,
     ) -> bool {
-        self.capacity() == VOICES
+        self.envelope_groups == 0
+            && self.capacity() == VOICES
             && self.filter.armed
             && !self.settings.lfo.active()
             && self.settings.effective_feedback() == [0.0; OPERATORS]
@@ -511,6 +544,8 @@ impl PreparedMutableInstrumentRuntime for Factory {
     fn max_release_tail_frames(&self) -> u64 {
         let base = if self.settings.companion.requires_runtime() {
             140 * u64::from(self.rate)
+        } else if self.modulated_release {
+            crate::operator_envelope::MAX_RELEASE_SECONDS as u64 * u64::from(self.rate)
         } else {
             self.configuration.release_frames()
         }
