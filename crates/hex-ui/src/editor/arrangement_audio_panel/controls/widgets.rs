@@ -6,6 +6,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
     window: ClipWindow,
     field: Field,
     label: &'static str,
+    stacked: bool,
     cx: &mut Context<EditorView>,
 ) -> Div {
     sync(view, window);
@@ -212,28 +213,33 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
             .justify_center()
             .child(binding.entity.clone());
     }
-    div()
-        .h(px(20.0))
+    let caption = div()
         .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(
-            div()
-                .w(px(if field == Field::Gain { 34. } else { 74. }))
-                .flex_shrink_0()
-                .truncate()
-                .text_xs()
-                .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
-                .child(theme::text(label)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(move || format!("audio-clip-{field:?}-value").to_lowercase())
-                .child(binding.entity.clone()),
-        )
+        .truncate()
+        .text_xs()
+        .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
+        .child(theme::text(label));
+    let value = div()
+        .min_w_0()
+        .debug_selector(move || format!("audio-clip-{field:?}-value").to_lowercase())
+        .child(binding.entity.clone());
+    if stacked {
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(caption.h(px(14.)).line_height(px(14.)))
+            .child(value.h(px(18.)))
+    } else {
+        div()
+            .h(px(20.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(caption.w(px(if field == Field::Gain { 34. } else { 74. })))
+            .child(value.flex_1())
+    }
 }
 pub(in crate::editor::arrangement_audio_panel) fn toggle(
     view: &mut EditorView,

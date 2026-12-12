@@ -50,7 +50,8 @@ pub(super) fn waveform_panel(
         .h_full()
         .flex()
         .flex_col()
-        .p(px(4.0))
+        .px(px(4.0))
+        .pb(px(4.0))
         .gap(px(2.0))
         .debug_selector(|| "arrangement-audio-waveform-panel".into());
     view.sync_audio_navigation();
@@ -98,7 +99,10 @@ pub(super) fn waveform_panel(
             cx.notify();
         }))
     };
-    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", 24.)
+    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", 28.)
+        .gap(px(2.))
+        .border_b_1()
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
         .child(
             waveform::toggle_button_with_style(
                 "events",
@@ -116,6 +120,7 @@ pub(super) fn waveform_panel(
         )
         .child(control)
         .child(clip_chrome::divider(active_theme))
+        .child(clip_chrome::label(active_theme, "scale"))
         .child(
             waveform::button(
                 active_theme,
@@ -127,7 +132,8 @@ pub(super) fn waveform_panel(
                 },
                 ("audio-waveform-scale", 0),
             )
-            .w(px(52.0))
+            .w(px(54.0))
+            .rounded(px(2.))
             .debug_selector(|| "audio-waveform-scale".into())
             .on_click(cx.listener(|view, _, _, cx| {
                 let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
@@ -138,7 +144,9 @@ pub(super) fn waveform_panel(
                 cx.notify();
             })),
         )
-        .child(clip_chrome::divider(active_theme));
+        .when(!source_view, |bar| {
+            bar.child(clip_chrome::divider(active_theme))
+        });
     if !source_view {
         panel = panel.child(audio_event_editor::view(
             view,
@@ -149,7 +157,11 @@ pub(super) fn waveform_panel(
         )?);
         return Some(panel);
     }
-    panel = panel.child(toolbar.child(source_navigation(view, cx)));
+    panel = panel.child(
+        toolbar
+            .child(div().flex_grow())
+            .child(source_navigation(view, cx)),
+    );
     if let Some(prepared) = state.audio_clip_waveforms.get(&clip_id) {
         panel = panel.child(div().h(px(52.0)).flex_shrink_0().child(
             waveform::prepared_waveform_view_cached(
@@ -466,16 +478,22 @@ fn source_navigation(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
         ("+", "audio-source-zoom-in", true),
     ] {
         toolbar = toolbar.child(
-            waveform::button(active_theme, label, "zoom original audio source", (id, 0)).on_click(
-                cx.listener(move |view, _, window, cx| {
+            waveform::button(active_theme, label, "zoom original audio source", (id, 0))
+                .rounded(px(2.))
+                .on_click(cx.listener(move |view, _, window, cx| {
                     view.audio_detail.focus.focus(window);
                     view.event_zoom(inward);
                     cx.notify();
-                }),
-            ),
+                })),
         );
     }
     toolbar
-        .child(view.zoom_fit_button(zoom_fit::Target::Audio, false, cx))
-        .child(view.zoom_fit_button(zoom_fit::Target::Audio, true, cx))
+        .child(
+            view.zoom_fit_button(zoom_fit::Target::Audio, false, cx)
+                .rounded(px(2.)),
+        )
+        .child(
+            view.zoom_fit_button(zoom_fit::Target::Audio, true, cx)
+                .rounded(px(2.)),
+        )
 }

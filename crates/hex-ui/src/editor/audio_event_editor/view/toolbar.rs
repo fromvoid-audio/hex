@@ -134,6 +134,7 @@ pub(super) fn event_controls(
     let has_retained = retained_controls.is_some();
     div()
         .h(px(22.0))
+        .flex_grow()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -149,6 +150,7 @@ pub(super) fn event_controls(
                 "split audio event · e",
                 ("audio-event-split", 0),
             )
+            .rounded(px(2.))
             .w(px(44.))
             .debug_selector(|| "audio-event-split".into())
             .on_click(cx.listener(|view, _, window, cx| {
@@ -164,6 +166,7 @@ pub(super) fn event_controls(
                 "delete audio event or time range",
                 ("audio-event-delete", 0),
             )
+            .rounded(px(2.))
             .w(px(52.0))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
@@ -171,7 +174,7 @@ pub(super) fn event_controls(
                 cx.notify();
             })),
         )
-        .child(clip_chrome::divider(active_theme))
+        .child(div().flex_grow().min_w(px(6.)))
         .child(clip_chrome::label(active_theme, "grid"))
         .child(
             waveform::button(
@@ -180,7 +183,9 @@ pub(super) fn event_controls(
                 "event grid · cmd+4 toggle · hold cmd to invert snap",
                 ("audio-event-grid", 0),
             )
+            .rounded(px(2.))
             .w(px(72.0))
+            .debug_selector(|| "audio-event-grid".into())
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.audio_detail.event.grid = view.audio_detail.event.grid.toggled();
@@ -196,6 +201,7 @@ pub(super) fn event_controls(
                 "zoom out audio events · cmd+minus",
                 ("audio-event-zoom-out", 0),
             )
+            .rounded(px(2.))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.event_zoom(false);
@@ -209,12 +215,19 @@ pub(super) fn event_controls(
                 "zoom audio events · cmd+plus",
                 ("audio-event-zoom-in", 0),
             )
+            .rounded(px(2.))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.event_zoom(true);
                 cx.notify();
             })),
         )
-        .child(view.zoom_fit_button(zoom_fit::Target::Audio, false, cx))
-        .child(view.zoom_fit_button(zoom_fit::Target::Audio, true, cx))
+        .child(
+            view.zoom_fit_button(zoom_fit::Target::Audio, false, cx)
+                .rounded(px(2.)),
+        )
+        .child(
+            view.zoom_fit_button(zoom_fit::Target::Audio, true, cx)
+                .rounded(px(2.)),
+        )
 }

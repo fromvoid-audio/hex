@@ -358,6 +358,38 @@ pub(super) fn audio_detail_fixture(
 }
 
 #[gpui::test]
+fn audio_inspector_reflows_around_the_waveform(cx: &mut TestAppContext) {
+    let (handle, _, _, _) = audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    for (width, wide) in [(1600., true), (880., false), (1600., true)] {
+        visual.simulate_resize(gpui::size(px(width), px(800.)));
+        visual.run_until_parked();
+        let sidebar = visual.debug_bounds("arrangement-audio-controls").unwrap();
+        let title = visual.debug_bounds("audio-clip-title").unwrap();
+        let toolbar = visual.debug_bounds("audio-editor-toolbar").unwrap();
+        let gain = visual.debug_bounds("audio-clip-gain").unwrap();
+        let position = visual.debug_bounds("audio-clip-position").unwrap();
+        let end = visual.debug_bounds("audio-clip-sourceend").unwrap();
+        assert!(
+            end.right() <= sidebar.right() && end.bottom() <= sidebar.bottom(),
+            "source out {end:?} outside {sidebar:?}"
+        );
+        assert!(position.size.width >= px(120.), "timing value {position:?}");
+        assert_eq!(title.center().y, toolbar.center().y);
+        assert!(toolbar.left() >= sidebar.right());
+        if wide {
+            assert!(position.left() > gain.right());
+            let grid = visual.debug_bounds("audio-event-grid").unwrap();
+            let fit = visual.debug_bounds("audio-zoom-fit").unwrap();
+            assert!(grid.left() > toolbar.center().x && fit.right() <= toolbar.right());
+        } else {
+            assert!(position.top() >= gain.bottom());
+            assert!(toolbar.size.width > sidebar.size.width);
+        }
+    }
+}
+
+#[gpui::test]
 fn selected_arrangement_audio_shows_left_controls_ruler_and_stereo_waveform(
     cx: &mut TestAppContext,
 ) {

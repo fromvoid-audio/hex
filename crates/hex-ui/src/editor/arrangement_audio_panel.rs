@@ -143,161 +143,183 @@ pub(super) fn view(
         )))
         .debug_selector(|| "arrangement-audio-clip-view".into());
 
-    let mut header = div()
+    // Reserve room for the waveform and its scrollable toolbar even with the browser open.
+    const SAMPLE_WIDTH: f32 = 218.;
+    const TIMING_WIDTH: f32 = 164.;
+    const WAVEFORM_WIDTH: f32 = 558.;
+    let wide = !grouped_audio
+        && view.workspace_body_width(render_window) >= SAMPLE_WIDTH + TIMING_WIDTH + WAVEFORM_WIDTH;
+    let border = rgb(active_theme.color(theme::PaletteRole::Border));
+    let fill = theme::clip_activity_fill(active_theme, identity, clip.flavor(), false, active);
+    let title_bar = div()
+        .h(px(28.))
         .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .px(px(6.0))
-        .py(px(3.0))
-        .border_b_1()
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )))
-        .child(
-            div()
-                .h(px(15.0))
-                .flex_shrink_0()
-                .truncate()
-                .text_xs()
-                .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
-                .child(theme::text(title)),
-        );
-    let mut header_toggles = div()
         .flex()
         .items_center()
-        .gap(px(4.0))
-        .flex_shrink_0()
-        .child(controls::toggle(view, window, true, cx));
-    if !grouped_audio {
-        header_toggles = header_toggles.child(controls::toggle(view, window, false, cx));
-    }
-    header = header.child(header_toggles);
+        .gap(px(8.))
+        .px(px(8.))
+        .bg(rgb(fill))
+        .text_color(rgb(theme::clip_activity_text(active_theme, fill, active)))
+        .text_xs()
+        .debug_selector(|| "audio-clip-title".into())
+        .child(
+            div()
+                .id("audio-clip-name")
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .child(theme::text(&title))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| super::waveform::ClipTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        name: title.clone(),
+                    })
+                    .into()
+                }),
+        )
+        .when(wide, |bar| {
+            bar.child(div().flex_shrink_0().child(theme::text(format!(
+                "{} khz",
+                f64::from(asset.source_sample_rate()) / 1000.
+            ))))
+        });
 
-    let mut body = div()
-        .id("arrangement-audio-controls-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
+    let heading = |label, toggle: Div| {
+        div()
+            .flex()
+            .items_center()
+            .h_full()
+            .px(px(6.))
+            .gap(px(10.))
+            .child(super::clip_chrome::label(active_theme, label))
+            .child(toggle)
+    };
+    let warp = controls::toggle(view, window, true, cx);
+    let loop_toggle = (!grouped_audio).then(|| controls::toggle(view, window, false, cx));
+    let switches = div()
         .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .px(px(6.0))
-        .py(px(3.0));
+        .items_center()
+        .flex_shrink_0()
+        .h(px(26.))
+        .border_b_1()
+        .border_color(border);
+    let switches = match loop_toggle {
+        Some(loop_toggle) if wide => switches
+            .child(
+                heading("sample", warp)
+                    .flex_1()
+                    .border_r_1()
+                    .border_color(border),
+            )
+            .child(heading("timing", loop_toggle).w(px(TIMING_WIDTH))),
+        other => switches.px(px(6.)).gap(px(4.)).child(warp).children(other),
+    };
 
-    if !grouped_audio {
-        let pitch = controls::number(view, window, Field::Pitch, "pitch", cx);
-        let levels = div()
-            .flex_1()
+    let column = || div().flex().flex_col().flex_shrink_0().gap(px(4.));
+    let scroll = |id: &'static str| {
+        div()
+            .id(id)
+            .min_h_0()
             .min_w_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(3.))
+            .px(px(6.))
+            .py(px(3.))
+    };
+    let rule = || div().h(px(1.)).flex_shrink_0().bg(border);
+    let mut sample = column();
+    if !grouped_audio {
+        let pitch = controls::number(view, window, Field::Pitch, "pitch", false, cx);
+        let gain = controls::number(view, window, Field::Gain, "gain", false, cx);
+        let levels = column()
+            .flex_1()
+            .min_w_0()
             .child(super::musical_audio_controls::sample_bpm::field(
                 view, clip_id, cx,
             ))
-            .child(controls::number(view, window, Field::Gain, "gain", cx));
-        body = body
-            .children(super::musical_audio_controls::warp_header(
-                view, clip_id, cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .flex_shrink_0()
-                    .child(pitch)
-                    .child(levels),
-            );
+            .child(gain);
+        if let Some(warp) = super::musical_audio_controls::warp_header(view, clip_id, cx) {
+            sample = sample.child(warp).child(rule());
+        }
+        sample = sample.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .flex_shrink_0()
+                .child(pitch)
+                .child(levels),
+        );
+    }
+    let mut timing_field = |field, label| controls::number(view, window, field, label, wide, cx);
+    let mut timing = column()
+        .gap(px(0.))
+        .child(timing_field(Field::Position, "position"))
+        .child(timing_field(Field::Length, "length"));
+    if grouped_audio {
+        timing = timing.child(timing_field(Field::Gain, "gain"));
+    } else {
+        timing = timing
+            .child(rule().my(px(1.)))
+            .child(timing_field(Field::SourceStart, "source in"))
+            .child(timing_field(Field::PlayStart, "play from"))
+            .child(timing_field(Field::SourceEnd, "source out"));
     }
 
-    let section = || {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .flex_shrink_0()
-            .pt(px(4.))
-            .border_t_1()
-            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
-    };
-    let mut placement = section()
-        .child(controls::number(
-            view,
-            window,
-            Field::Position,
-            "position",
-            cx,
-        ))
-        .child(controls::number(view, window, Field::Length, "length", cx));
-    if grouped_audio {
-        placement = placement.child(controls::number(view, window, Field::Gain, "gain", cx));
-    }
-    body = body.child(placement);
+    let mut body = scroll("arrangement-audio-controls-scroll").flex_1();
     if !grouped_audio {
-        body = body.child(
-            section()
-                .child(controls::number(
-                    view,
-                    window,
-                    Field::SourceStart,
-                    "source in",
-                    cx,
-                ))
-                .child(controls::number(
-                    view,
-                    window,
-                    Field::PlayStart,
-                    "play from",
-                    cx,
-                ))
-                .child(controls::number(
-                    view,
-                    window,
-                    Field::SourceEnd,
-                    "source out",
-                    cx,
-                )),
-        );
-        body = body.child(
-            div()
-                .pt(px(5.0))
-                .border_t_1()
-                .border_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Border,
-                )))
-                .flex_shrink_0()
+        body = body.child(sample).child(rule());
+    }
+    let timing_column = if wide {
+        body = body.border_r_1().border_color(border);
+        Some(
+            scroll("audio-timing-scroll")
+                .flex_none()
+                .w(px(TIMING_WIDTH))
+                .child(timing),
+        )
+    } else {
+        body = body.child(timing);
+        None
+    };
+    if !grouped_audio {
+        body =
+            body.when(!wide, |body| body.child(rule()))
                 .child(super::musical_audio_controls::view(
                     view,
                     clip_id,
                     clip_detail_state,
                     cx,
-                )),
-        );
+                ));
     }
-
     let controls = div()
         .id("arrangement-audio-controls")
-        .w(px(218.0))
+        .w(px(if wide {
+            SAMPLE_WIDTH + TIMING_WIDTH
+        } else {
+            SAMPLE_WIDTH
+        }))
         .flex_shrink_0()
         .flex()
         .flex_col()
         .h_full()
         .border_r_1()
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )))
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Raised,
-        )))
+        .border_color(border)
+        .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
         .debug_selector(|| "arrangement-audio-controls".into())
-        .child(header)
-        .child(body);
+        .child(title_bar)
+        .child(switches)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(body)
+                .children(timing_column),
+        );
     let panel = source_view::waveform_panel(
         view,
         render_window,
