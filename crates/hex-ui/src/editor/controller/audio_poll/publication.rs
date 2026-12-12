@@ -20,13 +20,32 @@ impl EditorView {
         {
             return;
         }
-        let existing_context = self
-            .audio_pub
-            .pending_publication_observation
-            .as_ref()
-            .map(|pending| pending.context);
-        if !publication_observation_replaces(existing_context, context) {
-            return;
+        if let Some(pending) = &self.audio_pub.pending_publication_observation {
+            use crate::EditorPublicationState::ResidentSubmitted;
+
+            // A rejected insert can propose an editor revision that never commits.
+            // Within one output and project, resident submissions follow audio
+            // revision order even when Stop restores the earlier, still-current document.
+            let replaces = match (&pending.state, &state) {
+                (
+                    ResidentSubmitted {
+                        audio_revision: previous,
+                        ..
+                    },
+                    ResidentSubmitted {
+                        audio_revision: next,
+                        ..
+                    },
+                ) if pending.output_identity == output_identity
+                    && pending.context.project_generation == context.project_generation =>
+                {
+                    next >= previous
+                }
+                _ => publication_observation_replaces(Some(pending.context), context),
+            };
+            if !replaces {
+                return;
+            }
         }
         self.audio_pub.pending_publication_observation =
             Some(PendingEditorPublicationObservation {
