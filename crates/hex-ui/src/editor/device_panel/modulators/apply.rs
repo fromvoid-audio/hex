@@ -336,20 +336,7 @@ pub(in crate::editor) fn apply(
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::Map(source, target, depth) => {
-            let destination = mapping_destination(project, device, source, target, None)?;
-            routes.push(DeviceModulationRoute {
-                id: ModulationRouteId::new(project.next_identity())?,
-                source: source.source,
-                output: source.output,
-                destination,
-                amount: ModulationAmount::new(depth)?,
-                range: if is_pressure_source(&sources, source.source) {
-                    unipolar_range()?
-                } else {
-                    ModulationRange::default()
-                },
-                enabled: true,
-            });
+            routes.push(mapping_route(project, device, source, target, depth)?);
         }
         Edit::Remap(route_id, target) => {
             let route = find_route(&mut routes, route_id)?;
@@ -388,6 +375,29 @@ pub(in crate::editor) fn apply(
         sources.into_boxed_slice().into_vec(),
         routes.into_boxed_slice().into_vec(),
     )
+}
+
+pub(super) fn mapping_route(
+    project: &hex_project::Project,
+    device: &Device,
+    source: MappingOutput,
+    target: MappingTarget,
+    depth: f32,
+) -> Result<DeviceModulationRoute, Invalid> {
+    let destination = mapping_destination(project, device, source, target, None)?;
+    Ok(DeviceModulationRoute {
+        id: ModulationRouteId::new(project.next_identity())?,
+        source: source.source,
+        output: source.output,
+        destination,
+        amount: ModulationAmount::new(depth)?,
+        range: if is_pressure_source(device.modulation().sources(), source.source) {
+            unipolar_range()?
+        } else {
+            ModulationRange::default()
+        },
+        enabled: true,
+    })
 }
 
 fn mapping_destination(

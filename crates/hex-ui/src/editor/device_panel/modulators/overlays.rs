@@ -7,6 +7,34 @@ pub(in crate::editor) fn target_overlay(
     device: DeviceId,
     target: &NativeDeviceParameterView,
 ) -> Option<AnyElement> {
+    let mapping = native_mapping_overlay(view, cx, device, target);
+    let feedback = modulation_feedback_overlay(cx, view, device, target);
+    combine_overlays(mapping, feedback)
+}
+
+fn combine_overlays(
+    mapping: Option<AnyElement>,
+    feedback: Option<AnyElement>,
+) -> Option<AnyElement> {
+    match (mapping, feedback) {
+        (Some(mapping), Some(feedback)) => Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(feedback)
+                .child(mapping)
+                .into_any_element(),
+        ),
+        (mapping, feedback) => mapping.or(feedback),
+    }
+}
+
+fn native_mapping_overlay(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    target: &NativeDeviceParameterView,
+) -> Option<AnyElement> {
     let (_, source) = view
         .device_panel
         .mapping_source
@@ -67,30 +95,8 @@ pub(in crate::editor) fn vst3_target_overlay(
 ) -> Option<AnyElement> {
     let mapping = vst3_mapping_overlay(view, cx, device, row, control);
     let target = DeviceAutomationTarget::Vst3 { parameter: row.id };
-    let bank = view.state.as_ref()?.project.device(device)?.modulation();
-    let source = bank.routes().iter().find_map(|route| {
-        if !route.enabled || !matches!(route.destination, ModulationDestination::Device { target: t, .. } if t == target) {
-            return None;
-        }
-        bank.sources().iter().find(|source| source.enabled && source.id == route.source)
-    });
-    let Some(source) = source else { return mapping };
-    let color = theme::element_colors(&*cx, source.color).accent;
-    let live = live::indicator(
-        view,
-        cx,
-        device,
-        live::Signal::Target(target, row.normalized as f32),
-        color,
-    );
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .child(live)
-            .children(mapping)
-            .into_any_element(),
-    )
+    let feedback = target_feedback(view, cx, device, target, row.normalized as f32, None);
+    combine_overlays(mapping, feedback)
 }
 
 fn vst3_mapping_overlay(
@@ -215,19 +221,6 @@ pub(super) fn display_route(
     route
 }
 
-/// Effective-value modulation summary for one device parameter.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct EffectiveParameterModulation {
-    /// Net signed normalized delta contributed by enabled static sources (macros/buttons).
-    pub(super) static_delta: f32,
-    /// Total authored modulation span from enabled dynamic sources (LFO, envelope, etc.).
-    pub(super) dynamic_span: f32,
-    /// Accent color of the first enabled modulating source targeting this parameter.
-    pub(super) accent_color: u32,
-    /// Count of enabled routes from enabled sources targeting this parameter.
-    pub(super) active_routes: usize,
-}
-
 pub(super) fn static_source_output(source: &Modulator, output: ModulationOutputId) -> Option<f32> {
     match source.state.type_id() {
         manual::TYPE_ID if output == ModulationOutputId::MAIN => {
@@ -278,132 +271,157 @@ pub(super) fn route_contribution(sample: f32, route: &DeviceModulationRoute) -> 
     (f64::from(sample) * scale + offset) as f32
 }
 
-/// Evaluate canonical effective modulation feedback for a native parameter target
-/// using the exact range-contribution law shared with `hex-lattice`.
-pub(super) fn effective_parameter_modulation(
-    theme: impl theme::ThemeSource,
-    bank: &DeviceModulation,
-    parameter: ParameterId,
-    preview: Option<(ModulationRouteId, ModulationAmount)>,
-) -> Option<EffectiveParameterModulation> {
-    let active_theme = theme.active_theme();
-    let mut static_delta = 0.0_f64;
-    let mut dynamic_span = 0.0_f64;
-    let mut accent_color = None;
-    let mut active_routes = 0usize;
+/// Signed limits in engine-normalized space. Keep the two endpoints separate
+/// until all routes have been added, then clip to the parameter domain.
+#[derive(Debug, PartialEq)]
+pub(super) struct Reach {
+    pub(super) low: f32,
+    pub(super) high: f32,
+    pub(super) static_delta: f32,
+    pub(super) color: u32,
+}
 
-    for route in bank.routes() {
-        if !route.enabled {
+pub(super) fn reach(
+    theme: theme::ActiveTheme,
+    bank: &DeviceModulation,
+    target: DeviceAutomationTarget,
+    preview: Option<(ModulationRouteId, ModulationAmount)>,
+    added: Option<DeviceModulationRoute>,
+    selected: Option<MappingOutput>,
+) -> Option<Reach> {
+    let mut low = 0.0;
+    let mut high = 0.0;
+    let mut static_delta = 0.0;
+    let mut color = None;
+    // While assigning, isolate that output's reach. Outside mapping mode
+    // show the combined envelope. The live dot always tracks the whole sum.
+    let mut focused = None;
+    for route in bank.routes().iter().chain(added.iter()) {
+        if !route.enabled
+            || !matches!(route.destination, ModulationDestination::Device {target: t, ..} if t == target)
+        {
             continue;
         }
-        let matches_target = matches!(
-            route.destination,
-            ModulationDestination::Device {
-                target: DeviceAutomationTarget::Parameter(id),
-                ..
-            } if id == parameter
-        );
-        if !matches_target {
-            continue;
-        }
-        let Some(source) = bank.sources().iter().find(|slot| slot.id == route.source) else {
+        let Some(source) = bank
+            .sources()
+            .iter()
+            .find(|s| s.enabled && s.id == route.source)
+        else {
             continue;
         };
-        if !source.enabled {
-            continue;
-        }
-        active_routes += 1;
-        if accent_color.is_none() {
-            accent_color = Some(theme::element_colors(active_theme, source.color).accent);
-        }
         let route = display_route(*route, preview);
-        if let Some(delta) = route_static_contribution(source, &route) {
-            static_delta += f64::from(delta);
-        } else {
-            dynamic_span += f64::from(route.amount.get().abs());
+        let accent = theme::element_colors(theme, source.color).accent;
+        color.get_or_insert(accent);
+        let unipolar = matches!(
+            source.state.type_id(),
+            manual::TYPE_ID
+                | macro_four::TYPE_ID
+                | manual_button::TYPE_ID
+                | buttons::TYPE_ID
+                | adsr::TYPE_ID
+                | ahd_release::TYPE_ID
+                | ramp::TYPE_ID
+                | follower::TYPE_ID
+        ) || (source.state.type_id() == note_counter::TYPE_ID
+            && note_counter::Settings::decode(&source.state)
+                .is_ok_and(|settings| !settings.bipolar));
+        let a = route_contribution(if unipolar { 0.0 } else { -1.0 }, &route);
+        let b = route_contribution(1.0, &route);
+        if selected.is_some_and(|s| s.owns(&route)) {
+            focused = Some((a.min(b), a.max(b), accent));
         }
+        low += a.min(b);
+        high += a.max(b);
+        static_delta += route_static_contribution(source, &route).unwrap_or_default();
     }
-
-    if active_routes == 0 {
-        return None;
-    }
-    Some(EffectiveParameterModulation {
-        static_delta: static_delta.clamp(-1.0, 1.0) as f32,
-        dynamic_span: dynamic_span.clamp(0.0, 1.0) as f32,
-        accent_color: accent_color
-            .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary)),
-        active_routes,
+    let (low, high, color) = focused.unwrap_or((low, high, color?));
+    Some(Reach {
+        low,
+        high,
+        static_delta,
+        color,
     })
 }
 
-/// Non-interactive effective-value modulation indicator painted on mapped parameters.
-pub(in crate::editor) fn modulation_feedback_overlay(
+fn modulation_feedback_overlay(
     cx: &mut Context<EditorView>,
     view: &EditorView,
     device: DeviceId,
     parameter: &NativeDeviceParameterView,
 ) -> Option<AnyElement> {
-    let active_theme = theme::ActiveTheme::get(cx);
-    if !parameter.enabled
-        || !parameter
-            .semantics
-            .is_some_and(|semantics| semantics.modulation == ParameterModulation::SampleRate)
+    let semantics = parameter.semantics?;
+    if !parameter.enabled || semantics.modulation != ParameterModulation::SampleRate {
+        return None;
+    }
+    if view
+        .state
+        .as_ref()?
+        .project
+        .device(device)?
+        .modulation()
+        .is_empty()
     {
         return None;
     }
-    let state = view.state.as_ref()?;
-    let bank = state.project.device(device)?.modulation();
-    let effective = effective_parameter_modulation(
-        active_theme,
-        bank,
-        parameter.descriptor.id,
-        target_drag::preview(view, device),
-    )?;
-    let selector = format!(
-        "param-mod-effective-{}-{}-{}",
-        device.value(),
-        parameter.descriptor.id.value(),
-        depth_text(effective.static_delta)
-    );
-    let fill = if effective.static_delta.abs() > 1e-4 {
-        effective.static_delta.abs().clamp(0.15, 1.0)
-    } else {
-        effective.dynamic_span.clamp(0.15, 1.0)
-    };
-    let base = parameter
-        .semantics?
+    let base = semantics
         .normalization
         .normalize(parameter.descriptor, parameter.value)
         .ok()?;
-    let live = live::indicator(
+    target_feedback(
         view,
         cx,
         device,
-        live::Signal::Target(
-            DeviceAutomationTarget::Parameter(parameter.descriptor.id),
-            base,
-        ),
-        effective.accent_color,
+        DeviceAutomationTarget::Parameter(parameter.descriptor.id),
+        base,
+        Some(parameter),
+    )
+}
+
+fn target_feedback(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+    base: f32,
+    parameter: Option<&NativeDeviceParameterView>,
+) -> Option<AnyElement> {
+    let bank = view.state.as_ref()?.project.device(device)?.modulation();
+    let added = target_drag::new_route(view, device, target);
+    let selected = view
+        .device_panel
+        .mapping_source
+        .filter(|(id, _)| *id == device)
+        .map(|(_, source)| source);
+    let range = reach(
+        theme::ActiveTheme::get(cx),
+        bank,
+        target,
+        target_drag::preview(view, device),
+        added,
+        selected,
+    )?;
+    let selector = parameter.map(|row| {
+        format!(
+            "param-mod-effective-{}-{}-{}",
+            device.value(),
+            row.descriptor.id.value(),
+            depth_text(range.static_delta)
+        )
+    });
+    let feedback = live::target_indicator(
+        view,
+        cx,
+        device,
+        live::Signal::Target(target, base, added),
+        range,
+        parameter,
     );
     Some(
         div()
-            .debug_selector(move || selector.clone())
             .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .h(px(2.0))
-            .bg(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Border,
-            )))
-            .child(
-                div()
-                    .h_full()
-                    .w(gpui::relative(fill))
-                    .bg(rgb(effective.accent_color)),
-            )
-            .child(live)
+            .inset_0()
+            .when_some(selector, |el, name| el.debug_selector(move || name.clone()))
+            .child(feedback)
             .into_any_element(),
     )
 }

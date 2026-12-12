@@ -10,7 +10,7 @@ impl gpui::EventEmitter<Tick> for EditorView {}
 pub(super) enum Signal {
     Source(ModulationSourceId),
     Route(DeviceModulationRoute),
-    Target(DeviceAutomationTarget, f32),
+    Target(DeviceAutomationTarget, f32, Option<DeviceModulationRoute>),
 }
 
 impl Signal {
@@ -27,9 +27,9 @@ impl Signal {
         let position = match self {
             Self::Source(id) => 0.5 + 0.5 * read(id, ModulationOutputId::MAIN)?,
             Self::Route(route) => 0.5 + 0.5 * contribution(&route)?,
-            Self::Target(target, base) => {
+            Self::Target(target, base, added) => {
                 let mut sum = f64::from(base);
-                for route in bank.routes().iter().filter(|r| r.enabled && matches!(
+                for route in bank.routes().iter().chain(added.iter()).filter(|r| r.enabled && matches!(
                     r.destination, ModulationDestination::Device { target: t, .. } if t == target
                 )) {
                     if bank.sources().iter().any(|s| s.id == route.source && s.enabled) {
@@ -70,21 +70,145 @@ impl Signal {
     }
 }
 
+struct TargetDisplay {
+    low: f32,
+    high: f32,
+    base: f32,
+    dial: Option<(gpui::Bounds<Pixels>, DialLayout)>,
+    vertical: bool,
+}
+
+impl TargetDisplay {
+    fn render(&self, position: Option<f32>, color: u32, cx: &gpui::App) -> Div {
+        let marker = rgb(theme::color_in(cx, theme::PaletteRole::Text));
+        let base = self.base;
+        let low = self.low;
+        let high = self.high;
+        if let Some((bounds, layout)) = self.dial {
+            let size = f32::from(bounds.size.width);
+            let pan = layout == DialLayout::Pan;
+            let center = gpui::point(px(size / 2.0), px(size / 2.0 + if pan { 1.5 } else { 0.0 }));
+            let radius = size / 2.0 - if pan { 1.0 } else { 3.8 };
+            let polar = move |value: f32| {
+                let angle = layout.angle(value);
+                center + gpui::point(px(radius * angle.cos()), px(radius * angle.sin()))
+            };
+            return div()
+                .absolute()
+                .left(bounds.origin.x)
+                .top(bounds.origin.y)
+                .size(bounds.size.width)
+                .debug_selector(|| "modulation-dial-range".into())
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let arc = |from: f32, to: f32, width, tint, window: &mut Window| {
+                                if from == to {
+                                    return;
+                                }
+                                let mut path = gpui::PathBuilder::stroke(px(width));
+                                path.move_to(bounds.origin + polar(from));
+                                for i in 1..=32 {
+                                    path.line_to(
+                                        bounds.origin + polar(from + (to - from) * i as f32 / 32.0),
+                                    );
+                                }
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, tint);
+                                }
+                            };
+                            arc(
+                                low,
+                                high,
+                                2.5,
+                                gpui::Hsla::from(rgb(color)).opacity(0.55),
+                                window,
+                            );
+                            if let Some(value) = position {
+                                arc(
+                                    base.clamp(low, high),
+                                    value.clamp(low, high),
+                                    2.5,
+                                    rgb(color).into(),
+                                    window,
+                                );
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+                )
+                .children(position.map(|v| {
+                    let point = polar(v);
+                    div()
+                        .absolute()
+                        .debug_selector(|| "modulation-live-marker".into())
+                        .left(point.x - px(2.0))
+                        .top(point.y - px(2.0))
+                        .size(px(4.0))
+                        .rounded_full()
+                        .bg(marker)
+                }));
+        }
+        let vertical = self.vertical;
+        let span = |start: f32, end: f32| {
+            let len = gpui::relative((end - start).abs());
+            let offset = gpui::relative(start.min(end));
+            if vertical {
+                div().absolute().w_full().bottom(offset).h(len)
+            } else {
+                div().absolute().h_full().left(offset).w(len)
+            }
+        };
+        let rail = if vertical {
+            div().absolute().top_0().bottom_0().right_0().w(px(4.0))
+        } else {
+            div().absolute().bottom_0().left_0().right_0().h(px(4.0))
+        };
+        let tick = |v| {
+            span(v, v)
+                .when(vertical, |el| el.h(px(2.0)).mb(px(-1.0)))
+                .when(!vertical, |el| el.w(px(2.0)).ml(px(-1.0)))
+        };
+        rail.overflow_hidden()
+            .bg(rgb(theme::color_in(cx, theme::PaletteRole::Border)))
+            .child(span(low, high).bg(gpui::Hsla::from(rgb(color)).opacity(0.55)))
+            .child(tick(base).bg(gpui::Hsla::from(marker).opacity(0.65)))
+            .when_some(position, |el, v| {
+                el.child(span(base.clamp(low, high), v.clamp(low, high)).bg(rgb(color)))
+                    .child(
+                        tick(v)
+                            .debug_selector(|| "modulation-live-marker".into())
+                            .bg(marker),
+                    )
+            })
+    }
+}
+
 struct Indicator {
+    target: Option<TargetDisplay>,
     position: Option<f32>,
-    origin: f32,
     color: u32,
     _tick: Subscription,
 }
 
 impl Render for Indicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(display) = &self.target {
+            return div().relative().size_full().child(display.render(
+                self.position,
+                self.color,
+                cx,
+            ));
+        }
         let rail = div().relative().size_full();
         let Some(position) = self.position else {
             return rail;
         };
         let color = self.color;
-        let origin = self.origin;
+        let origin = 0.5_f32;
         rail.bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
             .child(
                 div()
@@ -114,31 +238,102 @@ pub(super) fn indicator(
     signal: Signal,
     color: u32,
 ) -> AnyElement {
-    let editor = cx.entity();
-    let position = signal.sample(view, device);
-    let indicator = cx.new(|cx: &mut Context<Indicator>| Indicator {
-        position,
-        origin: match signal {
-            Signal::Target(_, base) => base,
-            _ => 0.5,
-        },
-        color,
-        _tick: cx.subscribe(&editor, move |this, editor, _: &Tick, cx| {
-            let next = signal.sample(editor.read(cx), device);
-            if this.position != next {
-                this.position = next;
-                cx.notify();
-            }
-        }),
-    });
+    let indicator = subscribe(view, cx, device, signal, color, None, |value, _| value);
     div()
         .absolute()
         .bottom_0()
         .left_0()
         .right_0()
         .h(px(3.0))
-        .child(view.device_overlay_slot_or_inline(indicator))
+        .child(indicator)
         .into_any_element()
+}
+
+pub(super) fn target_indicator(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    signal: Signal,
+    range: Reach,
+    parameter: Option<&NativeDeviceParameterView>,
+) -> AnyElement {
+    let Signal::Target(_, base, _) = signal else {
+        return div().into_any_element();
+    };
+    let binding = parameter.and_then(|row| {
+        let key = ParameterKey {
+            device,
+            parameter: row.descriptor.id,
+        };
+        let ParameterControl::Float { entity, .. } = view.device_panel.controls.get(&key)? else {
+            return None;
+        };
+        Some((entity.clone(), row.descriptor, row.semantics?.normalization))
+    });
+    let dial = binding
+        .as_ref()
+        .and_then(|(entity, ..)| entity.read(cx).device_dial());
+    let vertical = binding
+        .as_ref()
+        .is_some_and(|(entity, ..)| entity.read(cx).is_vertical());
+    // Modulation is summed in engine units. A dB knob, for example, has a
+    // different scale and must project the result through its own display law.
+    let project = move |n: f32, cx: &gpui::App| {
+        let Some((entity, descriptor, law)) = &binding else {
+            return n;
+        };
+        let Ok(ParameterValue::Float(value)) = law.denormalize(*descriptor, n) else {
+            return n;
+        };
+        entity
+            .read(cx)
+            .display_position(f64::from(value))
+            .unwrap_or(n)
+    };
+    let display = TargetDisplay {
+        low: project((base + range.low).clamp(0.0, 1.0), cx),
+        high: project((base + range.high).clamp(0.0, 1.0), cx),
+        base: project(base, cx),
+        dial,
+        vertical,
+    };
+    subscribe(
+        view,
+        cx,
+        device,
+        signal,
+        range.color,
+        Some(display),
+        project,
+    )
+}
+
+fn subscribe(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    signal: Signal,
+    color: u32,
+    target: Option<TargetDisplay>,
+    project: impl Fn(f32, &gpui::App) -> f32 + 'static,
+) -> AnyElement {
+    let editor = cx.entity();
+    let position = signal.sample(view, device).map(|p| project(p, cx));
+    let indicator = cx.new(|cx: &mut Context<Indicator>| Indicator {
+        position,
+        target,
+        color,
+        _tick: cx.subscribe(&editor, move |this, editor, _: &Tick, cx| {
+            let next = signal
+                .sample(editor.read(cx), device)
+                .map(|p| project(p, cx));
+            if this.position != next {
+                this.position = next;
+                cx.notify();
+            }
+        }),
+    });
+    view.device_overlay_slot_or_inline(indicator)
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -220,11 +415,15 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
     let position = |visual: &mut gpui::VisualTestContext| {
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear());
-        visual
+        let marker = visual
             .debug_bounds("modulation-live-marker")
             .expect("mapped gain indicator")
-            .center()
-            .x
+            .center();
+        let dial = visual
+            .debug_bounds("modulation-dial-range")
+            .expect("gain range");
+        assert!(dial.contains(&marker));
+        marker
     };
     let mut marker = || {
         for _ in 0..4 {

@@ -358,6 +358,10 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
     visual.simulate_mouse_move(down, Some(MouseButton::Left), modifiers);
     visual.run_until_parked();
     let preview = visual.debug_bounds(negative_depth).unwrap();
+    let arc = visual
+        .debug_bounds("modulation-dial-range")
+        .expect("range during first drag");
+    assert!(bounds.contains(&arc.center()));
     assert!(editor.read_with(cx, |view, _| bank(view).routes().is_empty()));
 
     visual.simulate_mouse_up(down, MouseButton::Left, modifiers);
@@ -366,6 +370,7 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
         editor.update(cx, |_, cx| cx.notify());
         visual.run_until_parked();
         assert_eq!(visual.debug_bounds(negative_depth), Some(preview));
+        assert_eq!(visual.debug_bounds("modulation-dial-range"), Some(arc));
         editor.read_with(cx, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().revision, revision);
             assert!(bank(view).routes().is_empty());
@@ -377,6 +382,7 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
     visual.run_until_parked();
     let first = editor.read_with(cx, |view, _| bank(view).routes()[0]);
     assert_eq!(first.amount.get(), -0.3);
+    assert_eq!(visual.debug_bounds("modulation-dial-range"), Some(arc));
     assert_eq!(visual.debug_bounds(negative_depth), Some(preview));
 
     let start = visual.debug_bounds(target).unwrap().center();

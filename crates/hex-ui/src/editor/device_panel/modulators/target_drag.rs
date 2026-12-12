@@ -13,7 +13,9 @@ use gpui::{
     Context, CursorStyle, Div, FocusHandle, InteractiveElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Stateful, Styled, Window, canvas,
 };
-use hex_project::{DeviceId, DeviceModulation, DeviceModulationRoute, ModulationRouteId};
+use hex_project::{
+    DeviceAutomationTarget, DeviceId, DeviceModulation, DeviceModulationRoute, ModulationRouteId,
+};
 use hex_session::service::{Event, Request};
 
 const CURSOR: CursorStyle = CursorStyle::ResizeUpDown;
@@ -167,6 +169,49 @@ pub(super) fn preview(
         (depth.route?, depth.amount)
     };
     Some((route, ModulationAmount::new(amount).ok()?))
+}
+
+/// A first assignment has no route ID in the audible bank yet. Use the same
+/// authoring rules as release, then the exact bank held by the pending receipt.
+pub(super) fn new_route(
+    view: &EditorView,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+) -> Option<DeviceModulationRoute> {
+    let state = &view.device_panel.modulation_target_drag;
+    let matches = |t: Target| {
+        t.device == device
+            && match t.mapping {
+                MappingTarget::Device(id) => target == DeviceAutomationTarget::Parameter(id),
+                MappingTarget::Vst3(row) => {
+                    target
+                        == DeviceAutomationTarget::Vst3 {
+                            parameter: row.parameter,
+                        }
+                }
+                _ => false,
+            }
+    };
+    if let Some(g) = &state.gesture {
+        let t = g.origin.target;
+        if g.route.is_some() || !g.dragged || !matches(t) || !g.origin.current(view) {
+            return None;
+        }
+        let project = &view.state.as_ref()?.project;
+        return super::mapping_route(
+            project,
+            project.device(device)?,
+            t.source,
+            t.mapping,
+            g.depth,
+        )
+        .ok();
+    }
+    let pending = state.pending.as_ref()?;
+    if pending.depth.route.is_some() || !pending.depth.current(view) || !matches(pending.target?) {
+        return None;
+    }
+    pending.bank.routes().last().copied()
 }
 
 pub(super) fn field_event(

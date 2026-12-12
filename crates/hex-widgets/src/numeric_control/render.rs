@@ -5,7 +5,42 @@ use self::elements::{GestureCaptureElement, SliderPresentation, filled_slider, v
 pub(super) use self::elements::{ValueFieldPresentation, value_field_sized};
 use super::*;
 
+const COMPACT_SIZE: f32 = 26.0;
+const COMPACT_LABEL: f32 = 10.0;
+const COMPACT_GAP: f32 = 1.0;
+const MICRO_LEFT: f32 = 2.0;
+const MICRO_TOP: f32 = 12.0;
+
 impl NumericControl {
+    /// Project a parameter value onto the same scale used by the painted control.
+    pub fn display_position(&self, value: f64) -> Option<f32> {
+        self.spec.to_normalized(value).ok().map(|n| n as f32)
+    }
+
+    /// Whether the value increases from bottom to top.
+    pub fn is_vertical(&self) -> bool {
+        matches!(self.kind, NumericControlKind::VerticalSlider)
+    }
+
+    /// Local knob bounds and sweep for passive overlays on device dials.
+    pub fn device_dial(&self) -> Option<(Bounds<Pixels>, DialLayout)> {
+        let (x, y, size) = match self.appearance {
+            NumericControlAppearance::CompactDial => (
+                (COMPACT_DIAL_WIDTH - COMPACT_SIZE) / 2.0,
+                COMPACT_LABEL + COMPACT_GAP,
+                COMPACT_SIZE,
+            ),
+            NumericControlAppearance::MicroDial | NumericControlAppearance::WideMicroDial => {
+                (MICRO_LEFT, MICRO_TOP, crate::MICRO_DIAL_DIAMETER)
+            }
+            _ => return None,
+        };
+        Some((
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(size), px(size))),
+            self.dial_layout,
+        ))
+    }
+
     pub(super) fn dial_element(
         &self,
         size: f32,
@@ -197,8 +232,8 @@ impl gpui::Render for NumericControl {
                 .child(
                     self.dial_element(crate::MICRO_DIAL_DIAMETER, dial_value, cx)
                         .absolute()
-                        .top(px(12.0))
-                        .left(px(2.0)),
+                        .top(px(MICRO_TOP))
+                        .left(px(MICRO_LEFT)),
                 )
                 .child(
                     div()
@@ -302,11 +337,11 @@ impl gpui::Render for NumericControl {
                 let (width, height, label_height, label_size, knob_size, value_height, gap) = (
                     COMPACT_DIAL_WIDTH,
                     COMPACT_DIAL_HEIGHT,
-                    10.0,
+                    COMPACT_LABEL,
                     9.0,
-                    26.0,
+                    COMPACT_SIZE,
                     14.0,
-                    1.0,
+                    COMPACT_GAP,
                 );
                 div()
                     .id(self.id.clone())

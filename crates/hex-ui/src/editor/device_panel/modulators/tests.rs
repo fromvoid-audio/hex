@@ -140,21 +140,27 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         .unwrap();
     let active_theme = theme::ActiveTheme::default();
     let bank = editor.project().device(device).unwrap().modulation();
-    let eff = effective_parameter_modulation(active_theme, bank, GAIN, None)
-        .expect("macro effective feedback");
+    let eff = reach(
+        active_theme,
+        bank,
+        DeviceAutomationTarget::Parameter(GAIN),
+        None,
+        None,
+        None,
+    )
+    .expect("macro effective feedback");
     assert!(
         (eff.static_delta - 0.2).abs() < 1e-5,
         "got {}",
         eff.static_delta
     );
-    assert_eq!(eff.dynamic_span, 0.0);
-    assert_eq!(eff.active_routes, 1);
+    assert_eq!((eff.low, eff.high), (0.0, 0.4));
     assert_eq!(
-        eff.accent_color,
+        eff.color,
         theme::element_colors(active_theme, sources[0].color).accent
     );
 
-    // Also map LFO with -0.30 depth => dynamic_span = 0.30, static_delta preserved.
+    // Also map LFO with -0.30 depth => bipolar reach ±0.30, static_delta preserved.
     let mapped_lfo = apply(
         editor.project(),
         device,
@@ -174,15 +180,36 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         ))
         .unwrap();
     let bank = editor.project().device(device).unwrap().modulation();
-    let eff = effective_parameter_modulation(active_theme, bank, GAIN, None)
-        .expect("combined effective feedback");
+    let eff = reach(
+        active_theme,
+        bank,
+        DeviceAutomationTarget::Parameter(GAIN),
+        None,
+        None,
+        None,
+    )
+    .expect("combined effective feedback");
     assert!((eff.static_delta - 0.2).abs() < 1e-5);
-    assert!((eff.dynamic_span - 0.3).abs() < 1e-5);
-    assert_eq!(eff.active_routes, 2);
+    assert_eq!(eff.low, -0.3);
+    assert!((eff.high - 0.7).abs() < 1e-5);
+    let focused = reach(
+        active_theme,
+        bank,
+        DeviceAutomationTarget::Parameter(GAIN),
+        None,
+        None,
+        Some(MappingOutput::main(sources[1].id)),
+    )
+    .unwrap();
+    assert_eq!((focused.low, focused.high), (-0.3, 0.3));
+    assert_eq!(
+        focused.color,
+        theme::element_colors(active_theme, sources[1].color).accent
+    );
 
     // With no new edit, a negative-depth LFO moves the target in the
     // opposite direction. Include the macro, then clamp the combined result.
-    let target = live::Signal::Target(DeviceAutomationTarget::Parameter(GAIN), 0.6);
+    let target = live::Signal::Target(DeviceAutomationTarget::Parameter(GAIN), 0.6, None);
     let at = |lfo| {
         target.position(bank, None, |id, _| {
             if id == sources[0].id { Some(0.5) } else { lfo }
@@ -205,5 +232,15 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
             .unwrap();
     }
     let bank = editor.project().device(device).unwrap().modulation();
-    assert!(effective_parameter_modulation(active_theme, bank, GAIN, None).is_none());
+    assert!(
+        reach(
+            active_theme,
+            bank,
+            DeviceAutomationTarget::Parameter(GAIN),
+            None,
+            None,
+            None
+        )
+        .is_none()
+    );
 }
