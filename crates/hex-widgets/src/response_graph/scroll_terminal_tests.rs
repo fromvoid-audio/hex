@@ -143,7 +143,7 @@ fn fixture(cx: &mut TestAppContext) -> (gpui::AnyWindowHandle, Fixture) {
                 )
                 .unwrap();
                 g.set_editable(true, cx);
-                g.set_scroll_nodes(vec![1], cx).unwrap();
+                g.set_scroll_nodes(vec![1], vec![], cx).unwrap();
                 g
             });
             window.replace_root(cx, |_, cx| Host {

@@ -396,7 +396,7 @@ fn scroll_wheel_is_ignored_while_marquee_capture_is_active(cx: &mut TestAppConte
     let _sub = fixture.visual.update(|_, cx| {
         fixture.graph.update(cx, |graph, cx| {
             graph.set_blank_marquee_enabled(true, cx);
-            graph.set_scroll_nodes(vec![1, 2, 3], cx).unwrap();
+            graph.set_scroll_nodes(vec![1, 2, 3], vec![], cx).unwrap();
         });
         cx.subscribe(
             &fixture.graph,

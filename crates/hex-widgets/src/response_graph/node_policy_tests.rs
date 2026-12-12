@@ -549,7 +549,7 @@ fn scroll_wheel_respects_node_policy_and_set_model_reconciles_active_gestures(
     let ssink = scroll_events.clone();
     let _ssub = cx.update(|cx| {
         graph.update(cx, |g, cx| {
-            g.set_scroll_nodes(vec![1, 2], cx).unwrap();
+            g.set_scroll_nodes(vec![1, 2], vec![], cx).unwrap();
         });
         cx.subscribe(&graph, move |_, event: &ResponseGraphScrollEvent, _| {
             ssink.borrow_mut().push(*event);
