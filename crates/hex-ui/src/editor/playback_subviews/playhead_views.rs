@@ -4,32 +4,26 @@ use super::*;
 /// Isolated Arrangement playhead overlay (`arrangement-playback-layer`).
 pub(in crate::editor) struct ArrangementPlayheadView {
     position: Option<u64>,
-    color: u32,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) render_count: usize,
 }
 
 impl ArrangementPlayheadView {
-    pub(super) fn new(
-        slots: Rc<RefCell<PlaybackOverlaySlots>>,
-        theme: impl theme::ThemeSource,
-    ) -> Self {
+    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
         Self {
             position: None,
-            color: theme::color_in(theme, theme::PaletteRole::Text),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
     }
 
-    pub(super) fn sync(&mut self, position: Option<u64>, color: u32) -> bool {
-        if self.position == position && self.color == color {
+    pub(super) fn sync(&mut self, position: Option<u64>) -> bool {
+        if self.position == position {
             return false;
         }
         self.position = position;
-        self.color = color;
         true
     }
 }
@@ -42,7 +36,6 @@ impl Render for ArrangementPlayheadView {
         }
         let slots = Rc::clone(&self.slots);
         let position = self.position;
-        let color = self.color;
         div()
             .debug_selector(|| "arrangement-playback-layer".into())
             .absolute()
@@ -80,7 +73,7 @@ impl Render for ArrangementPlayheadView {
                             ),
                             size(px(1.0), px(height)),
                         );
-                        window.paint_quad(gpui::fill(bounds, rgb(color)));
+                        window.paint_quad(gpui::fill(bounds, gpui::white()));
                     },
                 )
                 .absolute()
