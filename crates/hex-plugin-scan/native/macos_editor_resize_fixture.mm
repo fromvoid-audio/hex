@@ -89,7 +89,16 @@ static void check_modal_editor_observation() {
         while(!entered.load(std::memory_order_acquire)) std::this_thread::yield();
         observation.notify();
     });
-    const auto result=CFRunLoopRunInMode((CFStringRef)NSModalPanelRunLoopMode,0.5,true);
+    // AppKit may service another source first. Wait for our own reply
+    // within the same half-second budget before proceeding to window tests.
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+    auto result=kCFRunLoopRunTimedOut;
+    while(!answered) {
+        const std::chrono::duration<double> remaining=deadline-std::chrono::steady_clock::now();
+        if(remaining.count()<=0) break;
+        result=CFRunLoopRunInMode((CFStringRef)NSModalPanelRunLoopMode,remaining.count(),true);
+        if(result!=kCFRunLoopRunHandledSource) break;
+    }
     entered.store(true,std::memory_order_release); // Join even if mode entry failed.
     requester.join();
     CFRunLoopObserverInvalidate(enter);
@@ -904,7 +913,14 @@ static void check_plugin_cannot_steal_transport_space() {
 }
 @end
 
-static void check_plugin_popup_elevation() {
+static void assert_above(NSWindow* front,NSWindow* back) {
+    auto* order=[NSWindow windowNumbersWithOptions:0];
+    const auto a=[order indexOfObject:@([front windowNumber])];
+    const auto b=[order indexOfObject:@([back windowNumber])];
+    assert(b!=NSNotFound && a<b);
+}
+
+static void check_plugin_popup_order() {
     class PopupHostView final : public IPlugView {
         std::atomic<uint32> refs{1};
     public:
@@ -954,19 +970,23 @@ static void check_plugin_popup_elevation() {
     assert([panel level]==NSFloatingWindowLevel);
     assert(!has_visible_plugin_popup(panel));
 
-    // 1. Borderless popup created at NSNormalWindowLevel (0) is raised above the floating panel.
+    // A plug-in can reassert its native level on every tracking pass.
+    // The host must keep it clickable without starting an ordering loop.
     auto* normal_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(20,20,160,120)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [normal_popup setLevel:NSNormalWindowLevel];
     [normal_popup orderFrontRegardless];
     assert([normal_popup isVisible] && normal_popup->order_front_calls==0);
     assert(has_visible_plugin_popup(panel));
-    assert(editor.pump(false,[] {}));
-    assert([normal_popup level]==NSPopUpMenuWindowLevel);
-    assert(normal_popup->order_front_calls==1);
+    for(int pass=0;pass<8;++pass) {
+        if([normal_popup level]!=NSNormalWindowLevel) [normal_popup setLevel:NSNormalWindowLevel];
+        assert(editor.pump(false,[] {}));
+    }
+    assert(normal_popup->order_front_calls==0);
+    assert([normal_popup level]==NSNormalWindowLevel);
+    assert_above(normal_popup,panel);
 
-    // 2. Borderless popup created at NSFloatingWindowLevel (3, JUCE always-on-top style)
-    // is elevated to NSPopUpMenuWindowLevel without reordering an already-elevated parent menu.
+    // Nested tracking preserves the plug-in's own submenu stacking.
     auto* submenu_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(180,20,140,90)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [submenu_popup setLevel:NSFloatingWindowLevel];
@@ -975,21 +995,34 @@ static void check_plugin_popup_elevation() {
     // Simulate a nested modal loop polling nextEventMatchingMask:.
     (void)[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
                                 inMode:NSDefaultRunLoopMode dequeue:YES];
-    assert([submenu_popup level]==NSPopUpMenuWindowLevel);
-    assert(submenu_popup->order_front_calls==1);
-    assert(normal_popup->order_front_calls==1);
+    assert([submenu_popup level]==NSFloatingWindowLevel);
+    assert(submenu_popup->order_front_calls==0 && normal_popup->order_front_calls==0);
+    assert_above(submenu_popup,normal_popup);
+    assert_above(normal_popup,panel);
+    [normal_popup orderOut:nil];
+    assert(editor.pump(false,[] {}));
+    assert_above(submenu_popup,panel);
 
-    // 3. Ordering the editor panel front keeps a newly shown popup elevated above it.
+    // Ordering the panel front must not cover an existing menu.
     auto* late_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(40,40,120,80)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [late_popup setLevel:NSFloatingWindowLevel];
     [late_popup orderFrontRegardless];
     [panel orderFront:nil];
-    assert([late_popup level]==NSPopUpMenuWindowLevel);
-    assert(late_popup->order_front_calls==1);
+    assert([late_popup level]==NSFloatingWindowLevel);
+    assert(late_popup->order_front_calls==0);
+    assert_above(late_popup,panel);
+    assert_above(submenu_popup,panel);
+    [late_popup orderOut:nil];
+    [submenu_popup orderOut:nil];
+    assert(editor.pump(false,[] {}));
+    assert([panel level]==NSFloatingWindowLevel);
+    assert(!has_visible_plugin_popup(panel));
 
-    // 4. Titled auxiliary dialogs below the floating panel are raised to panel_level + 1
-    // (above the panel, beneath popup menus), while hidden/tiny/NSSavePanel windows are untouched.
+    // Titled dialogs retain their elevation. Background surfaces, hidden
+    // windows, tiny windows and file pickers do not affect panel ordering.
+    [normal_popup setLevel:NSNormalWindowLevel-1];
+    [normal_popup orderFrontRegardless];
     auto* aux_dialog=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(60,60,260,160)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable
           backing:NSBackingStoreBuffered defer:NO];
@@ -1004,7 +1037,9 @@ static void check_plugin_popup_elevation() {
     [tiny_window orderFrontRegardless];
     auto* save_panel=[NSSavePanel savePanel];
     const auto save_level=[save_panel level];
-    elevate_plugin_popups(panel);
+    sync_editor_window_order(panel);
+    assert([panel level]==NSFloatingWindowLevel);
+    assert([normal_popup level]==NSNormalWindowLevel-1);
     assert([aux_dialog level]==[panel level]+1 && [aux_dialog level]<NSPopUpMenuWindowLevel);
     assert(aux_dialog->order_front_calls==1);
     assert([hidden_popup level]==NSNormalWindowLevel && hidden_popup->order_front_calls==0);
@@ -1014,12 +1049,12 @@ static void check_plugin_popup_elevation() {
     [tiny_window orderOut:nil];[tiny_window release];
     [hidden_popup release];
     [aux_dialog orderOut:nil];[aux_dialog release];
-    [late_popup orderOut:nil];[late_popup release];
-    [submenu_popup orderOut:nil];[submenu_popup release];
+    [late_popup release];
+    [submenu_popup release];
     [normal_popup orderOut:nil];[normal_popup release];
     assert(!has_visible_plugin_popup(panel));
 
-    // 5. Closing the editor detaches editor_panel from HexVSTEditorApplication.
+    // Closing the editor detaches editor_panel from HexVSTEditorApplication.
     assert(editor.close());
     assert(app->editor_panel==nil);
     view->release();
@@ -1044,7 +1079,7 @@ int main() {
         check_printable_keys();
         check_reentrant_keys();
         check_plugin_cannot_steal_transport_space();
-        check_plugin_popup_elevation();
+        check_plugin_popup_order();
         auto* window=[[NSWindow alloc] initWithContentRect:NSMakeRect(40,60,320,240)
             styleMask:style
             backing:NSBackingStoreBuffered defer:NO];
