@@ -589,6 +589,10 @@ impl EditorView {
                 let focal_delete_cancelled = view.cancel_focal_transient();
                 let boundary_cancelled = device_panel::cancel_sampler_boundary(view);
                 let browser_cancelled = view.cancel_active_browser_audio_drag();
+                if view.cancel_held_console_clip_drag() {
+                    cx.stop_active_drag(window);
+                    cx.notify();
+                }
                 view.cancel_tuning_audition();
                 view.cancel_fade_gesture(cx);
                 view.cancel_clip_gain(cx);

@@ -530,6 +530,14 @@ pub enum ClipCommand {
         source: ClipId,
         scene: crate::SceneId,
     },
+    /// Copy the current clip from one Console cell into the Arrangement.
+    CopyConsoleClipToArrangement {
+        source_track: TrackId,
+        scene: crate::SceneId,
+        clip: ClipId,
+        track: TrackId,
+        start: crate::BeatTime,
+    },
     /// Create one normal track and optional scene, then copy through the same
     /// Session law. Editor prepares the whole candidate and commits one history edge.
     CopyArrangementAudioClipToNewSessionTrack {

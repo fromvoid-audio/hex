@@ -116,6 +116,7 @@ mod clip_view;
 mod clip_view_ui_test;
 mod close;
 mod computer_keyboard;
+mod console_clip_drag;
 mod console_columns;
 mod console_drop;
 #[cfg(all(test, feature = "ui-test-support"))]

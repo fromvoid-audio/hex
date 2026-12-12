@@ -250,6 +250,7 @@ pub use return_feeds::{MAX_RETURN_FEEDS, ReturnFeed, ReturnFeedSnapshot};
 pub use routing::{
     MAX_AUTHORED_ROUTES, ROUTING_UNSUPPORTED, RoutingEdge, RoutingOwner, RoutingSignal,
 };
+mod console_to_arrangement;
 mod session;
 mod snapshot;
 mod split_tracks;

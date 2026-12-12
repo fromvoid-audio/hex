@@ -268,3 +268,97 @@ fn console_shift_range_respects_folded_tracks_and_retains_additive_hidden_select
         assert_eq!(v.selected_track_ids(), [group, ids[2], ids[3], ids[4]])
     });
 }
+
+#[gpui::test]
+fn console_midi_clip_drop_to_arrangement_keeps_final_preview_until_ack(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, ClipCommand, SessionCellContent};
+
+    let (mut visual, editor, tracks) = live_tracks(cx, 2, false);
+    let [source_track, target_track] = [tracks[0], tracks[1]];
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(
+                ClipCommand::AddScene {
+                    name: "first".into(),
+                }
+                .into()
+            ))
+        );
+    });
+    receive(&mut visual, &editor);
+    let scene = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.scenes()[0].id()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(
+                ClipCommand::CreateSessionMidiClip {
+                    track: source_track,
+                    scene,
+                    name: "from console".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap(),
+                }
+                .into()
+            ))
+        );
+    });
+    receive(&mut visual, &editor);
+    session(&mut visual, &editor);
+    let position = visual
+        .debug_bounds(Box::leak(
+            format!("console-cell-{}-{}", source_track.value(), scene.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(position, MouseButton::Left, mods);
+    visual.simulate_mouse_move(
+        gpui::point(position.x + gpui::px(10.0), position.y),
+        MouseButton::Left,
+        mods,
+    );
+    visual.run_until_parked();
+    assert!(visual.update(|_, app| app.has_active_drag()));
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    let target = editor.read_with(&visual, |view, _| {
+        assert_eq!(view.mode, EditorMode::Arrangement);
+        let lane = view.painted_track_drop_lane(target_track).unwrap();
+        gpui::point(
+            gpui::px(lane.left + lane.width * 0.3),
+            gpui::px(lane.top + lane.height * 0.5),
+        )
+    });
+    visual.simulate_mouse_move(target, MouseButton::Left, mods);
+    visual.run_until_parked();
+    let preview = visual.debug_bounds("clip-drop-preview").unwrap();
+
+    visual.simulate_mouse_up(target, MouseButton::Left, mods);
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("clip-drop-preview"), Some(preview));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.session_grid.active_clip_drag.is_none());
+        assert!(view.session_grid.pending_clip_drop.is_some());
+    });
+    receive(&mut visual, &editor);
+    assert!(visual.debug_bounds("clip-drop-preview").is_none());
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let Some(SessionCellContent::Midi(source)) = project.session_cell(source_track, scene)
+        else {
+            panic!("source clip");
+        };
+        let placed = &project.track(target_track).unwrap().midi_clips()[0];
+        assert_ne!(placed.id(), source.id());
+        assert_eq!(placed.name(), source.name());
+        assert_eq!(placed.length(), BeatTime::from_quarters(4).unwrap());
+    });
+
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    receive(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.track(target_track).unwrap().midi_clips().is_empty());
+        assert!(project.session_cell(source_track, scene).is_some());
+    });
+}
