@@ -173,7 +173,14 @@ public:
                 const auto type=[event type];
                 if(is_mouse_down(type)) {
                     nonactivating_focus_guard_until.reset();
-                    if([event window]!=nil) activate_for_mouse_down();
+                    NSWindow* target=[event window];
+                    if(target) activate_for_mouse_down();
+                    // An active helper can still have a non-key panel after
+                    // automatic open. Deliver key focus before plug-in monitors
+                    // can start menu tracking, never for a popup or dialog click.
+                    if(target==window && [window isVisible] && ![window isKeyWindow] &&
+                       ![NSApp modalWindow] && ![window attachedSheet])
+                        [window makeKeyWindow];
                 }
                 bool transport_press=false;
                 const bool reserved_space=reserve_space && frame &&

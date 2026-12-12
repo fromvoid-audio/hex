@@ -26,9 +26,20 @@ using namespace hex_instance;
 @public
     NSWindow* fixture_modal;
     int cancelled;
+    NSWindow* click_target;
+    bool panel_key_at_dispatch;
 }
 @end
 @implementation HexFixtureApp
+- (BOOL)isActive { return click_target || [super isActive]; }
+- (void)sendEvent:(NSEvent*)event {
+    if(click_target && [event type]==NSEventTypeLeftMouseDown && [event window]==click_target) {
+        panel_key_at_dispatch=[editor_panel isKeyWindow];
+        click_target=nil;
+        return;
+    }
+    [super sendEvent:event];
+}
 - (NSWindow*)modalWindow { return fixture_modal ?: [super modalWindow]; }
 - (void)stopModalWithCode:(NSModalResponse)response {
     if(!fixture_modal) {
@@ -970,6 +981,22 @@ static void check_plugin_popup_order() {
     assert([panel level]==NSFloatingWindowLevel);
     assert(!has_visible_plugin_popup(panel));
 
+    // A fresh helper can be active while its nonactivating panel is not key.
+    // Observe the click before AppKit monitors or menu tracking can consume it.
+    auto* fixture=static_cast<HexFixtureApp*>(NSApp);
+    auto click=[&](NSWindow* target) {
+        fixture->click_target=target;
+        auto* down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+            location:NSMakePoint(40,40) modifierFlags:0 timestamp:0 windowNumber:[target windowNumber]
+            context:nil eventNumber:1 clickCount:1 pressure:1];
+        [NSApp postEvent:down atStart:YES];
+        assert(editor.pump(false,[] {}));
+        assert(!fixture->click_target);
+        return fixture->panel_key_at_dispatch;
+    };
+    assert(![panel isKeyWindow]);
+    assert(click(panel));
+
     // A plug-in can reassert its native level on every tracking pass.
     // The host must keep it clickable without starting an ordering loop.
     auto* normal_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(20,20,160,120)
@@ -978,6 +1005,8 @@ static void check_plugin_popup_order() {
     [normal_popup orderFrontRegardless];
     assert([normal_popup isVisible] && normal_popup->order_front_calls==0);
     assert(has_visible_plugin_popup(panel));
+    [panel resignKeyWindow];
+    assert(!click(normal_popup)); // A menu click must not re-key its parent.
     for(int pass=0;pass<8;++pass) {
         if([normal_popup level]!=NSNormalWindowLevel) [normal_popup setLevel:NSNormalWindowLevel];
         assert(editor.pump(false,[] {}));
