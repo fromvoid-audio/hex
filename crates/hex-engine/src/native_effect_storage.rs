@@ -125,6 +125,7 @@ pub(crate) fn pair_bytes(
         hex_devices::compressor::CompressorRuntime,
         hex_devices::rattle::RattleRuntime,
         hex_devices::declick::DeclickRuntime,
+        hex_devices::transient_shaper::TransientShaperRuntime,
         hex_devices::eq_three::EqThreeRuntime,
         hex_devices::channel_eq::ChannelEqRuntime,
         hex_devices::redux::ReduxRuntime,
@@ -183,6 +184,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID
         || id == hex_devices::rattle::RATTLE_TYPE_ID
         || id == hex_devices::declick::TYPE_ID
+        || id == hex_devices::transient_shaper::TYPE_ID
         || id == hex_devices::delay::TYPE_ID
         || id == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID
         || id == hex_devices::chorus::CHORUS_TYPE_ID

@@ -221,6 +221,8 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::shifter::SHIFTER_DEFINITION)
     } else if migrated_type == hex_devices::declick::TYPE_ID {
         Ok(&hex_devices::declick::DEFINITION)
+    } else if migrated_type == hex_devices::transient_shaper::TYPE_ID {
+        Ok(&hex_devices::transient_shaper::DEFINITION)
     } else if migrated_type == hex_devices::limiter::TYPE_ID {
         Ok(&hex_devices::limiter::DEFINITION)
     } else if migrated_type == hex_devices::rattle::RATTLE_TYPE_ID {
