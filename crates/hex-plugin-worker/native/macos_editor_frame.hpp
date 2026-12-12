@@ -46,8 +46,9 @@ inline bool is_mouse_down(NSEventType type) {
 
 inline bool is_eligible_plugin_auxiliary_window(NSWindow* candidate,NSWindow* panel) {
     if(!candidate || candidate==panel || ![candidate isVisible]) return false;
-    if([candidate isKindOfClass:[NSSavePanel class]] || [candidate isSheet] ||
-       [candidate parentWindow]!=nil)
+    // A mouse-transparent decoration (such as a menu shadow) cannot take a click.
+    if([candidate ignoresMouseEvents] || [candidate isKindOfClass:[NSSavePanel class]] ||
+       [candidate isSheet] || [candidate parentWindow]!=nil)
         return false;
     const auto frame=[candidate frame];
     return NSWidth(frame)>=2.0 && NSHeight(frame)>=2.0;
@@ -80,8 +81,7 @@ inline void sync_editor_window_order(NSPanel* panel) {
         NSArray<NSWindow*>* snapshot;
         ~ScopeGuard() { [snapshot release];active=false; }
     } guard{syncing_order,windows};
-    NSInteger level=NSFloatingWindowLevel;
-    bool shares_level=false;
+    std::optional<NSInteger> lowest_popup;
     for(NSWindow* other in windows) {
         if(!is_eligible_plugin_auxiliary_window(other,panel)) continue;
         if([other styleMask]&NSWindowStyleMaskTitled) {
@@ -92,14 +92,18 @@ inline void sync_editor_window_order(NSPanel* panel) {
         } else {
             // Background surfaces must never pull the editor behind Hex.
             const NSInteger candidate=[other level];
-            if(candidate>=NSNormalWindowLevel && candidate<=level) {
-                level=candidate;
-                shares_level=true;
-            }
+            if(candidate>=NSNormalWindowLevel && (!lowest_popup || candidate<*lowest_popup))
+                lowest_popup=candidate;
         }
     }
-    if([panel level]!=level) [panel setLevel:level];
-    if(!shares_level) return;
+    // A menu may follow its owner's level. Only yield downward during
+    // tracking, even when the menu rises or a submenu replaces its parent.
+    // Restore floating order once the last interactive popup disappears.
+    const NSInteger current=[panel level];
+    if(lowest_popup && *lowest_popup>current) return;
+    const NSInteger level=lowest_popup.value_or(NSFloatingWindowLevel);
+    if(current!=level) [panel setLevel:level];
+    if(!lowest_popup) return;
 
     // AppKit lists the active space front to back. Only move the panel if
     // it actually covers a menu, just behind the backmost such menu.
