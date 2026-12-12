@@ -2110,3 +2110,137 @@ fn unchanged_page_refresh_returns_false_and_backs_off_until_change(cx: &mut gpui
         );
     });
 }
+
+#[gpui::test]
+fn vst3_refresh_keeps_the_new_gain_preview_and_preserves_the_authored_mix_lane(
+    cx: &mut gpui::TestAppContext,
+) {
+    use hex_project::{
+        AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Created,
+        DeviceAutomationTarget, Editor,
+    };
+    let (project, track, device) = parameter_project();
+    let mut model = Editor::new(project, 8).unwrap();
+    let Created::Device(utility) = model
+        .execute(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("utility")
+    };
+    let mut row = PluginParameterRow {
+        name: "mix".into(),
+        automation_class: Some([2; 16]),
+        ..layout_row(0.25, true, 1)
+    };
+    model
+        .execute(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: row.id },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            }
+            .into(),
+        )
+        .unwrap();
+    let (_, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        model.project().clone(),
+        Arc::default(),
+    );
+    editor.update(cx, |view, cx| {
+        let owner = DevicePanelOwner::Track(track);
+        view.device_panel.owner = Some(owner);
+        view.tracks.automation_view.enabled = true;
+        ensure_panel(view, device, cx);
+        let panel = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get_mut(&device)
+            .unwrap();
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root: 1,
+            instance: device.value(),
+            graph: 3,
+            epoch: 4,
+        };
+        panel.source = Some(binding);
+        panel.descriptor_signature = Some([7; 32]);
+        panel.total = Some(1);
+        panel.result = Some(Arc::new(vec![row.clone()]));
+        panel.last_touched = Some(row.id);
+        let mut query = panel.query;
+        let source = AppliedAudioSource {
+            context: query.context,
+            output_identity: query.output_identity,
+            audio_revision: 1,
+        };
+        assert!(view.remember_touched_vst3(owner, device, &row, cx));
+        let touch = TouchObservation {
+            source,
+            binding,
+            parameter: row.id,
+        };
+        record_native_touch(view, device, touch, 1, None);
+        let gain =
+            DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
+        assert!(view.remember_automation_parameter(utility, gain));
+        let height = view.tracks.automation_view.devices.extra_height(owner);
+        for (page, touched) in [(Some(0), false), (None, false), (Some(0), true)] {
+            if touched {
+                record_native_touch(view, device, touch, 2, None);
+            }
+            query.page_first = page;
+            query.request_id += 1;
+            row.normalized += 0.1;
+            view.device_panel.vst3_parameters.in_flight = Some((query, source));
+            apply_result(
+                view,
+                PluginParameterResult {
+                    query,
+                    source: Some(binding),
+                    descriptor_signature: Some([7; 32]),
+                    total: 1,
+                    rows: Ok(vec![row.clone()]),
+                },
+                query.context.editor_revision,
+                Some(source),
+                cx,
+            );
+            let target = view
+                .tracks
+                .automation_view
+                .devices
+                .main_target_for_test()
+                .unwrap();
+            if touched {
+                assert!(view.test_touched_vst3_lane(owner, device, row.id));
+            } else {
+                assert_eq!((target.device, target.kind), (utility, gain));
+            }
+        }
+        assert!(height > 0.);
+        assert!(view.remember_automation_parameter(utility, DeviceAutomationTarget::HostInputGain));
+        assert!(view.remember_touched_vst3(owner, device, &row, cx));
+        assert!(view.remember_automation_parameter(utility, gain));
+        assert_eq!(
+            view.tracks.automation_view.devices.extra_height(owner),
+            height
+        );
+        assert_eq!(*view.state.as_ref().unwrap().project, *model.project());
+    });
+}

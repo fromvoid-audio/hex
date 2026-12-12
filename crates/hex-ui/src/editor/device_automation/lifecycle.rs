@@ -93,9 +93,14 @@ impl EditorView {
         else {
             return false;
         };
-        let main = &mut self.tracks.automation_view.devices.main;
-        main.retain(|old| old.target.owner != owner);
-        main.push(entry);
+        if self
+            .tracks
+            .automation_view
+            .devices
+            .replace_main(owner, Some(entry))
+        {
+            self.tracks.scroll.remeasure();
+        }
         true
     }
 
@@ -256,7 +261,7 @@ impl EditorView {
         if disposition != Disposition::Waiting
             && let Some(pending) = lanes.pending.take()
             && disposition == Disposition::Terminal
-            && (pending.cut_clipboard.is_some() || pending.select_range.is_some())
+            && (pending.cut_clipboard.is_some() || pending.select_range.is_some() || pending.displaced.is_some())
             // Recovery can report a warning on the same terminal as a committed edit.
             && event.state.revision > pending.revision
             && pending
@@ -269,6 +274,12 @@ impl EditorView {
                     points == pending.points
                 })
         {
+            if let Some(entry) = pending.displaced
+                && lanes.entry(entry.target).is_none()
+            {
+                lanes.extra.push(entry);
+                self.tracks.scroll.remeasure();
+            }
             if let Some(copy) = pending.cut_clipboard {
                 lanes.clipboard = Some(copy);
             }
@@ -372,6 +383,7 @@ impl EditorView {
             receipt: Receipt::new(target.generation),
             select_range: None,
             cut_clipboard: None,
+            displaced: None,
         });
         if !self.enqueue(Request::DeviceAutomation {
             project_generation: target.generation,

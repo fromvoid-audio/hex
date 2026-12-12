@@ -182,11 +182,21 @@ pub(super) struct Pending {
     pub(super) receipt: Receipt,
     pub(super) select_range: Option<RangeSelection>,
     pub(super) cut_clipboard: Option<range_edit::Clipboard>,
+    /// First point still awaiting its receipt when another parameter was clicked.
+    pub(super) displaced: Option<Entry>,
 }
 
 #[derive(Default)]
 pub(in crate::editor) struct Lanes {
     pub(super) main: Vec<Entry>,
+    // A native editor touch may need an asynchronous page before it can
+    // select its lane. A newer explicit selection supersedes that request.
+    pub(super) vst3_focus: Option<(
+        Owner,
+        DeviceId,
+        u32,
+        hex_lattice_contract::ForeignProcessorBinding,
+    )>,
     pub(super) extra: Vec<Entry>,
     pub(super) known: Vec<Entry>,
     pub(super) selected: Option<Selection>,
@@ -338,8 +348,50 @@ impl Lanes {
             * LANE_HEIGHT
     }
 
+    /// The main row follows the latest control. Only authored envelopes need
+    /// a dedicated row when displaced, including recorded touch spans.
+    pub(in crate::editor) fn replace_main(&mut self, owner: Owner, next: Option<Entry>) -> bool {
+        let previous = self.take_main(owner);
+        let target = next.as_ref().map(|entry| entry.target);
+        self.main.extend(next);
+        if previous.as_ref().map(|entry| entry.target) != target || target.is_none() {
+            self.selected = None;
+            self.range = None;
+        }
+        let Some(previous) = previous else {
+            return false;
+        };
+        if Some(previous.target) == target
+            || self
+                .extra
+                .iter()
+                .any(|entry| entry.target == previous.target)
+        {
+            return false;
+        }
+        if previous.end.is_none() {
+            if let Some(pending) = self.pending.as_mut()
+                && pending.target == previous.target
+                && !pending.points.is_empty()
+            {
+                pending.displaced = Some(previous);
+            }
+            return false;
+        }
+        self.extra.push(previous);
+        true
+    }
+
+    fn take_main(&mut self, owner: Owner) -> Option<Entry> {
+        if self.vst3_focus.is_some_and(|focus| focus.0 == owner) {
+            self.vst3_focus = None;
+        }
+        let index = self.main.iter().position(|old| old.target.owner == owner)?;
+        Some(self.main.remove(index))
+    }
+
     pub(in crate::editor) fn clear_main(&mut self, owner: Owner) {
-        self.main.retain(|entry| entry.target.owner != owner);
+        self.take_main(owner);
         self.selected = None;
         self.range = None;
     }

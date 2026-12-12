@@ -317,8 +317,7 @@ impl EditorView {
                 self.tracks.gain_lane.selected = None;
                 let lanes = &mut self.tracks.automation_view.devices;
                 lanes.selected = None;
-                lanes.main.retain(|old| old.target.owner != target.owner);
-                lanes.main.push(entry.clone());
+                lanes.replace_main(target.owner, Some(entry.clone()));
                 if !lanes.known.iter().any(|old| old.target == target) {
                     lanes.known.push(entry.clone());
                 }

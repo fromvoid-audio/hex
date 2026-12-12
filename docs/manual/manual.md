@@ -598,6 +598,8 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 ## editing automation lanes
 
+- click a device parameter to edit it on the main track row. when you switch parameters, a curve with points or recorded moves stays visible in its own lane below. an empty preview is replaced.
+
 - click empty lane space to insert a point; drag points to move (`command` gives free beat placement); drag a marquee rectangle to select multiple points (`shift` adds, `command` toggles); drag any selected point to move the selection together; press `backspace` to delete selected points; press `escape` to cancel a held drag.
 - right-click a supported device parameter and choose **show automation** (main track automation row) or **add new automation lane** (dedicated lane). track, return, and main headers also provide **automatable parameters…**.
 - **show used automation lanes** displays lanes with authored points; **show all automation lanes** restores shown empty lanes and the active parameter preview.

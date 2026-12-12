@@ -173,6 +173,9 @@ pub(super) fn record_native_touch(
     value: Option<PluginParameterValue>,
 ) {
     view.device_panel.vst3_parameters.last_touched_device = Some(device);
+    if let Some(panel) = view.device_panel.vst3_parameters.panels.get(&device) {
+        view.request_vst3_automation_focus(panel.owner, device, touch.parameter, touch.binding);
+    }
     let format_request = view
         .device_panel
         .vst3_parameters

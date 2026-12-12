@@ -672,6 +672,7 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
             receipt: Receipt::new(view.project_generation),
             select_range: None,
             cut_clipboard: None,
+            displaced: None,
         });
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::MoveDevice {
@@ -3581,4 +3582,44 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
             "RightCenter dragged inward should shrink selection end, got {range:?}"
         );
     });
+}
+
+#[gpui::test]
+fn switching_before_first_point_receipt_keeps_the_curve_below_the_new_preview(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
+    let first = DeviceAutomationTarget::HostInputGain;
+    let second = DeviceAutomationTarget::HostOutputGain;
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.automation_view.enabled = true;
+        view.device_panel.owner = Some(owner);
+        assert!(view.remember_automation_parameter(device, first));
+        let target = view
+            .tracks
+            .automation_view
+            .devices
+            .main_target_for_test()
+            .unwrap();
+        view.commit_device_automation(
+            target,
+            vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.5).unwrap(),
+                outgoing: AutomationInterpolation::Linear,
+            }],
+            cx,
+        );
+        assert!(view.tracks.automation_view.devices.pending.is_some());
+        assert!(view.remember_automation_parameter(device, second));
+    });
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let lanes = &view.tracks.automation_view.devices;
+        assert_eq!(lanes.main_target_for_test().unwrap().kind, second);
+        assert_eq!(lanes.extra.len(), 1);
+        assert_eq!(lanes.extra[0].target.kind, first);
+        assert_eq!(lanes.extra[0].end, Some(BeatTime::ZERO));
+    });
+    assert!(plot(&mut visual, device, first).size.height > px(0.0));
 }
