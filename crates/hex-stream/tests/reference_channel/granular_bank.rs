@@ -28,6 +28,15 @@ pub(super) fn admit(sources: Vec<VerifiedGranularSource>) -> GranularWorkerBank 
     )
     .unwrap()
 }
+
+fn assert_returned_sources(sources: &[VerifiedGranularSource], mut expected: [StreamSourceKey; 2]) {
+    expected.sort_unstable();
+    let returned = sources
+        .iter()
+        .map(|source| source.metadata().key())
+        .collect::<Vec<_>>();
+    assert_eq!(returned, expected);
+}
 fn source(mode: WarpMode) -> (Wav, VerifiedGranularSource, Vec<[f32; 2]>) {
     source_at_rate(mode, 48_000)
 }
@@ -338,13 +347,7 @@ fn run_dispatch_preserves_distinct_pcm_and_each_sources_history() {
     join.thread().unpark();
     let exit = join.join().unwrap();
     assert_eq!(exit.reason, GranularWorkerExitReason::Stopped);
-    assert_eq!(
-        exit.sources
-            .iter()
-            .map(|s| s.metadata().key())
-            .collect::<Vec<_>>(),
-        keys
-    );
+    assert_returned_sources(&exit.sources, keys);
     assert!(exit.interrupted.is_none());
 }
 
@@ -438,13 +441,7 @@ fn run_stop_reclaims_active_second_source_and_keeps_the_next_request_queued() {
     release_tx.send(()).unwrap();
     let mut exit = join.join().unwrap();
     assert_eq!(exit.reason, GranularWorkerExitReason::Stopped);
-    assert_eq!(
-        exit.sources
-            .iter()
-            .map(|s| s.metadata().key())
-            .collect::<Vec<_>>(),
-        keys
-    );
+    assert_returned_sources(&exit.sources, keys);
     let active = exit.interrupted.take().unwrap();
     assert_eq!(active.key.source, keys[1]);
     assert_eq!(active.frames.as_ptr() as usize, pointers[0]);
@@ -739,15 +736,7 @@ fn run_control_shutdown_conserves_every_buffer_with_full_queues() {
     assert!(refused.frames.iter().all(|frame| *frame == [4.0; 2]));
     let mut stopped = owner.shutdown_on_control().unwrap();
     assert_eq!(stopped.worker.reason, GranularWorkerExitReason::Stopped);
-    assert_eq!(
-        stopped
-            .worker
-            .sources
-            .iter()
-            .map(|s| s.metadata().key())
-            .collect::<Vec<_>>(),
-        keys
-    );
+    assert_returned_sources(&stopped.worker.sources, keys);
     let mut returned = Vec::new();
     while let Ok(outcome) = stopped.results.pop() {
         returned.push(outcome_frames(outcome).as_ptr() as usize);
