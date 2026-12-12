@@ -72,6 +72,7 @@ mod scalar_effect;
 pub mod shifter;
 pub mod subtractive;
 mod transactional_ring;
+pub mod transient_shaper;
 pub mod tuning_audition;
 pub mod utility;
 pub mod utility_filters;
@@ -94,7 +95,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 24] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 25] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -106,6 +107,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 24] = 
     &filter::DEFINITION,
     &limiter::DEFINITION,
     &declick::DEFINITION,
+    &transient_shaper::DEFINITION,
     &auto_pan::AUTO_PAN_DEFINITION,
     &chorus::CHORUS_DEFINITION,
     &phaser_flanger::PHASER_FLANGER_DEFINITION,

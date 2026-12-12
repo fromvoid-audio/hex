@@ -478,3 +478,47 @@ fn declick_catalog_insert_prepares_owned_track_effect_and_aligned_bypass() {
         assert_eq!(output[64], input[48]);
     }
 }
+
+#[test]
+fn transient_shaper_catalog_insert_prepares_an_owned_track_effect() {
+    use hex_project::{Command, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "test effect".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let id = hex_devices::transient_shaper::TYPE_ID;
+    assert!(
+        crate::native_device_catalog()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.type_id == id)
+    );
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::default_native_device_state(id).unwrap(),
+        }))
+        .unwrap();
+
+    let devices = editor.project().track(track).unwrap().devices();
+    let mut custody = super::ChainCustody::default();
+    let (quoted, overlap) = custody.quote_with_input(devices, 48_000, None).unwrap();
+    let prepared = custody.prepare(devices, track, 48_000).unwrap();
+    assert!(custody.bytes(&prepared).unwrap() <= quoted);
+    assert!(custody.construction_overlap() <= overlap);
+    let factory = prepared[0].definition.as_ref().unwrap();
+    assert_eq!(factory.algorithmic_latency_frames(), Some(0));
+    let mut chain = hex_lattice::NativeRuntimeChain::new_prepared(prepared.to_vec()).unwrap();
+    let input = [[0.125; 2]; 96];
+    let mut output = input;
+    chain.begin_block();
+    chain.process_block(&mut output).unwrap();
+    chain.commit_block();
+    assert_eq!(output, input);
+}

@@ -663,6 +663,7 @@ in the parametric `eq` (`hex.eq`), turn on `grab peak` and hover over the live s
 ## dynamics
 
 - **declick**: insert on a track to repair isolated short clicks and pops already in the audio. raise **sensitivity** to catch smaller spikes. the detector checks for a sharp departure and return before interpolating that interval, so sustained attacks pass through. at 48 khz the lookahead is 16 samples and hex compensates for it.
+- **transient shaper**: raise or lower **attack** to change the bite of a sound. adjust **sustain** to lift its decay or shorten its tail. both controls are neutral at zero.
 
 - **`compressor`** (custom ui): peak, rms, expand, feed-forward, and feed-back modes; threshold, ratio, attack, release, knee, makeup, auto release/makeup, lookahead, dry/wet, live gain-reduction meter, and external stereo sidechain with gain, mix, and eq filtering.
 - **`limiter`** (custom ui): lookahead brickwall limiter/maximizer with gain, ceiling, release, auto release, stereo/m-s link, lookahead, routing, mode, maximize, threshold, output, and live gain-reduction meter.
