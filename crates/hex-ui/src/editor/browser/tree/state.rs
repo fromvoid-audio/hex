@@ -466,8 +466,12 @@ impl Tree {
                 .and_then(|node| node.listing.as_ref())
         {
             for child in &listing.entries {
-                if (output.files == Files::Projects && child.kind == EntryKind::WaveAudio)
-                    || (output.files == Files::Samples && child.kind == EntryKind::Project)
+                if child.kind != EntryKind::Directory
+                    && match output.files {
+                        Files::All => false,
+                        Files::Projects => child.kind != EntryKind::Project,
+                        Files::Samples => child.kind != EntryKind::WaveAudio,
+                    }
                 {
                     continue;
                 }
@@ -959,6 +963,10 @@ mod tests {
                 vec![
                     entry(root.join("kick.wav"), EntryKind::WaveAudio),
                     entry(root.join("song.hex"), EntryKind::Project),
+                    entry(
+                        root.join("bass.hex-device-preset.json"),
+                        EntryKind::DevicePreset,
+                    ),
                     entry(root.join("nested"), EntryKind::Directory),
                 ],
             )),
@@ -973,7 +981,7 @@ mod tests {
                 .iter()
                 .any(|entry| entry.kind == EntryKind::WaveAudio)
         );
-        assert_eq!(tree.visible(base, "", Files::All).len(), 4);
+        assert_eq!(tree.visible(base, "", Files::All).len(), 5);
     }
 
     #[test]

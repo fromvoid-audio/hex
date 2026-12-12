@@ -208,6 +208,11 @@ impl EditorView {
 
     pub(super) fn refresh_browser_tree(&mut self, cx: &mut Context<Self>) {
         self.clear_browser_waveform_cache();
+        self.refresh_browser_folder_listings(cx);
+        self.refresh_sample_catalog(cx);
+    }
+
+    pub(in crate::editor) fn refresh_browser_folder_listings(&mut self, cx: &mut Context<Self>) {
         self.browser.tree.refresh();
         if matches!(
             self.browser.section,
@@ -215,7 +220,6 @@ impl EditorView {
         ) {
             self.request_browser_scan(self.browser.directory.clone(), cx);
         }
-        self.refresh_sample_catalog(cx);
         self.start_browser_tree_worker(cx);
         cx.notify();
     }

@@ -70,6 +70,16 @@ impl EditorView {
         visible_change |= self.poll_background_import(cx);
         visible_change |= self.poll_audio_batch();
         visible_change |= self.drain_service_events_for_tick(cx);
+        // Preset publication is a worker barrier. Coalesce folder refreshes
+        // until it has drained, including when a gesture deferred the save.
+        if self.device_panel.refresh_presets_after_save
+            && self.device_panel.gesture_barriers.is_empty()
+            && self.worker_requests_pending == 0
+            && self.pending_requests.is_empty()
+        {
+            self.device_panel.refresh_presets_after_save = false;
+            self.refresh_browser_folder_listings(cx);
+        }
         // Earlier terminals may have been queued when this paste committed.
         if let Some(view) = paste_view {
             visible_change |= self.observe_paste_view(view);

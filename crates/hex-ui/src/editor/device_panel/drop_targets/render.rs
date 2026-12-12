@@ -429,11 +429,14 @@ pub(in crate::editor) fn device_drag_title(
         return_destination: std::rc::Rc::new(std::cell::Cell::new(None)),
     };
     let entity = cx.entity();
-    let help = theme::text(if class == NativeDeviceClass::Effect {
-        format!("{title} · double-click to collapse or expand · drag to reorder · duplicate · d")
+    let duplicate = if class == NativeDeviceClass::Effect {
+        " · duplicate · d"
     } else {
-        format!("{title} · double-click to collapse or expand · drag to reorder")
-    });
+        ""
+    };
+    let help = theme::text(format!(
+        "{title} · double-click to collapse or expand · drag to reorder or save to a browser folder{duplicate}"
+    ));
     div()
         .id(("device-drag-title", id.value()))
         .debug_selector(move || format!("device-drag-title-{}", id.value()))

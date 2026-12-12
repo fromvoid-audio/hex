@@ -481,7 +481,24 @@ impl EditorView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(panel.w_full().flex_1().min_h_0().min_w_0())
+            .child({
+                let files = panel
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .id("browser-files")
+                    .debug_selector(|| "browser-files".into());
+                if let BrowserSection::Place(place) = &self.browser.section
+                    && !self.browser_place_unavailable()
+                    && !self.browser_place_missing(place)
+                    && self.device_panel.active_native_drag.is_some()
+                {
+                    Self::file_drop_target(files, place.clone(), cx)
+                } else {
+                    files
+                }
+            })
             .child(preview);
         // The rail belongs to the fixed base column. The optional editor is a
         // sibling of that WHOLE column, so neither opening control can move.

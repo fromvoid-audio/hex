@@ -504,7 +504,7 @@ fn drag_source_caption(kind: EntryKind, name: &str) -> String {
     let name = hex_session::service::text::verbatim(name);
     match kind {
         EntryKind::Directory => format!("folder · {name}"),
-        EntryKind::WaveAudio | EntryKind::Project => name,
+        EntryKind::WaveAudio | EntryKind::Project | EntryKind::DevicePreset => name,
     }
 }
 
