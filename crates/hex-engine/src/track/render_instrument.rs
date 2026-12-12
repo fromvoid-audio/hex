@@ -6,8 +6,62 @@ use crate::{
     Frame, Invalid, midi_clip_volume, midi_compile, midi_note_bank, midi_template, prepared_tempo,
 };
 
+/// One pasted clip plays from its beginning if installation missed the attack.
+/// Only the linear pass sharing the handoff's clock offset uses this translation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MidiPaste {
+    pub(crate) clip: hex_project::ClipId,
+    pub(crate) delay: u64,
+    pub(crate) arrangement: u64,
+    pub(crate) performance: u64,
+}
+
+impl MidiPaste {
+    pub(crate) fn applies(self, arrangement: u64, performance: u64) -> bool {
+        arrangement >= self.arrangement
+            && performance.checked_sub(self.performance) == Some(arrangement - self.arrangement)
+    }
+}
+
+impl crate::InstrumentTrack {
+    fn visit_playing_spans(
+        &self,
+        start: u64,
+        end: u64,
+        floor: Option<u64>,
+        paste: Option<MidiPaste>,
+        mut visit: impl FnMut(&midi_compile::CompiledNoteSpan),
+    ) {
+        let Some(paste) = paste else {
+            return self.for_each_intersecting(start, end, floor, visit);
+        };
+        self.for_each_intersecting(start, end, floor, |span| {
+            if span.clip != paste.clip {
+                visit(span);
+            }
+        });
+        // Query the same interval index twice, without scanning or copying the clip.
+        self.for_each_intersecting(
+            start.saturating_sub(paste.delay),
+            end.saturating_sub(paste.delay),
+            floor,
+            |span| {
+                if span.clip == paste.clip {
+                    visit(&midi_compile::CompiledNoteSpan {
+                        start: span.start.saturating_add(paste.delay),
+                        gate_end: span.gate_end.saturating_add(paste.delay),
+                        end: span.end.saturating_add(paste.delay),
+                        ..*span
+                    });
+                }
+            },
+        );
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TrackInstrumentContext<'a> {
+    pub(crate) paste: Option<MidiPaste>,
     pub(crate) performance_frame: u64,
     pub(crate) suppressions: &'a [midi_template::MidiOccurrenceSuppression],
     pub(crate) continuations: &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
@@ -35,17 +89,12 @@ impl Track {
         )
     }
 
-    /// Frame coordinates are (Arrangement source start, performance start).
     pub(crate) fn render_raw_instrument(
         &self,
-        frames: (u64, u64),
+        start: u64,
         output: &mut [Frame],
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
-        let (start, performance) = frames;
         let end = start
             .checked_add(output.len() as u64)
             .ok_or(Invalid("raw instrument range overflow"))?;
@@ -55,13 +104,7 @@ impl Track {
             None,
             None,
             PreparedTrackMix::identity(),
-            TrackInstrumentContext {
-                performance_frame: performance,
-                suppressions,
-                continuations,
-                timing,
-                interactive_onset_floor,
-            },
+            instrument,
         )
     }
     /// Queries analytic source occurrences for reconstruction. Audible capture
@@ -93,7 +136,17 @@ impl Track {
         &self,
         start: u64,
         end: u64,
-        mut visit: impl FnMut(&midi_compile::CompiledNoteSpan),
+        visit: impl FnMut(&midi_compile::CompiledNoteSpan),
+    ) -> Result<(), Invalid> {
+        self.visit_mutable_playback_spans(start, end, None, visit)
+    }
+
+    pub(crate) fn visit_mutable_playback_spans(
+        &self,
+        start: u64,
+        end: u64,
+        paste: Option<MidiPaste>,
+        visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) -> Result<(), Invalid> {
         if start > end {
             return Err(Invalid("midi span frame range is invalid"));
@@ -103,7 +156,7 @@ impl Track {
             .as_ref()
             .filter(|instrument| instrument.mutable)
         {
-            instrument.for_each_intersecting(start, end, None, &mut visit);
+            instrument.visit_playing_spans(start, end, None, paste, visit);
         }
         Ok(())
     }
@@ -176,6 +229,7 @@ impl Track {
         instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
         let TrackInstrumentContext {
+            paste,
             performance_frame,
             suppressions,
             continuations,
@@ -213,10 +267,11 @@ impl Track {
                     .checked_add(chunk_start - start_frame)
                     .ok_or(Invalid("midi performance frame overflow"))?;
                 let mut failure = None;
-                instrument.for_each_intersecting(
+                instrument.visit_playing_spans(
                     chunk_start,
                     chunk_end,
                     midi_onset_floor_exclusive,
+                    paste.filter(|p| p.applies(chunk_start, chunk_performance_frame)),
                     |span| {
                         if failure.is_some()
                             || !span.admitted_at_interactive_start(interactive_onset_floor)

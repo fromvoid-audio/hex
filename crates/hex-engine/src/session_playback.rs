@@ -235,6 +235,7 @@ struct TrackRoute {
     current_first_frame: bool,
     /// Authored occurrence already replaced by a browser audition in this pass.
     retired_browser_start: Option<u64>,
+    midi_paste: Option<crate::track::MidiPaste>,
     /// Outgoing Session audio clip still fading; see `audio_release`.
     audio_release: Option<audio_release::AudioRouteRelease>,
     /// Last pre-FX Arrangement source sample rendered on this track; seeds
@@ -567,6 +568,7 @@ fn effective_midi_route(
         let source = routes
             .get(source)
             .ok_or(SessionPlaybackError::UnknownTrack)?;
+        route.midi_paste = source.midi_paste;
         route.owner = source.owner;
         route.pending = source.pending;
     }

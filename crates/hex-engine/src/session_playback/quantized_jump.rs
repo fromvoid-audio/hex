@@ -314,6 +314,7 @@ mod tests {
             current_incarnation: 0,
             current_first_frame: false,
             retired_browser_start: None,
+            midi_paste: None,
             audio_release: None,
             last_source_frame: SourceFrameBits::from_frame(outgoing),
             jump_crossfade_outgoing: Some(SourceFrameBits::from_frame(outgoing)),

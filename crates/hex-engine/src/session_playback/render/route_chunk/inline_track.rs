@@ -434,6 +434,7 @@ impl SessionPlayback {
                     io.pages.as_deref_mut(),
                     ctx.loop_fade,
                     crate::track::TrackInstrumentContext {
+                        paste: midi_route.midi_paste,
                         performance_frame,
                         suppressions: &self.scratch.suppressions,
                         continuations: &self.analytic_state.analytic_continuations,

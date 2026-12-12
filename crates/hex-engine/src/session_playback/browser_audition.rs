@@ -5,6 +5,14 @@ use super::{SessionPlayback, TrackRoute};
 use crate::{Clip, Frame, Invalid, MediaPages, Project, Track, playback::BrowserAuditionTiming};
 use hex_project::TrackId;
 
+struct PendingMidi {
+    track: TrackId,
+    clip: hex_project::ClipId,
+    start: u64,
+    output_identity: u64,
+    epoch: u64,
+}
+
 struct Pending {
     track: TrackId,
     start: u64,
@@ -56,6 +64,7 @@ pub(super) struct VoiceState {
 #[derive(Default)]
 pub(super) struct BrowserAudition {
     pending: Option<Pending>,
+    midi: Option<PendingMidi>,
     output_identity: u64,
     output_epoch: u64,
     pub(super) voices: VoiceState,
@@ -72,6 +81,22 @@ impl BrowserAudition {
 impl SessionPlayback {
     pub(crate) fn browser_audition_retained_bytes(&self) -> Option<usize> {
         self.aux_routers.browser_audition.retained_bytes()
+    }
+
+    pub(crate) fn arm_midi_paste(
+        &mut self,
+        track: TrackId,
+        clip: hex_project::ClipId,
+        start: u64,
+        timing: &BrowserAuditionTiming,
+    ) {
+        self.aux_routers.browser_audition.midi = Some(PendingMidi {
+            track,
+            clip,
+            start,
+            output_identity: timing.output_identity,
+            epoch: timing.transport_epoch,
+        });
     }
 
     pub(crate) fn arm_browser_audition(
@@ -101,6 +126,26 @@ impl SessionPlayback {
             return;
         }
         let project = self.revision.arrangement();
+        let audition = &self.aux_routers.browser_audition;
+        if let Some(midi) = &audition.midi
+            && midi.output_identity != 0
+            && midi.output_identity == audition.output_identity
+            && midi.epoch != 0
+            && midi.epoch == audition.output_epoch
+            && self.clocks.arrangement_frame > midi.start
+            && let Some(route) = self
+                .route_state
+                .routes
+                .iter_mut()
+                .find(|route| route.id == midi.track)
+        {
+            route.midi_paste = Some(crate::track::MidiPaste {
+                clip: midi.clip,
+                delay: self.clocks.arrangement_frame - midi.start,
+                arrangement: self.clocks.arrangement_frame,
+                performance: self.clocks.performance_frame,
+            });
+        }
         let old = previous.revision.arrangement();
         let prior = previous.aux_routers.browser_audition.voices;
         let mut voices = VoiceState {

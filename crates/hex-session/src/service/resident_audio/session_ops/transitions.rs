@@ -655,8 +655,8 @@ impl Session {
             } else {
                 let accepted = if changed
                     && let Some((target_track, target_frame, timing)) = paste_audition.as_ref()
-                    && let Some((audition_track, audition_start)) =
-                        pasted_audio_clip_at(source, project, *target_track, *target_frame)
+                    && let Some((audition_track, midi)) =
+                        pasted_clip_at(source, project, *target_track, *target_frame)
                 {
                     let (policy, section_loop) = inherited_runtime(
                         sink,
@@ -664,7 +664,15 @@ impl Session {
                         ResidentPublicationPolicy::InheritRuntime,
                     )?;
                     let mut playback = playback_with_loop(&snapshot, section_loop)?;
-                    playback.arm_browser_audition(audition_track, audition_start, timing.clone());
+                    if let Some(clip) = midi {
+                        playback.arm_midi_paste(audition_track, clip, *target_frame, timing);
+                    } else {
+                        playback.arm_browser_audition(
+                            audition_track,
+                            *target_frame,
+                            timing.clone(),
+                        );
+                    }
                     let metadata = canonical_metadata(&snapshot, context);
                     inputs.publish_tagged_playback(
                         &mut snapshot,
@@ -746,30 +754,40 @@ impl Session {
     }
 }
 
-/// Resolve the newly pasted resident audio clip starting at `target_frame` for
-/// live onset audition. Prefers `target_track` and falls back to the first
-/// track in project order (covering source-track range pastes). Checking
-/// `clip.start() == target_frame` and `source.clip(clip.id()).is_none()`
-/// excludes split fragments of preexisting clips and later-offset clips.
-fn pasted_audio_clip_at(
+/// Prefer the destination, then source-track range pastes. Only a new clip
+/// at the paste anchor needs onset recovery. Later clips play normally.
+fn pasted_clip_at(
     source: &Project,
     project: &Project,
     target_track: hex_project::TrackId,
     target_frame: u64,
-) -> Option<(hex_project::TrackId, u64)> {
-    let is_new_at = |track: &hex_project::Track| {
-        track.clips().iter().any(|clip| {
-            clip.start() == target_frame && clip.duration() > 0 && source.clip(clip.id()).is_none()
-        })
-    };
-    if project.track(target_track).is_some_and(is_new_at) {
-        return Some((target_track, target_frame));
-    }
+) -> Option<(hex_project::TrackId, Option<hex_project::ClipId>)> {
     project
-        .tracks()
-        .iter()
-        .find(|track| is_new_at(track))
-        .map(|track| (track.id(), target_frame))
+        .track(target_track)
+        .into_iter()
+        .chain(
+            project
+                .tracks()
+                .iter()
+                .filter(|track| track.id() != target_track),
+        )
+        .find_map(|track| {
+            if track.clips().iter().any(|clip| {
+                clip.start() == target_frame
+                    && clip.duration() > 0
+                    && source.clip(clip.id()).is_none()
+            }) {
+                return Some((track.id(), None));
+            }
+            track
+                .midi_clips()
+                .iter()
+                .find(|clip| {
+                    project.tempo_map().beat_to_frame(clip.start()) == Ok(target_frame)
+                        && source.midi_clip(clip.id()).is_none()
+                })
+                .map(|clip| (track.id(), Some(clip.id())))
+        })
 }
 
 #[cfg(test)]

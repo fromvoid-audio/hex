@@ -259,6 +259,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                             arrangement_frame,
                             output,
                             crate::track::TrackInstrumentContext {
+                                paste: route.midi_paste,
                                 performance_frame,
                                 suppressions,
                                 continuations,
@@ -281,12 +282,16 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
             if raw && matches!(stage, SourceStage::Instrument) {
                 return track
                     .render_raw_instrument(
-                        (arrangement_frame, performance_frame),
+                        arrangement_frame,
                         output,
-                        suppressions,
-                        continuations,
-                        Some(revision.session().timing()),
-                        interactive_onset_floor,
+                        crate::track::TrackInstrumentContext {
+                            paste: route.midi_paste,
+                            performance_frame: performance_frame,
+                            suppressions: suppressions,
+                            continuations: continuations,
+                            timing: Some(revision.session().timing()),
+                            interactive_onset_floor: interactive_onset_floor,
+                        },
                     )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0));
             }
@@ -295,7 +300,8 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                 .any(|entry| entry.track == route.id && entry.until_frame > performance_frame);
             match stage {
                 SourceStage::Whole => {
-                    if has_active_suppression
+                    if route.midi_paste.is_some()
+                        || has_active_suppression
                         || interactive_onset_floor.is_some()
                         || continuations.iter().any(Option::is_some)
                     {
@@ -304,6 +310,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                             output,
                             pages.as_deref_mut(),
                             crate::track::TrackInstrumentContext {
+                                paste: route.midi_paste,
                                 performance_frame,
                                 suppressions,
                                 continuations,
@@ -345,6 +352,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                     arrangement_frame,
                     output,
                     crate::track::TrackInstrumentContext {
+                        paste: route.midi_paste,
                         performance_frame,
                         suppressions,
                         continuations,
