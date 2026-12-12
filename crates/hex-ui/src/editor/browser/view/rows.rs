@@ -155,6 +155,9 @@ impl EditorView {
             EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
         };
         let path = entry.path.clone();
+        if let Some(field) = self.rename_row(&path, cx) {
+            return field.id(gpui::SharedString::from(tree::row_id(&path)));
+        }
         let name = entry.name.clone();
         let drag_payload = if entry.kind == EntryKind::WaveAudio {
             self.state.as_ref().and_then(|state| {
@@ -333,7 +336,8 @@ impl EditorView {
                 );
         }
         let error = self.browser.tree.error(&path).map(str::to_owned);
-        row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref(), cx))
+        let hint = (entry.kind != EntryKind::Directory).then_some("f2 to rename");
+        row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref().or(hint), cx))
             .child(
                 div()
                     .w(px((depth as f32 * 12.0).min(96.0)))
