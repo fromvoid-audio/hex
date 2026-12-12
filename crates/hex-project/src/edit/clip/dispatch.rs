@@ -91,6 +91,7 @@ impl Project {
             | ClipCommand::RemoveScene(_)
             | ClipCommand::CreateSessionMidiClip { .. }
             | ClipCommand::CreateSessionAudioClip { .. }
+            | ClipCommand::CopyTimeRangeToConsole { .. }
             | ClipCommand::CopyArrangementSceneToConsole { .. }
             | ClipCommand::CopyArrangementClipToConsoleCell { .. }
             | ClipCommand::CopyArrangementAudioClipToSession { .. }

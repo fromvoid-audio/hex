@@ -61,7 +61,7 @@ impl EditorView {
             }
             return false;
         }
-        if pending_tail {
+        if pending_tail || self.mode == super::EditorMode::Session {
             return false;
         }
         let Some((x, y, last_tick)) = self
@@ -242,7 +242,8 @@ impl EditorView {
             });
         let current = has_gesture && selection_current && range_current;
         current
-            && self.mode == super::EditorMode::Arrangement
+            && (self.mode == super::EditorMode::Arrangement
+                || self.interaction.time_range_move_gesture.is_some())
             && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open

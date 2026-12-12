@@ -191,7 +191,8 @@ impl EditorView {
             || self.midi_editor.active_trim_drag.is_some()
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_selection_gesture.is_some()
-            || self.interaction.time_range_move_gesture.is_some()
+            || (self.interaction.time_range_move_gesture.is_some()
+                && (reverse || self.any_drag_bounce_active()))
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
             || self.scrub_active()
@@ -230,10 +231,15 @@ impl EditorView {
             drag.last_pointer.set(None);
         }
         self.session_grid.clip_drag_preview = None;
+        let mut range = self.interaction.time_range_move_gesture.take();
+        if let Some(gesture) = &mut range {
+            gesture.clear_workspace_preview();
+        }
         self.set_mode(match self.mode {
             EditorMode::Arrangement => EditorMode::Session,
             EditorMode::Session => EditorMode::Arrangement,
         });
+        self.interaction.time_range_move_gesture = range;
         self.browser.active_audio_drag = sample;
         if self.interaction.active_clip_drag.is_some() {
             self.sync_held_clip_move_audition();

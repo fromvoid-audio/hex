@@ -457,6 +457,13 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::CopyArrangementMidiToSession { source, scene } => {
             describe!("copy_arrangement_midi_to_session"; ["source" => source.value(), "scene" => scene.value()]; omitted="")
         }
+        ClipCommand::CopyTimeRangeToConsole {
+            range,
+            track,
+            scene,
+        } => {
+            describe!("copy_time_range_to_console"; ["start" => range.start(), "end" => range.end(), "tracks" => range.tracks().len(), "track" => track.value(), "scene" => scene.value()]; omitted="")
+        }
         ClipCommand::CopyArrangementSceneToConsole { section, before } => {
             describe!("copy_arrangement_scene_to_console"; ["section" => section.value(), "before" => before.map(|id| id.value())]; omitted="")
         }

@@ -664,6 +664,26 @@ fn paste_rows_with_source(
                 .map(|track| (*track, source.start, source.end)),
         );
     }
+    let incoming = materialize_rows(project, clipboard, rows, frame)?;
+    crate::clip_group::place_batch(project, incoming, &cuts)?;
+    if policy == AutomationPolicy::Follow {
+        if let Some(source) = source {
+            automation::clear_range_automation(project, &source.tracks, source.start, source.end)?;
+        }
+        automation::overwrite_range_automation(project, &clipboard.automation, rows, frame, end)?;
+    }
+    // Global note/ID/source validation includes the independent Session inventory.
+    crate::clip_group::validate_replacement(project)?;
+    Ok(Created::None)
+}
+
+/// Rebuild the captured audio intervals and finite MIDI gates for either workspace.
+pub(crate) fn materialize_rows(
+    project: &Project,
+    clipboard: &RangeClipboard,
+    rows: &[TrackId],
+    frame: u64,
+) -> Result<Vec<crate::ClipGroupPreview>, Invalid> {
     let mut incoming = Vec::new();
     reserve(
         &mut incoming,
@@ -704,16 +724,7 @@ fn paste_rows_with_source(
             content: crate::ClipGroupContent::Midi(clip),
         });
     }
-    crate::clip_group::place_batch(project, incoming, &cuts)?;
-    if policy == AutomationPolicy::Follow {
-        if let Some(source) = source {
-            automation::clear_range_automation(project, &source.tracks, source.start, source.end)?;
-        }
-        automation::overwrite_range_automation(project, &clipboard.automation, rows, frame, end)?;
-    }
-    // Global note/ID/source validation includes the independent Session inventory.
-    crate::clip_group::validate_replacement(project)?;
-    Ok(Created::None)
+    Ok(incoming)
 }
 
 pub(crate) fn move_range(

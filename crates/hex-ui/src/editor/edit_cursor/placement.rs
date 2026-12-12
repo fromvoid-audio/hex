@@ -335,9 +335,10 @@ impl EditorView {
         }
         if self.has_blocking_overlay()
             || self.persistence.close_prompt_open
+            // Drawing a selection needs Arrange lanes. A grabbed range
+            // keeps its valid source while Tab exposes Console drop targets.
             || (self.mode != EditorMode::Arrangement
-                && (self.interaction.time_selection_gesture.is_some()
-                    || self.interaction.time_range_move_gesture.is_some()))
+                && self.interaction.time_selection_gesture.is_some())
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
         {

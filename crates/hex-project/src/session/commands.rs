@@ -355,7 +355,7 @@ pub(super) fn copy_arrangement_audio_placement_to_session(
     insert_arrangement_audio_cell(project, &original, track, scene, source_end)
 }
 
-fn insert_arrangement_audio_cell(
+pub(super) fn insert_arrangement_audio_cell(
     project: &mut crate::Project,
     original: &crate::Clip,
     track: TrackId,
@@ -393,7 +393,7 @@ pub(super) fn copy_arrangement_midi_to_session(
     destination: Option<TrackId>,
 ) -> Result<Created, Invalid> {
     require_forward_arrangement_midi(project, source)?;
-    let (track, source_note_count) = project
+    let (track, original) = project
         .tracks
         .iter()
         .find_map(|track| {
@@ -401,19 +401,23 @@ pub(super) fn copy_arrangement_midi_to_session(
                 .midi_clips()
                 .iter()
                 .find(|clip| clip.id == source)
-                .map(|clip| (track.id, clip.notes().len()))
+                .map(|clip| (track.id, clip.clone()))
         })
         .ok_or(Invalid("arrangement midi clip no longer exists"))?;
-    let track = destination.unwrap_or(track);
+    insert_arrangement_midi_cell(project, &original, destination.unwrap_or(track), scene)
+}
+
+pub(super) fn insert_arrangement_midi_cell(
+    project: &mut crate::Project,
+    original: &crate::MidiClip,
+    track: TrackId,
+    scene: SceneId,
+) -> Result<Created, Invalid> {
     require_known_cell_key(project, track, scene)?;
     ensure_empty(project, track, scene)?;
     ensure_clip_room(project, 1)?;
-    ensure_note_room(project, source_note_count)?;
+    ensure_note_room(project, original.notes().len())?;
     reserve_cell(project)?;
-    let original = project
-        .midi_clip(source)
-        .ok_or(Invalid("arrangement midi clip no longer exists"))?
-        .clone();
     let (id, source) = project.copy_midi_source(&original.source)?;
     project.session.cells.push(SessionCell {
         track,
