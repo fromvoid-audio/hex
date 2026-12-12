@@ -115,7 +115,8 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
     let delay_parent_depth_sel: &'static str =
         Box::leak(format!("device-nested-parent-{}-depth-1", vector_id.value()).into_boxed_str());
     assert!(visual.debug_bounds(delay_meter_sel).is_some());
-    assert!(visual.debug_bounds(delay_add_sel).is_some());
+    let append_sel =
+        Box::leak(format!("device-{}-append-nested", vector_id.value()).into_boxed_str());
     let marker = visual.debug_bounds(delay_marker_sel).unwrap();
     assert_eq!(marker.origin, delay_card.origin);
     assert_eq!(marker.bottom(), delay_card.bottom());
@@ -133,6 +134,39 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         .expect("source chain housing");
     assert!(housing.contains(&delay_card.center()));
 
+    // The ordinary + beside the nested one stays on the track.
+    let scroll = editor.read_with(&visual, |view, _| {
+        view.device_panel.chain_window.scroll.clone()
+    });
+    let original = scroll.offset();
+    scroll.set_offset(point(-scroll.max_offset().width, px(0.0)));
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
+    let outer = visual.debug_bounds(delay_add_sel).unwrap();
+    assert!(
+        visual
+            .debug_bounds("device-chain-scroll")
+            .unwrap()
+            .contains(&outer.center())
+    );
+    assert!(visual.debug_bounds(append_sel).unwrap().right() < outer.left());
+    visual.simulate_click(outer.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-add-menu").is_some());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            device_add::destination(view, DevicePanelOwner::Track(track)),
+            Some(device_add::Destination::Chain {
+                section: hex_project::DeviceChainSection::Main,
+                before: None
+            })
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    scroll.set_offset(original);
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
+
     // UI-only collapse hides Delay without sending any worker request or mutating project state.
     let (rev_before_collapse, project_before_collapse) = editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
@@ -149,6 +183,7 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         visual.debug_bounds(delay_card_sel).is_none(),
         "collapsed parent hides nested child cards in the UI"
     );
+    assert!(visual.debug_bounds(append_sel).is_none());
     editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
         assert_eq!(state.revision, rev_before_collapse);
@@ -436,6 +471,46 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
         assert_eq!(devices[3].parent(), Some(devices[2].id()));
         assert_eq!(devices[3].state().type_id(), delay_type);
     });
+    // The first subtree ends before another root. Append inside it without hovering.
+    visual.run_until_parked();
+    let append_sel =
+        Box::leak(format!("device-{}-append-nested", root_id.value()).into_boxed_str());
+    let append = visual.debug_bounds(append_sel).expect("nested append bar");
+    assert!(append.left() >= visual.debug_bounds(child_marker_sel).unwrap().right());
+    visual.simulate_click(append.center(), Modifiers::default());
+    visual.run_until_parked();
+    let row = visual
+        .debug_bounds("add-nested-effect-hex.utility")
+        .expect("nested picker");
+    visual.simulate_click(row.center(), Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .and_then(|s| s.project.track(track))
+            .is_some_and(|t| t.devices().len() == 5)
+    });
+    editor.read_with(&visual, |view, _| {
+        let devices = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices();
+        assert_eq!(devices[1].id(), child_id);
+        assert_eq!(devices[2].parent(), Some(root_id));
+        assert_eq!(devices[2].state().type_id(), utility_type);
+        assert_eq!(devices[3].parent(), None);
+        assert_eq!(devices[4].parent(), Some(devices[3].id()));
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .and_then(|s| s.project.track(track))
+            .is_some_and(|t| t.devices().len() == 4)
+    });
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(&editor, cx, |view| {
         view.state
@@ -443,4 +518,54 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
             .and_then(|s| s.project.track(track))
             .is_some_and(|t| t.devices().len() == 2)
     });
+}
+
+#[gpui::test]
+fn coincident_chain_ends_offer_each_parent_from_inside_out(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, root, _, _) = actor_utility_fixture();
+    let authored = state.project.device(root).unwrap().state();
+    let insert = |parent| {
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent,
+                    state: authored.clone(),
+                },
+            )))
+            .unwrap();
+        let event = receive_service_event(&service);
+        let Some(Created::Device(id)) = event.created else {
+            panic!("nested device: {:?}", event.error)
+        };
+        (id, event.state)
+    };
+    let (child, _) = insert(root);
+    let (_, state) = insert(child);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(2400.0), px(800.0)));
+    visual.run_until_parked();
+    let mut previous = px(0.);
+    for parent in [child, root] {
+        let selector =
+            Box::leak(format!("device-{}-append-nested", parent.value()).into_boxed_str());
+        let bar = visual.debug_bounds(selector).unwrap();
+        assert!(bar.left() > previous);
+        previous = bar.right();
+        visual.simulate_click(bar.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("device-add-menu").is_some(),
+            "no menu for {parent:?} at {bar:?}"
+        );
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                device_add::nested_parent(view, DevicePanelOwner::Track(track)),
+                Some(parent)
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
 }

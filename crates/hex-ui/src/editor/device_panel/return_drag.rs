@@ -26,24 +26,26 @@ pub(super) fn render_chain(
             })
         })
         .collect();
-    let geometry: Vec<_> = visible_devices
-        .iter()
-        .map(|device| {
+    let geometry = device_add::rail_geometry(
+        view,
+        visible_devices.iter().map(|device| {
             (
-                device.id(),
+                *device,
                 device_card_width(view, NativeDeviceClass::Effect, device),
             )
-        })
-        .collect();
+        }),
+    );
     super::navigation::sync_rail_scroll(view);
     let proposed = view.proposed_plugin_slot_index(
         match owner {
             EffectBusOwner::Main => DevicePanelOwner::Main,
             EffectBusOwner::Return(id) => DevicePanelOwner::Return(id),
         },
-        geometry.iter().map(|&(id, _)| id),
+        geometry.cards.iter().map(|&(id, _)| id),
     );
-    view.device_panel.chain_window.prepare(&geometry, proposed);
+    view.device_panel
+        .chain_window
+        .prepare(&geometry.cards, proposed);
     if let Some(window) = window.as_deref_mut() {
         view.device_panel
             .chain_window
@@ -130,6 +132,7 @@ pub(super) fn render_chain(
                 cx,
                 device.id(),
                 is_last,
+                &geometry,
             ));
             chain = chain.child(render_return_drop_target_in_section(
                 view,
@@ -145,15 +148,12 @@ pub(super) fn render_chain(
                 after_slot,
             ));
         } else {
-            let card = chain_window::spacer(
-                device.id(),
-                device_card_width(view, NativeDeviceClass::Effect, device),
-            )
-            .mr(px(DEVICE_CHAIN_PADDING));
+            let card = chain_window::spacer(device.id(), geometry.cards[index].1)
+                .mr(px(DEVICE_CHAIN_PADDING));
             chain = chain.child(card);
         }
     }
-    if proposed == Some(geometry.len()) {
+    if proposed == Some(geometry.cards.len()) {
         chain = chain.children([view.proposed_plugin_slot_card(cx)]);
     }
     let tail = div()
