@@ -446,7 +446,7 @@ actions!(
         ToggleTrackPerformance,
         SearchBrowser,
         OpenDeviceChain,
-        ApplyDefaultClipFades,
+        ApplyClipFades,
         CreateSelectionFades,
         ToggleSnapGrid,
         CoarserGrid,
