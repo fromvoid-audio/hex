@@ -319,7 +319,10 @@ impl SampleBrowser {
             listing
                 .into_iter()
                 .flat_map(|listing| listing.entries.iter())
-                .filter(|entry| !projects_only || entry.kind != EntryKind::WaveAudio)
+                .filter(|entry| {
+                    !projects_only
+                        || matches!(entry.kind, EntryKind::Project | EntryKind::Directory)
+                })
                 .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(query))
                 .cloned()
                 .collect::<Vec<_>>(),

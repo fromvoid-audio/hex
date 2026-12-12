@@ -32,6 +32,7 @@ pub enum EntryKind {
     Directory,
     WaveAudio,
     Project,
+    DevicePreset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +121,7 @@ impl ScanError {
 
 /// Enumerates one folder without recursing and returns directories, supported
 /// audio files (`.wav`, `.rf64`, `.bw64`, `.aif`, `.aiff`, `.aifc`, `.flac`),
-/// and Hex projects (`.hex`).
+/// Hex projects (`.hex`), and device presets (`.hex-device-preset.json`).
 ///
 /// Hidden entries are excluded. Enumeration stops after [`MAX_ENUMERATED_ENTRIES`];
 /// retained entries are sorted case-insensitively with directories first, then
@@ -159,6 +160,12 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
             EntryKind::WaveAudio
         } else if file_type.is_file() && is_project(extension) {
             EntryKind::Project
+        } else if file_type.is_file()
+            && name
+                .as_encoded_bytes()
+                .ends_with(b".hex-device-preset.json")
+        {
+            EntryKind::DevicePreset
         } else {
             continue;
         };
@@ -238,7 +245,7 @@ fn sort_first_entries(entries: &mut [LibraryEntry], limit: usize, with_path: boo
     }
     let rank = |kind| match kind {
         EntryKind::Directory => 0_u8,
-        EntryKind::WaveAudio | EntryKind::Project => 1,
+        EntryKind::WaveAudio | EntryKind::Project | EntryKind::DevicePreset => 1,
     };
     let mut keys: Vec<_> = entries
         .iter()
@@ -347,6 +354,8 @@ mod tests {
         fixture.file("mixB.WAV");
         fixture.file("mixA.wav");
         fixture.file("notes.txt");
+        fixture.file("notes.json");
+        fixture.file("warm.hex-device-preset.json");
         fixture.file("My Set.HEX");
         fixture.file(".hidden.wav");
 
@@ -357,10 +366,18 @@ mod tests {
                 .iter()
                 .map(|entry| entry.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Alpha", "zFolder", "mixA.wav", "mixB.WAV", "My Set.HEX"]
+            [
+                "Alpha",
+                "zFolder",
+                "mixA.wav",
+                "mixB.WAV",
+                "My Set.HEX",
+                "warm.hex-device-preset.json"
+            ]
         );
         assert_eq!(listing.entries[0].kind, EntryKind::Directory);
         assert_eq!(listing.entries[2].kind, EntryKind::WaveAudio);
+        assert_eq!(listing.entries[5].kind, EntryKind::DevicePreset);
         assert_eq!(listing.entries[3].path, fixture.0.join("mixB.WAV"));
     }
 

@@ -190,6 +190,7 @@ pub(in crate::editor) struct DevicePanelState {
         Option<super::super::arrangement_device_drop::ArrangementDevicePreview>,
     pub(in crate::editor) active_native_drag: Option<drag::NativeDeviceDrag>,
     pub(in crate::editor) preset_dialog_open: bool,
+    pub(in crate::editor) refresh_presets_after_save: bool,
 }
 
 impl DevicePanelState {

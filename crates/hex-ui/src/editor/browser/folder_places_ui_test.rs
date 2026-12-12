@@ -278,7 +278,9 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
 
     let (handle, editor, environment, samples) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    let source = samples.join("file.wav");
+    // Import now derives the label from the stem. Use the placeholder
+    // label to keep exercising the track-name fallback.
+    let source = samples.join("clip.wav");
     let bytes = super::ui_test::mono_pcm_wav(96_000);
     std::fs::write(&source, &bytes).unwrap();
 
@@ -288,7 +290,7 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
             name: "kit".into(),
             before_track: None,
             start: 0,
-            path: "samples/file.wav".into(),
+            path: "samples/clip.wav".into(),
             source_sample_rate: 48_000,
             source_frames: 96_000,
             playback_frames: 96_000,

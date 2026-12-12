@@ -621,3 +621,83 @@ fn nested_device_control_and_preset_menu_target_the_child(cx: &mut TestAppContex
             == &original
     });
 }
+
+#[gpui::test]
+fn chain_title_drop_names_a_preset_in_the_browser_without_moving_the_device(
+    cx: &mut TestAppContext,
+) {
+    let directory = Directory::new();
+    let samples = directory.0.join("samples");
+    let folder = samples.join("presets");
+    std::fs::create_dir(&folder).unwrap();
+    let (service, state, track, device, parameter, _) = actor_utility_fixture();
+    let original = state.project.clone();
+    let (handle, editor) = directory.window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(900.)));
+    editor.update(&mut visual, |view, cx| {
+        view.browser.open = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let place = visual.debug_bounds("browser-place-0").unwrap().center();
+    visual.simulate_click(place, Modifiers::default());
+    visual.run_until_parked();
+    let title = Box::leak(format!("device-drag-title-{}", device.value()).into_boxed_str());
+    let path = samples.join("warm.hex-device-preset.json");
+    let settled =
+        |view: &EditorView| view.worker_requests_pending == 0 && view.pending_requests.is_empty();
+    for (selector, destination, save) in [
+        ("browser-entry-0", &folder, false),
+        ("browser-files", &samples, false),
+        ("browser-place-0", &samples, true),
+    ] {
+        let start = visual.debug_bounds(title).unwrap().center();
+        let end = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            start + point(px(12.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let mut stale = view.device_panel.active_native_drag.clone().unwrap();
+            stale.revision += 1;
+            assert!(view.dragged_preset_target(&stale).is_none());
+        });
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.preset_dialog_open, "{:?}", view.error);
+            assert!(view.device_panel.active_native_drag.is_none());
+        });
+        visual.simulate_new_path_selection(|root| {
+            assert_eq!(root, destination);
+            save.then(|| root.join("warm"))
+        });
+        visual.run_until_parked();
+        pump_until(&editor, &mut visual, settled);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().project, original)
+        });
+    }
+    assert!(path.exists());
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+    click_toggle(&mut visual, device, parameter);
+    pump_until(&editor, &mut visual, settled);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_ne!(view.state.as_ref().unwrap().project, original);
+    });
+    let preset = visual.debug_bounds("browser-entry-1").unwrap().center();
+    visual.simulate_click(preset, Modifiers::default());
+    visual.simulate_keystrokes("enter");
+    pump_until(&editor, &mut visual, settled);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(view.state.as_ref().unwrap().project, original);
+    });
+}

@@ -1,5 +1,11 @@
-//! Native dialogs only collect paths; preset file I/O runs on the control worker.
-use super::{EditorView, context_menu::EditorContextAction, device_action_owner::Target};
+//! Dialogs and browser drops share the same device ownership and worker I/O.
+//! A drag saves one complete device unit, including its nested chain.
+use super::{
+    EditorView,
+    context_menu::EditorContextAction,
+    device_action_owner::{Target, device_class_in_panel},
+    drag,
+};
 use crate::context_menu::{MenuItem, PopupMenu};
 use crate::theme;
 use gpui::{
@@ -147,8 +153,7 @@ impl EditorView {
         }
         if self.worker_requests_pending != 0
             || !self.pending_requests.is_empty()
-            || !self.device_panel.gesture_barriers.is_empty()
-            || self.device_panel.gesture.snapshot().is_some()
+            || self.device_gesture_pending()
         {
             self.error = Some(
                 "device edit is still applying · open the preset dialog again when finished".into(),
@@ -216,8 +221,17 @@ impl EditorView {
         }
         let owner = intent.target.owner;
         match intent.action {
-            Action::Load => self.device_preset_dialog(owner.device, owner.class, false, cx),
-            Action::Save => self.device_preset_dialog(owner.device, owner.class, true, cx),
+            Action::Load => self.load_device_preset_dialog(owner, cx),
+            Action::Save => {
+                let directory = self
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.document_path.as_deref())
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new("."))
+                    .to_owned();
+                self.save_device_preset_in(owner, &directory, cx);
+            }
             Action::SaveDefault => {
                 if let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) {
                     if let Some(root) = self.browser.data_directory().map(Path::to_path_buf) {
@@ -236,70 +250,119 @@ impl EditorView {
         cx.notify();
     }
 
-    fn device_preset_dialog(
+    pub(super) fn dragged_preset_target(&self, drag: &drag::NativeDeviceDrag) -> Option<Owner> {
+        let drag::NativeDeviceDragSource::Existing {
+            device,
+            class,
+            type_id,
+        } = drag.source
+        else {
+            return None;
+        };
+        let active = self.device_panel.active_native_drag.as_ref()?;
+        let (panel, selected) = self.device_drag_selection(drag)?;
+        if !std::rc::Rc::ptr_eq(&active.destination, &drag.destination)
+            || selected.ids() != [device]
+            || self.device_panel.preset_dialog_open
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+        {
+            return None;
+        }
+        let target = Target::capture(self, device, class)?;
+        (target.panel == panel
+            && target.owner.project_generation == drag.project_generation
+            && target.owner.revision == drag.revision
+            && target.owner.type_id == type_id)
+            .then_some(target.owner)
+    }
+
+    pub(super) fn load_browser_device_preset(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let selected = self.device_panel.selected_device.and_then(|device| {
+            let class = device_class_in_panel(
+                self.device_panel.owner?,
+                &self.state.as_ref()?.project,
+                device,
+            )?;
+            Some((device, class))
+        });
+        let Some((device, class)) = selected else {
+            self.error = Some("select a matching device in the chain to load this preset".into());
+            return;
+        };
+        if let Some(owner) = self.device_preset_ready(device, class, cx) {
+            self.choose_device_preset(owner, path, false, cx);
+        }
+    }
+
+    pub(super) fn save_device_preset_in(
         &mut self,
-        device: DeviceId,
-        class: NativeDeviceClass,
-        save: bool,
+        owner: Owner,
+        directory: &Path,
         cx: &mut Context<Self>,
     ) {
-        let Some(owner) = self.device_preset_ready(device, class, cx) else {
+        let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) else {
+            return;
+        };
+        let name = self
+            .device_panel
+            .device_catalog(owner.class)
+            .ok()
+            .and_then(|catalog| catalog.iter().find(|entry| entry.type_id == owner.type_id))
+            .map(|entry| entry.name.as_str())
+            .unwrap_or("untitled");
+        let filename = format!("{}.hex-device-preset.json", name.replace(['/', ':'], "-"));
+        self.device_panel.preset_dialog_open = true;
+        let response = cx.prompt_for_new_path(directory, Some(&filename));
+        cx.spawn(async move |this, cx| {
+            let picked = response.await;
+            let _ = this.update(cx, |view, cx| {
+                view.device_panel.preset_dialog_open = false;
+                match picked {
+                    Ok(Ok(Some(path))) => view.choose_device_preset(owner, path, true, cx),
+                    Ok(Err(_)) => {
+                        view.error = Some("device preset dialog failed · try again".into())
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_device_preset_dialog(&mut self, owner: Owner, cx: &mut Context<Self>) {
+        let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) else {
             return;
         };
         self.device_panel.preset_dialog_open = true;
-        if save {
-            let directory = self
-                .state
-                .as_ref()
-                .and_then(|state| state.document_path.as_deref())
-                .and_then(Path::parent)
-                .unwrap_or(Path::new("."));
-            let response =
-                cx.prompt_for_new_path(directory, Some("untitled.hex-device-preset.json"));
-            cx.spawn(async move |this, cx| {
-                let picked = response.await;
-                let _ = this.update(cx, |view, cx| {
-                    view.device_panel.preset_dialog_open = false;
-                    match picked {
-                        Ok(Ok(Some(path))) => view.choose_device_preset(owner, path, true, cx),
-                        Ok(Err(_)) => {
-                            view.error = Some("device preset dialog failed · try again".into())
+        // GPUI's current PathPromptOptions has no extension-filter field.
+        // The descriptive prompt names the format; worker validation is strict.
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("load device preset (.hex-device-preset.json)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = response.await;
+            let _ = this.update(cx, |view, cx| {
+                view.device_panel.preset_dialog_open = false;
+                match picked {
+                    Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
+                        if let Some(path) = paths.pop() {
+                            view.choose_device_preset(owner, path, false, cx);
                         }
-                        _ => {}
                     }
-                    cx.notify();
-                });
-            })
-            .detach();
-        } else {
-            // GPUI's current PathPromptOptions has no extension-filter field.
-            // The descriptive prompt names the format; worker validation is strict.
-            let response = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: Some("load device preset (.hex-device-preset.json)".into()),
+                    Ok(Err(_)) => {
+                        view.error = Some("device preset dialog failed · try again".into())
+                    }
+                    _ => {}
+                }
+                cx.notify();
             });
-            cx.spawn(async move |this, cx| {
-                let picked = response.await;
-                let _ = this.update(cx, |view, cx| {
-                    view.device_panel.preset_dialog_open = false;
-                    match picked {
-                        Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
-                            if let Some(path) = paths.pop() {
-                                view.choose_device_preset(owner, path, false, cx);
-                            }
-                        }
-                        Ok(Err(_)) => {
-                            view.error = Some("device preset dialog failed · try again".into())
-                        }
-                        _ => {}
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        })
+        .detach();
     }
 
     pub(super) fn choose_device_preset(
@@ -338,6 +401,7 @@ impl EditorView {
                     Request::LoadDevicePreset { owner, path }
                 };
                 if self.enqueue_device_barrier(request) {
+                    self.device_panel.refresh_presets_after_save |= save;
                     self.error = None;
                     self.status = if save {
                         "saving device preset"

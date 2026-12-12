@@ -284,19 +284,20 @@ impl EditorView {
             }
             return;
         };
+        if matches!(entry.kind, EntryKind::WaveAudio | EntryKind::DevicePreset)
+            && self
+                .browser
+                .search
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        {
+            return;
+        }
         match entry.kind {
             EntryKind::Directory => self.toggle_browser_folder(entry.path, false, cx),
-            EntryKind::WaveAudio => {
-                if !self
-                    .browser
-                    .search
-                    .read(cx)
-                    .focus_handle()
-                    .is_focused(window)
-                {
-                    self.insert_browser_audio(entry.path, cx);
-                }
-            }
+            EntryKind::WaveAudio => self.insert_browser_audio(entry.path, cx),
+            EntryKind::DevicePreset => self.load_browser_device_preset(entry.path, cx),
             EntryKind::Project => self.open_browser_project(entry.path, cx),
         }
         cx.notify();

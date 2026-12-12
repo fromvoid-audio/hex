@@ -150,6 +150,7 @@ impl EditorView {
                 }
             },
             EntryKind::WaveAudio => (None, Some("icons/browser-place/samples.svg")),
+            EntryKind::DevicePreset => (None, Some("icons/browser-place/devices.svg")),
             EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
         };
         let path = entry.path.clone();
@@ -220,6 +221,9 @@ impl EditorView {
                                 // Sample double-click remains selection/audition.
                                 // Import is an explicit Enter or drag/drop action.
                                 cx.stop_propagation();
+                            }
+                            EntryKind::DevicePreset => {
+                                view.load_browser_device_preset(click_path.clone(), cx)
                             }
                             EntryKind::Project => view.open_browser_project(click_path.clone(), cx),
                         }
