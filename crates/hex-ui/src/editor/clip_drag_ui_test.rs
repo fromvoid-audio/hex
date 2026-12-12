@@ -2636,3 +2636,133 @@ mod move_and_drop_tests;
 mod scroll_and_autoscroll_tests;
 #[path = "clip_drag_ui_test/trim_and_stretch_tests.rs"]
 mod trim_and_stretch_tests;
+
+#[gpui::test]
+fn command_option_slides_clip_content_through_release_and_undo(cx: &mut TestAppContext) {
+    use hex_session::service::Request;
+    let (_files, handle, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let track = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }
+                .into()
+            ))
+        )
+    });
+    pump_move(&editor, &mut visual);
+    let modifiers = Modifiers {
+        platform: true,
+        alt: true,
+        ..Default::default()
+    };
+    for (midi, looping) in [(false, false), (true, false), (false, true)] {
+        if looping {
+            editor.update(&mut visual, |v, _| {
+                let clip = v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id();
+                assert!(
+                    v.enqueue(Request::Edit(
+                        hex_project::ClipCommand::SetClipLooping {
+                            clip,
+                            looping: true
+                        }
+                        .into()
+                    ))
+                );
+            });
+            pump_move(&editor, &mut visual);
+        }
+        let (id, before) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            (
+                if midi {
+                    p.tracks()[1].midi_clips()[0].id()
+                } else {
+                    p.tracks()[0].clips()[0].id()
+                },
+                p.snapshot(),
+            )
+        });
+        let surface = visual
+            .debug_bounds(selector(format!("clip-drag-surface-{}", id.value())))
+            .unwrap();
+        let down = surface.center();
+        let to = point(down.x - px(36.), down.y);
+        let displayed = |v: &EditorView| {
+            let state = v.state.as_ref().unwrap();
+            if midi {
+                let c = v.midi_scope_display_clip(state.project.midi_clip(id).unwrap(), state);
+                assert_eq!(c.start(), BeatTime::ZERO);
+                c.source_start().raw()
+            } else {
+                let c = v.audio_scope_display_clip(state.project.clip(id).unwrap(), state);
+                assert_eq!(c.start(), 0);
+                hex_project::AudioViewProjection::new(&c, state.project.tempo_map())
+                    .unwrap()
+                    .play_start_position()
+                    .unwrap()
+                    .unwrap()
+            }
+        };
+        for cancel in [true, false] {
+            visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
+            visual.simulate_mouse_move(to, MouseButton::Left, modifiers);
+            visual.run_until_parked();
+            let held = editor.read_with(&visual, |v, _| {
+                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+                assert!(v.interaction.active_clip_drag.is_none());
+                displayed(v)
+            });
+            assert!(held > 0, "sliding left must advance play start");
+            if cancel {
+                visual.simulate_keystrokes("escape");
+            }
+            visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(displayed(v), if cancel { 0 } else { held });
+                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+                assert_eq!(v.worker_requests_pending, usize::from(!cancel));
+            });
+            if !cancel {
+                pump_move(&editor, &mut visual);
+                editor.read_with(&visual, |v, _| {
+                    assert_eq!(displayed(v), held);
+                    let project = &v.state.as_ref().unwrap().project;
+                    if midi {
+                        assert!(
+                            project.midi_clip(id).unwrap().arrangement_length()
+                                < BeatTime::from_quarters(4).unwrap()
+                        );
+                    } else {
+                        assert_eq!(project.clip(id).unwrap().duration() == 96_000, looping);
+                    }
+                });
+                visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
+                visual.simulate_mouse_move(
+                    point(down.x + px(48.), down.y),
+                    MouseButton::Left,
+                    modifiers,
+                );
+                visual.run_until_parked();
+                editor.read_with(&visual, |v, _| assert_eq!(displayed(v), 0));
+                visual.simulate_keystrokes("escape");
+                visual.simulate_mouse_up(down, MouseButton::Left, modifiers);
+                editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+                pump_move(&editor, &mut visual);
+                editor.read_with(&visual, |v, _| {
+                    assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+                });
+            }
+        }
+    }
+}
