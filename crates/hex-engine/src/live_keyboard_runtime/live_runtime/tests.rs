@@ -620,7 +620,7 @@ fn mpe_member_channel_expression_routes_to_distinct_note_occurrences_and_handles
             LiveNoteEvent::NotePitchBend {
                 channel: 1,
                 pitch: 60,
-                cents: 4801,
+                cents: 9601,
             },
         ),
         Err(LiveNotePublishError::InvalidEvent)
