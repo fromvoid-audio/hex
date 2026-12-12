@@ -378,7 +378,7 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
         return_destination: std::rc::Rc::new(std::cell::Cell::new(None)),
     };
     editor.update(&mut visual, |view, cx| {
-        view.drop_browser_device_into_nested(&browser_delay, root_id, cx);
+        view.drop_device_into_nested(&browser_delay, root_id, false, cx);
     });
     pump_until(&editor, cx, |view| {
         view.state
@@ -432,9 +432,9 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
         return_destination: std::rc::Rc::new(std::cell::Cell::new(None)),
     };
     editor.update(&mut visual, |view, cx| {
-        view.drop_browser_device_into_nested(&invalid_instrument, root_id, cx);
+        view.drop_device_into_nested(&invalid_instrument, root_id, false, cx);
         assert!(view.device_panel.message.is_some());
-        view.drop_browser_device_into_nested(&stale_delay, root_id, cx);
+        view.drop_device_into_nested(&stale_delay, root_id, false, cx);
         assert!(view.device_panel.message.is_some());
     });
     visual.run_until_parked();
@@ -568,4 +568,92 @@ fn coincident_chain_ends_offer_each_parent_from_inside_out(cx: &mut TestAppConte
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
+    let (service, _, track, saturator) =
+        actor_native_effect_fixture(hex_devices::saturator::SATURATOR_TYPE_ID);
+    let insert = |type_id| {
+        let state = hex_engine::default_native_device_state(type_id).unwrap();
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                },
+            )))
+            .unwrap();
+        let event = receive_service_event(&service);
+        let Some(Created::Device(id)) = event.created else {
+            panic!("effect")
+        };
+        (id, event)
+    };
+    let (eq, _) = insert(hex_devices::eq8::EQ8_TYPE_ID);
+    let (utility, event) = insert(hex_devices::utility::UTILITY_TYPE_ID);
+    let original = event.state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(3200.0), px(800.0)));
+    visual.run_until_parked();
+    let drop_on =
+        |visual: &mut VisualTestContext, device: DeviceId, parent: DeviceId, suffix: &str| {
+            let selector =
+                Box::leak(format!("device-{}-{suffix}", parent.value()).into_boxed_str());
+            let target = visual.debug_bounds(selector).unwrap().center();
+            device_reorder_tests::drag_title(
+                visual,
+                device,
+                parent,
+                DevicePanelOwner::Track(track),
+                true,
+            );
+            visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+        };
+    let settle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |view| {
+            view.pending_requests.is_empty() && view.worker_requests_pending == 0
+        });
+    };
+    for (device, suffix) in [(eq, "add-nested"), (utility, "append-nested")] {
+        drop_on(&mut visual, device, saturator, suffix);
+        settle(cx);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.active_native_drag.is_none());
+            let effect = view.state.as_ref().unwrap().project.device(device).unwrap();
+            assert_eq!(
+                effect.parent(),
+                Some(saturator),
+                "{:?}",
+                view.device_panel.message
+            );
+            assert_eq!(effect.state(), original.device(device).unwrap().state());
+        });
+    }
+    let nested = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.clone()
+    });
+    drop_on(&mut visual, saturator, eq, "add-nested");
+    settle(cx);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, nested);
+        assert!(
+            view.device_panel
+                .message
+                .as_deref()
+                .is_some_and(|text| text.contains("ancestor"))
+        );
+    });
+    for _ in 0..2 {
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+        settle(cx);
+    }
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, original)
+    });
 }

@@ -3378,3 +3378,43 @@ fn multi_device_vst3_removal_undo_and_redo_stage_with_device_insert_receipt() {
 }
 
 mod track_routes;
+
+#[test]
+fn nesting_an_existing_effect_waits_for_the_exact_audio_receipt() {
+    let (service, fixture, _) = service();
+    let insert = |name| {
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static(name),
+                    )
+                    .unwrap(),
+                },
+            )))
+            .unwrap();
+        assert!(!receive(&service).request_complete);
+        install_candidate(&service, &fixture).state
+    };
+    insert("hex.saturator");
+    let original = insert("hex.eq8");
+    let parent = original.project.main_devices()[0].id();
+    let device = original.project.main_devices()[1].id();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReparentDevice {
+                device,
+                parent: Some(parent),
+            },
+        )))
+        .unwrap();
+    let pending = receive(&service);
+    assert!(!pending.request_complete);
+    assert_eq!(pending.state.project, original.project);
+    let installed = install_candidate(&service, &fixture);
+    assert_eq!(
+        installed.state.project.device(device).unwrap().parent(),
+        Some(parent)
+    );
+}
