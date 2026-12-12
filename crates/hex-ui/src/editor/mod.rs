@@ -561,6 +561,7 @@ actions!(
         SelectAllTrackClips,
         SelectAllMidiNotes,
         QuantizeMidiNotes,
+        QuantizeArrangementClip,
         ToggleMidiDrawMode,
         CaptureMidi,
         CaptureAutomation,

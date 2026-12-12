@@ -188,3 +188,74 @@ fn q_quantizes_all_notes_only_with_piano_roll_focus(cx: &mut TestAppContext) {
         assert!(view.midi_editor.selection.is_empty());
     });
 }
+
+#[gpui::test]
+fn option_q_uses_the_current_arranger_grid_for_the_whole_clip(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let track = editor.read_with(&visual, |view, _| view.selected_track.unwrap());
+    for command in [
+        MidiCommand::MoveMidiClip {
+            clip,
+            track,
+            start: tick(1),
+        },
+        MidiCommand::AddMidiNotes {
+            clip,
+            notes: vec![note(4, 2, 60), note(10, 2, 62), note(62, 2, 64)],
+        },
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command.into())))
+        });
+        pump(&editor, &mut visual);
+    }
+    let starts = |view: &EditorView| {
+        let item = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .midi_clip(clip)
+            .unwrap();
+        assert_eq!(item.start(), tick(1));
+        item.source()
+            .notes()
+            .iter()
+            .map(|note| note.start())
+            .collect::<Vec<_>>()
+    };
+    let focus = editor.update(&mut visual, |view, cx| {
+        let id = view.midi_clip().unwrap().notes()[0].id();
+        view.midi_editor.selection.set_single(id);
+        view.midi_editor.snap_grid = MidiGrid::Off;
+        view.audio_detail.clip_view_open = false;
+        view.timeline_nav.snap_grid = SnapGrid::Off;
+        cx.notify();
+        view.focus.clone()
+    });
+    visual.update(|window, _| focus.focus(window));
+    visual.run_until_parked();
+    for (grid, expected) in [
+        (SnapGrid::Off, [4, 10, 62]),
+        (SnapGrid::Sixteenth, [3, 11, 59]),
+        (SnapGrid::Eighth, [7, 15, 55]),
+    ] {
+        editor.update(&mut visual, |view, cx| {
+            view.timeline_nav.snap_grid = grid;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("alt-q");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(starts(view), expected.map(tick), "{:?}", view.error)
+        });
+    }
+    for (keys, expected) in [("cmd-z", [3, 11, 59]), ("cmd-shift-z", [7, 15, 55])] {
+        visual.simulate_keystrokes(keys);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(starts(view), expected.map(tick))
+        });
+    }
+}

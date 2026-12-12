@@ -544,6 +544,7 @@ linked audio aliases share their events, pitch, and warp edits; linked midi alia
 press `command+shift+t` to add a track and `command+shift+m` to create a midi clip, then select the clip to open the lower piano roll.
 
 - **draw and select**: press `b` inside the focused midi editor to toggle draw mode; `command+a` selects all notes; `shift+up`/`down` transposes selected notes by an octave; `c` or `/` toggles selected note activation (muted notes remain editable and silent).
+- select one midi clip in the arranger and press `option+q` to snap note starts to the current arranger grid. the piano roll can stay closed. for looping clips, the first played onset determines the timing of each repeated note. if snapping is off or the edit would overlap notes on the same pitch, the notes stay in place.
 - **quantize notes**: press `q` in the focused piano roll to snap note starts to the nearest line of the current grid. if notes are selected, only those notes move. with an empty selection, the shortcut quantizes all notes in the clip. note lengths stay fixed. if the grid is off or snapping would overlap notes on the same pitch, the notes stay in place.
 - **time stretching**: in arrangement, hold `shift` and drag either edge of a midi clip to scale note positions, lengths, source offsets, loop markers, and retained clip-volume points proportionally while keeping pitch and velocity intact.
 - **per-note expression (mpe)**: hex stores per-note pitch, timbre, and pressure on authored notes. when routed to a hosted vst3 instrument declaring per-note tuning or brightness on that midi channel, notes transmit initial expression and live mpe pitch bend / slide (`cc74`) per member channel.
@@ -963,6 +964,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle device a/b / copy active slot to other slot | `'` / `;` |
 | toggle selected eq nodes / adjust bell q in parametric eq | `/` / `command`-drag a bell vertically |
 | browser navigate / preview / collapse / random / activate | `up` and `down` / `right` / `left` / `r` / `return` |
+| quantize one selected midi clip to the current arranger grid | `option+q` |
 | quantize selected midi note starts, or all note starts with an empty selection | `q` |
 | midi editor draw mode / select all / octave up or down | `b` / `command+a` / `shift+up` or `shift+down` |
 | adjust parametric eq node q / cut slope | wheel over node / `shift`-wheel over cut node |

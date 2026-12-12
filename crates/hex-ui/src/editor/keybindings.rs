@@ -262,6 +262,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             QuantizeMidiNotes,
             Some("hex_midi && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
         ),
+        KeyBinding::new(
+            "alt-q",
+            QuantizeArrangementClip,
+            Some("hex_arrangement_clip_selection && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
+        ),
         #[cfg(target_os = "windows")]
         KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new(
