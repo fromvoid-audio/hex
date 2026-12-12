@@ -186,6 +186,7 @@ pub(super) struct State {
     retained_selection: Option<(Vec<u64>, u64)>,
     retained_ancestors: Vec<u64>,
     range: Option<(u64, u64)>,
+    arranger_range: bool,
     grid: SnapGrid,
     pub(super) fade_key_held: bool,
     fade_hover: Option<u64>,
@@ -319,6 +320,7 @@ impl EditorView {
     /// Arrangement `detail_context` and clear the clip editor.
     pub(super) fn advance_audio_event_selection_intent(&mut self) {
         self.interaction.escape_stop_armed = false;
+        self.audio_detail.event.arranger_range = false;
         self.audio_detail.event.selection_intent.advance();
     }
 
@@ -448,6 +450,29 @@ impl EditorView {
     pub(in crate::editor) fn set_audio_loop_grid(&mut self, grid: SnapGrid) {
         self.audio_detail.event.grid = grid;
     }
+
+    /// A later local gesture takes ownership, so clearing the arranger range
+    /// leaves an independently edited selection intact.
+    pub(super) fn mirror_audio_range(&mut self, range: Option<(u64, u64)>) {
+        if let Some((start, _)) = range {
+            if !self.event_context_current() {
+                self.sync_audio_navigation();
+            }
+            let event = &mut self.audio_detail.event;
+            if event.gesture.is_some() || event.pending.is_some() {
+                return;
+            }
+            event.cursor = start;
+            event.selected = None;
+            event.retained_selection = None;
+            event.range = range;
+            event.arranger_range = true;
+        } else if self.audio_detail.event.arranger_range {
+            self.audio_detail.event.range = None;
+            self.audio_detail.event.arranger_range = false;
+        }
+    }
+
     pub(in crate::editor) fn audio_loop_time_selection(&self) -> Option<(u64, u64)> {
         self.event_context_current()
             .then_some(self.audio_detail.event.range)
