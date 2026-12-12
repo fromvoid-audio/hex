@@ -66,61 +66,6 @@ pub(super) fn pitch_command(
     }
 }
 
-/// Compact anchor mode toggle (`beats` or `frames`) for the pinned clip header.
-pub(super) fn anchor_toggle(
-    view: &EditorView,
-    clip_id: ClipId,
-    cx: &mut Context<EditorView>,
-) -> Div {
-    let Some(state) = view.state.as_ref() else {
-        return div();
-    };
-    let Some(clip) = state.project.clip(clip_id) else {
-        return div();
-    };
-    let capture = Capture {
-        clip: clip_id,
-        revision: state.revision,
-        generation: view.project_generation,
-    };
-    let musical = clip
-        .audio_edit()
-        .is_some_and(|e| e.live_musical_start().is_some());
-    let tooltip = if musical {
-        "anchor: beats · clip follows tempo changes · click for frames"
-    } else {
-        "anchor: frames · clip stays fixed in samples · click for beats"
-    };
-    let active_theme = theme::ActiveTheme::get(cx);
-    div().flex_1().min_w_0().child(
-        button(
-            capture,
-            if musical { "beats" } else { "frames" },
-            Action::Anchor,
-            false,
-            cx,
-        )
-        .h(px(20.0))
-        .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-        .w_full()
-        .justify_center()
-        .border_1()
-        .border_color(rgb(active_theme.color(if musical {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Border
-        })))
-        .tooltip(move |_, cx| {
-            cx.new(|_| super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text(tooltip),
-            })
-            .into()
-        })
-        .debug_selector(|| "audio-clip-anchor-toggle".into()),
-    )
-}
-
 /// Algorithm picker and its parameters appear only when warping is enabled.
 pub(super) fn warp_header(
     view: &mut EditorView,

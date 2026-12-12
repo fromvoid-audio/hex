@@ -171,11 +171,7 @@ pub(super) fn view(
         .flex_shrink_0()
         .child(controls::toggle(view, window, true, cx));
     if !grouped_audio {
-        header_toggles = header_toggles
-            .child(controls::toggle(view, window, false, cx))
-            .child(super::musical_audio_controls::anchor_toggle(
-                view, clip_id, cx,
-            ));
+        header_toggles = header_toggles.child(controls::toggle(view, window, false, cx));
     }
     header = header.child(header_toggles);
 
