@@ -15,6 +15,49 @@ pub(in crate::editor) fn mapping_target(
     device: DeviceId,
     row: &PluginParameterRow,
 ) -> Option<MappingTarget> {
+    route_target(view, device, row, None)
+}
+
+pub(in crate::editor) fn browser_targets(
+    view: &EditorView,
+    device: DeviceId,
+    route: Option<hex_project::ModulationRouteId>,
+) -> impl Iterator<Item = (String, MappingTarget)> + '_ {
+    view.device_panel
+        .vst3_parameters
+        .panels
+        .get(&device)
+        .and_then(Panel::rows)
+        .into_iter()
+        .flatten()
+        .filter_map(move |row| {
+            let target = route_target(view, device, row, route)?;
+            Some((hex_session::service::text::verbatim(&row.name), target))
+        })
+}
+
+pub(in crate::editor) fn browser_target_current(
+    view: &EditorView,
+    device: DeviceId,
+    target: MappingTarget,
+    route: Option<hex_project::ModulationRouteId>,
+) -> bool {
+    view.device_panel
+        .vst3_parameters
+        .panels
+        .get(&device)
+        .and_then(Panel::rows)
+        .and_then(|rows| rows.iter().find(|row| row.id == target.parameter))
+        .and_then(|row| route_target(view, device, row, route))
+        == Some(target)
+}
+
+fn route_target(
+    view: &EditorView,
+    device: DeviceId,
+    row: &PluginParameterRow,
+    route: Option<hex_project::ModulationRouteId>,
+) -> Option<MappingTarget> {
     let panel = view.device_panel.vst3_parameters.panels.get(&device)?;
     let source = panel.source?;
     let class = row.automation_class?;
@@ -33,7 +76,8 @@ pub(in crate::editor) fn mapping_target(
         return None;
     }
     let state = view.state.as_ref()?;
-    super::super::modulators::vst3_destination(&state.project, device, row.id, class).ok()?;
+    super::super::modulators::vst3_route_destination(&state.project, device, row.id, class, route)
+        .ok()?;
     Some(MappingTarget {
         parameter: row.id,
         class,
@@ -47,14 +91,7 @@ pub(in crate::editor) fn mapping_target_is_current(
     device: DeviceId,
     target: MappingTarget,
 ) -> bool {
-    view.device_panel
-        .vst3_parameters
-        .panels
-        .get(&device)
-        .and_then(Panel::rows)
-        .and_then(|rows| rows.iter().find(|row| row.id == target.parameter))
-        .and_then(|row| mapping_target(view, device, row))
-        == Some(target)
+    browser_target_current(view, device, target, None)
 }
 
 pub(in crate::editor) fn has_mapping_target(view: &EditorView, device: DeviceId) -> bool {

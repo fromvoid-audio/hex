@@ -342,6 +342,7 @@ enum Edit {
     RandomRate(ModulationSourceId, f64),
     Reseed(ModulationSourceId),
     Map(MappingOutput, MappingTarget, f32),
+    Remap(ModulationRouteId, MappingTarget),
     SetDepth(ModulationRouteId, f32),
 
     Range(ModulationRouteId),
@@ -480,12 +481,13 @@ pub(super) mod live;
 pub(super) mod note_snapshot_capture;
 mod overlays;
 mod panel;
+pub(in crate::editor) use panel::BrowserRemap;
 mod source_card;
 
 use apply::*;
 use overlays::*;
 pub(super) use overlays::{
-    modulation_feedback_overlay, target_overlay, vst3_destination, vst3_target_overlay,
+    modulation_feedback_overlay, target_overlay, vst3_route_destination, vst3_target_overlay,
 };
 pub(super) use panel::{macro_panel, panel, vst3_macro_panel, vst3_panel};
 #[cfg(all(test, feature = "ui-test-support"))]

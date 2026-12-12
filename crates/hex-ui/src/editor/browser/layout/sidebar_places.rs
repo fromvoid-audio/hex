@@ -259,32 +259,48 @@ impl EditorView {
                 );
             }
         }
-        let active = self.browser.section == BrowserSection::ProjectSamples;
-        let icon = picker_icon(browser_vector_icon_colored(
-            ICONS[0],
-            picker_ink(active_theme, active, false),
-        ));
-        let sources = sidebar
+        let mut sources = sidebar
             .child(self.browser_places(compact, cx))
-            .child(picker_group_heading(active_theme, "project", compact))
-            .child(
+            .child(picker_group_heading(active_theme, "project", compact));
+        for (section, key, label, tooltip, icon) in [
+            (
+                BrowserSection::ProjectSamples,
+                "browser-project-samples",
+                "samples",
+                "project samples",
+                ICONS[0],
+            ),
+            (
+                BrowserSection::Modulators,
+                "browser-modulators",
+                "modulators",
+                "selected device modulators",
+                ICONS[4],
+            ),
+        ] {
+            let active = self.browser.section == section;
+            sources = sources.child(
                 picker_row(active_theme, active, false)
-                    .id("browser-project-samples")
-                    .debug_selector(|| "browser-project-samples".to_owned())
-                    .tooltip(|_, cx| browser_label_tooltip("project samples", cx))
+                    .id(key)
+                    .debug_selector(move || key.to_owned())
+                    .tooltip(move |_, cx| browser_label_tooltip(tooltip, cx))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|view, _, window, cx| {
-                            view.select_browser_source(BrowserSection::ProjectSamples, cx);
+                        cx.listener(move |view, _, window, cx| {
+                            view.select_browser_source(section.clone(), cx);
                             view.browser.results_focus.focus(window);
                             window.prevent_default();
                             cx.notify();
                         }),
                     )
-                    .child(icon)
-                    .child(picker_label("samples")),
+                    .child(picker_icon(browser_vector_icon_colored(
+                        icon,
+                        picker_ink(active_theme, active, false),
+                    )))
+                    .child(picker_label(label)),
             );
+        }
         div()
             .id("browser-sidebar")
             .debug_selector(|| "browser-sidebar".to_owned())

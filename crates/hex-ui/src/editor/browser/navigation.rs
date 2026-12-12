@@ -316,6 +316,10 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.browser.remap.take().is_some() {
+            cx.notify();
+            return;
+        }
         self.cancel_plugin_effect();
         self.cancel_first_sampler_load(None);
         self.checkpoint_browser_history(cx);
@@ -660,6 +664,7 @@ impl EditorView {
             BrowserSection::Projects => self.browser.samples.folder(&query, listing, true),
             BrowserSection::Instruments
             | BrowserSection::Plugins
+            | BrowserSection::Modulators
             | BrowserSection::ProjectSamples => Arc::new(Vec::new()),
         };
         self.browser.tree.visible(

@@ -1478,6 +1478,12 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
             let panel = &view.device_panel.vst3_parameters.panels[&device];
             mapping_target(view, device, &panel.rows().unwrap()[0]).unwrap()
         };
+        assert_eq!(
+            browser_targets(view, device, None)
+                .map(|(_, target)| target.parameter)
+                .collect::<Vec<_>>(),
+            [0]
+        );
         let panel = view
             .device_panel
             .vst3_parameters
@@ -1553,6 +1559,39 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
                 vst3_class: Some([2; 16]),
             }
         );
+        // A separate modulator input must not lock the hosted destination.
+        let first = bank.routes()[0];
+        let mut second = bank.sources()[0].clone();
+        second.id = ModulationSourceId::new(first.id.value() + 1).unwrap();
+        let other = hex_project::DeviceModulationRoute {
+            id: hex_project::ModulationRouteId::new(first.id.value() + 2).unwrap(),
+            destination: ModulationDestination::Modulator {
+                source: second.id,
+                module_type: hex_devices::modulation::lfo::TYPE_ID,
+                parameter: hex_devices::modulation::lfo::RATE_PARAMETER,
+            },
+            ..first
+        };
+        let modulation =
+            DeviceModulation::new(vec![bank.sources()[0].clone(), second], vec![first, other])
+                .unwrap();
+        project
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
+            .unwrap();
+        let can_replace = |id| {
+            super::super::modulators::vst3_route_destination(
+                project.project(),
+                device,
+                7,
+                [2; 16],
+                Some(id),
+            )
+            .is_ok()
+        };
+        assert!(can_replace(first.id));
+        assert!(!can_replace(other.id));
     });
     editor.update(&mut visual, |view, _| view.audio = None);
     backend.close();

@@ -206,9 +206,11 @@ impl EditorView {
                         .child(folder_dialog),
                 );
         }
-        panel = panel
-            .child(self.browser_tag_selector(cx))
-            .children(self.preset_name_row(cx));
+        if section != BrowserSection::Modulators {
+            panel = panel
+                .child(self.browser_tag_selector(cx))
+                .children(self.preset_name_row(cx));
+        }
         if section == BrowserSection::All {
             if self.browser.error_permission_denied {
                 panel = panel.child(self.browser_folder_permission_card(&path, cx));
@@ -237,6 +239,10 @@ impl EditorView {
             }
         }
         match section {
+            BrowserSection::Modulators => {
+                let query = self.browser.search.read(cx).text().trim().to_lowercase();
+                panel = panel.child(self.browser_modulators(&query, cx));
+            }
             BrowserSection::Plugins => {
                 let controls = self.plugin_controls(cx);
                 panel = panel
@@ -474,7 +480,8 @@ impl EditorView {
                     .child(theme::text(status)),
             );
         }
-        let preview = self.browser_selection_preview(audition_gain, cx);
+        let preview = (section != BrowserSection::Modulators)
+            .then(|| self.browser_selection_preview(audition_gain, cx));
         let sidebar = self.browser_sidebar(pane_width, cx);
         let editor = self.browser_tag_editor(pane_width, cx);
         let editor_width = self.browser.layout.editor_width(pane_width);
@@ -502,7 +509,7 @@ impl EditorView {
                     files
                 }
             })
-            .child(preview);
+            .children(preview);
         // The rail belongs to the fixed base column. The optional editor is a
         // sibling of that WHOLE column, so neither opening control can move.
         panel = div()

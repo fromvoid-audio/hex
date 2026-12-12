@@ -199,6 +199,7 @@ pub(super) enum BrowserSection {
     Plugins,
     Projects,
     ProjectSamples,
+    Modulators,
     Place(PathBuf),
     Collection(usize),
 }
@@ -278,6 +279,7 @@ pub(super) struct BrowserState {
     layout: layout::BrowserLayout,
     pub width: f32,
     pub section: BrowserSection,
+    pub remap: Option<super::device_panel::BrowserRemap>,
     pub directory: PathBuf,
     home: PathBuf,
     music: PathBuf,
@@ -391,6 +393,7 @@ impl BrowserState {
             layout: layout::BrowserLayout::default(),
             width: DEFAULT_WIDTH,
             section: BrowserSection::Samples,
+            remap: None,
             directory: music.clone(),
             home,
             music,

@@ -336,99 +336,29 @@ pub(in crate::editor) fn apply(
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::Map(source, target, depth) => {
-            if !sources.iter().any(|slot| source.valid_for(slot)) {
-                return Err(Invalid("modulator source output is unsupported"));
-            }
-            let pressure = is_pressure_source(&sources, source.source);
-            if pressure
-                && (!matches!(target, MappingTarget::Device(id) if hex_engine::fm4_note_pressure_parameter_supported(id))
-                    || routes.iter().any(|route| source.owns(route)))
-            {
-                return Err(Invalid("note pressure supports one carrier assignment"));
-            }
-            let destination = match target {
-                MappingTarget::Device(parameter) => {
-                    if !hex_engine::project_device_modulation_target_supported(
-                        project, id, parameter,
-                    ) {
-                        return Err(Invalid(
-                            "this parameter does not support sample-rate modulation",
-                        ));
-                    }
-                    ModulationDestination::Device {
-                        device_type: device.state().type_id(),
-                        target: DeviceAutomationTarget::Parameter(parameter),
-                        vst3_class: None,
-                    }
-                }
-                MappingTarget::Vst3(target) => {
-                    vst3_destination(project, id, target.parameter, target.class)?
-                }
-                MappingTarget::HostGain(stage) => {
-                    let available = hex_engine::project_device_host_gain_modulation_supported(
-                        project, id,
-                    ) || (matches!(stage, HostGainTarget::Output)
-                        && hex_engine::project_device_instrument_output_modulation_supported(
-                            project, id,
-                        ));
-                    if !available {
-                        return Err(Invalid("this device does not support this host gain stage"));
-                    }
-                    ModulationDestination::Device {
-                        device_type: device.state().type_id(),
-                        target: stage.mapping().0,
-                        vst3_class: None,
-                    }
-                }
-                MappingTarget::Macro(target) => macro_destination(target),
-                MappingTarget::MacroFour(target, parameter) => {
-                    let target = find_source(&mut sources, target)?;
-                    macro_four::Settings::decode(&target.state).map_err(unsupported)?;
-                    macro_four::output_for_parameter(parameter)
-                        .ok_or(Invalid("macro-4 control is unsupported"))?;
-                    macro_four_destination(target.id, parameter)
-                }
-                MappingTarget::CompositionInput(target, parameter) => {
-                    let target = find_source(&mut sources, target)?;
-                    let module_type = target.state.type_id();
-                    match module_type {
-                        math::TYPE_ID => {
-                            math::Settings::decode(&target.state).map_err(unsupported)?;
-                        }
-                        mix::TYPE_ID => {
-                            mix::Settings::decode(&target.state).map_err(unsupported)?;
-                        }
-                        _ => return Err(Invalid("modulator input is unsupported")),
-                    }
-                    composition_input_name(module_type, parameter)
-                        .ok_or(Invalid("modulator input is unsupported"))?;
-                    composition_destination(target.id, module_type, parameter)
-                }
-                MappingTarget::LfoRate(target) => {
-                    let source = find_source(&mut sources, target)?;
-                    lfo::Settings::decode(&source.state).map_err(unsupported)?;
-                    lfo_rate_destination(target)
-                }
-            };
-            if routes
-                .iter()
-                .any(|route| source.owns(route) && route.destination == destination)
-            {
-                return Err(Invalid("this source already modulates the parameter"));
-            }
+            let destination = mapping_destination(project, device, source, target, None)?;
             routes.push(DeviceModulationRoute {
                 id: ModulationRouteId::new(project.next_identity())?,
                 source: source.source,
                 output: source.output,
                 destination,
                 amount: ModulationAmount::new(depth)?,
-                range: if pressure {
+                range: if is_pressure_source(&sources, source.source) {
                     unipolar_range()?
                 } else {
                     ModulationRange::default()
                 },
                 enabled: true,
             });
+        }
+        Edit::Remap(route_id, target) => {
+            let route = find_route(&mut routes, route_id)?;
+            let output = MappingOutput {
+                source: route.source,
+                output: route.output,
+            };
+            route.destination =
+                mapping_destination(project, device, output, target, Some(route_id))?;
         }
         Edit::SetDepth(id, depth) => {
             find_route(&mut routes, id)?.amount = ModulationAmount::new(depth)?
@@ -458,6 +388,104 @@ pub(in crate::editor) fn apply(
         sources.into_boxed_slice().into_vec(),
         routes.into_boxed_slice().into_vec(),
     )
+}
+
+fn mapping_destination(
+    project: &hex_project::Project,
+    device: &Device,
+    source: MappingOutput,
+    target: MappingTarget,
+    replacing: Option<ModulationRouteId>,
+) -> Result<ModulationDestination, Invalid> {
+    let id = device.id();
+    let sources = device.modulation().sources();
+    let routes = device.modulation().routes();
+    let input = |target| {
+        sources
+            .iter()
+            .find(|s| s.id == target)
+            .ok_or(Invalid("modulator no longer exists"))
+    };
+    let unsupported = |_| Invalid("modulator settings are unsupported");
+    if !sources.iter().any(|slot| source.valid_for(slot)) {
+        return Err(Invalid("modulator source output is unsupported"));
+    }
+    let pressure = is_pressure_source(sources, source.source);
+    if pressure
+        && (!matches!(target, MappingTarget::Device(id) if hex_engine::fm4_note_pressure_parameter_supported(id))
+            || routes
+                .iter()
+                .any(|route| Some(route.id) != replacing && source.owns(route)))
+    {
+        return Err(Invalid("note pressure supports one carrier assignment"));
+    }
+    let destination = match target {
+        MappingTarget::Device(parameter) => {
+            if !hex_engine::project_device_modulation_target_supported(project, id, parameter) {
+                return Err(Invalid(
+                    "this parameter does not support sample-rate modulation",
+                ));
+            }
+            ModulationDestination::Device {
+                device_type: device.state().type_id(),
+                target: DeviceAutomationTarget::Parameter(parameter),
+                vst3_class: None,
+            }
+        }
+        MappingTarget::Vst3(target) => {
+            vst3_route_destination(project, id, target.parameter, target.class, replacing)?
+        }
+        MappingTarget::HostGain(stage) => {
+            let available = hex_engine::project_device_host_gain_modulation_supported(project, id)
+                || (matches!(stage, HostGainTarget::Output)
+                    && hex_engine::project_device_instrument_output_modulation_supported(
+                        project, id,
+                    ));
+            if !available {
+                return Err(Invalid("this device does not support this host gain stage"));
+            }
+            ModulationDestination::Device {
+                device_type: device.state().type_id(),
+                target: stage.mapping().0,
+                vst3_class: None,
+            }
+        }
+        MappingTarget::Macro(target) => macro_destination(target),
+        MappingTarget::MacroFour(target, parameter) => {
+            let target = input(target)?;
+            macro_four::Settings::decode(&target.state).map_err(unsupported)?;
+            macro_four::output_for_parameter(parameter)
+                .ok_or(Invalid("macro-4 control is unsupported"))?;
+            macro_four_destination(target.id, parameter)
+        }
+        MappingTarget::CompositionInput(target, parameter) => {
+            let target = input(target)?;
+            let module_type = target.state.type_id();
+            match module_type {
+                math::TYPE_ID => {
+                    math::Settings::decode(&target.state).map_err(unsupported)?;
+                }
+                mix::TYPE_ID => {
+                    mix::Settings::decode(&target.state).map_err(unsupported)?;
+                }
+                _ => return Err(Invalid("modulator input is unsupported")),
+            }
+            composition_input_name(module_type, parameter)
+                .ok_or(Invalid("modulator input is unsupported"))?;
+            composition_destination(target.id, module_type, parameter)
+        }
+        MappingTarget::LfoRate(target) => {
+            let source = input(target)?;
+            lfo::Settings::decode(&source.state).map_err(unsupported)?;
+            lfo_rate_destination(target)
+        }
+    };
+    if routes.iter().any(|route| {
+        Some(route.id) != replacing && source.owns(route) && route.destination == destination
+    }) {
+        return Err(Invalid("this source already modulates the parameter"));
+    }
+    Ok(destination)
 }
 
 pub(in crate::editor) fn find_source(
