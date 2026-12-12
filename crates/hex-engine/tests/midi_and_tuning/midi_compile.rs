@@ -1268,7 +1268,8 @@ fn instrument_render_is_partition_seek_pause_and_stop_invariant() {
     let paused_at = seek_playback.position();
     sought.fill([9.0; 2]);
     seek_playback.render(&mut sought).unwrap();
-    assert_eq!(sought, [[0.0; 2]; 128]);
+    assert!(sought.iter().any(|frame| *frame != [0.0; 2]));
+    assert!(sought.iter().flatten().all(|sample| sample.abs() < 1.0));
     assert_eq!(seek_playback.position(), paused_at);
     seek_playback.apply(PlaybackCommand::Stop);
     assert_eq!(seek_playback.position(), 0);
@@ -1348,16 +1349,21 @@ fn sounding_note_does_not_survive_seek_or_stop_across_partitions() {
 fn pause_and_resume_of_a_sounding_note_is_partition_invariant() {
     let (mut editor, track) = setup();
     let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(1, 2));
-    editor
-        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: beat(1, 2),
-            pitch: 69,
-            channel: 0,
-            velocity: 127,
-        }))
-        .unwrap();
+    for (start, duration, pitch) in [
+        (BeatTime::ZERO, beat(1, 2), 69),
+        (beat(1, 4), beat(1, 8), 72),
+    ] {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start,
+                duration,
+                pitch,
+                channel: 0,
+                velocity: 127,
+            }))
+            .unwrap();
+    }
     let project = compile::project(editor.project(), &BTreeMap::new()).unwrap();
     let run = |block: usize| {
         let mut playback = Playback::new(project.clone());
@@ -1372,21 +1378,25 @@ fn pause_and_resume_of_a_sounding_note_is_partition_invariant() {
         let before = render(&mut playback, 3_000);
         playback.apply(PlaybackCommand::Pause);
         let paused_at = playback.position();
-        let paused = render(&mut playback, 500);
+        let paused = render(&mut playback, 12_000);
         assert_eq!(playback.position(), paused_at, "block {block}");
         playback.apply(PlaybackCommand::Play);
-        let resumed = render(&mut playback, 2_000);
+        let resumed = render(&mut playback, 4_000);
         (before, paused, resumed, paused_at)
     };
     let expected = run(128);
-    assert_eq!(expected.1, vec![[0.0; 2]; 500]);
+    assert!(expected.1[..64].iter().any(|frame| *frame != [0.0; 2]));
+    assert!(expected.1[11_500..].iter().all(|frame| *frame == [0.0; 2]));
     let mut whole_playback = Playback::new(project.clone());
     whole_playback.apply(PlaybackCommand::Play);
-    let mut whole = vec![[0.0; 2]; 5_000];
+    let mut whole = vec![[0.0; 2]; 3_000];
     whole_playback.render(&mut whole).unwrap();
-    assert_eq!(expected.0, whole[..3_000]);
-    // Resume continues the same timeline position as an uninterrupted render.
-    assert_eq!(expected.2, whole[3_000..]);
+    assert_eq!(expected.0, whole);
+    assert_eq!(expected.3, 3_000);
+    // The held note has released at resume. The next note-on is still due at
+    // frame 6,000 in the Arrangement, 3,000 frames after resuming.
+    assert!(expected.2[..3_000].iter().all(|frame| *frame == [0.0; 2]));
+    assert!(expected.2[3_000..].iter().any(|frame| *frame != [0.0; 2]));
     for block in [1_usize, 17, 64, 512] {
         assert_eq!(run(block), expected, "block {block}");
     }
