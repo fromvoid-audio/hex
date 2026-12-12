@@ -854,14 +854,14 @@ fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
 }
 
 #[test]
-fn new_track_batch_and_existing_sample_placement_use_sequential_track_n_names() {
+fn stacked_import_names_tracks_and_clips_from_files_and_leaves_other_tracks_alone() {
     let mut s = session();
     let existing = track(&mut s);
-    let created = import(
-        &mut s,
-        vec![media(48_000, 16, 4096), media(48_000, 16, -4096)],
-        empty_destination(),
-    );
+    let mut kick = media(48_000, 16, 4096);
+    kick.path = "Kick 01.wav".into();
+    let mut bass = media(48_000, 16, -4096);
+    bass.path = "Bass.DI.WAV".into();
+    let created = import(&mut s, vec![kick, bass], empty_destination());
     let Created::Imported {
         track: first,
         asset,
@@ -874,8 +874,11 @@ fn new_track_batch_and_existing_sample_placement_use_sequential_track_n_names() 
         panic!("expected second import");
     };
     assert_eq!(s.project().track(existing).unwrap().name(), "target");
-    assert_eq!(s.project().track(first).unwrap().name(), "track 2");
-    assert_eq!(s.project().track(second).unwrap().name(), "track 3");
+    for (id, name) in [(first, "Kick 01"), (second, "Bass.DI")] {
+        let track = s.project().track(id).unwrap();
+        assert_eq!(track.name(), name);
+        assert_eq!(track.clips()[0].name(), name);
+    }
 
     let (placed, _) = s
         .place_existing_asset_revision_using(

@@ -14,6 +14,8 @@ pub struct AudioImportOptions {
     pub overwrite: bool,
     /// With a new-track destination, concatenate onto the first created track.
     pub sequence_on_new_track: bool,
+    /// One separately submitted member of a multi-file, one-track-per-file drop.
+    pub stacked_part: bool,
     /// First service revision of a progressive drop, scoped to this editor.
     pub history_group: Option<u64>,
     /// Captured linear gain for newly created Arrangement or Console tracks.
@@ -36,6 +38,7 @@ impl Default for AudioImportOptions {
             warp: hex_project::AudioImportWarp::Off,
             overwrite: true,
             sequence_on_new_track: false,
+            stacked_part: false,
             history_group: None,
             new_track_gain: None,
             auto_color_group_tracks: false,
@@ -45,6 +48,19 @@ impl Default for AudioImportOptions {
 impl AudioImportOptions {
     pub(crate) fn new_tracks(self, count: usize) -> usize {
         if self.sequence_on_new_track { 1 } else { count }
+    }
+
+    pub(crate) fn new_track_name(
+        self,
+        project: &Project,
+        path: &std::path::Path,
+        count: usize,
+    ) -> String {
+        if self.stacked_part || self.new_tracks(count) > 1 {
+            crate::imported_clip_name(path)
+        } else {
+            project.next_default_track_name(0)
+        }
     }
 
     /// Project the first insertion on the captured project, just as Console
@@ -402,7 +418,6 @@ impl Session {
             | AudioBatchDestination::NewTracks { start, .. } => start,
         };
         let following = options.following_destination(self.project(), destination, count)?;
-        let mut created_tracks = 0usize;
         for (index, member) in prepared.into_iter().enumerate() {
             let destination = if index == 0 { destination } else { following };
             if member.audio.sample_rate() != self.project().sample_rate() {
@@ -432,8 +447,7 @@ impl Session {
                         overwrite: options.overwrite,
                     },
                     AudioBatchDestination::NewTracks { before_track, .. } => {
-                        let name = self.project().next_default_track_name(created_tracks);
-                        created_tracks += 1;
+                        let name = options.new_track_name(self.project(), &member.path, count);
                         ExistingAudioPlacement::NewTrack {
                             name,
                             before_track,
@@ -533,8 +547,7 @@ impl Session {
                     },
                 ),
                 AudioBatchDestination::NewTracks { before_track, .. } => {
-                    let name = self.project().next_default_track_name(created_tracks);
-                    created_tracks += 1;
+                    let name = options.new_track_name(self.project(), &member.path, count);
                     Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                         name,
                         before_track,

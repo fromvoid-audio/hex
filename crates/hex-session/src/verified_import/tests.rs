@@ -18,7 +18,7 @@ fn test_reservation() -> SourcePlanReservation {
 }
 
 #[test]
-fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
+fn verified_import_names_only_stacked_tracks_after_their_files() {
     let dir = crate::test_temp::TempDir::new("verified-import-name");
     let a = dir.path().join("alpha.wav");
     let b = dir.path().join("beta.wav");
@@ -79,8 +79,11 @@ fn verified_single_and_batch_new_tracks_use_sequential_track_n_names() {
     let Created::Imported { track: t3, .. } = created[1] else {
         panic!("expected third verified track");
     };
-    assert_eq!(session.project().track(t2).unwrap().name(), "track 2");
-    assert_eq!(session.project().track(t3).unwrap().name(), "track 3");
+    for (id, name) in [(t2, "beta"), (t3, "gamma")] {
+        let track = session.project().track(id).unwrap();
+        assert_eq!(track.name(), name);
+        assert_eq!(track.clips()[0].name(), name);
+    }
 }
 
 #[test]
