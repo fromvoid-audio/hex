@@ -1902,7 +1902,7 @@ fn new_track_sample_drop_round_trip(cx: &mut TestAppContext, auto_warp: bool, em
     let mut visual = VisualTestContext::from_window(handle, cx);
     if auto_warp {
         visual.simulate_keystrokes("cmd-,");
-        visual.run_until_parked();
+        crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-editing");
         let toggle = visual
             .debug_bounds("auto warp imports")
             .expect("import setting");

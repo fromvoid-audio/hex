@@ -62,7 +62,7 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
         );
     });
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-midi");
     let panel = visual.debug_bounds("theme settings panel").unwrap();
     for id in [
         "midi-input-settings",
@@ -443,7 +443,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
 
     // Open native Settings (Cmd+,) and verify MPE zone control renders inside the panel.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-midi");
     let panel = visual.debug_bounds("theme settings panel").unwrap();
     let mpe_zone_bounds = visual.debug_bounds("controller-input-mpe-zone").unwrap();
     assert!(mpe_zone_bounds.origin.y >= panel.origin.y);
@@ -1179,7 +1179,7 @@ fn settings_modal_selector_popup_accepts_mouse_clicks_under_modal_mouse(
 
     // Open Hex Settings (`Cmd+,`), whose backdrop uses `Div::modal_mouse()`.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-midi");
     assert!(visual.debug_bounds("theme settings backdrop").is_some());
 
     // Open the MIDI channel Selector dropdown (rendered via `gpui::deferred(...)`).

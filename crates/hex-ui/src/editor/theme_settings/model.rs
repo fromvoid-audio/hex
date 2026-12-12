@@ -228,7 +228,17 @@ pub(super) struct ColorControl {
     pub(super) _subscription: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsTab {
+    Audio,
+    Playback,
+    Editing,
+    Midi,
+    Appearance,
+}
+
 pub(in super::super) struct ThemeSettingsState {
+    pub(super) tab: SettingsTab,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) vst3_editor: super::vst3_editor::State,
     pub(super) path: Option<PathBuf>,
@@ -280,6 +290,7 @@ impl ThemeSettingsState {
             window: window.window_handle(),
             loading: true,
             writable: true,
+            tab: SettingsTab::Audio,
             open: false,
             saving: false,
             load_generation: 1,
