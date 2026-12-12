@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-POLICY_VERSION = 57
+POLICY_VERSION = 58
 UI_PACKAGES = {"hex-ui", "hex-widgets"}
 # Opaque state reaches storage through runtime type IDs, not a Cargo dependency.
 # Changes here must be reviewed with the real registration/codec consumers.
@@ -255,6 +255,8 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/waveform_stretch.rs": ("editor::waveform_stretch::tests::",),
     "src/editor/device_panel/device_add.rs": ("editor::device_panel::device_add::tests::",),
     "src/editor/keybindings.rs": ("editor::keybindings::tests::",),
+    "src/editor/audio_event_editor/mod.rs": ("editor::audio_event_editor::intent_epoch_tests::",),
+    "src/editor/transport/controls.rs": ("editor::transport::controls::tests::",),
     "src/editor/recovery/mod.rs": ("editor::recovery::classification_tests::", "editor::recovery::cursor_tests::"),
     "src/editor/screenshot_showcase.rs": ("editor::screenshot_showcase::tests::",),
     "src/editor/tuning/edits.rs": ("editor::tuning::edits::snap_tests::",),
@@ -269,9 +271,12 @@ REVIEWED_EQUIVALENT_FEATURE_CFGS: dict[tuple[str, str], str] = {
     ("hex-ui", "src/editor/arrangement_focus/fixture.rs"): '#[cfg(not(feature = "ui-test-support"))]',
     ("hex-ui", "src/editor/browser/samples.rs"): '#[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]',
     ("hex-ui", "src/editor/clip_boundary.rs"): '#[cfg(not(any(test, feature = "ui-test-support")))]',
+    # Spectrum fixtures exist only in the rendered harness. Production and
+    # default tests both clear disconnected spectrum results.
+    ("hex-ui", "src/editor/controller/tick/audio_publish.rs"): '#[cfg(not(all(test, feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/device_automation/paint/mod.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/device_panel/eq_panel/node_geometry.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
-    ("hex-ui", "src/editor/midi_ruler/geometry.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
+    ("hex-ui", "src/editor/midi_ruler/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
     ("hex-ui", "src/editor/musical_audio_controls/sliders.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/trim/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
     ("hex-ui", "src/vertical_scrollbar/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
