@@ -337,7 +337,7 @@ impl EditorView {
         self.selected_clip = None;
         self.reconcile_clip_selection();
         self.cancel_midi_note_gesture();
-        self.fit_clip_editor_to_time_selection();
+        self.sync_clip_editor_time_selection(true);
         self.error = None;
         self.status = "converted to time selection".into();
     }

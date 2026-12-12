@@ -12,6 +12,7 @@ impl EditorView {
     /// the user returns to identical coordinates. Exhaustion stays invalid for
     /// this view's lifetime; never reuse an epoch or cancel the canonical edit.
     pub(in super::super) fn advance_selection_intent(&mut self) {
+        self.clear_mirrored_clip_range();
         self.interaction.play_start_at_beginning = false;
         self.interaction.escape_stop_armed = false;
         if self
@@ -479,6 +480,7 @@ impl EditorView {
         let generation = self.project_generation;
         let revision = state.revision;
         let anchor_track = anchor.and_then(|cursor| cursor.track).unwrap_or(track);
+        let subject = self.detail_clip_id();
         self.clear_automation_range();
         let selection = TimeSelection {
             anchor_track: Some(anchor_track),
@@ -511,9 +513,10 @@ impl EditorView {
         });
         self.select_lane_span(anchor_track, track);
         // The pressed clip stays the clip editor subject, not an object selection.
-        let pressed = self.arrangement_clip_at(track, frame, self.detail_clip_id());
-        if anchor.is_none() {
-            self.set_detail_context(pressed);
+        let pressed = self.arrangement_clip_at(anchor_track, selection.anchor_frame, subject);
+        self.set_detail_context(pressed);
+        if anchor.is_some() {
+            self.sync_clip_editor_time_selection(false);
         }
         self.selected_clip = None;
         self.cancel_midi_note_gesture();
@@ -631,6 +634,7 @@ impl EditorView {
             self.select_lane_span(anchor, track);
         }
         self.selected_clip = None;
+        self.sync_clip_editor_time_selection(false);
         true
     }
 
@@ -668,7 +672,7 @@ impl EditorView {
             self.place_section_cursor_at_main_point(beat);
         }
         if gesture.moved {
-            self.fit_clip_editor_to_time_selection();
+            self.sync_clip_editor_time_selection(true);
         }
         true
     }

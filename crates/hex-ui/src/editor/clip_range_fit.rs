@@ -1,29 +1,13 @@
-//! Arrangement time selection to clip editor viewport.
-//!
-//! Completing a dragged Arrangement time selection over the clip editor's
-//! subject (`detail_clip_id`) fits the clip editor to exactly that range in
-//! the editor's own coordinates. The frame range is clamped to the clip's
-//! placement. Both endpoints map through the same project laws that place the
-//! clip editor's playback line, so selection, line and playback agree:
-//! - MIDI: frames to clip-elapsed beats through the tempo map, then through the
-//!   source playback (playback offset, loop phase) to source beats.
-//! - Audio: `AudioViewProjection::root_position_for_frame`, in the retained
-//!   root clock (frames or beats), including warp, repeat phase and tempo. A
-//!   looped placement's editor root spans the whole placement, so repeats map
-//!   unfolded, exactly where the editor draws them.
-//!
-//! The MIDI exclusive end maps through elapsed beats exactly; the audio end
-//! maps its last covered frame plus one root unit. A MIDI range that crosses a
-//! loop wrap or covers more than one cycle, or any range whose mapped end
-//! precedes its start (a reversed read), fits the whole clip instead. Only the clip editor viewport
-//! changes; zoom-back state, canonical project state and the Arrangement
-//! viewport are untouched.
+//! Mirror arranger time drags in the clip editor's local clock. Keep focus
+//! in the arranger and fit the existing viewport only on release. A wrapped
+//! selection can visit disjoint source intervals. In that case fit the whole
+//! source without making unrelated material an editable time selection.
 use super::EditorView;
 use hex_project::{BeatTime, Clip, MidiClip, TempoMap};
 
 /// Source-beat clip editor range for an Arrangement frame range over a MIDI
-/// placement; `None` when the range misses the placement.
-pub(super) fn midi_source_range(
+/// placement. Only a single contiguous interval is editable.
+fn midi_source_range(
     tempo: &TempoMap,
     placement: &MidiClip,
     range: (u64, u64),
@@ -37,64 +21,40 @@ pub(super) fn midi_source_range(
                 .checked_add(placement.arrangement_length().raw())?,
         ))
         .ok()?;
-    let first = range.0.max(start);
-    let last = range.1.min(end).checked_sub(1)?;
-    if last < first {
-        return None;
-    }
     let elapsed = |frame| {
-        super::midi_cue::arrangement_elapsed(
-            tempo,
-            placement.start(),
-            placement.arrangement_length(),
-            frame,
-        )
+        if frame <= start {
+            return Some(BeatTime::ZERO);
+        }
+        if frame >= end {
+            return Some(placement.arrangement_length());
+        }
+        let beat = tempo.frame_to_beat(frame).ok()?;
+        Some(BeatTime::from_raw(
+            beat.raw().saturating_sub(placement.start().raw()),
+        ))
     };
-    let (a, b) = (elapsed(first)?, elapsed(last)?);
-    // The exclusive end in elapsed beats; the placement end is its length.
-    let span = if range.1 >= end {
-        placement.arrangement_length().raw()
-    } else {
-        elapsed(range.1)?.raw()
-    }
-    .checked_sub(a.raw())?;
     let playback = placement
         .source()
         .playback_for_duration(placement.arrangement_length())
         .and_then(|playback| playback.with_playback_offset(placement.playback_offset()))
         .ok()?;
-    let whole = (0, placement.source().source_length().raw());
-    let (from, to) = (
-        playback.source_phase_at_elapsed(a)?.raw(),
-        playback.source_phase_at_elapsed(b)?.raw(),
-    );
-    if to < from || b.raw() - a.raw() > to - from {
-        return Some(whole);
-    }
-    Some((from, from.checked_add(span)?))
+    let [Some(interval), None] = playback
+        .source_ranges_at_elapsed(elapsed(range.0)?..elapsed(range.1)?)
+        .ok()?
+    else {
+        return None;
+    };
+    Some((interval.start.raw(), interval.end.raw()))
 }
 
 /// Root-clock clip editor range for an Arrangement frame range over an audio
-/// placement; `None` when the range misses the placement or its audible part.
-pub(super) fn audio_root_range(
-    tempo: &TempoMap,
-    clip: &Clip,
-    range: (u64, u64),
-    whole: (u64, u64),
-) -> Option<(u64, u64)> {
-    let end = clip.start().checked_add(clip.duration())?;
-    let first = range.0.max(clip.start());
-    let last = range.1.min(end).checked_sub(1)?;
-    if last < first {
-        return None;
-    }
+/// placement. Only a single contiguous interval is editable.
+fn audio_root_range(tempo: &TempoMap, clip: &Clip, range: (u64, u64)) -> Option<(u64, u64)> {
     let projection = hex_project::AudioViewProjection::new(clip, tempo).ok()?;
-    let from = projection.root_position_for_frame(first).ok()??;
-    let to = projection.root_position_for_frame(last).ok()??;
-    if to < from {
-        return Some(whole);
-    }
-    Some((from, to.checked_add(1)?))
+    let [Some(interval), None] = projection.root_ranges_for_frames(range.0..range.1).ok()? else {
+        return None;
+    };
+    Some((interval.start, interval.end))
 }
 
 impl EditorView {
@@ -114,43 +74,72 @@ impl EditorView {
         }
     }
 
-    /// Fit the clip editor to the current Arrangement time selection when it
-    /// covers the clip editor's subject on one of its tracks.
-    pub(super) fn fit_clip_editor_to_time_selection(&mut self) -> bool {
-        let Some(range) = self.normalized_time_selection() else {
-            return false;
-        };
-        let Some(clip) = self.detail_clip_id() else {
-            return false;
-        };
-        let Some(state) = self.state.as_ref() else {
-            return false;
-        };
-        let project = &state.project;
-        let Some(track) = project.tracks().iter().find(|track| {
-            track.clips().iter().any(|c| c.id() == clip)
-                || track.midi_clips().iter().any(|c| c.id() == clip)
-        }) else {
-            return false;
-        };
-        if !range.tracks().contains(&track.id()) {
-            return false;
+    pub(super) fn clear_mirrored_clip_range(&mut self) {
+        self.mirror_audio_range(None);
+        if self.midi_editor.time_selection.arranger_range {
+            self.clear_midi_time_selection();
         }
-        let frames = (range.start(), range.end());
+    }
+
+    /// Reuse the anchor lane during a drag. The clip editor subject is the
+    /// clip under the press, even when the pointer extends onto another lane.
+    pub(super) fn sync_clip_editor_time_selection(&mut self, fit: bool) {
+        let Some(selection) = self.interaction.time_selection else {
+            return;
+        };
+        let Some(track) = selection.anchor_track else {
+            return;
+        };
+        let a = selection.anchor_frame;
+        let b = selection.end_frame;
+        if a == b {
+            self.clear_mirrored_clip_range();
+            return;
+        }
+        let frames = (a.min(b), a.max(b));
+        let Some(clip) = self.detail_clip_id() else {
+            return;
+        };
+        let Some(project) = self.state.as_ref().map(|state| &state.project) else {
+            return;
+        };
+        let Some(track) = project.track(track) else {
+            return;
+        };
         if let Some(placement) = track.midi_clips().iter().find(|c| c.id() == clip) {
-            let Some(source) = midi_source_range(project.tempo_map(), placement, frames) else {
-                return false;
-            };
-            return self.fit_midi_interval(source, false);
+            let whole = (0, placement.source().source_length().raw());
+            let source = midi_source_range(project.tempo_map(), placement, frames);
+            if let Some((start, end)) = source {
+                if self.midi_time_selection_bounds() != source
+                    || !self.midi_editor.time_selection.arranger_range
+                {
+                    if let Err(error) = self.select_midi_time_range(clip, start, end) {
+                        self.error = Some(error.into());
+                        return;
+                    }
+                    self.midi_editor.time_selection.arranger_range = true;
+                }
+            } else {
+                self.clear_mirrored_clip_range();
+            }
+            if fit {
+                self.fit_midi_interval(source.unwrap_or(whole), false);
+            }
+            return;
         }
         let Some(audio) = track.clips().iter().find(|c| c.id() == clip) else {
-            return false;
+            return;
         };
-        let whole = super::audio_event_editor::editor_bounds(&audio.audio_event_root());
-        let Some(root) = audio_root_range(project.tempo_map(), audio, frames, whole) else {
-            return false;
-        };
-        self.fit_audio_interval(root, false)
+        let root = audio_root_range(project.tempo_map(), audio, frames);
+        let viewport = fit.then(|| {
+            root.unwrap_or_else(|| {
+                super::audio_event_editor::editor_bounds(&audio.audio_event_root())
+            })
+        });
+        self.mirror_audio_range(root);
+        if let Some(viewport) = viewport {
+            self.fit_audio_interval(viewport, false);
+        }
     }
 }
 
@@ -251,19 +240,18 @@ mod tests {
             ),
             Some((quarter, one - quarter))
         );
-        // Crossing a repeat boundary, or covering a whole cycle, fits the loop.
-        let whole = Some((0, one));
+        // A wrap must not select unvisited source material.
         assert_eq!(
             midi_source_range(
                 tempo,
                 placement,
                 (frame(2 * one - quarter), frame(2 * one + quarter))
             ),
-            whole
+            None
         );
         assert_eq!(
             midi_source_range(tempo, placement, (frame(2 * one), frame(4 * one + quarter))),
-            whole
+            Some((0, one))
         );
     }
 
@@ -282,14 +270,13 @@ mod tests {
             panic!("import");
         };
         let audio = |editor: &Editor| editor.project().clip(clip).unwrap().clone();
-        let whole = (0, 96_000);
         let tempo = editor.project().tempo_map().clone();
         assert_eq!(
-            audio_root_range(&tempo, &audio(&editor), (24_000, 48_000), whole),
+            audio_root_range(&tempo, &audio(&editor), (24_000, 48_000)),
             Some((24_000, 48_000))
         );
         assert_eq!(
-            audio_root_range(&tempo, &audio(&editor), (90_000, 200_000), whole),
+            audio_root_range(&tempo, &audio(&editor), (90_000, 200_000)),
             Some((90_000, 96_000)),
             "the range clamps to the placement"
         );
@@ -317,11 +304,11 @@ mod tests {
         // The looped editor root spans the placement; a selection in the second
         // repeat lands where the playback line is drawn for those frames.
         assert_eq!(
-            audio_root_range(&tempo, &looped, (100_000, 120_000), whole),
+            audio_root_range(&tempo, &looped, (100_000, 120_000)),
             Some((root(100_000), root(119_999) + 1))
         );
         assert_eq!(
-            audio_root_range(&tempo, &looped, (90_000, 100_000), whole),
+            audio_root_range(&tempo, &looped, (90_000, 100_000)),
             Some((root(90_000), root(99_999) + 1)),
             "a range across the repeat boundary stays contiguous"
         );
@@ -336,7 +323,12 @@ mod ui_tests {
     use std::sync::Arc;
 
     /// Drag a free (unsnapped) time selection over `fractions` of the lane.
-    fn drag(visual: &mut VisualTestContext, track: hex_project::TrackId, fractions: (f32, f32)) {
+    fn drag(
+        visual: &mut VisualTestContext,
+        track: hex_project::TrackId,
+        fractions: (f32, f32),
+        held: impl FnOnce(&mut VisualTestContext),
+    ) {
         let lane = visual
             .debug_bounds(Box::leak(
                 format!("arrangement-lane-{}", track.value()).into_boxed_str(),
@@ -354,6 +346,8 @@ mod ui_tests {
         };
         visual.simulate_mouse_down(at(fractions.0), MouseButton::Left, free);
         visual.simulate_mouse_move(at(fractions.1), MouseButton::Left, free);
+        visual.run_until_parked();
+        held(visual);
         visual.simulate_mouse_up(at(fractions.1), MouseButton::Left, free);
         visual.run_until_parked();
     }
@@ -378,7 +372,15 @@ mod ui_tests {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         // Lane fractions of the 384 000-frame view: beats 2..3 of a clip at beat 1.
-        drag(&mut visual, source, (0.125, 0.1875));
+        click_header(&mut visual, clip);
+        drag(&mut visual, source, (0.1875, 0.125), |visual| {
+            editor.read_with(visual, |view, _| {
+                assert_eq!(
+                    view.midi_time_selection_bounds(),
+                    Some((BeatTime::ONE.raw(), 2 * BeatTime::ONE.raw()))
+                );
+            });
+        });
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.detail_clip_id(), Some(clip));
             let range = view.normalized_time_selection().expect("selection");
@@ -390,6 +392,7 @@ mod ui_tests {
             )
             .expect("mapped");
             assert!(expected.0 > 0 && expected.1 > expected.0);
+            assert_eq!(view.midi_time_selection_bounds(), Some(expected));
             assert_eq!(
                 (
                     view.midi_editor.piano_beat_start,
@@ -401,6 +404,7 @@ mod ui_tests {
         click_header(&mut visual, clip);
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_clip, Some(clip));
+            assert!(view.midi_time_selection_bounds().is_none());
             assert_eq!(
                 (
                     view.midi_editor.piano_beat_start,
@@ -449,7 +453,15 @@ mod ui_tests {
         let (handle, editor) = editor_window(cx, project, Arc::default());
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
-        drag(&mut visual, source, (0.0625, 0.125));
+        click_header(&mut visual, clip);
+        drag(&mut visual, source, (0.0625, 0.125), |visual| {
+            assert!(visual.debug_bounds("audio-event-range-handle").is_some());
+            visual.update(|window, cx| {
+                let view = editor.read(cx);
+                assert!(view.focus.is_focused(window));
+                assert_eq!(view.audio_loop_time_selection(), Some((24_000, 48_000)));
+            });
+        });
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.detail_clip_id(), Some(clip));
             let range = view.normalized_time_selection().expect("selection");
@@ -457,14 +469,14 @@ mod ui_tests {
             let audio = project.clip(clip).unwrap();
             let root = audio.audio_event_root();
             let whole = super::super::audio_event_editor::editor_bounds(&root);
-            let (from, to) = super::audio_root_range(
-                project.tempo_map(),
-                audio,
-                (range.start(), range.end()),
-                whole,
-            )
-            .expect("mapped");
+            let (from, to) =
+                super::audio_root_range(project.tempo_map(), audio, (range.start(), range.end()))
+                    .expect("mapped");
             assert!(from > 0);
+            assert_eq!(
+                view.audio_loop_time_selection(),
+                Some((range.start(), range.end()))
+            );
             let first = root
                 .root_frame_at(whole.0, project.tempo_map())
                 .expect("first");
@@ -481,6 +493,7 @@ mod ui_tests {
         click_header(&mut visual, clip);
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_clip, Some(clip));
+            assert!(view.audio_loop_time_selection().is_none());
             let root = view
                 .state
                 .as_ref()

@@ -377,6 +377,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 ## time selection, momentary tool, paste, and zoom
 
+drag inside an arrangement clip to select the same time in its audio editor or piano roll. the clip editor follows the drag and zooms to the range on release. if a loop wraps across two separate source ranges, the editor shows the whole source without selecting the gap.
+
 - **momentary time-selection tool (`2`)**: hold `2` anywhere over arrange clips, audio events, piano-roll notes, or velocity bars (even with draw mode on) to force an i-beam time selection; release `2` to return to normal editing.
 - **power-of-two indicator**: a dark dot follows a time selection's dragged corner whenever its musical length is a power of two (such as 2 or 4 beats).
 - **paste while playing.** copy clips or a time range with `command+c`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.

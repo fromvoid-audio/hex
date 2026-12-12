@@ -99,9 +99,13 @@ impl EditorView {
             self.midi_editor.piano_pitch_note_fit = false;
             self.timeline_nav.zoom_fit.clear_clip();
             self.cancel_midi_note_gesture();
-            self.clear_midi_time_selection();
+            if !self.midi_editor.time_selection.arranger_range
+                || self.midi_time_selection_bounds().is_none()
+            {
+                self.clear_midi_time_selection();
+                self.midi_editor.marker = Some(BeatTime::ZERO.raw());
+            }
             self.midi_editor.piano_view_clip = Some(owner);
-            self.midi_editor.marker = Some(BeatTime::ZERO.raw());
             self.cancel_midi_audition();
             self.midi_editor.step.cancel_pending();
             if self.midi_editor.step.enabled {

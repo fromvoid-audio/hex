@@ -32,6 +32,7 @@ pub(in crate::editor) struct Capture {
 #[derive(Default)]
 pub(in crate::editor) struct State {
     selection: Option<Selection>,
+    pub(in crate::editor) arranger_range: bool,
     pub(in crate::editor) gesture: Option<Capture>,
     epoch: u64,
 }
@@ -44,11 +45,13 @@ impl State {
             .epoch
             .checked_add(1)
             .ok_or("time selection identity exhausted")?;
+        self.arranger_range = false;
         self.selection = Some(selection);
         self.epoch = next;
         Ok(())
     }
     fn clear(&mut self) -> bool {
+        self.arranger_range = false;
         let changed = self.selection.take().is_some();
         if changed {
             self.epoch = self.epoch.saturating_add(1);
