@@ -46,7 +46,6 @@ pub enum PreferencesError {
     InvalidDocument(String),
     UnsupportedPathEncoding(&'static str),
     EmptyPath,
-    TooManyPlaces { maximum: usize },
     TooManyRecentProjects { maximum: usize },
     TooManyRecentDevices { maximum: usize },
     DocumentTooLarge { maximum: u64 },
@@ -66,9 +65,6 @@ impl std::fmt::Display for PreferencesError {
                 )
             }
             Self::EmptyPath => formatter.write_str("path is empty"),
-            Self::TooManyPlaces { maximum } => {
-                write!(formatter, "browser folder limit is {maximum}")
-            }
             Self::TooManyRecentProjects { maximum } => {
                 write!(formatter, "recent project limit is {maximum}")
             }

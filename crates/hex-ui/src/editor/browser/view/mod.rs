@@ -223,17 +223,10 @@ impl EditorView {
                     Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
                         if let Some(path) = paths.pop() {
                             if !view.browser.places.contains(&path) {
-                                if view.browser.places.len() < PLACE_CAPACITY {
-                                    view.browser.places.push(path.clone());
-                                    view.queue_browser_places_save(cx);
-                                } else {
-                                    view.browser.places_status =
-                                        Some("browser folder limit reached".into());
-                                }
+                                view.browser.places.push(path.clone());
+                                view.queue_browser_places_save(cx);
                             }
-                            if view.browser.places.contains(&path)
-                                && !view.browser_place_visible(&path)
-                            {
+                            if !view.browser_place_visible(&path) {
                                 view.set_browser_source_visible(
                                     BrowserSection::Place(path.clone()),
                                     true,
@@ -242,7 +235,6 @@ impl EditorView {
                             }
                             view.refresh_sample_catalog(cx);
                             if view.browser.section != BrowserSection::Samples
-                                && view.browser.places.contains(&path)
                                 && view.browser_place_visible(&path)
                             {
                                 view.select_browser_source(BrowserSection::Place(path), cx);

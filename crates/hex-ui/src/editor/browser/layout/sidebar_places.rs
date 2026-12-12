@@ -223,7 +223,7 @@ impl EditorView {
             }
         }
         if self.browser.layout.settings_visible {
-            for (index, place) in self.browser.places.iter().take(PLACE_CAPACITY).enumerate() {
+            for (index, place) in self.browser.places.iter().enumerate() {
                 let path = place.clone();
                 let visible = self.browser_place_visible(place);
                 let name = place_name(place, &self.browser.music, &self.browser.home);
@@ -317,8 +317,6 @@ impl EditorView {
                         view.folder_drag_current(drag, cx)
                             && view.browser.preferences_writable
                             && !view.browser.folder_bookmark_pending
-                            && (view.browser.places.contains(&drag.path)
-                                || view.browser.places.len() < PLACE_CAPACITY)
                     })
             })
             .drag_over::<folder_places::FolderDrag>(|style, _, _, cx| {
@@ -339,7 +337,7 @@ impl EditorView {
                 }),
             )
             .child(picker_group_heading(active_theme, "places", compact));
-        for (index, place) in self.browser.places.iter().take(PLACE_CAPACITY).enumerate() {
+        for (index, place) in self.browser.places.iter().enumerate() {
             if !self.browser_place_visible(place) {
                 continue;
             }
@@ -416,17 +414,15 @@ impl EditorView {
                     ),
             );
         }
-        if self.browser.places.len() < PLACE_CAPACITY {
-            places = places.child(self.browser_icon(
-                "+",
-                "add folder place",
-                |view, _, cx| {
-                    view.browser.results_focused = false;
-                    view.open_browser_folder(cx);
-                },
-                cx,
-            ));
-        }
+        places = places.child(self.browser_icon(
+            "+",
+            "add folder place",
+            |view, _, cx| {
+                view.browser.results_focused = false;
+                view.open_browser_folder(cx);
+            },
+            cx,
+        ));
         if let Some(status) = &self.browser.places_status {
             let tooltip = status.clone();
             places = places.child(

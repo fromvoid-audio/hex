@@ -75,34 +75,16 @@ impl EditorView {
                     self.browser.places_status =
                         Some("some place icons unavailable · showing folder".into());
                 }
-                let mut combined = loaded.additional().to_vec();
-                let local_places = self
-                    .browser
-                    .places
+                let additions = loaded
+                    .additional()
                     .iter()
-                    .filter(|path| **path != self.browser.home && **path != self.browser.music)
-                    .cloned();
-                for path in local_places {
-                    if !combined.contains(&path) {
-                        combined.push(path);
-                    }
-                }
-                if combined.len() > PLACE_CAPACITY.saturating_sub(DEFAULT_PLACE_COUNT) {
-                    self.browser.preferences_writable = false;
-                    self.browser.places_status = Some(format!(
-                        "browser places exceed the {} folder limit",
-                        PLACE_CAPACITY
-                    ));
-                } else {
-                    let additions = combined
-                        .into_iter()
-                        .filter(|path| !self.browser.places.contains(path))
-                        .collect::<Vec<_>>();
-                    self.browser.places.extend(additions);
-                    if self.browser.preferences_dirty {
-                        self.browser.preferences_dirty = false;
-                        self.queue_browser_places_save(cx);
-                    }
+                    .filter(|path| !self.browser.places.contains(path))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                self.browser.places.extend(additions);
+                if self.browser.preferences_dirty {
+                    self.browser.preferences_dirty = false;
+                    self.queue_browser_places_save(cx);
                 }
             }
         }
@@ -143,9 +125,14 @@ impl EditorView {
                     self.browser.source_preferences.builtin_hidden(source),
                 );
             }
-            for path in places.additional().to_vec() {
-                places
-                    .set_place_hidden(&path, self.browser.source_preferences.place_hidden(&path))?;
+            let hidden = places
+                .additional()
+                .iter()
+                .filter(|path| self.browser.source_preferences.place_hidden(path))
+                .cloned()
+                .collect::<Vec<_>>();
+            for path in hidden {
+                places.set_place_hidden(&path, true)?;
             }
             for (path, id) in &self.browser.place_icons {
                 if places.additional().contains(path) {

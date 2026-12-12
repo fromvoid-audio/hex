@@ -28,7 +28,7 @@ pub const MAX_SAMPLES: usize = 50_000;
 pub const MAX_SCAN_ENTRIES: usize = 500_000;
 pub const MAX_SCAN_DEPTH: usize = 64;
 pub const MAX_DIRECTORIES: usize = 16_384;
-pub const MAX_ROOTS: usize = 16;
+const MAX_SCAN_DIAGNOSTICS: usize = 16;
 /// Maximum distinct user tags attached to a single sample path.
 pub const MAX_TAGS_PER_SAMPLE: usize = 32;
 /// Maximum UTF-8 byte length of a normalized user tag or collection name.
@@ -137,7 +137,7 @@ pub struct CatalogScan {
     pub missing_roots: Vec<PathBuf>,
     /// Configured root folders denied by OS permissions (`ErrorKind::PermissionDenied`).
     pub permission_denied_roots: Vec<PathBuf>,
-    /// Nested subfolders skipped due to OS permission denial (bounded by `MAX_ROOTS`).
+    /// Nested subfolders skipped due to OS permission denial (bounded by `MAX_SCAN_DIAGNOSTICS`).
     pub permission_denied_subdirs: Vec<PathBuf>,
     /// Files fingerprinted by reading their contents during this scan.
     pub fingerprinted: usize,
