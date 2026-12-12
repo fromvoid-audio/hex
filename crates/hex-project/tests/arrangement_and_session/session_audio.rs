@@ -98,6 +98,54 @@ fn session_audio_is_available_on_hybrid_tracks_and_protects_referenced_assets() 
 }
 
 #[test]
+fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_refuses_fades() {
+    let (mut editor, audio, instrument, scene, asset) = fixture();
+    let Created::Clip(clip) = editor
+        .execute(
+            hex_project::ClipCommand::PlaceClip {
+                track: audio,
+                asset,
+                start: 100,
+                duration: 12,
+                source_offset: 4,
+                source_length: 20,
+                looping: false,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("arrangement clip");
+    };
+    let drop = Command::from(hex_project::ClipCommand::CopyArrangementClipToConsoleCell {
+        clip,
+        track: instrument,
+        scene,
+    });
+    editor
+        .execute(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 3,
+                fade_out: 4,
+            }
+            .into(),
+        )
+        .unwrap();
+    let faded = editor.project().snapshot();
+    let error = editor.execute(drop.clone()).unwrap_err();
+    assert!(error.to_string().contains("fade"));
+    assert_eq!(editor.project().snapshot(), faded);
+
+    assert!(editor.undo());
+    let Created::SessionClip(copied) = editor.execute(drop).unwrap() else {
+        panic!("console audio clip");
+    };
+    let copied = editor.project().session_audio_clip(copied).unwrap();
+    assert_eq!((copied.source_start(), copied.source_end()), (4, 16));
+}
+
+#[test]
 fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
     let (mut editor, audio, _, scene, asset) = fixture();
     let arrangement = match editor
