@@ -127,6 +127,7 @@ pub(super) fn slot_source_kind(source: &hex_project::Modulator) -> Option<Source
 }
 
 pub(super) fn source_ring(
+    preview: Option<(ModulationRouteId, ModulationAmount)>,
     bank: &DeviceModulation,
     source_id: ModulationSourceId,
     base: f32,
@@ -136,7 +137,7 @@ pub(super) fn source_ring(
         .routes()
         .iter()
         .filter(|route| route.enabled && route.source == source_id)
-        .map(|route| route.amount.get())
+        .map(|route| display_route(*route, preview).amount.get())
         .next()?;
     Some(hex_widgets::HostSlotModulationRing { base, delta, color })
 }
@@ -186,6 +187,7 @@ pub(super) fn resolve_host_gain_stages(
 }
 
 pub(super) fn effective_macro_slot_value(
+    preview: Option<(ModulationRouteId, ModulationAmount)>,
     bank: &DeviceModulation,
     source: &hex_project::Modulator,
 ) -> f32 {
@@ -212,7 +214,9 @@ pub(super) fn effective_macro_slot_value(
         if !upstream.enabled {
             continue;
         }
-        if let Some(contribution) = route_static_contribution(upstream, route) {
+        if let Some(contribution) =
+            route_static_contribution(upstream, &display_route(*route, preview))
+        {
             delta += f64::from(contribution);
         }
     }

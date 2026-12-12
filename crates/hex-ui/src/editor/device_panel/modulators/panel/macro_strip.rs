@@ -56,6 +56,7 @@ pub(super) fn macro_panel_with_targets(
         "no macros",
         theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
+    let depth_preview = target_drag::preview(view, id);
     let mut macro_index = 0usize;
     for source in bank.sources() {
         let Some(kind) = slot_source_kind(source) else {
@@ -67,7 +68,7 @@ pub(super) fn macro_panel_with_targets(
         macro_index += 1;
         let color = theme::element_colors(active_theme, source.color).accent;
         let (preview, value, base) = if matches!(kind, SourceKind::Macro) {
-            let eff = effective_macro_slot_value(bank, source);
+            let eff = effective_macro_slot_value(depth_preview, bank, source);
             (
                 hex_widgets::HostSlotPreview::MacroDial(eff),
                 format!("{:.0}%", eff * 100.0),
@@ -76,7 +77,7 @@ pub(super) fn macro_panel_with_targets(
         } else {
             slot_preview_and_value(source, kind)
         };
-        let ring = source_ring(bank, source.id, base, color);
+        let ring = source_ring(depth_preview, bank, source.id, base, color);
         let slot_id = format!("macro-{}", source.id.value());
         let armed = selected.is_some_and(|output| output.source == source.id);
         let interactive = slot_interactive_overlay(

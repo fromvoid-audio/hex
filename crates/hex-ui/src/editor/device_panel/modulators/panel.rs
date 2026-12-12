@@ -168,6 +168,7 @@ pub(in crate::editor) fn panel_with_targets(
         body = body.child(source_row(&row_ctx, view, cx, slot, source, kind));
         body = append_source_route_rows(&row_ctx, view, cx, body, view_data, source, kind);
     }
+    let depth_preview = target_drag::preview(view, id);
     let mut modulator_index = 0usize;
     for source in bank.sources() {
         let Some(kind) = slot_source_kind(source) else {
@@ -192,7 +193,7 @@ pub(in crate::editor) fn panel_with_targets(
         modulator_index += 1;
         let color = theme::element_colors(active_theme, source.color).accent;
         let (preview, value, base) = slot_preview_and_value(source, kind);
-        let ring = source_ring(bank, source.id, base, color);
+        let ring = source_ring(depth_preview, bank, source.id, base, color);
         let slot_id = format!("mod-{}", source.id.value());
         let armed = selected.is_some_and(|output| output.source == source.id);
         let interactive = slot_interactive_overlay(

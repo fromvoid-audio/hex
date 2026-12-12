@@ -1,7 +1,10 @@
 //! Pointer capture and released depth display for modulation assignments.
 //! The project owns routes. A held pointer edits a local depth; one bank
 //! replacement on release takes display custody through its worker receipt.
-use super::{DEFAULT_MAPPING_DEPTH, DevicePanelOwner, Edit, MappingOutput, MappingTarget, apply};
+use super::{
+    DEFAULT_MAPPING_DEPTH, DevicePanelOwner, Edit, MappingOutput, MappingTarget, ModulationAmount,
+    apply,
+};
 use crate::editor::{
     EditorMode, EditorView,
     pending_edit::{Disposition, Receipt},
@@ -66,9 +69,28 @@ struct Gesture {
     focus: Option<FocusHandle>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Depth {
+    pub(super) generation: u64,
+    pub(super) revision: u64,
+    pub(super) device: DeviceId,
+    pub(super) route: Option<ModulationRouteId>,
+    pub(super) amount: f32,
+}
+
+impl Depth {
+    fn current(self, view: &EditorView) -> bool {
+        view.project_generation == self.generation
+            && view
+                .state
+                .as_ref()
+                .is_some_and(|s| s.revision == self.revision)
+    }
+}
+
 struct Pending {
-    origin: Origin,
-    depth: f32,
+    target: Option<Target>,
+    depth: Depth,
     bank: DeviceModulation,
     receipt: Receipt,
 }
@@ -83,9 +105,9 @@ impl Pending {
                     revision,
                     device,
                     modulation,
-                } if *project_generation == self.origin.generation
-                    && *revision == self.origin.revision
-                    && *device == self.origin.target.device
+                } if *project_generation == self.depth.generation
+                    && *revision == self.depth.revision
+                    && *device == self.depth.device
                     && modulation == &self.bank
             )
     }
@@ -94,6 +116,7 @@ impl Pending {
 #[derive(Default)]
 pub(in crate::editor::device_panel) struct State {
     gesture: Option<Gesture>,
+    field: Option<Depth>,
     pending: Option<Pending>,
 }
 
@@ -118,9 +141,57 @@ impl State {
             .or_else(|| {
                 self.pending
                     .as_ref()
-                    .filter(|p| p.origin.target == target)
-                    .map(|p| p.depth)
+                    .filter(|p| p.target == Some(target))
+                    .map(|p| p.depth.amount)
             })
+    }
+}
+
+/// Only the visual amount changes. Keep the audible source, range, and
+/// other routes intact, including while the worker owns the released edit.
+pub(super) fn preview(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<(ModulationRouteId, ModulationAmount)> {
+    let state = &view.device_panel.modulation_target_drag;
+    let (route, amount) = if let Some(g) = &state.gesture {
+        if !g.dragged || g.origin.target.device != device || !g.origin.current(view) {
+            return None;
+        }
+        (g.route?, g.depth)
+    } else {
+        let depth = state.pending.as_ref().map(|p| p.depth).or(state.field)?;
+        if depth.device != device || !depth.current(view) {
+            return None;
+        }
+        (depth.route?, depth.amount)
+    };
+    Some((route, ModulationAmount::new(amount).ok()?))
+}
+
+pub(super) fn field_event(
+    view: &mut EditorView,
+    depth: Depth,
+    phase: hex_widgets::NumericEventPhase,
+    changed: bool,
+) {
+    use hex_widgets::NumericEventPhase as Phase;
+    if !depth.current(view) {
+        return;
+    }
+    let state = &mut view.device_panel.modulation_target_drag;
+    match phase {
+        Phase::Change => state.field = Some(depth),
+        Phase::Cancel | Phase::Commit => {
+            state.field = None;
+            if phase == Phase::Commit
+                && changed
+                && let Some(id) = depth.route
+            {
+                commit(view, depth, None, Edit::SetDepth(id, depth.amount));
+            }
+        }
+        Phase::Begin => {}
     }
 }
 
@@ -132,7 +203,13 @@ pub(super) fn displayed_depth(
     view.device_panel
         .modulation_target_drag
         .displayed_depth(view, target)
-        .or_else(|| route.map(|route| route.amount.get()))
+        .or_else(|| {
+            route.map(|route| {
+                super::display_route(*route, preview(view, target.device))
+                    .amount
+                    .get()
+            })
+        })
 }
 
 pub(super) fn attach(
@@ -292,10 +369,28 @@ fn update(
             (Edit::Map(target.source, target.mapping, depth), depth)
         }
     };
+    commit(
+        view,
+        Depth {
+            generation: origin.generation,
+            revision: origin.revision,
+            device: target.device,
+            route: gesture.route,
+            amount: depth,
+        },
+        Some(target),
+        edit,
+    );
+}
+
+fn commit(view: &mut EditorView, depth: Depth, target: Option<Target>, edit: Edit) {
+    if view.device_panel.modulation_target_drag.pending.is_some() {
+        return;
+    }
     let Some(state) = view.state.as_ref() else {
         return;
     };
-    let bank = match apply(&state.project, target.device, edit) {
+    let bank = match apply(&state.project, depth.device, edit) {
         Ok(bank) => bank,
         Err(error) => {
             view.error = Some(error.0.into());
@@ -303,15 +398,15 @@ fn update(
         }
     };
     view.device_panel.modulation_target_drag.pending = Some(Pending {
-        origin,
+        target,
         depth,
         bank: bank.clone(),
-        receipt: Receipt::new(origin.generation),
+        receipt: Receipt::new(depth.generation),
     });
     if !view.enqueue(Request::ReplaceDeviceModulation {
-        project_generation: origin.generation,
-        revision: origin.revision,
-        device: target.device,
+        project_generation: depth.generation,
+        revision: depth.revision,
+        device: depth.device,
         modulation: bank,
     }) {
         view.retire_pending_modulation_depth();
@@ -320,6 +415,7 @@ fn update(
 
 impl EditorView {
     pub(in crate::editor) fn cancel_modulation_target_drag(&mut self) -> bool {
+        // The numeric field owns its own pointer capture and cancellation.
         self.device_panel
             .modulation_target_drag
             .gesture

@@ -17,11 +17,12 @@ impl Signal {
     pub(super) fn position(
         self,
         bank: &DeviceModulation,
+        preview: Option<(ModulationRouteId, ModulationAmount)>,
         read: impl Fn(ModulationSourceId, ModulationOutputId) -> Option<f32>,
     ) -> Option<f32> {
         let contribution = |route: &DeviceModulationRoute| {
             let sample = read(route.source, route.output)?;
-            Some(route_contribution(sample, route))
+            Some(route_contribution(sample, &display_route(*route, preview)))
         };
         let position = match self {
             Self::Source(id) => 0.5 + 0.5 * read(id, ModulationOutputId::MAIN)?,
@@ -61,9 +62,11 @@ impl Signal {
             return None;
         }
         let meter = device_meter::audible_meter(view, device, current.state().type_id())?;
-        self.position(current.modulation(), |id, output| {
-            meter.modulation_sample(id, output)
-        })
+        self.position(
+            current.modulation(),
+            target_drag::preview(view, device),
+            |id, output| meter.modulation_sample(id, output),
+        )
     }
 }
 
@@ -141,6 +144,7 @@ pub(super) fn indicator(
 #[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
 fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
     let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "modulated".into(),
         before_track: None,
@@ -213,14 +217,7 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         assert!(std::time::Instant::now() < deadline);
     }
     visual.run_until_parked();
-    let mut marker = || {
-        for _ in 0..4 {
-            fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
-        }
-        editor.update(&mut visual, |view, cx| {
-            assert_eq!(view.state.as_ref().unwrap().revision, revision);
-            super::super::tick_hovered_meter_isolated(view, cx);
-        });
+    let position = |visual: &mut gpui::VisualTestContext| {
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear());
         visual
@@ -229,7 +226,93 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
             .center()
             .x
     };
+    let mut marker = || {
+        for _ in 0..4 {
+            fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
+        }
+        editor.update(&mut visual, |view, cx| {
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
+            super::super::tick_hovered_meter_isolated(view, cx);
+        });
+        position(&mut visual)
+    };
     let before = marker();
     assert_ne!(before, marker());
+    // Hold the audio sample fixed to isolate the effect of scaling from LFO motion.
+    let route = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .routes()[0]
+            .id
+    });
+    let modifiers = gpui::Modifiers::default();
+    editor.update(cx, |view, cx| {
+        view.device_panel.mapping_source = Some((device, MappingOutput::main(source)));
+        cx.notify();
+    });
+    let mapped = position(&mut visual);
+    let target = visual
+        .debug_bounds(Box::leak(
+            format!(
+                "map-target-{}-{}",
+                device.value(),
+                hex_devices::utility::parameter::GAIN.value()
+            )
+            .into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    let down = gpui::point(target.x, target.y + px(50.0));
+    visual.simulate_mouse_down(target, MouseButton::Left, modifiers);
+    visual.simulate_mouse_move(down, Some(MouseButton::Left), modifiers);
+    assert_ne!(mapped, position(&mut visual));
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(down, MouseButton::Left, modifiers);
+    assert_eq!(mapped, position(&mut visual));
+    editor.update(cx, |view, cx| {
+        view.device_panel.mapping_source = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let toggle = visual
+        .debug_bounds("device-modulator-toggle")
+        .unwrap()
+        .center();
+    visual.simulate_click(toggle, modifiers);
+    visual.run_until_parked();
+    let field = super::super::tests::modulator_control_position(
+        &mut visual,
+        format!("modulation-route-{}-depth", route.value()),
+        true,
+    );
+    let original = position(&mut visual);
+    visual.simulate_mouse_down(field, MouseButton::Left, modifiers);
+    let zero = gpui::point(field.x, field.y + px(50.0));
+    visual.simulate_mouse_move(zero, Some(MouseButton::Left), modifiers);
+    let scaled = position(&mut visual);
+    assert_ne!(
+        original, scaled,
+        "depth must change the marker before mouse-up"
+    );
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        assert!(!view.edit_pending());
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(zero, MouseButton::Left, modifiers);
+    assert_eq!(position(&mut visual), original);
+    visual.simulate_mouse_down(field, MouseButton::Left, modifiers);
+    visual.simulate_mouse_move(zero, Some(MouseButton::Left), modifiers);
+    assert_eq!(position(&mut visual), scaled);
+    visual.simulate_mouse_up(zero, MouseButton::Left, modifiers);
+    for _ in 0..2 {
+        editor.update(cx, |_, cx| cx.notify());
+        assert_eq!(position(&mut visual), scaled);
+    }
     fixture.finish(cx);
 }

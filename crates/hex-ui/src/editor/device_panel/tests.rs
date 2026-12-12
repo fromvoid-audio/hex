@@ -1672,7 +1672,7 @@ fn add_modulator_from_menu(visual: &mut VisualTestContext, device: DeviceId, kin
     assert!(visual.debug_bounds("context-menu-panel").is_none());
 }
 
-fn modulator_control_position(
+pub(super) fn modulator_control_position(
     visual: &mut VisualTestContext,
     key: String,
     in_strip: bool,

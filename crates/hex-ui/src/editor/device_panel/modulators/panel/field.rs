@@ -179,7 +179,7 @@ impl<F: Fn(f64) -> Edit + 'static> RenderOnce for Field<F> {
             cx,
             |_, cx: &mut Context<NumericControl>| {
                 cx.subscribe_self(move |_, event: &NumericControlEvent, cx| {
-                    if event.phase != NumericEventPhase::Commit || event.value == initial {
+                    if event.phase == NumericEventPhase::Begin {
                         return;
                     }
                     let next = match domain {
@@ -189,8 +189,30 @@ impl<F: Fn(f64) -> Edit + 'static> RenderOnce for Field<F> {
                         }
                         _ => event.value,
                     };
+                    let change = edit(next);
+                    let changed = event.value != initial;
+                    if !matches!(change, Edit::SetDepth(..))
+                        && (event.phase != NumericEventPhase::Commit || !changed)
+                    {
+                        return;
+                    }
                     let _ = editor.update(cx, |view, cx| {
-                        submit(view, generation, revision, device, edit(next));
+                        if let Edit::SetDepth(id, amount) = change {
+                            target_drag::field_event(
+                                view,
+                                target_drag::Depth {
+                                    generation,
+                                    revision,
+                                    device,
+                                    route: Some(id),
+                                    amount,
+                                },
+                                event.phase,
+                                changed,
+                            );
+                        } else {
+                            submit(view, generation, revision, device, change);
+                        }
                         cx.notify();
                     });
                 })

@@ -203,7 +203,19 @@ pub(super) fn source_accent_color(
         )
 }
 
-/// Canonical effective-value modulation summary for one device parameter.
+pub(super) fn display_route(
+    mut route: DeviceModulationRoute,
+    preview: Option<(ModulationRouteId, ModulationAmount)>,
+) -> DeviceModulationRoute {
+    if let Some((id, amount)) = preview
+        && route.id == id
+    {
+        route.amount = amount;
+    }
+    route
+}
+
+/// Effective-value modulation summary for one device parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct EffectiveParameterModulation {
     /// Net signed normalized delta contributed by enabled static sources (macros/buttons).
@@ -272,6 +284,7 @@ pub(super) fn effective_parameter_modulation(
     theme: impl theme::ThemeSource,
     bank: &DeviceModulation,
     parameter: ParameterId,
+    preview: Option<(ModulationRouteId, ModulationAmount)>,
 ) -> Option<EffectiveParameterModulation> {
     let active_theme = theme.active_theme();
     let mut static_delta = 0.0_f64;
@@ -303,7 +316,8 @@ pub(super) fn effective_parameter_modulation(
         if accent_color.is_none() {
             accent_color = Some(theme::element_colors(active_theme, source.color).accent);
         }
-        if let Some(delta) = route_static_contribution(source, route) {
+        let route = display_route(*route, preview);
+        if let Some(delta) = route_static_contribution(source, &route) {
             static_delta += f64::from(delta);
         } else {
             dynamic_span += f64::from(route.amount.get().abs());
@@ -339,7 +353,12 @@ pub(in crate::editor) fn modulation_feedback_overlay(
     }
     let state = view.state.as_ref()?;
     let bank = state.project.device(device)?.modulation();
-    let effective = effective_parameter_modulation(active_theme, bank, parameter.descriptor.id)?;
+    let effective = effective_parameter_modulation(
+        active_theme,
+        bank,
+        parameter.descriptor.id,
+        target_drag::preview(view, device),
+    )?;
     let selector = format!(
         "param-mod-effective-{}-{}-{}",
         device.value(),
