@@ -46,6 +46,8 @@ pub(super) enum EntryMetadata {
 enum DisplayScale {
     /// Display position equals canonical `AutomationValue` (`0.0..=1.0`).
     Identity,
+    /// Host automation stores bypass (1 = off), but the lane shows device power.
+    DevicePower,
     /// Non-identity float projection using `hex_widgets::NumericScale` so the
     /// automation lane matches the parameter's control scale.
     Float {
@@ -59,7 +61,8 @@ enum DisplayScale {
 impl DisplayScale {
     fn for_metadata(metadata: EntryMetadata) -> Self {
         match metadata {
-            EntryMetadata::Vst3 { .. } | EntryMetadata::HostBypass => Self::Identity,
+            EntryMetadata::Vst3 { .. } => Self::Identity,
+            EntryMetadata::HostBypass => Self::DevicePower,
             EntryMetadata::HostGain => Self::Float {
                 min: f64::from(HostGain::MIN_DB),
                 max: f64::from(HostGain::MAX_DB),
@@ -113,10 +116,6 @@ impl DisplayScale {
         }
     }
 
-    fn is_identity(self) -> bool {
-        matches!(self, Self::Identity)
-    }
-
     fn bipolar_zero_canonical(self) -> Option<f32> {
         match self {
             Self::Float {
@@ -149,6 +148,9 @@ impl DisplayScale {
             return 0.0;
         }
         let clamped = f64::from(canonical.clamp(0.0, 1.0));
+        if matches!(self, Self::DevicePower) {
+            return 1.0 - clamped as f32;
+        }
         let Self::Float {
             min,
             max,
@@ -180,6 +182,9 @@ impl DisplayScale {
             return None;
         }
         let clamped = f64::from(display.clamp(0.0, 1.0));
+        if matches!(self, Self::DevicePower) {
+            return Some(1.0 - clamped as f32);
+        }
         let Self::Float {
             min,
             max,
@@ -391,7 +396,7 @@ impl Entry {
                     provider: None,
                     vst3_class: None,
                 },
-                label: format!("{name} {} · bypass", index + 1).into(),
+                label: format!("{name} {} · on/off", index + 1).into(),
                 metadata: EntryMetadata::HostBypass,
                 base: if source.bypassed() { 1.0 } else { 0.0 },
                 end: source.automation_target(kind).and_then(automation_extent),
@@ -521,7 +526,10 @@ impl Entry {
     }
 
     pub(super) fn is_display_linear(&self) -> bool {
-        self.display_scale().is_identity()
+        matches!(
+            self.display_scale(),
+            DisplayScale::Identity | DisplayScale::DevicePower
+        )
     }
 
     pub(super) fn bipolar_zero_canonical(&self) -> Option<f32> {
@@ -571,7 +579,7 @@ impl Entry {
             return format!("{:.1}%", value * 100.0);
         }
         if matches!(self.metadata, EntryMetadata::HostBypass) {
-            return if value >= 0.5 { "on" } else { "off" }.into();
+            return if value >= 0.5 { "off" } else { "on" }.into();
         }
         let EntryMetadata::Provider {
             descriptor,
