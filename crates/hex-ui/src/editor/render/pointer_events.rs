@@ -198,6 +198,17 @@ impl EditorView {
         true
     }
 
+    // A release over an occluding surface misses the root's hovered capture.
+    // In either case let child drop receivers run before retiring this payload.
+    fn defer_sample_drag_cleanup(&self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        if let Some(drag) = self.browser.active_audio_drag.clone() {
+            cx.defer_in(window, move |view, _, cx| {
+                view.clear_browser_audio_drag(&drag);
+                cx.notify();
+            });
+        }
+    }
+
     pub(super) fn attach_root_pointer_and_key_handlers(
         root: gpui::Div,
         cx: &mut Context<Self>,
@@ -308,15 +319,8 @@ impl EditorView {
                     cx.notify();
                 });
             }
-            if event.button == MouseButton::Left
-                && let Some(drag) = view.browser.active_audio_drag.clone()
-            {
-                cx.defer_in(window, move |view, _, cx| {
-                    // Child drop receivers run before this deferred cleanup.
-                    // Retire only the captured Browser payload, never Trim.
-                    view.clear_browser_audio_drag(&drag);
-                    cx.notify();
-                });
+            if event.button == MouseButton::Left {
+                view.defer_sample_drag_cleanup(window, cx);
             }
             if view.finish_trim_pointer_release(event, false, window, cx) {
                 cx.stop_active_drag(window);
@@ -497,6 +501,7 @@ impl EditorView {
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(|view, _, window, cx| {
+                view.defer_sample_drag_cleanup(window, cx);
                 if view.interaction.pointer_down.take().is_some() {
                     cx.notify();
                 }

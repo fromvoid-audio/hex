@@ -234,6 +234,7 @@ impl EditorView {
                     return;
                 }
                 if view.cancel_active_browser_audio_drag() {
+                    cx.stop_active_drag(window);
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -498,6 +499,7 @@ impl EditorView {
             return;
         }
         if self.cancel_active_browser_audio_drag() {
+            cx.stop_active_drag(window);
             cx.stop_propagation();
             cx.notify();
             return;
