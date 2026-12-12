@@ -35,7 +35,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 ### highlights
 
 - save the current project as your default template for new projects, or reset the template to start blank again.
-- tap `l` to place a temporary review bookmark at the play point. click to jump to it, or hold `l` and click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
+- tap `l` to place a temporary review bookmark at the play point. click to jump to it, or hold `l` and click to remove it. use `w` to loop the selection and hold `w` while clicking a scene's play button to loop that scene.
 - press `shift+v` to paste the arrangement clipboard as bounced audio. hold `shift+b` while dragging clips or a time range to merge the bounce into the destination track, including its source track.
 - use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` on main to sum its output to mono. both controls save with the project.
 
@@ -58,7 +58,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 
 - opening a project now shows verification progress and lets you cancel. file-backed media checks run in parallel, and audio imports preserve track and group rename focus.
 - active bounces show progress and lock the affected clips or ranges. hex runs one bounce at a time, avoids unnecessary vst3 tail waits, and keeps grouped tracks together when adopting rendered audio.
-- fixed clicks, dropouts, and timing drift on quantized section jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes.
+- fixed clicks, dropouts, and timing drift on quantized scene jumps. starting from a stopped position uses a short fade-in, and muting playing clips releases held notes.
 - vst3 popups stay above the floating editor, plug-in settings survive device moves, and lane-only automation edits keep effect editors open. soloed destinations retain their sidechain keys, and the metronome keeps its enabled state across playback starts.
 
 ## what's new in 0.1.2
@@ -69,7 +69,7 @@ released 2026-12-06.
 
 - **project target gain headroom indicator**: set a project target headroom level and view the reference marker across all track, return, group, and main meters.
 - **multitrack and time-range silence removal**: remove silence directly from audio clips, whole tracks, multitrack selections, or active time ranges with configurable threshold and padding settings.
-- **sticky section focus and track-mark brush mode**: section focus (`q`) adds smart `q` sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with `'`, hold `'` to pick a brush, and right-click the toolbar to edit mark types.
+- **sticky scene focus and track-mark brush mode**: scene focus (`q`) adds smart `q` sweep, armed matching, and peek-and-grab editing; toggle track-mark brush mode with `'`, hold `'` to pick a brush, and right-click the toolbar to edit mark types.
 - **automatable device bypass and unarmed live automation**: device bypass is now an automatable parameter across all devices, and native device and mixer parameters support unarmed live automation and concurrent recording.
 - **console mixer and device picker polish**: resizable console mixer faders, global recently used devices list (top 10), empty device chain `+` insertion section with left-edge hover reveal, and automatic scroll-to-head when creating group tracks.
 
@@ -113,7 +113,7 @@ released 2026-12-03.
 
 ### arrangement, browser, routing, and platform
 
-- **arrangement sections**: section 1 auto-creates and auto-sizes on new projects until manually edited; splitting a section assigns a fresh random semantic color to the right section; section focus (`q`) keeps selected empty tracks visible during editing.
+- **arrangement scenes**: scene 1 auto-creates and auto-sizes on new projects until manually edited; splitting a scene assigns a fresh random semantic color to the right scene; scene focus (`q`) keeps selected empty tracks visible during editing.
 - **collections and protected folders**: editable color-coded browser collections (up to 8 active collections supporting drag-and-drop for samples, native devices, and vst3 plug-ins), plus skipping protected apple media containers with folder access recovery ux.
 - **routing and export**: multi-output routing, vst3 processor midi output routing, offline vst3 export with captured mix/stems and real-time fallback, flac (16-bit and 24-bit) export alongside wav, and held-drag clip audition in verified-streaming mode.
 - **diagnostics and updates**: in-app redacted issue reporter (`command+shift+r`) with offline outbox and smart log slicing, plus next-launch local update installation.
@@ -125,7 +125,7 @@ released 2026-11-26.
 ### highlights
 
 - **initial signed and notarized macos apple silicon release**: native rust + gpui desktop architecture with compact lowercase interface and bundled ioskeley mono typography.
-- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex pro`).
+- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement scenes, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex pro`).
 - **fluid bouncing and capture**: per-track, muted-source, mixed-range, group-submix, in-place, and hold-`b` drag-drop bouncing with up to 30 seconds of automatic release-tail detection; always-on rolling audio recorder and retrospective **capture midi** (`command+option+c`).
 - **built-in sound engine**: 14 native audio effects (`mix`, `eq`, `eq8`, `compressor`, `limiter`, `gate`, `filter`, `saturator`, `overdrive`, `rattle`, `reverb`, `delay`, `chorus`, `pan`), 5 native instruments (`vector`, `sampler`, `fm4`, `subtractive`, `sine`), 16 device-local modulators, live pre/post fft spectra, universal a/b compare, and out-of-process vst3 plug-in hosting.
 - **microtonal tuning**: built-in repeating-scale tuning editor (`command+option+t`) with ji lattice snapping, harmonic analysis, audition synth, and live mts-esp master broadcasting.
@@ -138,7 +138,7 @@ hex is its own workstation with its own features, architecture, and interpretati
 ## what makes hex stand out
 
 1. **hybrid tracks** hold audio and midi clips under one track identity, mixer strip, and device chain.
-2. **arrangement sections** move, copy, and replace musical passages together with their tracks, tempo, meter, gain, locators, focal points, and device automation. use `q` to focus on the tracks in a section or launch sections at quantized boundaries.
+2. **arrangement scenes** move, copy, and replace musical passages together with their tracks, tempo, meter, gain, locators, focal points, and device automation. use `q` to focus on the tracks in a scene or launch scenes at quantized boundaries.
 3. **track focal points (`8`)** mark which tracks carry the arrangement at a given moment and spotlight their headers as the playhead passes through.
 4. **peer linked clip copies (`command+d`)** share edits across siblings. use `shift+i` to detach one copy for a variation or `d` to make an independent copy.
 5. **non-destructive event grouping (`g`)** keeps audio sources editable inside a single clip. use `command+g` or `option+g` when you want to consolidate the selection into rendered audio with track effects left live.
@@ -183,7 +183,7 @@ shortcuts apply when the relevant workspace has focus. text fields, browser sear
 - in arrangement, press `u` with the computer midi keyboard off to pin play start to the current edit position or selection start. press it again after changing the position to move the locked marker.
 - normal pause and stop apply a brief de-click fade. seeking during playback crossfades smoothly from the old position to the new one. pausing releases held arrangement and session instrument notes so resuming plays subsequent note starts cleanly without retriggering old held notes.
 - right-click the **play** button to configure playback options:
-  - **note chase** (on by default, remembered across launches): when on, normal arrangement starts, live seeks, and section launches retrigger midi notes whose gates cross the destination while preserving their original note-off times. when off, only note starts at or after the destination play. normal session clip and scene launches apply the same choice to a clip's initial source window; later loop passes always play. changing note chase applies to subsequent launches without interrupting active notes.
+  - **note chase** (on by default, remembered across launches): when on, normal arrangement starts, live seeks, and scene launches retrigger midi notes whose gates cross the destination while preserving their original note-off times. when off, only note starts at or after the destination play. normal session clip and scene launches apply the same choice to a clip's initial source window; later loop passes always play. changing note chase applies to subsequent launches without interrupting active notes.
   - **play with history**: in arrangement view, prepares earlier song history before the cursor and ignores note chase. session midi source cueing retains its own no-chase behavior, and offline export is unaffected.
 
 - starting playback from a stopped position away from the beginning uses a short fade-in to prevent mid-sample clicks. the metronome keeps its enabled state when playback starts and when settings are restored.
@@ -202,7 +202,7 @@ press `tab` (or click the top header switcher) to switch between **arrangement v
 
 the **scope bar** at the top of the arranger and in each clip editor defines a time span called the **scope**. the bar highlights when you hover over it.
 
-- with the computer midi keyboard off, press `w` in arrangement to frame selected clips, a time selection, or selected sections and enable looping. press `w` again on identical bounds to toggle looping while keeping the scope in place.
+- with the computer midi keyboard off, press `w` in arrangement to frame selected clips, a time selection, or selected scenes and enable looping. press `w` again on identical bounds to toggle looping while keeping the scope in place.
 - press `command+l` or `command+w` to toggle the existing transport loop while keeping its bounds.
 - `space` starts at the time-selection start or edit cursor. starting before the scope plays into it and loops, while starting after its end plays on. moving or resizing the scope during playback follows the same rule.
 - in the audio and midi clip editors, the clip's loop brace, play start, and clip end have separate controls.
@@ -302,7 +302,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - drag the header's right edge to widen names or its bottom edge to resize the row. drag the top edge of main to resize main. hold `option` while dragging to resize all visible ordinary tracks and main together, or hold `option` and scroll over a header to step its height.
 - press `command+h` to toggle compact overview and restore custom heights. press `h` with the computer midi keyboard off to reset heights.
 - press `s` to isolate the selected tracks or release their existing isolated solo. use `shift+s` for additive solo, `option+s` to clear regular solos, `shift+option+s` to toggle locked solo, and `\` to toggle mute. violet locked solos persist alongside regular solos and save with the project.
-- a group header's count badge reflects section focus. double-click it to set a visual track-count warning limit. you can still add tracks above that limit, and new tracks inherit the group color when automatic group coloring is enabled.
+- a group header's count badge reflects scene focus. double-click it to set a visual track-count warning limit. you can still add tracks above that limit, and new tracks inherit the group color when automatic group coloring is enabled.
 
 ## clips, dragging, snap-back, and splitting
 
@@ -336,39 +336,39 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 ## arrangement locators and temporary review markers
 
-- **arrangement locators (`i`)** are saved with the project. press `i` at the edit cursor or time-selection start, click a locator to play from it, or drag to move it (`command` inverts snapping). double-click or press `command+r` to rename it, and press `backspace` to delete it. use `command+option+left` and `command+option+right` to navigate. locators inside a section inherit its color and automatic names such as `verse.1`.
+- **arrangement locators (`i`)** are saved with the project. press `i` at the edit cursor or time-selection start, click a locator to play from it, or drag to move it (`command` inverts snapping). double-click or press `command+r` to rename it, and press `backspace` to delete it. use `command+option+left` and `command+option+right` to navigate. locators inside a scene inherit its color and automatic names such as `verse.1`.
 - **temporary review bookmarks (`l`)** capture the audible playhead during playback or the play-start position while stopped. click a bookmark to jump to it. hold `l` and click its line or a handle to remove it. bookmarks clear when you close or reopen the project and stay out of undo history.
 
 ## track focal points
 
-select a time range across one or more tracks (or clips, or a section with tracks selected) and press `8` to toggle a **track focal point**.
+select a time range across one or more tracks (or clips, or a scene with tracks selected) and press `8` to toggle a **track focal point**.
 
 - focal spans highlight clips and empty track time with a translucent secondary-color overlay and border rail.
 - during playback (or at the stopped play mark), track headers spotlight in real time whenever the playhead sits inside a focal point on that track.
 - hold `8` and hover any focal mark to illuminate it, then click it to delete that mark directly.
-- focal points save with the project and follow all song-wide section and time edits.
+- focal points save with the project and follow all song-wide scene and time edits.
 
-# arrangement sections and song structure
+# arrangement scenes and song structure
 
-the section lane at the top of the arranger turns musical form (intro, verse, chorus, bridge) into editable structural blocks.
+the scene lane at the top of the arranger turns musical form (intro, verse, chorus, bridge) into editable structural blocks.
 
-## automatic section 1
+## automatic scene 1
 
-in a new project, adding the first arrangement audio or midi clip automatically creates **section 1** spanning bar 1 through the latest clip end (rounded to full bars). while automatic, section 1 grows and shrinks as you edit clips and disappears if all clips are removed. renaming or recoloring keeps auto-sizing active; manually resizing, moving, splitting, adding, duplicating, pasting, or deleting sections locks the lane to manual control.
+in a new project, adding the first arrangement audio or midi clip automatically creates **scene 1** spanning bar 1 through the latest clip end (rounded to full bars). while automatic, scene 1 grows and shrinks as you edit clips and disappears if all clips are removed. renaming or recoloring keeps auto-sizing active; manually resizing, moving, splitting, adding, duplicating, pasting, or deleting scenes locks the lane to manual control.
 
 ## moving, copying, replacing, splitting, and marker-only edits
 
-- **selection**: click a section header to select; `shift`-click selects a contiguous range; `command+shift`-click toggles individual sections.
-- **move or copy**: drag a section header to move its full musical content across all tracks, tempo, meter, gain, locators, focal points, and device automation (closing the old gap atomically). hold `option` to copy instead of moving. dropping onto a highlighted section body **replaces** that section's content and ripples later music by the length difference.
-- **splitting**: with the section lane focused, press `e` to split a section; the new right-hand section automatically receives a fresh random semantic color.
-- **marker-only edits**: hold `option+command` before or during a drag (or press `option+command+backspace`) to resize, move, or remove section markers without moving any music.
-- **section clipboard**: click the section lane to place the section cursor; `command+c`, `command+x`, and `command+v` cut, copy, and ripple-paste whole sections across all tracks, advancing the cursor for repeated pastes.
-- **song-wide time commands**: from any arrangement time selection or selected section, use `command+shift+c` (copy time), `command+shift+x` (cut time and close gap), `command+shift+v` (ripple-paste time), `command+shift+d` (duplicate time), and `command+shift+backspace` (delete time and close gap).
+- **selection**: click a scene header to select; `shift`-click selects a contiguous range; `command+shift`-click toggles individual scenes.
+- **move or copy**: drag a scene header to move its full musical content across all tracks, tempo, meter, gain, locators, focal points, and device automation (closing the old gap atomically). hold `option` to copy instead of moving. dropping onto a highlighted scene body **replaces** that scene's content and ripples later music by the length difference.
+- **splitting**: with the scene lane focused, press `e` to split a scene; the new right-hand scene automatically receives a fresh random semantic color.
+- **marker-only edits**: hold `option+command` before or during a drag (or press `option+command+backspace`) to resize, move, or remove scene markers without moving any music.
+- **scene clipboard**: click the scene lane to place the scene cursor; `command+c`, `command+x`, and `command+v` cut, copy, and ripple-paste whole scenes across all tracks, advancing the cursor for repeated pastes.
+- **song-wide time commands**: from any arrangement time selection or selected scene, use `command+shift+c` (copy time), `command+shift+x` (cut time and close gap), `command+shift+v` (ripple-paste time), `command+shift+d` (duplicate time), and `command+shift+backspace` (delete time and close gap).
 
-## section focus and live section launch
+## scene focus and live scene launch
 
-- **section focus (`q`)** hides tracks with no unmuted clips in the focused sections and keeps parent groups and selected empty tracks visible. the border distinguishes a section ready to filter, a changed filter, and a current filter. press `q` again to restore all tracks.
-- **live quantized launch** starts playback from a section at the toolbar's launch quantization boundary. click the section's play button or press `return` with the section focused. hold `w` while clicking the section's play button to launch it in a loop, or use the toolbar's section autoplay and loop controls.
+- **scene focus (`q`)** hides tracks with no unmuted clips in the focused scenes and keeps parent groups and selected empty tracks visible. the border distinguishes a scene ready to filter, a changed filter, and a current filter. press `q` again to restore all tracks.
+- **live quantized launch** starts playback from a scene at the toolbar's launch quantization boundary. click the scene's play button or press `return` with the scene focused. hold `w` while clicking the scene's play button to launch it in a loop, or use the toolbar's scene autoplay and loop controls.
 
 # console (session) view
 
@@ -803,9 +803,9 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle grid snap | `command+4` |
 | toggle arrangement automation view / reveal all lanes | `a` / `shift+a` |
 | toggle compact track overview / reset track heights | `command+h` / `h` |
-| toggle section focus | `q` |
+| toggle scene focus | `q` |
 
-## tracks, clips, sections, and markers
+## tracks, clips, scenes, and markers
 
 | action | shortcut |
 | --- | --- |
@@ -828,11 +828,11 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | show fade handles / create fades or crossfade | hold `f` / `command+f` |
 | set or move the locked arrangement play start | `u` |
 | set scope and loop / toggle existing transport loop | `w` / `command+l` or `command+w` |
-| launch a section in a loop | hold `w` and click the section's play button |
+| launch a scene in a loop | hold `w` and click the scene's play button |
 | add locator / navigate to previous or next locator | `i` / `command+option+left` or `command+option+right` |
 | place or remove a temporary review bookmark | tap `l` / hold `l` and click the bookmark |
 | toggle track focal point / delete focal mark | `8` / hold `8` and click |
-| delete section marker only | `option+command+backspace` |
+| delete scene marker only | `option+command+backspace` |
 
 ## bouncing, devices, browser, and midi editor
 

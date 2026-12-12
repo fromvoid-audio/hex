@@ -990,7 +990,7 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
             editor.read_with(cx, |view, _| {
                 assert_eq!(
                     view.error.as_deref(),
-                    Some("section playback source is unavailable")
+                    Some("scene playback source is unavailable")
                 );
                 assert!(!view.timeline_nav.sections.held());
                 assert!(view.interaction.time_selection_gesture.is_none());

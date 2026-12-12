@@ -238,7 +238,7 @@ struct Queued {
     display: Option<Display>,
 }
 /// Visible refusal for section input that cannot wait for an in-flight edit.
-const SECTION_BUSY: &str = "applying section edit · try again when it finishes";
+const SECTION_BUSY: &str = "applying scene edit · try again when it finishes";
 impl Sections {
     pub(super) fn selected_ids(&self) -> &[SectionId] {
         if self.selected.is_some_and(|id| self.selection.contains(&id)) {

@@ -296,13 +296,13 @@ impl EditorView {
                 .as_ref()
                 .and_then(|state| state.project.loop_region()),
         ) {
-            self.error = Some("section launch requires its arrangement loop state".into());
+            self.error = Some("scene launch requires its arrangement loop state".into());
             return;
         }
         let Some((prepared_revision, audio_revision, project_revision)) =
             self.current_prepared_seek_source()
         else {
-            self.error = Some("section playback source is unavailable".into());
+            self.error = Some("scene playback source is unavailable".into());
             return;
         };
         self.wake_poll();
@@ -419,7 +419,7 @@ impl EditorView {
             self.error = Some(
                 match kind {
                     SeekKind::Section(_) => {
-                        "section playback is unavailable in verified streaming mode"
+                        "scene playback is unavailable in verified streaming mode"
                     }
                     SeekKind::Locator(_) => {
                         "locator launch quantization is unavailable in verified streaming mode"
@@ -439,7 +439,7 @@ impl EditorView {
         else {
             self.error = Some(
                 match kind {
-                    SeekKind::Section(_) => "section playback source is unavailable",
+                    SeekKind::Section(_) => "scene playback source is unavailable",
                     SeekKind::Locator(_) => "locator playback source is unavailable",
                     _ => "stateful arrangement seek source is unavailable",
                 }

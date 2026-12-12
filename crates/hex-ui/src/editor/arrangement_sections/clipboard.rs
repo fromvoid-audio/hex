@@ -16,7 +16,7 @@ impl EditorView {
             return false;
         }
         if !self.sections_available() || self.timeline_nav.sections.held() {
-            self.error = Some("finish the current edit before copying a section".into());
+            self.error = Some("finish the current edit before copying a scene".into());
             return true;
         }
         let Some(state) = self.state.as_ref() else {
@@ -26,7 +26,7 @@ impl EditorView {
             self.timeline_nav.sections.selection.len() <= 1
                 && state.project.arrangement_section(*id).is_some()
         }) else {
-            self.error = Some("select one section to copy".into());
+            self.error = Some("select one scene to copy".into());
             return true;
         };
         match state.project.capture_arrangement_section(section) {
@@ -36,7 +36,7 @@ impl EditorView {
                     clipboard: Arc::new(captured),
                 });
                 self.error = None;
-                self.status = "section copied".into();
+                self.status = "scene copied".into();
             }
             Err(error) => {
                 self.error = Some(error.to_string().into());
@@ -53,7 +53,7 @@ impl EditorView {
             return false;
         }
         if !self.sections_available() || self.timeline_nav.sections.held() {
-            self.error = Some("finish the current edit before cutting a section".into());
+            self.error = Some("finish the current edit before cutting a scene".into());
             return true;
         }
         let Some(state) = self.state.as_ref() else {
@@ -63,7 +63,7 @@ impl EditorView {
             self.timeline_nav.sections.selection.len() <= 1
                 && state.project.arrangement_section(*id).is_some()
         }) else {
-            self.error = Some("select one section to cut".into());
+            self.error = Some("select one scene to cut".into());
             return true;
         };
         let Some(cut_start) = state
@@ -107,7 +107,7 @@ impl EditorView {
             return false;
         }
         if !self.sections_available() || self.timeline_nav.sections.held() {
-            self.error = Some("finish the current edit before pasting a section".into());
+            self.error = Some("finish the current edit before pasting a scene".into());
             return true;
         }
         let Some(captured) = self
@@ -118,7 +118,7 @@ impl EditorView {
             .filter(|captured| captured.generation == self.project_generation)
             .cloned()
         else {
-            self.error = Some("section clipboard is empty · copy or cut a section first".into());
+            self.error = Some("scene clipboard is empty · copy or cut a scene first".into());
             return true;
         };
         let Some(state) = self.state.as_ref() else {
@@ -127,7 +127,7 @@ impl EditorView {
         let Some(cursor) = self.timeline_nav.sections.cursor.filter(|cursor| {
             cursor.generation == self.project_generation && cursor.revision == state.revision
         }) else {
-            self.error = Some("click the section lane to place the paste cursor".into());
+            self.error = Some("click the scene lane to place the paste cursor".into());
             return true;
         };
         let (gap_name, gap_color) = section_appearance::new_marker(&state.project);

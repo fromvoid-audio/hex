@@ -22,7 +22,7 @@ impl EditorView {
         let state = self
             .state
             .as_ref()
-            .ok_or("section selection has no current project")?;
+            .ok_or("scene selection has no current project")?;
         let ids = if self.timeline_nav.sections.selection.contains(&primary) {
             self.timeline_nav.sections.selection.as_slice()
         } else {
@@ -34,19 +34,19 @@ impl EditorView {
             let section = state
                 .project
                 .arrangement_section(*id)
-                .ok_or("selected section no longer belongs to the arrangement")?;
+                .ok_or("selected scene no longer belongs to the arrangement")?;
             start = start.min(section.start());
             end = end.max(section.end());
         }
         let map = state.project.tempo_map();
         let start = map
             .beat_to_frame(start)
-            .map_err(|_| "selected section exceeds the timeline")?;
+            .map_err(|_| "selected scene exceeds the timeline")?;
         let end = map
             .beat_to_frame(end)
-            .map_err(|_| "selected section exceeds the timeline")?;
+            .map_err(|_| "selected scene exceeds the timeline")?;
         if start >= end {
-            return Err("selected sections have an empty scope");
+            return Err("selected scenes have an empty scope");
         }
         Ok(Some((start, end)))
     }

@@ -290,7 +290,7 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
             if queued.is_some() {
                 assert_eq!(
                     &*v.status,
-                    "section edit queued · applies after the current edit"
+                    "scene edit queued · applies after the current edit"
                 );
             }
         });

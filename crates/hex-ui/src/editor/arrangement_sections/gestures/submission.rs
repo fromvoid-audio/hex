@@ -201,7 +201,7 @@ impl EditorView {
                 self.status = if cut_time_start.is_some() {
                     "time cut".into()
                 } else {
-                    "section cut".into()
+                    "scene cut".into()
                 };
             } else if event.error.is_none()
                 && !event.project_replaced
@@ -302,7 +302,7 @@ impl EditorView {
                     "duplicate" => "time duplicated",
                     "insert" => "time inserted",
                     _ if self.device_panel.main_selected == Some(self.project_generation) => {
-                        "section pasted"
+                        "scene pasted"
                     }
                     _ => "time pasted",
                 }
@@ -338,7 +338,7 @@ impl EditorView {
             {
                 // It was chosen against the refused preview; never apply it
                 // to different content. The terminal error stays visible.
-                self.status = "queued section edit dropped".into();
+                self.status = "queued scene edit dropped".into();
             }
             self.timeline_nav.sections.pending = self.timeline_nav.sections.ahead.take();
         }
@@ -434,7 +434,7 @@ impl EditorView {
         else {
             return false;
         };
-        self.status = "applying queued section edit".into();
+        self.status = "applying queued scene edit".into();
         if let Some(display) = display
             && let Some(revision) = self.state.as_ref().map(|s| s.revision)
         {

@@ -333,7 +333,7 @@ impl EditorView {
             .child(self.vector_control(
                 TransportIcon::SectionAutoplay,
                 "section-autoplay-toggle",
-                "section autoplay and loop · click a section to launch".into(),
+                "scene autoplay and loop · click a scene to launch".into(),
                 section_autoplay_style,
                 |view, _, _| view.toggle_section_autoplay(),
                 cx,

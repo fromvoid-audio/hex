@@ -407,7 +407,7 @@ fn menu_merge_click_over_the_lane_merges_and_undo_restores(cx: &mut TestAppConte
         assert!(
             v.error
                 .as_ref()
-                .is_some_and(|e| e.contains("shift-click another section to merge a span"))
+                .is_some_and(|e| e.contains("shift-click another scene to merge a span"))
         );
     });
     let shift = Modifiers {

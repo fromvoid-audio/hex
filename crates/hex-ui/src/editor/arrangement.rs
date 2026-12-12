@@ -347,7 +347,7 @@ impl EditorView {
                                             .projection
                                             .all_tracks_hidden()
                                         {
-                                            "no clips in selected sections · q clears section focus"
+                                            "no clips in selected scenes · q clears scene focus"
                                         } else if self
                                             .timeline_nav
                                             .arrangement_focus

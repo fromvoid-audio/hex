@@ -38,7 +38,7 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: "play from section · hold w to loop".into(),
+                    description: "play from scene · hold w to loop".into(),
                 })
                 .into()
             })
@@ -263,7 +263,7 @@ impl EditorView {
         });
         self.select_section_metadata(id);
         self.status = if matches!(mode, Mode::Reorder(_)) {
-            "section drag · insert or replace song content · option copies · option-command edits markers only · command toggles snap"
+            "scene drag · insert or replace song content · option copies · option-command edits markers only · command toggles snap"
         } else if matches!(
             mode,
             Mode::ContentStart(_)
@@ -273,9 +273,9 @@ impl EditorView {
                     ..
                 }
         ) {
-            "section resize · crossed time becomes empty · option-command preserves music"
+            "scene resize · crossed time becomes empty · option-command preserves music"
         } else {
-            "section marker edit · musical content stays in place"
+            "scene marker edit · musical content stays in place"
         }
         .into();
         self.update_section_pointer(x, y, modifiers);
@@ -582,7 +582,7 @@ impl EditorView {
                         command,
                         display: Some(g.display),
                     });
-                    self.status = "section edit queued · applies after the current edit".into();
+                    self.status = "scene edit queued · applies after the current edit".into();
                 } else {
                     self.submit_section(command, g.display, g.generation, g.revision);
                 }
