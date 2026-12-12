@@ -466,6 +466,8 @@ impl NativeAudioSink {
                 .and_then(|o| o.publication.control())
                 .is_some_and(|control| !control.audio_candidate_claims_available());
         self.reset_refused_sampler_for_retry()?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.preserve_restart_states(&snapshot)?;
         self.relinquish_output();
         if incomplete {
             // A retained failed Root intentionally bars the native lease. Do

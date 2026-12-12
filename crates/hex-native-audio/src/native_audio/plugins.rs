@@ -266,6 +266,9 @@ pub(crate) struct Plugins {
     installed_removals_checked: Option<AudioSourceContext>,
     restore: Option<Restore>,
     reopen: Option<Reopen>,
+    // At most one output's changed live states. Keep failed restorations
+    // available to Save and retry until the document generation changes.
+    restart_states: Option<(u64, Vec<hex_session::service::PluginStateCapture>)>,
     saved_off_document: Option<(u64, NativeProcessorIdentity)>,
     // Original binding, candidate key and optional original Stop generation.
     // All worker returns stay in Root.
