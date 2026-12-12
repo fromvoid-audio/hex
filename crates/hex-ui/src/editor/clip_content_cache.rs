@@ -302,6 +302,12 @@ impl EditorView {
         {
             return false;
         }
+        if self
+            .displayed_loop_clip_id()
+            .is_some_and(|clip| track_contains_clip(track, clip))
+        {
+            return false;
+        }
         if self.shows_audio_clip_loop_preview()
             && self
                 .detail_clip_id()

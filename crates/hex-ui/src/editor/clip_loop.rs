@@ -8,11 +8,13 @@ use super::{
 use hex_project::{AudioViewResizeOperation, Clip, ClipCommand, ClipId, Command, MidiCommand};
 #[path = "audio_clip_loop.rs"]
 mod audio;
+mod slide;
 use hex_session::service::{ArrangementPlayStartAudition, Event, Request};
 
 #[derive(Default)]
 pub(super) struct State {
     pending: Option<Pending>,
+    slide: Option<slide::Slide>,
     play_start_audition_held: bool,
     audio_gesture: Option<audio::Gesture>,
     audio_bounds: Option<gpui::Bounds<gpui::Pixels>>,
@@ -91,15 +93,16 @@ impl EditorView {
     /// Follow held input and transport changes without sending canonical edits.
     pub(super) fn sync_held_play_start_audition(&mut self) {
         let target = (self.mode == super::EditorMode::Arrangement
-            && self.audio_detail.clip_view_open
-            && !self.device_panel.active
+            && (self.sliding_clip().is_some()
+                || (self.audio_detail.clip_view_open && !self.device_panel.active))
             && self.audio_pub.recovery.generation().is_none()
             && !self.edit_pending()
             && self
                 .audio_status()
                 .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire)))
         .then(|| {
-            self.held_audio_play_start_audition()
+            self.slide_audition()
+                .or_else(|| self.held_audio_play_start_audition())
                 .or_else(|| self.audio_detail.clip_controls.play_start_audition(self))
                 .or_else(|| self.held_midi_play_start_audition())
         })
@@ -152,7 +155,7 @@ impl EditorView {
     }
 
     pub(super) fn clip_loop_held(&self) -> bool {
-        self.audio_detail.clip_loop.audio_gesture.is_some()
+        self.audio_detail.clip_loop.audio_gesture.is_some() || self.sliding_clip().is_some()
     }
 
     /// Keep the Arrangement overlay eligible through held scope/start/end drags
@@ -194,7 +197,7 @@ impl EditorView {
         if !midi && !audio {
             return false;
         }
-        if self.audio_detail.clip_loop.audio_gesture.is_some() {
+        if self.clip_loop_held() {
             return true;
         }
         if self.edit_pending()
@@ -313,22 +316,33 @@ impl EditorView {
         }
         true
     }
+    fn displayed_loop_preview(&self) -> Option<&Preview> {
+        self.slide_preview().or_else(|| {
+            self.audio_detail
+                .clip_loop
+                .pending
+                .as_ref()
+                .filter(|p| p.generation == self.project_generation)
+                .map(|p| &p.preview)
+        })
+    }
+
+    pub(super) fn displayed_loop_clip_id(&self) -> Option<ClipId> {
+        self.sliding_clip()
+            .or_else(|| self.audio_detail.clip_loop.pending.as_ref().map(|p| p.clip))
+    }
+
     pub(super) fn pending_clip_loop_midi(&self, clip: ClipId) -> Option<SourceValues> {
-        let p = self.audio_detail.clip_loop.pending.as_ref()?;
-        if p.generation != self.project_generation || p.clip != clip {
+        if self.displayed_loop_clip_id() != Some(clip) {
             return None;
         }
-        match &p.preview {
+        match self.displayed_loop_preview()? {
             Preview::Midi { values, .. } => Some(*values),
             _ => None,
         }
     }
     fn pending_midi_clip_loop_clip(&self) -> Option<&hex_project::MidiClip> {
-        let p = self.audio_detail.clip_loop.pending.as_ref()?;
-        if p.generation != self.project_generation {
-            return None;
-        }
-        match &p.preview {
+        match self.displayed_loop_preview()? {
             Preview::Midi { clip, .. } => clip.as_ref(),
             _ => None,
         }
@@ -339,11 +353,7 @@ impl EditorView {
     }
 
     fn pending_audio_clip_loop(&self) -> Option<&Clip> {
-        let p = self.audio_detail.clip_loop.pending.as_ref()?;
-        if p.generation != self.project_generation {
-            return None;
-        }
-        match &p.preview {
+        match self.displayed_loop_preview()? {
             Preview::Audio { clip, .. } => Some(clip),
             _ => None,
         }

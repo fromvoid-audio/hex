@@ -67,7 +67,7 @@ impl EditorView {
         }
     }
     pub(in crate::editor) fn cancel_audio_loop_gesture(&mut self) -> bool {
-        self.audio_detail.clip_loop.audio_gesture.take().is_some()
+        self.cancel_clip_slide() | self.audio_detail.clip_loop.audio_gesture.take().is_some()
     }
     fn capture_audio_loop(
         &self,

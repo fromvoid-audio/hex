@@ -370,6 +370,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on the right edge to repeat the clip. the first-repeat seam handle is in the top third of a looped clip.
 - select a clip in arrangement and press `command+a` to select all audio and midi clips on its track.
 - select multiple clips and drag them between tracks together. near the original song position, clips snap back to their exact original time. hold `command` to bypass snap-back and grid snapping.
+- hold `command+option` and drag an audio or forward midi clip left to start later in the source, or right to bring earlier material back. this moves the editor’s play start while the clip stays anchored. loops keep their length. one-shots keep their source end, so their length changes. press `escape` to cancel.
 - press `e` to split at the edit cursor or both time-selection edges. a vertical cursor drag with `e` splits clips on every track it crosses.
 - drag a time selection and press `r` to reverse the pattern in place. hex splits clips at the selection edges and mirrors the clips and gaps within those edges on each selected track. undo once to restore the original clips.
 - without a time selection, press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.

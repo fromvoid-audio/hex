@@ -74,6 +74,12 @@ impl EditorView {
                     let mask = window.content_mask().bounds;
                     let hit_bounds = clip_timeline_hit_bounds(bounds, mask);
                     measure_entity.update(cx, |view, cx| {
+                        if view.sliding_clip().is_some() && view.focus.is_focused(window) {
+                            window.renew_pointer_capture(
+                                cx.entity_id(),
+                                gpui::CursorStyle::ResizeLeftRight,
+                            );
+                        }
                         if view.clip_paint_held() && view.focus.is_focused(window) {
                             window.renew_pointer_capture(cx.entity_id(), gpui::CursorStyle::Arrow);
                         }
@@ -282,6 +288,14 @@ impl EditorView {
                                 window.scale_factor(),
                             ) {
                                 return false;
+                            }
+                            if event.modifiers.platform
+                                && event.modifiers.alt
+                                && !event.modifiers.shift
+                                && !event.modifiers.control
+                                && view.begin_clip_slide(event, window, cx)
+                            {
+                                return true;
                             }
                             if event.click_count == 2
                                 && let Some((track, _)) = view.visible_lane_at(x, y)
