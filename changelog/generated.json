@@ -298,6 +298,120 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-12T13:03:59.005859+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "73d5c1a2f9a4ed8a009e067eef1d97d5885b6cea",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "7ed37d40d4918bde34e84d91fcb2146e2978206828c1ed6249cac0b92361bdd0",
+        "source": "9d6a54c516353e1cf306bb80394095b3476b6259",
+        "version": "0.1.4"
+      },
+      "input_sha256": "ed7ed926aedd17809d16cad08d75b6f4e9324bd5d266ccad4ffd6acc1934f9e2",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "carry clips and browser samples between arrangement and console by pressing tab during a drag. supported transfers copy clips while retaining their originals."
+          },
+          {
+            "category": "features",
+            "text": "copy whole console scenes into arrangement. use shift+option-drag to copy representable arrangement scenes into console; unsupported layouts are refused."
+          },
+          {
+            "category": "features",
+            "text": "drag an arrangement time selection through tab to empty console cells. supported multitrack selections copy across adjacent tracks."
+          },
+          {
+            "category": "features",
+            "text": "drag arrangement audio clips onto browser folders or places to collect independent bounced wav files without changing the arrangement."
+          },
+          {
+            "category": "features",
+            "text": "new native effects: declick repairs isolated short clicks, transient shaper adjusts attack and sustain, and clipper offers oversampled hard clipping with drive and ceiling controls."
+          },
+          {
+            "category": "features",
+            "text": "adjust parametric eq node q with the mouse wheel and cut slope with shift-wheel. the grab peak toggle controls spectrum peak grabbing."
+          },
+          {
+            "category": "features",
+            "text": "press backtick (` ``) to open the selected track's device chain. console mixer strips now show device slots and bypass state beside their meters."
+          },
+          {
+            "category": "improvements",
+            "text": "blank projects start with one console scene. double-click an empty console cell to create a midi clip, and drag scene names to reorder rows."
+          },
+          {
+            "category": "improvements",
+            "text": "arrangement sections are now called scenes throughout the editor."
+          },
+          {
+            "category": "improvements",
+            "text": "press u to lock arrangement play start at the cursor or selection start. press again at the same position to unlock, or at another position to move the lock."
+          },
+          {
+            "category": "improvements",
+            "text": "use y to toggle object and time selections. with an arrangement clip focused, command+a selects all clips on its track."
+          },
+          {
+            "category": "improvements",
+            "text": "press q in the focused piano roll to quantize selected note starts, or all note starts when none are selected, to the current grid while retaining note lengths."
+          },
+          {
+            "category": "improvements",
+            "text": "configure automatic split fades and a default fade length in settings. use option+f on unfaded arrangement clips and command+option+f for selection fades or crossfades."
+          },
+          {
+            "category": "improvements",
+            "text": "resize the audio clip inspector and use its grouped sample and timing controls. new audio clips inherit sample names, and stacked stem tracks take their imported clip names."
+          },
+          {
+            "category": "improvements",
+            "text": "delivered track-volume and native-device automation now appears in arrangement lanes while recording."
+          },
+          {
+            "category": "improvements",
+            "text": "toggle the spectrum and waveform pane from the toolbar. export filenames default to the project name, and newly generated track names avoid duplicates."
+          },
+          {
+            "category": "improvements",
+            "text": "unmuting or soloing a track also unmutes its enclosing groups."
+          },
+          {
+            "category": "fixes",
+            "text": "recover moved media using saved folder paths and find renamed samples by exact content where fingerprints are available. audition ambiguous matches before choosing."
+          },
+          {
+            "category": "fixes",
+            "text": "project saves bound optional media preparation so slow reads cannot stall publication indefinitely. macos save panels attach to hex."
+          },
+          {
+            "category": "fixes",
+            "text": "preserve authored track and return names on project open, and retain local media access when an open project folder is renamed."
+          },
+          {
+            "category": "fixes",
+            "text": "merged bounces become active at the confirmed playback cut. rendered range replacements preserve exterior fades, and bounce previews do less waveform work."
+          },
+          {
+            "category": "fixes",
+            "text": "mid-clip arrangement auditions use de-clicking without softening clip onsets. waveform detail remains stable during horizontal pans."
+          },
+          {
+            "category": "fixes",
+            "text": "restored tab switching after mixer adjustments and toolbar view changes. background imports no longer interrupt track drags, and outside releases retire sample drags."
+          },
+          {
+            "category": "fixes",
+            "text": "fixed repeated macos vst3 dropdown ordering that caused flicker, preserved plug-in reopening when stop cancels pending play, and restricted window dragging to empty top-toolbar space."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
