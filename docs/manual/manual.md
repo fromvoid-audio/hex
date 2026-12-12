@@ -306,6 +306,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 ## clips, dragging, snap-back, and splitting
 
 - drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on the right edge to repeat the clip. the first-repeat seam handle is in the top third of a looped clip.
+- select a clip in arrangement and press `command+a` to select all audio and midi clips on its track.
 - select multiple clips and drag them between tracks together. near the original song position, clips snap back to their exact original time. hold `command` to bypass snap-back and grid snapping.
 - press `e` to split at the edit cursor or both time-selection edges. a vertical cursor drag with `e` splits clips on every track it crosses.
 - press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.

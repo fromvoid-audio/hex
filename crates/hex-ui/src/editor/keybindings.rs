@@ -262,6 +262,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-q", QuantizeMidiNotes, Some("hex_midi")),
         #[cfg(target_os = "windows")]
         KeyBinding::new("f11", ToggleFullscreen, None),
+        KeyBinding::new(
+            "cmd-a",
+            SelectAllTrackClips,
+            Some("hex_arrangement_clip_selection"),
+        ),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_midi")),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_audio_events")),
         KeyBinding::new("cmd-4", ToggleSnapGrid, Some("hex_editor")),

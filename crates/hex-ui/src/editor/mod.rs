@@ -556,6 +556,7 @@ actions!(
         RemoveTrack,
         RemoveHeaderTracks,
         SelectAllHeaderTracks,
+        SelectAllTrackClips,
         SelectAllMidiNotes,
         QuantizeMidiNotes,
         ToggleMidiDrawMode,

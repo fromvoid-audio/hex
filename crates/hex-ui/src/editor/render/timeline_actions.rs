@@ -9,9 +9,9 @@ use super::super::{
     GroupSelection, InsertArrangementTime, InsertTimeSelection, IsolateSolo,
     KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
     NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
-    QuitFromMenu, RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint, ToggleLoop,
-    ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
-    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    QuitFromMenu, RemoveTrack, SelectAllTrackClips, SetScopeEnd, SetScopeStart, SplitClip,
+    ToggleFocalPoint, ToggleLoop, ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft,
+    TrimRight, WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -676,6 +676,13 @@ impl EditorView {
                 }
             },
         ))
+        .on_action(cx.trace(|view, _: &SelectAllTrackClips, window, cx| {
+            if view.select_all_clips_on_primary_track(window) {
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.trace(|view, _: &Quit, window, cx| {
             view.request_quit(window, cx);
         }))
