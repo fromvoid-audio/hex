@@ -133,7 +133,52 @@ pub(super) struct Image {
     pub(super) relocated_media: RelocatedMedia,
 }
 
+const MEDIA_TIMEOUT: &str = "media check timed out · reconnect the media drive and retry saving";
+
 impl Image {
+    /// External path resolution can block in the OS even when hashing is disabled.
+    /// The helper only builds an image. The session keeps exclusive custody of
+    /// collection, publication and journal changes, including after a timeout.
+    fn prepare_media(
+        timeout: Duration,
+        prepare: impl FnOnce(Instant) -> Result<Self, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // A stuck volume must not allow retries to spawn unlimited readers.
+        // Leave capacity for an independent save while a previous call unwinds.
+        static READERS: AtomicUsize = AtomicUsize::new(0);
+        struct Permit;
+        impl Drop for Permit {
+            fn drop(&mut self) {
+                READERS.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        READERS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 4).then_some(n + 1)
+            })
+            .map_err(|_| {
+                "media checks still busy · reconnect the media drive and retry saving".to_owned()
+            })?;
+        let permit = Permit;
+        let deadline = Instant::now() + timeout;
+        let (reply, result) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("hex-save-media".into())
+            .spawn(move || {
+                let _permit = permit;
+                let _ = reply.try_send(prepare(deadline));
+            })
+            .map_err(display)?;
+        match result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(image) => image,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(MEDIA_TIMEOUT.into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err("media check stopped · retry saving".into())
+            }
+        }
+    }
+
     pub(super) fn for_document(
         project: Arc<Project>,
         path: &Path,
@@ -158,14 +203,9 @@ impl Image {
         recovery_path: Option<&Path>,
         fingerprint_cancel: Option<&RequestCancellation>,
     ) -> Result<Self, String> {
-        let mut samples = Vec::new();
         let mut relocated_media = source_document
             .map(|document| document.relocated_media.clone())
             .unwrap_or_default();
-        let mut generated = GeneratedRoots::new(recovery_path);
-        let mut paths = Vec::new();
-        let mut fingerprints = Vec::new();
-        let mut fingerprint_budget = fingerprint_cancel.map(FingerprintBudget::new);
         if let (Some(document), Some(new_root)) = (source_document, root)
             && let (Some(old_root), Some(identity)) =
                 (document.path.parent(), document.root_identity.as_ref())
@@ -181,7 +221,46 @@ impl Image {
             relocated_media.remove(new_root);
             relocated_media.insert(old_root.to_path_buf(), new_root.to_path_buf());
         }
+        let root = root.map(Path::to_path_buf);
+        if project.assets().next().is_none() {
+            return Ok(Self {
+                project,
+                root,
+                samples: Vec::new(),
+                relocated_media,
+            });
+        }
+        let recovery_path = recovery_path.map(Path::to_path_buf);
+        let fingerprint_cancel = fingerprint_cancel.cloned();
+        Self::prepare_media(Duration::from_secs(2), move |deadline| {
+            Self::resolve_media(
+                project,
+                root,
+                relocated_media,
+                recovery_path.as_deref(),
+                fingerprint_cancel.as_ref(),
+                deadline,
+            )
+        })
+    }
+
+    fn resolve_media(
+        project: Arc<Project>,
+        root: Option<PathBuf>,
+        relocated_media: RelocatedMedia,
+        recovery_path: Option<&Path>,
+        fingerprint_cancel: Option<&RequestCancellation>,
+        deadline: Instant,
+    ) -> Result<Self, String> {
+        let mut samples = Vec::new();
+        let mut generated = GeneratedRoots::new(recovery_path);
+        let mut paths = Vec::new();
+        let mut fingerprints = Vec::new();
+        let mut fingerprint_budget = fingerprint_cancel.map(FingerprintBudget::new);
         for asset in project.assets() {
+            if Instant::now() >= deadline {
+                return Err(MEDIA_TIMEOUT.into());
+            }
             let original = asset.path();
             let moved_source = relocated_media
                 .iter()
@@ -214,7 +293,7 @@ impl Image {
             {
                 fingerprints.push((asset.id(), fingerprint));
             }
-            if let Some(root) = root {
+            if let Some(root) = root.as_deref() {
                 if let Some(relative) = generated.relative(source)? {
                     let path = Path::new(SAMPLES).join(&relative);
                     // Keep the relative reference when media was explicitly opened offline.
@@ -253,7 +332,7 @@ impl Image {
         };
         Ok(Self {
             project,
-            root: root.map(Path::to_path_buf),
+            root,
             samples,
             relocated_media,
         })
