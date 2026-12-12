@@ -34,7 +34,7 @@ impl EditorView {
             cx.new(|_| BrowserAudioDragGhost)
         });
         let move_entity = cx.entity();
-        row = row.on_drag_move::<drag::BrowserAudioDrag>(move |event, window, cx| {
+        row = row.on_drag_move::<drag::BrowserAudioDrag>(move |event, _, cx| {
             let Some(payload) = event
                 .dragged_item()
                 .downcast_ref::<drag::BrowserAudioDrag>()
@@ -46,7 +46,6 @@ impl EditorView {
             payload.last_pointer.set(Some(pointer_xy));
             payload.snap_modifier.set(event.event.modifiers.platform);
             payload.copy_modifier.set(event.event.modifiers.alt);
-            cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copy_modifier.get()), window);
             let (preview, lane_hovered) = move_entity.update(cx, |view, _| {
                 view.browser_audio_drop_position(payload, pointer_xy.0, pointer_xy.1)
             });

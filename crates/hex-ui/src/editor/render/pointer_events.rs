@@ -259,7 +259,12 @@ impl EditorView {
                 });
             }
         })
-        .on_drag_move::<super::super::drag::BrowserAudioDrag>(move |_, _, cx| {
+        .on_drag_move::<super::super::drag::BrowserAudioDrag>(move |event, window, cx| {
+            // Reset before child receivers refine the cursor for this pointer position.
+            cx.set_active_drag_cursor_style(
+                super::super::drag::copy_cursor(event.event.modifiers.alt),
+                window,
+            );
             console_drag_entity.update(cx, |view, cx| {
                 if view.mode == super::super::EditorMode::Session
                     && let Some(drag) = view.browser.active_audio_drag.as_ref()
