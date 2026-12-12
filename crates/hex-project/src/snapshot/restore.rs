@@ -569,9 +569,6 @@ impl Project {
         }
         project.validate_arrangement_occupancy()?;
         project.validate_midi_volumes()?;
-        // Older projects could store duplicate track names. Disambiguate them
-        // in memory without touching IDs, routes, or on-disk project data.
-        project.resolve_saved_track_names();
         Ok(project)
     }
 }
