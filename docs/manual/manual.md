@@ -395,7 +395,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 - hold `f` (with computer midi keyboard off) to reveal momentary fade handles on audio clips; edited fades stay visible.
 - drag upper corner squares to adjust fade length, drag the curve diamond to reshape (double-click to straighten an s-curve), `option`-drag fade endpoints to adjust floor gain, hold `shift` for fine drag, and double-click an endpoint to reset fades.
-- **create fades from time selection (`command+option+f`)**: select a range at the start or end of an audio clip to create an s-curve fade-in or fade-out. select across a join between two eligible ordinary audio clips to extend source handles and create a complementary crossfade in one undo step.
+- **fades from a time selection** — press `option+f` across a clip’s start or end to fit a fade-in or fade-out to the selected audio. span the join between two adjacent audio clips to create a crossfade in one undo step. both clips need enough source audio to cover the range. `command+option+f` still works for time selections.
 - select multiple audio clips before editing a fade to apply the edit across the selected clip instances.
 - **default edge fades (`option+f`)**: select arrangement audio clips without a time selection to add default-length fades to clips with neutral fades. clips with existing authored fades are left unchanged.
 - in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades.
@@ -493,7 +493,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 
 ## event fades and clip gain
 
-- inside the audio event editor, hold `f` to display fade controls on an event, drag upper squares for fade length, diamonds for curve shape, lower squares for trimming (`command` opts into grid), or `option`-drag endpoints for floor gain. select an edge range and press `command+option+f` to fit a fade to the selection.
+- inside the audio event editor, hold `f` to display fade controls on an event, drag upper squares for fade length, diamonds for curve shape, lower squares for trimming (`command` opts into grid), or `option`-drag endpoints for floor gain. select an edge range and press `option+f` or `command+option+f` to fit a fade to the selection.
 - **clip and event gain**: hold `option` and drag vertically on an arrangement audio clip's top edge (between trim corners) or an event's top edge to adjust gain in db; hold `shift` for fine precision. when multiple audio clips are selected, gain changes apply relatively across the selection.
 
 ## warping, warp pins, and audio clip pitch
@@ -932,7 +932,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | fill a selected time range with repeats | `command+v` with the range selected |
 | copy / cut / paste selection | `command+c` / `command+x` / `command+v` |
 | copy / cut / ripple-paste / duplicate / delete song-wide time | `command+shift+c` / `command+shift+x` / `command+shift+v` / `command+shift+d` / `command+shift+backspace` |
-| show fade handles / create selection fades or crossfade | hold `f` / `command+option+f` |
+| show fade handles / create selection fades or crossfade | hold `f` / `option+f` or `command+option+f` |
 | apply default fades to selected unfaded audio clips | `option+f` |
 | lock, move, or unlock arrangement play start | `u` |
 | set scope and loop / toggle existing transport loop | `w` / `command+l` or `command+w` |

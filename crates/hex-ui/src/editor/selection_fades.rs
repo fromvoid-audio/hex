@@ -1,21 +1,18 @@
-//! Contextual Command-Option-F fade dispatch. Canonical project commands own
-//! fade fitting, source-handle eligibility and atomic history. Option-F
-//! applies the default edge fades to selected Arrangement audio clips.
+//! Option-F fits fades to the focused range, falling back to default edge
+//! fades on selected clips. Command-Option-F only acts on a range.
+//! Project commands own fade fitting, source handles and atomic history.
 use super::{EditorMode, EditorView};
 use gpui::{Context, Window};
 use hex_project::Command;
 use hex_session::service::Request;
 
 impl EditorView {
-    /// Handle the shortcut only when an ordinary Arrangement clip selection
-    /// owns focus.
-    pub(super) fn apply_default_clip_fades(&mut self, window: &Window, cx: &Context<Self>) {
+    pub(super) fn apply_clip_fades(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.create_selection_fades(window, cx) {
+            return;
+        }
         if self.mode != EditorMode::Arrangement
             || self.tracks.automation_view.enabled
-            || self
-                .interaction
-                .time_selection
-                .is_some_and(|selection| selection.anchor_frame != selection.end_frame)
             || !(self.focus.is_focused(window) || self.track_header_focused(window))
         {
             return;
@@ -42,6 +39,7 @@ impl EditorView {
         }
     }
 
+    /// A focused range owns the shortcut even when its edit is blocked or stale.
     pub(super) fn create_selection_fades(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if self.mode != EditorMode::Arrangement {
             return false;

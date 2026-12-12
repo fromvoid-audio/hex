@@ -1,13 +1,14 @@
 use crate::editor::{
     clip_drag_ui_test::{pump_move as pump, upper_rail_owned_fixture},
     musical_time::SnapGrid,
+    time_selection::TimeSelection,
     viewport::Viewport,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 use hex_project::Command;
 
 #[gpui::test]
-fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut TestAppContext) {
+fn option_f_fits_one_clip_edge_after_range_release_with_one_undo(cx: &mut TestAppContext) {
     let (_files, handle, editor) = upper_rail_owned_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.0), px(800.0)));
@@ -50,7 +51,7 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
         )
     });
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-alt-f");
+    visual.simulate_keystrokes("alt-f");
     editor.read_with(&visual, |v, _| {
         assert!(
             v.interaction.time_selection_gesture.is_some(),
@@ -69,9 +70,9 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
     let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
     assert_eq!(range.start(), 0);
     assert!(range.end() > 4_000 && range.end() < 12_000);
-    visual.simulate_keystrokes("cmd-alt-f");
+    visual.simulate_keystrokes("alt-f");
     editor.read_with(&visual, |v, _| {
-        assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::CreateArrangementFades { range: queued }) if queued == &range), "Command-Option-F must dispatch the canonical fade intent");
+        assert!(matches!(v.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::CreateArrangementFades { range: queued }) if queued == &range), "Option-F must dispatch the canonical fade intent");
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
     pump(&editor, &mut visual);
@@ -88,7 +89,7 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
                 .fade_in(),
             range.duration()
         );
-        assert_eq!(v.normalized_time_selection(), Some(range));
+        assert_eq!(v.normalized_time_selection().as_ref(), Some(&range));
         v.state.as_ref().unwrap().project.snapshot()
     });
     visual.simulate_keystrokes("cmd-z");
@@ -98,14 +99,33 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
     });
     visual.simulate_keystrokes("cmd-shift-z");
     pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), accepted);
+        v.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 90_000,
+            end_frame: 96_000,
+        });
+    });
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), accepted)
+        let fade = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .retained_fade();
+        assert_eq!((fade.fade_in(), fade.fade_out()), (range.duration(), 6_000));
     });
 }
 
 #[gpui::test]
 fn cmd_f_respects_focused_context_and_explicit_search_intent(cx: &mut TestAppContext) {
-    use crate::editor::{EditorMode, SearchBrowser, time_selection::TimeSelection};
+    use crate::editor::{EditorMode, SearchBrowser};
     for context in [
         "header",
         "browser",
@@ -242,9 +262,6 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
             track,
             start: 96_000,
         }),
-        Command::from(hex_project::ClipCommand::CreateArrangementFades {
-            range: hex_project::TimeRange::new(vec![track], 88_000, 104_000).unwrap(),
-        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(hex_session::service::Request::Edit(command)));
@@ -252,7 +269,35 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
     }
+    visual.update(|window, cx| {
+        window.activate_window();
+        editor.update(cx, |v, cx| {
+            assert!(v.set_selected_clip(track, left, window, cx));
+            v.interaction.time_selection = Some(TimeSelection {
+                anchor_track: Some(track),
+                end_track: Some(track),
+                anchor_frame: 104_000,
+                end_frame: 88_000,
+            });
+            v.focus.focus(window);
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
     let accepted = editor.update(&mut visual, |v, cx| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let clips = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .clips();
+        assert_eq!(clips[0].fade().fade_out(), 16_000);
+        assert_eq!(clips[1].fade().fade_in(), 16_000);
+        v.interaction.time_selection = None;
         v.viewport = Some(Viewport {
             start: 0,
             length: 192_000,
@@ -261,10 +306,6 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
         v.selected_clip = Some(left);
         cx.notify();
         v.state.as_ref().unwrap().project.snapshot()
-    });
-    visual.update(|window, cx| {
-        window.activate_window();
-        editor.read(cx).focus.focus(window);
     });
     visual.run_until_parked();
     visual.simulate_event(gpui::KeyDownEvent {
