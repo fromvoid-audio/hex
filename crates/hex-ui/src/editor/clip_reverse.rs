@@ -29,10 +29,24 @@ impl EditorView {
         {
             return false;
         }
-        let clips = self.selected_clip_ids();
-        if clips.is_empty() {
-            return false;
-        }
+        let command = if self
+            .interaction
+            .time_selection
+            .is_some_and(|s| s.anchor_frame != s.end_frame)
+        {
+            let Some(range) = self.normalized_time_selection() else {
+                self.error = Some("time selection is no longer available".into());
+                cx.notify();
+                return true;
+            };
+            hex_project::ClipCommand::ReverseTimeRange { range }
+        } else {
+            let clips = self.selected_clip_ids();
+            if clips.is_empty() {
+                return false;
+            }
+            hex_project::ClipCommand::ReverseClips(clips)
+        };
         if self.edit_pending()
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
@@ -44,9 +58,7 @@ impl EditorView {
             || self.section_install_pending()
         {
             self.error = Some("finish the current edit before reversing clips".into());
-        } else if self.enqueue(Request::Edit(Command::from(
-            hex_project::ClipCommand::ReverseClips(clips),
-        ))) {
+        } else if self.enqueue(Request::Edit(Command::from(command))) {
             self.interaction.duplicate_intent.cancel_chain();
         }
         cx.notify();
@@ -58,6 +70,38 @@ impl EditorView {
 mod tests {
     use super::super::loop_selection_ui_test::{click, fixture, pump};
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+    #[gpui::test]
+    fn reverse_key_prefers_backwards_time_selection_over_selected_clip(cx: &mut TestAppContext) {
+        let (handle, editor, audio, midi, _files) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        click(&mut visual, midi, false);
+        editor.update(&mut visual, |v, _| {
+            let track = v.state.as_ref().unwrap().project.tracks()[0].id();
+            v.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+                anchor_track: Some(track),
+                end_track: Some(track),
+                anchor_frame: 36_000,
+                end_frame: 12_000,
+            });
+        });
+        visual.simulate_keystrokes("r");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.clip(audio).unwrap().duration(), 12_000);
+            assert!(p.tracks()[0].clips().iter().any(|clip| {
+                clip.start() == 12_000
+                    && clip.duration() == 24_000
+                    && clip
+                        .audio_edit()
+                        .and_then(|e| e.content_view)
+                        .is_some_and(|view| view.window.reversed)
+            }));
+            assert!(p.midi_clip(midi).unwrap().content_view().is_none());
+        });
+    }
+
     #[gpui::test]
     fn printable_reverse_uses_mixed_selection_and_preserves_command_and_text_focus(
         cx: &mut TestAppContext,

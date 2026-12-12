@@ -352,7 +352,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - select a clip in arrangement and press `command+a` to select all audio and midi clips on its track.
 - select multiple clips and drag them between tracks together. near the original song position, clips snap back to their exact original time. hold `command` to bypass snap-back and grid snapping.
 - press `e` to split at the edit cursor or both time-selection edges. a vertical cursor drag with `e` splits clips on every track it crosses.
-- press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.
+- drag a time selection and press `r` to reverse the pattern in place. hex splits clips at the selection edges and mirrors the clips and gaps within those edges on each selected track. undo once to restore the original clips.
+- without a time selection, press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.
 - use `c` or `/` to toggle activation for the focused selection. muted clips dim their names and note previews. right-click a clip to choose its accent or muted visual flavor.
 
 ## time selection, momentary tool, paste, and zoom
@@ -840,7 +841,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | group clips or extract an audio event / consolidate in arrangement | `g` / `command+g` or `option+g` |
 | independent duplicate / linked alias duplicate | `d` / `command+d` |
 | make linked alias unique | `shift+i` |
-| reverse clips | `r` |
+| reverse clips or a time selection | `r` |
 | toggle activation for the focused selection | `c` or `/` |
 | delete selected clips, tracks, or devices | `x` or `backspace` |
 | toggle object and time selection / momentary time-selection tool | `y` / hold `2` |

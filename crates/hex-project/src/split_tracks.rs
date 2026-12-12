@@ -262,6 +262,52 @@ mod tests {
     }
 
     #[test]
+    fn reverse_range_mirrors_asymmetric_gap_and_split_content_in_one_edit() {
+        let (mut editor, audio, midi) = fixture();
+        let range = |a, b| TimeRange::new(vec![audio, midi], a, b).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: range(24_000, 36_000),
+            }))
+            .unwrap();
+        let mut before = editor.project().snapshot();
+        editor
+            .execute(Command::from(crate::ClipCommand::ReverseTimeRange {
+                range: range(12_000, 84_000),
+            }))
+            .unwrap();
+        let after = editor.project();
+        let (mut audio_spans, mut midi_spans) = intervals(after, audio, midi);
+        audio_spans.sort_unstable();
+        midi_spans.sort_unstable();
+        let expected = vec![
+            (0, 12_000),
+            (12_000, 60_000),
+            (72_000, 84_000),
+            (84_000, 96_000),
+        ];
+        assert_eq!(audio_spans, expected);
+        assert_eq!(midi_spans, expected);
+        for clip in after.track(audio).unwrap().clips() {
+            let reversed = clip
+                .audio_edit()
+                .and_then(|edit| edit.content_view)
+                .is_some_and(|view| view.window.reversed);
+            assert_eq!(reversed, matches!(clip.start(), 12_000 | 72_000));
+        }
+        for clip in after.track(midi).unwrap().midi_clips() {
+            let start = after.tempo_map().beat_to_frame(clip.start()).unwrap();
+            assert_eq!(
+                clip.content_view().is_some_and(|view| view.reversed),
+                matches!(start, 12_000 | 72_000)
+            );
+        }
+        before.next_id = after.snapshot().next_id;
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+
+    #[test]
     fn selected_edges_preserve_canonical_split_content_and_one_history_step() {
         let (mut fixture, audio, midi) = fixture();
         fixture

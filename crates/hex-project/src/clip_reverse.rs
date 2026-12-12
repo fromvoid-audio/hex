@@ -1,9 +1,64 @@
-//! Atomic Arrangement content reflection. Only finite read metadata changes;
-//! source media, source notes, processing settings, placement and IDs are retained.
+//! Atomic Arrangement reflection. Whole clips keep their placement. A time
+//! selection mirrors the split pieces and intervening gaps on each selected row.
+//! Both operations use finite read windows without rewriting source media or notes.
 use crate::{
     AudioClipEdit, AudioContentView, ClipId, ContentWindow, Created, Invalid, MAX_CLIPS, Project,
 };
 use std::{collections::BTreeSet, sync::Arc};
+
+pub(crate) fn apply_range(
+    project: &mut Project,
+    range: &crate::TimeRange,
+) -> Result<Created, Invalid> {
+    let mut candidate = project.clone();
+    // Preserve the material outside the selection without introducing fades.
+    crate::split_tracks::apply_range(&mut candidate, range, None)?;
+    let tempo = project.tempo_map();
+    let first = tempo.frame_to_beat(range.start())?.raw();
+    let last = tempo.frame_to_beat(range.end())?.raw();
+    let mut ids = Vec::new();
+    for &track in range.tracks() {
+        let row = candidate.track_mut(track)?;
+        for clip in &mut row.content.audio_clips {
+            let end = clip
+                .start
+                .checked_add(clip.duration)
+                .ok_or(Invalid("audio clip end overflow"))?;
+            if clip.start >= range.start() && end <= range.end() {
+                let start = range.start() + (range.end() - end);
+                let duration = clip.duration;
+                if start != clip.start {
+                    crate::audio_edit::move_clip(clip, start, tempo)?;
+                    if clip.start != start || clip.duration != duration {
+                        return Err(Invalid(
+                            "tempo changes prevent exact audio reversal in this range",
+                        ));
+                    }
+                }
+                ids.push(clip.id);
+            }
+        }
+        // Use the same beat boundaries as the MIDI split so adjacent edges stay joined.
+        for clip in &mut row.content.midi_clips {
+            let end = clip
+                .start
+                .raw()
+                .checked_add(clip.length.raw())
+                .ok_or(Invalid("midi clip end overflow"))?;
+            if clip.start.raw() >= first && end <= last {
+                clip.start = crate::BeatTime::from_raw(first + (last - end));
+                ids.push(clip.id);
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Err(Invalid("no clips in the selected time range"));
+    }
+    apply(&mut candidate, ids)?;
+    candidate.validate_in_place()?;
+    *project = candidate;
+    Ok(Created::None)
+}
 
 pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, Invalid> {
     if ids.is_empty() || ids.len() > MAX_CLIPS {

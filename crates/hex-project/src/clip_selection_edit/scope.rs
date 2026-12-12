@@ -154,6 +154,7 @@ impl Command {
                 | ClipCommand::SplitTracksAtFrame { .. }
                 | ClipCommand::SplitWithAutoFade { .. }
                 | ClipCommand::FadeUnfadedClips { .. }
+                | ClipCommand::ReverseTimeRange { .. }
                 | ClipCommand::SplitTimeRange { .. }
                 | ClipCommand::CreateArrangementFades { .. }
                 | ClipCommand::MoveClipsWithOverwrite { .. }
