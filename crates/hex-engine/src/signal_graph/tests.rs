@@ -2287,7 +2287,7 @@ fn compiled_group_default_and_additive_feed_preserve_independent_return_send() {
 }
 
 #[test]
-fn compiled_group_solo_selects_descendants_and_ancestors_without_changing_flags() {
+fn compiled_group_solo_and_unmute_open_only_the_selected_path() {
     let mut f = fixture(&[&[], &[], &[]], 8);
     let Created::Track(group) = f
         .editor
@@ -2311,6 +2311,21 @@ fn compiled_group_solo_selects_descendants_and_ancestors_without_changing_flags(
     }
     assert!(!f.editor.project().track(f.tracks[0]).unwrap().soloed());
     assert!(!f.editor.project().track(f.tracks[1]).unwrap().soloed());
+    // A soloed child must pass through the group even if every track was muted.
+    f.editor
+        .execute(
+            hex_project::TrackCommand::ToggleTracksMute(
+                hex_project::TrackSelectionIds::new(&[
+                    group,
+                    f.tracks[0],
+                    f.tracks[1],
+                    f.tracks[2],
+                ])
+                .unwrap(),
+            )
+            .into(),
+        )
+        .unwrap();
     f.editor
         .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
             tracks: hex_project::TrackSelectionIds::new(&[f.tracks[0]]).unwrap(),
@@ -2319,13 +2334,18 @@ fn compiled_group_solo_selects_descendants_and_ancestors_without_changing_flags(
         .unwrap();
     let output = session(prepare(&f).unwrap(), 8, 3);
     assert_eq!(output, f.samples);
+    assert!(!f.editor.project().track(group).unwrap().muted());
     f.editor
-        .execute(Command::from(hex_project::TrackCommand::Mute {
-            track: group,
-            muted: true,
-        }))
+        .execute(hex_project::TrackCommand::ClearAllSolos.into())
         .unwrap();
     assert_eq!(session(prepare(&f).unwrap(), 8, 3), [[0.0; 2]; 8]);
+    f.editor
+        .execute(hex_project::TrackCommand::ToggleMute(group).into())
+        .unwrap();
+    f.editor
+        .execute(hex_project::TrackCommand::ToggleMute(f.tracks[0]).into())
+        .unwrap();
+    assert_eq!(session(prepare(&f).unwrap(), 8, 3), f.samples);
 }
 
 #[test]
@@ -2354,26 +2374,23 @@ fn delayed_group_solo_and_mute_preserve_main_and_capture_across_blocks_at_rate(s
             state: state(3).unwrap(),
         }))
         .unwrap();
-    for (selected, muted, factor) in [
-        (group, false, 2.0),
-        (f.tracks[0], false, 1.0),
-        (f.tracks[0], true, 0.0),
+    // Keep the outside track silent when solo clears so the group is isolated.
+    f.editor
+        .execute(hex_project::TrackCommand::ToggleMute(f.tracks[2]).into())
+        .unwrap();
+    let solo = |id| hex_project::TrackCommand::ToggleSolo {
+        track: id,
+        exclusive: true,
+    };
+    for (command, factor) in [
+        (solo(group), 2.0),
+        (solo(f.tracks[0]), 1.0),
+        // An active child solo overrides a subsequent group mute until solo clears.
+        (hex_project::TrackCommand::ToggleMute(group), 1.0),
+        (hex_project::TrackCommand::ClearAllSolos, 0.0),
     ] {
-        if !muted {
-            f.editor
-                .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
-                    tracks: hex_project::TrackSelectionIds::new(&[selected]).unwrap(),
-                    exclusive: true,
-                }))
-                .unwrap();
-        } else {
-            f.editor
-                .execute(Command::from(hex_project::TrackCommand::Mute {
-                    track: group,
-                    muted: true,
-                }))
-                .unwrap();
-        }
+        f.editor.execute(command.into()).unwrap();
+        let muted = f.editor.project().track(group).unwrap().muted();
         let revision = prepare(&f).unwrap();
         assert_eq!(revision.arrangement().main_latency_frames(), 3);
         let mut expected = vec![[0.0; 2]; 11];
