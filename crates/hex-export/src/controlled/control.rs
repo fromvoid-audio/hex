@@ -303,25 +303,38 @@ impl ExportControl {
         let bins = BOUNCE_PREVIEW_BINS as u128;
         let total = u128::from(span_frames);
         if span_frames >= BOUNCE_PREVIEW_BINS as u64 {
-            let mut current_bin = ((u128::from(rendered_before) * bins) / total) as usize;
-            let mut bin_peak = 0.0_f32;
-            for (offset, frame) in block[..usable].iter().enumerate() {
-                let frame_pos = rendered_before + offset as u64;
-                let bin = (((u128::from(frame_pos) * bins) / total) as usize)
-                    .min(BOUNCE_PREVIEW_BINS - 1);
-                if bin != current_bin {
-                    let quantized = (bin_peak.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    slot.peaks[current_bin].fetch_max(quantized, Ordering::Relaxed);
-                    current_bin = bin;
-                    bin_peak = 0.0;
-                }
-                let sample = frame[0].abs().max(frame[1].abs());
-                if sample.is_finite() && sample > bin_peak {
-                    bin_peak = sample;
-                }
+            let mut frame_pos = u128::from(rendered_before);
+            let mut bin = ((frame_pos * bins) / total) as usize;
+            let mut remaining = &block[..usable];
+            while !remaining.is_empty() {
+                // Invert floor(frame * bins / total) to find the first frame
+                // of the next bin. Reduce the whole run without per-frame division.
+                let next_bin_start = ((bin as u128 + 1) * total).div_ceil(bins);
+                let count = (next_bin_start - frame_pos).min(remaining.len() as u128) as usize;
+                let (samples, rest) = remaining.split_at(count);
+                let peak_bits = samples
+                    .as_flattened()
+                    .iter()
+                    .map(|sample| sample.to_bits() & 0x7fff_ffff)
+                    .max()
+                    .unwrap_or(0);
+                let peak = if peak_bits < f32::INFINITY.to_bits() {
+                    // Nonnegative finite float bit patterns sort by magnitude.
+                    f32::from_bits(peak_bits)
+                } else {
+                    // Preserve the per-frame policy for non-finite input.
+                    samples
+                        .iter()
+                        .map(|frame| frame[0].abs().max(frame[1].abs()))
+                        .filter(|sample| sample.is_finite())
+                        .fold(0.0, f32::max)
+                };
+                let quantized = (peak.clamp(0.0, 1.0) * 255.0).round() as u8;
+                slot.peaks[bin].fetch_max(quantized, Ordering::Relaxed);
+                frame_pos += count as u128;
+                remaining = rest;
+                bin += 1;
             }
-            let quantized = (bin_peak.clamp(0.0, 1.0) * 255.0).round() as u8;
-            slot.peaks[current_bin].fetch_max(quantized, Ordering::Relaxed);
         } else {
             for (offset, frame) in block[..usable].iter().enumerate() {
                 let frame_pos = rendered_before + offset as u64;
