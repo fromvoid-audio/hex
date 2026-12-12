@@ -970,6 +970,8 @@ pub struct Window {
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SubscriberSet<(), AnyObserver>,
     active: Rc<Cell<bool>>,
+    modal_panel_requested: bool,
+    modal_panel_raised: bool,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
     pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
@@ -1209,6 +1211,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        window.sync_modal_panel_level();
                         if !active {
                             window.cancel_pointer_capture(cx);
                             window.hidden_cursor_restore.take();
@@ -1384,6 +1387,8 @@ impl Window {
             appearance,
             appearance_observers: SubscriberSet::new(),
             active,
+            modal_panel_requested: false,
+            modal_panel_raised: false,
             hovered,
             needs_present,
             last_input_timestamp,
@@ -1940,6 +1945,27 @@ impl Window {
     pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         self.platform_window
             .set_background_appearance(background_appearance);
+    }
+
+    /// Keep a normal window above floating panels while its in-window modal
+    /// is visible and the window is active. Only macOS changes native levels.
+    pub fn set_modal_panel_level(&mut self, requested: bool) {
+        self.modal_panel_requested = requested;
+        self.sync_modal_panel_level();
+    }
+
+    fn sync_modal_panel_level(&mut self) {
+        let raised = self.modal_panel_requested && self.is_window_active();
+        if self.modal_panel_raised != raised {
+            self.modal_panel_raised = raised;
+            self.platform_window.set_modal_panel_level(raised);
+        }
+    }
+
+    /// The effective ordering request sent to the platform after focus changes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn modal_panel_raised(&self) -> bool {
+        self.modal_panel_raised
     }
 
     /// Mark the window as dirty at the platform level.

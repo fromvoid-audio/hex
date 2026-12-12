@@ -675,3 +675,10 @@ result, cancellation and extension handling remain unchanged. The application
 cannot attach a platform panel itself through the public GPUI API. AppKit
 stays inside the existing dependency boundary. Headless picker tests cover
 result handling only. Native ordering and Spaces require macOS acceptance.
+
+12 December 2026 modal window ordering (alignment bucket 1, platform and input).
+`Window::set_modal_panel_level` lets an in-window modal temporarily sit above
+floating panels from another process. GPUI withdraws the request on deactivation
+and reapplies it on activation if the modal remains visible. The macOS backend
+only switches between normal and modal panel levels. Other backends keep their
+existing ordering. The test-support getter reports the effective request.

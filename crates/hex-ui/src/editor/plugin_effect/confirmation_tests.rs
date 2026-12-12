@@ -313,6 +313,7 @@ fn confirmation_modal_renders_centered_isolates_backdrop_and_answers_clicks(
     });
     visual.run_until_parked();
 
+    assert!(visual.update(|window, _| window.modal_panel_raised()));
     let backdrop = visual
         .debug_bounds("device-insert-confirmation-modal")
         .expect("centered confirmation modal backdrop must render");
@@ -446,6 +447,7 @@ fn confirmation_modal_renders_centered_isolates_backdrop_and_answers_clicks(
     visual.simulate_click(cancel_center, Modifiers::default());
     visual.run_until_parked();
     assert!(!offer_cancel.is_pending());
+    assert!(!visual.update(|window, _| window.modal_panel_raised()));
     assert!(
         !offer_cancel.proceed(),
         "one-shot offer must reject proceed after cancel"

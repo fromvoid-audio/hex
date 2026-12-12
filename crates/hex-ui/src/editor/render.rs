@@ -296,7 +296,12 @@ impl Render for EditorView {
             .children(self.cpu_profiler_overlay(cx))
             .children(self.issue_report_overlay(cx))
             .children(self.missing_media_overlay(window, cx))
-            .children(super::device_panel::picker_overlay(self, window, cx))
+            .children({
+                let picker = super::device_panel::picker_overlay(self, window, cx);
+                // VST editors float in separate processes, above every in-window layer.
+                window.set_modal_panel_level(picker.is_some() || device_confirmation_active);
+                picker
+            })
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
             .when_some(update_preparing_focus, |root, update_focus| {
