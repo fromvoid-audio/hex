@@ -9,7 +9,7 @@ fn section_insertion_uses_edges_and_does_not_move_a_clicked_source() {
         let Created::ArrangementSection(id) = e
             .execute(Command::from(
                 hex_project::SectionCommand::AddArrangementSection {
-                    name: format!("section {}", ids.len() + 1),
+                    name: format!("scene {}", ids.len() + 1),
                     color: ElementColor::Cyan,
                     start: BeatTime::from_quarters(start).unwrap(),
                     end: BeatTime::from_quarters(end).unwrap(),
@@ -43,6 +43,6 @@ fn section_insertion_uses_edges_and_does_not_move_a_clicked_source() {
         Some((ids[0], true))
     );
     let (name, color) = section_appearance::new_marker(p);
-    assert_eq!(name, "section 3");
+    assert_eq!(name, "scene 3");
     assert!(ElementColor::TRACK_CHOICES.contains(&color));
 }

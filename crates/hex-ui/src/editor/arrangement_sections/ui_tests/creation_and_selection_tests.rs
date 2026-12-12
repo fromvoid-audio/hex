@@ -1179,7 +1179,7 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
         v.timeline_nav.sections.selected = Some(ids[1]);
         assert_eq!(
             v.section_loop_bounds(),
-            Err("selected section no longer belongs to the arrangement")
+            Err("selected scene no longer belongs to the arrangement")
         );
         v.timeline_nav.sections.selection = vec![ids[1]];
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();

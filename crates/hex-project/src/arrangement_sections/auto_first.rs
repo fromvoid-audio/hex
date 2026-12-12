@@ -1,7 +1,7 @@
 //! Automatic first Arrangement section lifecycle.
 //!
 //! When armed on a new project, adding the first Arrangement audio or MIDI clip
-//! automatically creates `section 1` spanning bar 1 (`BeatTime::ZERO`) through
+//! automatically creates `scene 1` spanning bar 1 (`BeatTime::ZERO`) through
 //! the latest Arrangement clip end rounded up to full bars under the project's
 //! meter map. While `Active(id)`, subsequent clip additions, moves, trims,
 //! deletions, or tempo/meter edits grow or shrink that sole section in the same
@@ -165,7 +165,7 @@ impl Project {
                 let id = SectionId(self.allocate_id()?);
                 self.arrangement_sections.push(ArrangementSection {
                     id,
-                    name: "section 1".into(),
+                    name: "scene 1".into(),
                     color: AUTO_FIRST_SECTION_COLOR,
                     start: BeatTime::ZERO,
                     end,
@@ -262,7 +262,7 @@ mod tests {
             panic!("auto section");
         };
         let auto_id = section.id();
-        assert_eq!(section.name(), "section 1");
+        assert_eq!(section.name(), "scene 1");
         assert_eq!(section.start(), q(0));
         assert_eq!(section.end(), q(4));
         assert_eq!(

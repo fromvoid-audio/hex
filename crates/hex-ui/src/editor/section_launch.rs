@@ -141,9 +141,9 @@ impl EditorView {
             self.invalidate_prepared_seek();
         }
         self.status = if self.timeline_nav.section_autoplay {
-            "section autoplay and loop on"
+            "scene autoplay and loop on"
         } else {
-            "section autoplay off"
+            "scene autoplay off"
         }
         .into();
     }
@@ -158,20 +158,20 @@ impl EditorView {
     /// Explicit momentary action, independent of header-click autoplay mode.
     pub(super) fn launch_section(&mut self, id: SectionId, looped: bool) {
         let region = (|| {
-            let state = self.state.as_ref().ok_or("section source is unavailable")?;
+            let state = self.state.as_ref().ok_or("scene source is unavailable")?;
             let section = state
                 .project
                 .arrangement_section(id)
-                .ok_or("section no longer exists")?;
+                .ok_or("scene no longer exists")?;
             let tempo = state.project.tempo_map();
             let start = tempo
                 .beat_to_frame(section.start())
-                .map_err(|_| "section start exceeds playback timing")?;
+                .map_err(|_| "scene start exceeds playback timing")?;
             let end = tempo
                 .beat_to_frame(section.end())
-                .map_err(|_| "section end exceeds playback timing")?;
+                .map_err(|_| "scene end exceeds playback timing")?;
             LoopRegion::new(start, end, looped)
-                .map_err(|_| "section must contain a positive playback interval")
+                .map_err(|_| "scene must contain a positive playback interval")
         })();
         match region {
             Ok(region) => self.prepare_section_launch(SectionLaunch {
@@ -184,11 +184,11 @@ impl EditorView {
 
     fn prepare_section_launch(&mut self, section: SectionLaunch) {
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::VerifiedStreaming {
-            self.error = Some("section playback is unavailable in verified streaming mode".into());
+            self.error = Some("scene playback is unavailable in verified streaming mode".into());
             return;
         }
         if self.audio_pub.audible_playback.is_none() || self.audio_status().is_none() {
-            self.error = Some("section playback source is unavailable".into());
+            self.error = Some("scene playback source is unavailable".into());
             return;
         }
         self.queue_normal_start(super::playback_settings::Start::Section { section });
@@ -201,7 +201,7 @@ impl EditorView {
         note_chase: hex_engine::NoteChase,
     ) {
         if self.mode != super::EditorMode::Arrangement {
-            self.error = Some("section playback requires arrangement view".into());
+            self.error = Some("scene playback requires arrangement view".into());
             return;
         }
         let Some(state) = self.state.as_ref() else {

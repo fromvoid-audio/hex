@@ -184,7 +184,7 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
             view.error
                 .as_ref()
                 .unwrap()
-                .contains("section clipboard is empty")
+                .contains("scene clipboard is empty")
         );
         assert_eq!(view.worker_requests_pending, 0);
     });
@@ -305,7 +305,7 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
             .unwrap()
             .items
             .iter()
-            .position(|item| item.label == "cut section · cmd-x")
+            .position(|item| item.label == "cut scene · cmd-x")
             .unwrap()
     });
     let panel = visual.debug_bounds("context-menu-panel").unwrap();
@@ -338,7 +338,7 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
             .unwrap()
             .items
             .iter()
-            .position(|item| item.label == "paste section at cursor · cmd-v")
+            .position(|item| item.label == "paste scene at cursor · cmd-v")
             .unwrap()
     });
     let panel = visual.debug_bounds("context-menu-panel").unwrap();
@@ -429,7 +429,7 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
         let [section] = view.state.as_ref().unwrap().project.arrangement_sections() else {
             panic!("expected automatic section 1");
         };
-        assert_eq!(section.name(), "section 1");
+        assert_eq!(section.name(), "scene 1");
         assert_eq!(section.start(), BeatTime::ZERO);
         assert_eq!(section.end(), BeatTime::from_quarters(8).unwrap());
     });

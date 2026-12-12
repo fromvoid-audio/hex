@@ -78,7 +78,7 @@ impl EditorView {
             || draft.len() > hex_project::MAX_NAME_BYTES
             || draft.chars().any(char::is_control)
         {
-            self.error = Some("finish or cancel the section name before opening a project".into());
+            self.error = Some("finish or cancel the scene name before opening a project".into());
             return false;
         }
         self.section_name_finish(true, window, cx);
@@ -120,7 +120,7 @@ impl EditorView {
             self.cancel_section_pointer();
             if self.timeline_nav.sections.selection.len() > 1 {
                 self.error = Some(
-                    "select one section to delete, or press g to merge the selected span".into(),
+                    "select one scene to delete, or press g to merge the selected span".into(),
                 );
             } else {
                 self.section_metadata(if marker_only {
@@ -140,9 +140,8 @@ impl EditorView {
             return false;
         };
         if self.timeline_nav.sections.selection.len() > 1 {
-            self.error = Some(
-                "select one section to duplicate, or press g to merge the selected span".into(),
-            );
+            self.error =
+                Some("select one scene to duplicate, or press g to merge the selected span".into());
         } else {
             self.section_metadata(Command::from(
                 hex_project::SectionCommand::DuplicateArrangementSection(id),
@@ -173,7 +172,7 @@ impl EditorView {
             return true;
         };
         if cursor.generation != self.project_generation || cursor.revision != state.revision {
-            self.error = Some("section cursor changed; click the lane again".into());
+            self.error = Some("scene cursor changed; click the lane again".into());
             return true;
         }
         let Some(section) = state
@@ -182,7 +181,7 @@ impl EditorView {
             .iter()
             .find(|s| s.start() < cursor.beat && cursor.beat < s.end())
         else {
-            self.error = Some("edit cursor must be strictly inside a section to split".into());
+            self.error = Some("edit cursor must be strictly inside a scene to split".into());
             return true;
         };
         self.section_metadata(Command::from(
@@ -247,11 +246,11 @@ impl EditorView {
         let end = selection.anchor_frame.max(selection.end_frame);
         let tempo = state.project.tempo_map();
         let (Ok(start), Ok(end)) = (tempo.frame_to_beat(start), tempo.frame_to_beat(end)) else {
-            self.error = Some("section range is outside the timeline".into());
+            self.error = Some("scene range is outside the timeline".into());
             return true;
         };
         if start >= end {
-            self.error = Some("select a longer time range to create a section".into());
+            self.error = Some("select a longer time range to create a scene".into());
             return true;
         }
         if state
@@ -276,9 +275,9 @@ impl EditorView {
     /// Merge the current section selection, or explain why it cannot merge.
     pub(in crate::editor) fn merge_selected_sections(&mut self) {
         if self.timeline_nav.sections.selection.len() < 2 {
-            self.error = Some("shift-click another section to merge a span".into());
+            self.error = Some("shift-click another scene to merge a span".into());
         } else if !self.section_input_open() {
-            self.error = Some("applying edit · wait before merging sections".into());
+            self.error = Some("applying edit · wait before merging scenes".into());
         } else {
             self.section_metadata(Command::from(
                 hex_project::SectionCommand::MergeArrangementSections(
@@ -297,7 +296,7 @@ impl EditorView {
                 command,
                 display: None,
             });
-            self.status = "section edit queued · applies after the current edit".into();
+            self.status = "scene edit queued · applies after the current edit".into();
             self.start_ahead_section_duplicate();
             return;
         }
@@ -456,7 +455,7 @@ impl EditorView {
         }) {
             self.timeline_nav.sections.ahead = None;
         } else {
-            self.status = "applying consecutive section copy".into();
+            self.status = "applying consecutive scene copy".into();
         }
     }
     pub(in crate::editor) fn section_menu(
@@ -504,37 +503,37 @@ impl EditorView {
         };
         let mut items = vec![
             MenuItem {
-                label: "duplicate section · cmd-d",
+                label: "duplicate scene · cmd-d",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Duplicate),
             },
             MenuItem {
-                label: "cut section · cmd-x",
+                label: "cut scene · cmd-x",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Cut),
             },
             MenuItem {
-                label: "copy section · cmd-c",
+                label: "copy scene · cmd-c",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Copy),
             },
             MenuItem {
-                label: "paste section at cursor · cmd-v",
+                label: "paste scene at cursor · cmd-v",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Paste),
             },
             MenuItem {
-                label: "delete section and close time",
+                label: "delete scene and close time",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Delete),
             },
             MenuItem {
-                label: "rename section · cmd-r",
+                label: "rename scene · cmd-r",
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Rename),
@@ -625,7 +624,7 @@ impl EditorView {
             revision,
         });
         let mut items = vec![MenuItem {
-            label: "paste section at cursor · cmd-v",
+            label: "paste scene at cursor · cmd-v",
             swatch: None,
             checked: false,
             action: crate::editor::context_menu::EditorContextAction::Section(MenuAction {

@@ -620,7 +620,7 @@ mod paste_tests {
         let [first] = placed.state.project.arrangement_sections() else {
             panic!("auto section 1");
         };
-        assert_eq!(first.name(), "section 1");
+        assert_eq!(first.name(), "scene 1");
         assert_eq!(first.start(), hex_project::BeatTime::ZERO);
         assert_eq!(
             first.end(),

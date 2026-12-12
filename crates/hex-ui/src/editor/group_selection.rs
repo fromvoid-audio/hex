@@ -54,7 +54,7 @@ impl EditorView {
             // A section span is the only grouping selection: merge it rather
             // than dropping `g` when the stricter section-focus test fails.
             if !self.merge_section_span_selection() {
-                self.error = Some("select a clip, a time range or two sections to group".into());
+                self.error = Some("select a clip, a time range or two scenes to group".into());
             }
             return;
         }

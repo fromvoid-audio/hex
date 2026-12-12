@@ -133,7 +133,7 @@ impl EditorView {
             .beat_to_frame(end)
             .map_err(|_| "scene end exceeds timeline range")?;
         if state.project.arrangement_sections().len() >= hex_project::MAX_ARRANGEMENT_SECTIONS {
-            return Err("arrangement section limit reached");
+            return Err("arrangement scene limit reached");
         }
         let overlaps = state
             .project

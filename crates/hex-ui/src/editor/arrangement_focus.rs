@@ -445,7 +445,7 @@ impl EditorView {
         if self.timeline_nav.arrangement_focus.projection.enabled {
             if self.promote_cursor_section() {
                 self.reconcile_arrangement_focus();
-                self.status = "section focus updated · q clears section focus".into();
+                self.status = "scene focus updated · q clears scene focus".into();
                 return;
             }
             if self
@@ -458,9 +458,9 @@ impl EditorView {
                 let swept = self.timeline_nav.arrangement_focus.projection.sweep();
                 self.reconcile_arrangement_focus();
                 self.status = if swept == 1 {
-                    "section focus refreshed · hid 1 track · q clears section focus".into()
+                    "scene focus refreshed · hid 1 track · q clears scene focus".into()
                 } else {
-                    format!("section focus refreshed · hid {swept} tracks · q clears section focus")
+                    format!("scene focus refreshed · hid {swept} tracks · q clears scene focus")
                 };
                 return;
             }
@@ -484,7 +484,7 @@ impl EditorView {
             self.timeline_nav.arrangement_focus.pending_restore =
                 self.timeline_nav.arrangement_focus.restore_scroll.take();
             self.sync_section_focus_cursor_checkpoint();
-            self.status = "section focus off · q focuses selected sections".into();
+            self.status = "scene focus off · q focuses selected scenes".into();
         } else {
             self.promote_cursor_section();
             let top = self.tracks.scroll.list.logical_scroll_top();
@@ -524,11 +524,11 @@ impl EditorView {
             self.reconcile_arrangement_focus();
             let retained = self.arrangement_focus_sweepable_count();
             self.status = if retained == 1 {
-                "section focus on · kept 1 selected track · q refreshes".into()
+                "scene focus on · kept 1 selected track · q refreshes".into()
             } else if retained > 1 {
-                format!("section focus on · kept {retained} selected tracks · q refreshes")
+                format!("scene focus on · kept {retained} selected tracks · q refreshes")
             } else {
-                "section focus on · select section(s) · q clears section focus".into()
+                "scene focus on · select scene(s) · q clears scene focus".into()
             };
             return;
         }
@@ -585,15 +585,15 @@ impl EditorView {
             });
         }
         let tooltip = if pending_cursor_section {
-            "focus section at cursor · q".to_string()
+            "focus scene at cursor · q".to_string()
         } else if !focus_enabled {
-            "focus selected sections · q".to_string()
+            "focus selected scenes · q".to_string()
         } else if sweepable == 1 {
             "hide 1 unmatched track · q".to_string()
         } else if sweepable > 1 {
             format!("hide {sweepable} unmatched tracks · q")
         } else {
-            "clear section focus · q".to_string()
+            "clear scene focus · q".to_string()
         };
         div()
             .id("section-focus-control")

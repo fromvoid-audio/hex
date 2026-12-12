@@ -112,7 +112,7 @@ impl EditorView {
         }
         let second_number = (1..=hex_project::MAX_ARRANGEMENT_SECTIONS + 2)
             .find(|n| {
-                let candidate = format!("section {n}");
+                let candidate = format!("scene {n}");
                 candidate != first_name
                     && !project
                         .arrangement_sections()
@@ -126,7 +126,7 @@ impl EditorView {
             .find(|&choice| choice != first_color)
             .unwrap_or(first_color);
         (
-            (format!("section {second_number}"), second_color),
+            (format!("scene {second_number}"), second_color),
             (first_name, first_color),
         )
     }
@@ -142,7 +142,7 @@ impl EditorView {
             return true;
         }
         let Some((start, end)) = self.arrangement_time_selection_beats() else {
-            self.error = Some("select a time range or section to copy time".into());
+            self.error = Some("select a time range or scene to copy time".into());
             return true;
         };
         let Some(state) = self.state.as_ref() else {
@@ -175,7 +175,7 @@ impl EditorView {
             return true;
         }
         let Some((start, end)) = self.arrangement_time_selection_beats() else {
-            self.error = Some("select a time range or section to cut time".into());
+            self.error = Some("select a time range or scene to cut time".into());
             return true;
         };
         let Some(state) = self.state.as_ref() else {
@@ -261,7 +261,7 @@ impl EditorView {
             return true;
         }
         let Some((start, end)) = self.arrangement_time_selection_beats() else {
-            self.error = Some("select a time range or section to duplicate time".into());
+            self.error = Some("select a time range or scene to duplicate time".into());
             return true;
         };
         let Some(state) = self.state.as_ref() else {
@@ -294,7 +294,7 @@ impl EditorView {
             return true;
         }
         let Some((start, end)) = self.arrangement_time_selection_beats() else {
-            self.error = Some("select a time range or section to delete time".into());
+            self.error = Some("select a time range or scene to delete time".into());
             return true;
         };
         self.error = None;
