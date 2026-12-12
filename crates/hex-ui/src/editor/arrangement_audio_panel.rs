@@ -191,60 +191,80 @@ pub(super) fn view(
         .py(px(3.0));
 
     if !grouped_audio {
-        body = body.child(super::musical_audio_controls::warp_header(
-            view, clip_id, cx,
-        ));
         let pitch = controls::number(view, window, Field::Pitch, "pitch", cx);
-        let gain = controls::number(view, window, Field::Gain, "gain", cx);
-        body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .pt(px(3.0))
-                .border_t_1()
-                .border_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Border,
-                )))
-                .flex_shrink_0()
-                .children([pitch, gain.flex_1().min_w_0()]),
-        );
+        let levels = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(super::musical_audio_controls::sample_bpm::field(
+                view, clip_id, cx,
+            ))
+            .child(controls::number(view, window, Field::Gain, "gain", cx));
+        body = body
+            .children(super::musical_audio_controls::warp_header(
+                view, clip_id, cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .flex_shrink_0()
+                    .child(pitch)
+                    .child(levels),
+            );
     }
 
-    let mut timing =
+    let section = || {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(2.))
             .flex_shrink_0()
-            .when(!grouped_audio, |section| {
-                section
-                    .pt(px(3.0))
-                    .border_t_1()
-                    .border_color(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Border,
-                    )))
-            });
-    for (field, label) in [
-        (Field::Position, "pos"),
-        (Field::Length, "len"),
-        (Field::SourceStart, "src in"),
-        (Field::PlayStart, "play at"),
-        (Field::SourceEnd, "src end"),
-        (Field::Gain, "gain"),
-    ] {
-        if field == Field::Gain && !grouped_audio {
-            continue; // Already beside the pitch dial; grouped sources retain their gain row.
-        }
-        if !grouped_audio || matches!(field, Field::Position | Field::Length | Field::Gain) {
-            timing = timing.child(controls::number(view, window, field, label, cx));
-        }
+            .pt(px(4.))
+            .border_t_1()
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+    };
+    let mut placement = section()
+        .child(controls::number(
+            view,
+            window,
+            Field::Position,
+            "position",
+            cx,
+        ))
+        .child(controls::number(view, window, Field::Length, "length", cx));
+    if grouped_audio {
+        placement = placement.child(controls::number(view, window, Field::Gain, "gain", cx));
     }
-    body = body.child(timing);
-
+    body = body.child(placement);
     if !grouped_audio {
+        body = body.child(
+            section()
+                .child(controls::number(
+                    view,
+                    window,
+                    Field::SourceStart,
+                    "source in",
+                    cx,
+                ))
+                .child(controls::number(
+                    view,
+                    window,
+                    Field::PlayStart,
+                    "play from",
+                    cx,
+                ))
+                .child(controls::number(
+                    view,
+                    window,
+                    Field::SourceEnd,
+                    "source out",
+                    cx,
+                )),
+        );
         body = body.child(
             div()
                 .pt(px(5.0))

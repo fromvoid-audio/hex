@@ -1,11 +1,11 @@
 //! Audio event editor toolbar and retained-source navigation controls.
 
 use super::super::*;
-use crate::editor::{waveform, zoom_fit};
+use crate::editor::{clip_chrome, waveform, zoom_fit};
 use crate::theme;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 
-pub(super) fn toolbar(
+pub(super) fn event_controls(
     view: &EditorView,
     preview: &hex_project::AudioEvents,
     cx: &mut Context<EditorView>,
@@ -41,10 +41,11 @@ pub(super) fn toolbar(
             .child(
                 waveform::button(
                     active_theme,
-                    "src",
+                    "layers",
                     "select retained source events · / toggles activation",
                     ("audio-retained-source", 0),
                 )
+                .w(px(54.))
                 .debug_selector(|| "audio-retained-source".into())
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.audio_detail.focus.focus(window);
@@ -131,27 +132,25 @@ pub(super) fn toolbar(
     });
     let grid = view.audio_detail.event.grid;
     let has_retained = retained_controls.is_some();
-    let divider = || {
-        div()
-            .w(px(1.0))
-            .h(px(12.0))
-            .mx(px(2.0))
-            .flex_shrink_0()
-            .bg(rgb(active_theme.color(theme::PaletteRole::Border)))
-    };
     div()
         .h(px(22.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(3.0))
+        .children(retained_controls)
+        .when(has_retained, |row| {
+            row.child(clip_chrome::divider(active_theme))
+        })
         .child(
             waveform::button(
                 active_theme,
-                "✂",
+                "split",
                 "split audio event · e",
                 ("audio-event-split", 0),
             )
+            .w(px(44.))
+            .debug_selector(|| "audio-event-split".into())
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.event_split();
@@ -161,18 +160,19 @@ pub(super) fn toolbar(
         .child(
             waveform::button(
                 active_theme,
-                "del",
+                "delete",
                 "delete audio event or time range",
                 ("audio-event-delete", 0),
             )
-            .w(px(34.0))
+            .w(px(52.0))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.audio_detail.focus.focus(window);
                 view.event_delete();
                 cx.notify();
             })),
         )
-        .child(divider())
+        .child(clip_chrome::divider(active_theme))
+        .child(clip_chrome::label(active_theme, "grid"))
         .child(
             waveform::button(
                 active_theme,
@@ -188,7 +188,7 @@ pub(super) fn toolbar(
                 cx.notify();
             })),
         )
-        .child(divider())
+        .child(clip_chrome::divider(active_theme))
         .child(
             waveform::button(
                 active_theme,
@@ -217,18 +217,4 @@ pub(super) fn toolbar(
         )
         .child(view.zoom_fit_button(zoom_fit::Target::Audio, false, cx))
         .child(view.zoom_fit_button(zoom_fit::Target::Audio, true, cx))
-        .when(has_retained, |row| row.child(divider()))
-        .children(retained_controls)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .pl(px(4.0))
-                .truncate()
-                .text_xs()
-                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                .child(theme::text(
-                    "drag ruler: select · drag event: move · cmd: free",
-                )),
-        )
 }

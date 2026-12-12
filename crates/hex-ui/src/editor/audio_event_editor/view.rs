@@ -78,6 +78,7 @@ pub(in crate::editor) fn view(
     render_window: &gpui::Window,
     cx: &mut Context<EditorView>,
     ink: u32,
+    toolbar: gpui::Stateful<Div>,
 ) -> Option<gpui::Stateful<Div>> {
     let (clip_id, root, _) = view.event_context()?;
     view.sync_audio_navigation();
@@ -234,7 +235,7 @@ pub(in crate::editor) fn view(
         cx,
     )?;
     let body = gestures::attach_pointer_handlers(body, cx);
-    let toolbar = toolbar::toolbar(view, preview, cx);
+    let toolbar = toolbar.child(toolbar::event_controls(view, preview, cx));
     let body = body.children(view.time_selection_cursor_layer());
 
     let root = div()

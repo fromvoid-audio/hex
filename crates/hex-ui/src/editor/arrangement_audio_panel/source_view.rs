@@ -3,7 +3,7 @@
 use super::{ClipWindow, format_frame_time};
 use crate::editor::{
     EditorView, FitTimeline, PanTimelineLeft, PanTimelineRight, ZoomIn, ZoomOut,
-    audio_event_editor, playback_subviews, signed_frame_viewport::SignedFrameViewport,
+    audio_event_editor, clip_chrome, playback_subviews, signed_frame_viewport::SignedFrameViewport,
     timeline_strip, waveform, zoom_fit,
 };
 use crate::theme;
@@ -83,37 +83,13 @@ pub(super) fn waveform_panel(
             .child(theme::text("n/a"))
             .debug_selector(|| "audio-source-tab-unavailable".into())
     } else {
-        waveform::button(
-            active_theme,
+        waveform::toggle_button_with_style(
             "source",
             "inspect original source and warp markers",
             ("audio-source-tab", 0),
+            clip_chrome::mode_style(active_theme, source_view),
         )
         .w(px(56.0))
-        .bg(rgb(theme::color_in(
-            active_theme,
-            if source_view {
-                theme::PaletteRole::Raised
-            } else {
-                theme::PaletteRole::Surface
-            },
-        )))
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            if source_view {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Border
-            },
-        )))
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            if source_view {
-                theme::PaletteRole::Text
-            } else {
-                theme::PaletteRole::SecondaryText
-            },
-        )))
         .debug_selector(|| "audio-source-tab".into())
         .on_click(cx.listener(|view, _, window, cx| {
             view.audio_detail.event.gesture = None;
@@ -122,101 +98,58 @@ pub(super) fn waveform_panel(
             cx.notify();
         }))
     };
-    let divider = || {
-        div()
-            .w(px(1.0))
-            .h(px(12.0))
-            .mx(px(2.0))
-            .flex_shrink_0()
-            .bg(rgb(theme::color_in(
+    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", 24.)
+        .child(
+            waveform::toggle_button_with_style(
+                "events",
+                "edit audio events",
+                ("audio-events-tab", 0),
+                clip_chrome::mode_style(active_theme, !source_view),
+            )
+            .w(px(56.0))
+            .debug_selector(|| "audio-events-tab".into())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.event.source_view = false;
+                view.audio_detail.focus.focus(window);
+                cx.notify();
+            })),
+        )
+        .child(control)
+        .child(clip_chrome::divider(active_theme))
+        .child(
+            waveform::button(
                 active_theme,
-                theme::PaletteRole::Border,
-            )))
-    };
-    panel = panel.child(
-        div()
-            .h(px(22.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(3.0))
-            .child(
-                waveform::button(
-                    active_theme,
-                    "events",
-                    "edit audio events",
-                    ("audio-events-tab", 0),
-                )
-                .w(px(56.0))
-                .bg(rgb(theme::color_in(
-                    active_theme,
-                    if !source_view {
-                        theme::PaletteRole::Raised
-                    } else {
-                        theme::PaletteRole::Surface
-                    },
-                )))
-                .border_color(rgb(theme::color_in(
-                    active_theme,
-                    if !source_view {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Border
-                    },
-                )))
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    if !source_view {
-                        theme::PaletteRole::Text
-                    } else {
-                        theme::PaletteRole::SecondaryText
-                    },
-                )))
-                .debug_selector(|| "audio-events-tab".into())
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.audio_detail.event.source_view = false;
-                    view.audio_detail.focus.focus(window);
-                    cx.notify();
-                })),
+                if decibels { "db" } else { "linear" },
+                if decibels {
+                    "waveform scale · switch to linear"
+                } else {
+                    "waveform scale · switch to db"
+                },
+                ("audio-waveform-scale", 0),
             )
-            .child(control)
-            .child(divider())
-            .child(
-                waveform::button(
-                    active_theme,
-                    if decibels { "db" } else { "linear" },
-                    if decibels {
-                        "waveform scale · switch to linear"
-                    } else {
-                        "waveform scale · switch to db"
-                    },
-                    ("audio-waveform-scale", 0),
-                )
-                .w(px(52.0))
-                .debug_selector(|| "audio-waveform-scale".into())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
-                        != waveform::WaveformAmplitudeScale::Decibel;
-                    view.audio_detail
-                        .waveform_geometry_cache
-                        .set_amplitude_scale(waveform::WaveformAmplitudeScale::from_decibels(
-                            decibels,
-                        ));
-                    cx.notify();
-                })),
-            )
-            .when(source_view, |row| row.child(divider()))
-            .children(source_view.then(|| source_navigation(view, cx))),
-    );
+            .w(px(52.0))
+            .debug_selector(|| "audio-waveform-scale".into())
+            .on_click(cx.listener(|view, _, _, cx| {
+                let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
+                    != waveform::WaveformAmplitudeScale::Decibel;
+                view.audio_detail
+                    .waveform_geometry_cache
+                    .set_amplitude_scale(waveform::WaveformAmplitudeScale::from_decibels(decibels));
+                cx.notify();
+            })),
+        )
+        .child(clip_chrome::divider(active_theme));
     if !source_view {
         panel = panel.child(audio_event_editor::view(
             view,
             render_window,
             cx,
             event_ink,
+            toolbar,
         )?);
         return Some(panel);
     }
+    panel = panel.child(toolbar.child(source_navigation(view, cx)));
     if let Some(prepared) = state.audio_clip_waveforms.get(&clip_id) {
         panel = panel.child(div().h(px(52.0)).flex_shrink_0().child(
             waveform::prepared_waveform_view_cached(
@@ -529,8 +462,8 @@ fn source_navigation(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
         .items_center()
         .gap(px(4.0));
     for (label, id, inward) in [
-        ("+", "audio-source-zoom-in", true),
         ("−", "audio-source-zoom-out", false),
+        ("+", "audio-source-zoom-in", true),
     ] {
         toolbar = toolbar.child(
             waveform::button(active_theme, label, "zoom original audio source", (id, 0)).on_click(

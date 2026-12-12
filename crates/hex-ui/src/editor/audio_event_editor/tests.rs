@@ -2183,7 +2183,12 @@ fn wheel_navigation_anchors_pointer_and_keeps_tabs_independent(cx: &mut TestAppC
         .unwrap();
     assert!((marker.left() - (body.left() + body.size.width * 0.9)).abs() < px(2.0));
     assert!((painted.left() - (body.left() + body.size.width * 0.1)).abs() < px(2.0));
-    assert!((painted.size.width - body.size.width * 0.8).abs() < px(2.0));
+    // Percentage widths resolve inside the source canvas's one-pixel borders.
+    let content_width = body.size.width - px(2.0);
+    assert!(
+        (painted.size.width - content_width * 0.8).abs() <= px(1.0),
+        "{painted:?} in {body:?}"
+    );
     editor.update(&mut visual, |v, cx| {
         assert_eq!(v.audio_source_viewport().length, 120_000);
         assert_eq!(v.audio_source_viewport().start, -12_000);

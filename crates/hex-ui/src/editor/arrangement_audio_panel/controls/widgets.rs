@@ -220,14 +220,11 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         .gap(px(4.0))
         .child(
             div()
-                .w(px(54.0))
+                .w(px(if field == Field::Gain { 34. } else { 74. }))
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Muted,
-                )))
+                .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                 .child(theme::text(label)),
         )
         .child(

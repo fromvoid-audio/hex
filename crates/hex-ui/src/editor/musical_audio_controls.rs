@@ -66,7 +66,7 @@ pub(super) fn pitch_command(
     }
 }
 
-/// Compact anchor mode pill (`beats` or `frames`) for the pinned clip header.
+/// Compact anchor mode toggle (`beats` or `frames`) for the pinned clip header.
 pub(super) fn anchor_toggle(
     view: &EditorView,
     clip_id: ClipId,
@@ -101,6 +101,7 @@ pub(super) fn anchor_toggle(
             cx,
         )
         .h(px(20.0))
+        .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
         .w_full()
         .justify_center()
         .border_1()
@@ -108,11 +109,6 @@ pub(super) fn anchor_toggle(
             theme::PaletteRole::Primary
         } else {
             theme::PaletteRole::Border
-        })))
-        .text_color(rgb(active_theme.color(if musical {
-            theme::PaletteRole::Text
-        } else {
-            theme::PaletteRole::SecondaryText
         })))
         .tooltip(move |_, cx| {
             cx.new(|_| super::transport::MiniTooltip {
@@ -125,34 +121,24 @@ pub(super) fn anchor_toggle(
     )
 }
 
-/// Selected-clip warp section: `bpm`, algorithm picker, and active algorithm
-/// parameters grouped together directly above tone/level and timing controls.
+/// Algorithm picker and its parameters appear only when warping is enabled.
 pub(super) fn warp_header(
     view: &mut EditorView,
     clip_id: ClipId,
     cx: &mut Context<EditorView>,
-) -> Div {
-    let mut controls = div().flex().flex_col().gap(px(3.0)).flex_shrink_0();
-    let Some(state) = view.state.as_ref() else {
-        return controls;
-    };
-    let Some(clip) = state.project.clip(clip_id) else {
-        return controls;
-    };
+) -> Option<Div> {
+    let state = view.state.as_ref()?;
+    let domain = &state.project.clip(clip_id)?.audio_edit()?.domain;
+    if !domain.warp_enabled {
+        return None;
+    }
     let capture = Capture {
         clip: clip_id,
         revision: state.revision,
         generation: view.project_generation,
     };
-    let domain = clip.audio_edit().map(|edit| edit.domain.as_ref());
-    let active = domain.is_some_and(|domain| domain.warp_enabled);
-    let mode = domain
-        .and_then(|domain| domain.warp.as_ref())
-        .map_or(modes()[0], |warp| warp.mode);
-    controls = controls.child(sample_bpm::field(view, clip_id, cx));
-    if !active {
-        return controls;
-    }
+    let mode = domain.warp.as_ref().map_or(modes()[0], |warp| warp.mode);
+    let mut controls = div().flex().flex_col().gap(px(3.0)).flex_shrink_0();
 
     // Direct 2x3 algorithm picker backed by existing worker modes.
     let active_theme = theme::ActiveTheme::get(cx);
@@ -239,7 +225,7 @@ pub(super) fn warp_header(
                 .child(sliders::complex_envelope_row(view, clip_id, envelope, cx));
         }
     }
-    controls
+    Some(controls)
 }
 
 /// Collapsible advanced sections for warp markers and source gain envelope.

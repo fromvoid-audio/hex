@@ -13,6 +13,12 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
+    let tab = visual.debug_bounds("audio-events-tab").unwrap();
+    let split = visual.debug_bounds("audio-event-split").unwrap();
+    let zoom = visual.debug_bounds("audio-zoom-fit").unwrap();
+    assert_eq!(tab.center().y, split.center().y);
+    assert_eq!(tab.center().y, zoom.center().y);
+    assert!(tab.right() < split.left() && split.right() < zoom.left());
     let area = visual.debug_bounds("audio-events-waveform").unwrap();
     let at = |x, y| {
         point(
@@ -197,9 +203,36 @@ fn midi_clip_view_toggle_preserves_selection_and_moves_focus_out_of_hidden_roll(
     })
     .expect("focus midi editor");
     let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(900.), px(800.)));
     visual.run_until_parked();
-    assert!(visual.debug_bounds("midi-source-controls").is_some());
+    let inspector = visual.debug_bounds("midi-source-controls").unwrap();
+    let extent = visual
+        .debug_bounds("extend source extent by one midi grid step")
+        .unwrap();
+    let loop_end = visual
+        .debug_bounds("move retained scope end later by one midi grid step")
+        .unwrap();
+    assert_eq!(extent.right(), loop_end.right());
+    assert!(loop_end.right() <= inspector.right());
+    let toolbar = visual.debug_bounds("midi-editor-toolbar").unwrap();
+    let step = visual.debug_bounds("toggle step entry · enable computer keyboard with m · hold notes and press right · no notes inserts a rest").unwrap();
+    assert!(toolbar.contains(&step.center()));
+    visual.simulate_mouse_down(step.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(step.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| assert!(view.midi_editor.step.enabled));
     assert!(visual.debug_bounds("midi-note-roll").is_some());
+    // A selected note adds editing tools beyond the narrow viewport.
+    let delete = "delete selected note · backspace";
+    let before = visual.debug_bounds(delete).unwrap();
+    assert!(before.right() > toolbar.right());
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: toolbar.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(-400.), px(0.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(delete).unwrap().left() < before.left());
     let open_panel = visual.debug_bounds("clip-view").expect("open detail panel");
     assert!(f32::from(open_panel.size.height) >= 213.0);
 

@@ -103,6 +103,7 @@ mod audio_device_settings;
 mod audio_import_settings;
 mod audio_recording;
 pub(crate) mod changelog;
+mod clip_chrome;
 mod clip_detail_resize;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod clip_editor_loop_ui_tests;

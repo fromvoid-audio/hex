@@ -21,11 +21,7 @@ pub(super) fn disclosure_header(
         .rounded(px(3.0))
         .cursor_pointer()
         .text_xs()
-        .text_color(rgb(active_theme.color(if open {
-            theme::PaletteRole::Text
-        } else {
-            theme::PaletteRole::SecondaryText
-        })))
+        .text_color(rgb(theme::action_style(active_theme).text))
         .hover(move |s| s.bg(rgb(active_theme.color(theme::PaletteRole::Surface))))
         .on_click(on_click)
         .debug_selector(move || id.into())
