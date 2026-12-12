@@ -567,10 +567,10 @@ fn host_bypass_entry_resolves_for_all_device_classes_including_midi_processors_a
     for (owner, device, expected_base, expected_substr) in [
         (Owner::Track(track), effect, 0.0, "mix"),
         (Owner::Track(track), vst3_effect, 0.0, "vst3"),
-        (Owner::Track(track), instrument, 0.0, "bypass"),
-        (Owner::Track(track), midi_proc, 1.0, "bypass"),
-        (Owner::Return(return_track), return_effect, 0.0, "bypass"),
-        (Owner::Main, main_effect, 0.0, "bypass"),
+        (Owner::Track(track), instrument, 0.0, "on/off"),
+        (Owner::Track(track), midi_proc, 1.0, "on/off"),
+        (Owner::Return(return_track), return_effect, 0.0, "on/off"),
+        (Owner::Main, main_effect, 0.0, "on/off"),
     ] {
         let entry = Entry::read(
             editor.project(),
@@ -592,8 +592,11 @@ fn host_bypass_entry_resolves_for_all_device_classes_including_midi_processors_a
         assert_eq!(entry.quantize(0.5), Some(1.0));
         assert_eq!(entry.quantize(f32::NAN), None);
         assert_eq!(entry.quantize(1.01), None);
-        assert_eq!(entry.format(0.0), "off");
-        assert_eq!(entry.format(1.0), "on");
+        for (bypass, power, label) in [(0.0, 1.0, "on"), (1.0, 0.0, "off")] {
+            assert_eq!(entry.display_position(bypass), power);
+            assert_eq!(entry.canonical_from_display(power), Some(bypass));
+            assert_eq!(entry.format(bypass), label);
+        }
         assert_eq!(entry.normalized(ParameterValue::Bool(false)), Some(0.0));
         assert_eq!(entry.normalized(ParameterValue::Bool(true)), Some(1.0));
         assert!(entry.target.current(editor.project(), 1).is_some());
