@@ -258,7 +258,7 @@ pub(in crate::editor) fn apply_result(
         panel.refilter(false);
         panel.cache_needs_save = true;
         if let Some((owner, row)) = touched_preview.or(preview) {
-            view.remember_touched_vst3(owner, device, &row, cx);
+            view.refresh_vst3_automation(owner, device, &row, source, cx);
         }
         return true;
     }
@@ -382,7 +382,7 @@ pub(in crate::editor) fn apply_result(
         control.set_external_state(steps, value, display.as_deref(), cx);
     }
     if let Some((owner, row)) = touched_preview.or(preview) {
-        view.remember_touched_vst3(owner, device, &row, cx);
+        view.refresh_vst3_automation(owner, device, &row, source, cx);
     }
     changed
 }

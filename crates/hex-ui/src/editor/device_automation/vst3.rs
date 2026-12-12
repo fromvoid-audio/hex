@@ -87,8 +87,7 @@ impl EditorView {
     fn install_vst3_lane(&mut self, entry: Entry, cx: &mut Context<Self>) {
         let target = entry.target;
         let lanes = &mut self.tracks.automation_view.devices;
-        lanes.main.retain(|old| old.target.owner != target.owner);
-        lanes.main.push(entry.clone());
+        lanes.replace_main(target.owner, Some(entry.clone()));
         for extra in lanes
             .extra
             .iter_mut()
@@ -105,6 +104,50 @@ impl EditorView {
             self.tracks.scroll.remeasure();
         }
         cx.notify();
+    }
+
+    pub(in crate::editor) fn request_vst3_automation_focus(
+        &mut self,
+        owner: Owner,
+        device: DeviceId,
+        parameter: u32,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+    ) {
+        self.tracks.automation_view.devices.vst3_focus = Some((owner, device, parameter, binding));
+    }
+
+    /// Polls refresh values in place. Only an outstanding native editor touch
+    /// can claim the preview when its controller metadata arrives.
+    pub(in crate::editor) fn refresh_vst3_automation(
+        &mut self,
+        owner: Owner,
+        device: DeviceId,
+        row: &PluginParameterRow,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tracks.automation_view.devices.vst3_focus == Some((owner, device, row.id, binding))
+        {
+            self.tracks.automation_view.devices.vst3_focus = None;
+            self.remember_touched_vst3(owner, device, row, cx);
+            return;
+        }
+        let Some(entry) = self.state.as_ref().and_then(|state| {
+            Entry::vst3(&state.project, self.project_generation, owner, device, row)
+        }) else {
+            return;
+        };
+        let lanes = &mut self.tracks.automation_view.devices;
+        for old in lanes
+            .main
+            .iter_mut()
+            .chain(&mut lanes.extra)
+            .chain(&mut lanes.known)
+        {
+            if old.target == entry.target {
+                *old = entry.clone();
+            }
+        }
     }
 
     /// Install an accepted plugin commit into existing transient lane entries.
