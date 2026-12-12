@@ -336,7 +336,7 @@ impl EditorView {
             self.project_point_cursor().map(|cursor| {
                 (
                     cursor.frame,
-                    cursor.color(active_theme),
+                    cursor.color(),
                     "project-edit-cursor-line",
                     true,
                 )

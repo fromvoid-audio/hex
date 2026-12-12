@@ -111,10 +111,7 @@ impl EditorView {
                         ),
                 );
             }
-            let color = self.interaction.edit_cursor.map_or(
-                theme::color_in(active_theme, theme::PaletteRole::Text),
-                |cursor| cursor.color(active_theme),
-            );
+            let color = self.edit_cursor_color();
             return Some(
                 div()
                     .id(("edit-cursor-line", track.value()))
@@ -265,10 +262,7 @@ impl EditorView {
                         ),
                 );
             }
-            let color = self.interaction.edit_cursor.map_or(
-                theme::color_in(active_theme, theme::PaletteRole::Text),
-                |cursor| cursor.color(active_theme),
-            );
+            let color = self.edit_cursor_color();
             return Some(
                 div()
                     .id("main-project-edit-cursor")

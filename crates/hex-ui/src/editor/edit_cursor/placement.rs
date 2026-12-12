@@ -428,7 +428,7 @@ impl EditorView {
                 .interaction
                 .edit_cursor
                 .as_mut()
-                .is_some_and(|cursor| cursor.pulse(now, active_theme));
+                .is_some_and(|cursor| cursor.pulse(now));
         EditCursorTick {
             structural_changed,
             pulse_changed: lock_pulse_changed || point_pulse_changed,

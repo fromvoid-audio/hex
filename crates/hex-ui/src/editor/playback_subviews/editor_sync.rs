@@ -341,10 +341,7 @@ impl EditorView {
         notify: bool,
     ) -> bool {
         let active_theme = theme::ActiveTheme::get(cx);
-        let cursor_color = self.interaction.edit_cursor.map_or_else(
-            || active_theme.color(theme::PaletteRole::Text),
-            |c| c.color(active_theme),
-        );
+        let cursor_color = self.edit_cursor_color();
         let locked_color = self.valid_locked_play_start().map_or_else(
             || theme::locked_time_position_marker_color(active_theme, 0.0),
             |c| c.locked_color(active_theme),
