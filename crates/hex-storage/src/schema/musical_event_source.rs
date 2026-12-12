@@ -246,7 +246,10 @@ mod tests {
 
     #[test]
     fn scoped_sources_preserve_prior_outer_fades_and_round_trip_at_their_own_version() {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        // Schema 123 predates the automatic Arrangement scene policy.
+        let mut snapshot = Project::new(48_000).unwrap().snapshot();
+        snapshot.auto_first_section = hex_project::AutoFirstSectionSnapshot::Manual;
+        let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
             .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
@@ -266,7 +269,7 @@ mod tests {
             }),
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
-                operation: AudioViewResizeOperation::ScopeRange {
+                operation: AudioViewResizeOperation::CycleRange {
                     start: beat,
                     end: 3 * beat,
                     looping: true,
