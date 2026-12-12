@@ -13,6 +13,7 @@ const REFUSED: u8 = 3;
 const EXPIRED: u8 = 4;
 const OUTPUT_CLOSED: u8 = 5;
 const SOURCE_CHANGED: u8 = 6;
+const LATENCY_CHANGED: u8 = 7;
 
 #[derive(Debug)]
 struct FixtureReceipt {
@@ -43,6 +44,9 @@ impl DeviceInsertAudioReceipt for Arc<FixtureReceipt> {
             ),
             REFUSED => DeviceInsertAudioState::Refused(
                 hex_engine::PlaybackHandoffRejection::DeviceInsertNeedsConfirmation,
+            ),
+            LATENCY_CHANGED => DeviceInsertAudioState::Refused(
+                hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged,
             ),
             _ => panic!("unknown fixture receipt state"),
         }
@@ -1297,6 +1301,31 @@ fn native_insert_is_saved_and_undone_only_after_its_install_receipt() {
     assert!(undone.state.project.main_devices().is_empty());
     service.submit(Request::Redo).unwrap();
     assert_eq!(receive(&service).state.project, installed.state.project);
+}
+
+#[test]
+fn latency_refusal_ends_pending_insert_and_explains_how_to_retry() {
+    let (service, fixture, initial) = service();
+    insert_utility(&service);
+    let candidate = fixture.lock().unwrap().candidate.clone().unwrap();
+    candidate.state.store(LATENCY_CHANGED, Ordering::Release);
+    let terminal = service
+        .events
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .unwrap();
+    assert!(terminal.request_complete);
+    assert_eq!(terminal.state.revision, initial.state.revision);
+    assert_eq!(terminal.state.project, initial.state.project);
+    assert!(!terminal.state.can_undo);
+    assert_eq!(terminal.status.as_deref(), Some("device not inserted"));
+    assert_eq!(
+        terminal.error.as_deref(),
+        Some("cannot change latency live · stop playback and retry")
+    );
+    assert_eq!(
+        terminal.device_insert_complete.unwrap().outcome,
+        DeviceInsertOutcome::Refused(hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged)
+    );
 }
 
 #[test]
