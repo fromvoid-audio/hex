@@ -316,9 +316,13 @@ impl EditorView {
             view.select_all_midi_notes();
             cx.notify();
         }))
-        .on_action(cx.trace(|view, _: &QuantizeMidiNotes, _, cx| {
-            view.quantize_selected_midi_notes();
-            cx.notify();
+        .on_action(cx.trace(|view, _: &QuantizeMidiNotes, window, cx| {
+            if view.midi_editor.focus.is_focused(window) {
+                view.quantize_midi_notes();
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
         }))
         .on_action(cx.trace(|view, _: &ToggleMidiDrawMode, _, cx| {
             view.midi_editor.draw_mode = !view.midi_editor.draw_mode;
