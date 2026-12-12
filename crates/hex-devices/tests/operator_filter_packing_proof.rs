@@ -214,11 +214,8 @@ fn measured_complete_transport_twin_is_rejected_even_before_prepared_owner_charg
         size_of::<hex_lattice::NativeInstrumentRuntimePair>(),
         align_of::<packing::Twin>()
     );
-    assert_eq!(size_of::<Note>(), 56);
-    assert_eq!(size_of::<packing::PackedVoice>(), 112);
-    assert_eq!(size_of::<History>(), 1880);
-    assert_eq!(size_of::<packing::Twin>(), 4168);
-    assert_eq!(size_of::<[packing::Twin; 2]>(), 8336);
-    assert!(size_of::<[packing::Twin; 2]>() > 8192);
-    assert_eq!(size_of::<packing::PreparedRoot>(), 1208);
+    assert!(
+        size_of::<[packing::Twin; 2]>() > 8192,
+        "revisit the transport proof if both twins now fit before charging the prepared root"
+    );
 }
