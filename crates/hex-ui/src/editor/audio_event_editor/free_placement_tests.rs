@@ -1100,3 +1100,128 @@ fn warped_drag_through_ack(cx: &mut TestAppContext, scoped: bool) {
         }
     }
 }
+
+#[gpui::test]
+fn partial_range_drag_keeps_streamed_event_peaks_until_ack(cx: &mut TestAppContext) {
+    check_partial_range_drag(cx, false);
+}
+
+#[gpui::test]
+fn partial_range_drag_reprojects_clip_fades_until_ack(cx: &mut TestAppContext) {
+    check_partial_range_drag(cx, true);
+}
+
+fn check_partial_range_drag(cx: &mut TestAppContext, faded: bool) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    if faded {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 24000,
+                    fade_out: 0
+                })
+            )))
+        });
+        pump(&editor, &mut visual);
+    } else {
+        edit(
+            &mut visual,
+            &editor,
+            clip,
+            AudioEventEdit::SetGain {
+                event: 1,
+                gain: hex_project::ClipGain::new(-6000).unwrap(),
+            },
+        );
+        editor.update(&mut visual, |v, _| {
+            let prior = v.state.as_ref().unwrap();
+            let data = prior.project.clip(clip).unwrap();
+            assert!(data.audio_edit().is_some() && prior.waveforms.contains_key(&data.asset()));
+
+            // A streamed gain edit can have source peaks without a processed summary.
+            v.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
+                project: prior.project.clone(),
+                canonical_audio_source: prior.canonical_audio_source.clone(),
+                comparison_audio: prior.comparison_audio.clone(),
+                waveforms: prior.waveforms.clone(),
+                source_overviews: prior.source_overviews.clone(),
+                audio_clip_waveforms: Default::default(),
+                midi_preview: prior.midi_preview.clone(),
+                gain_preview: prior.gain_preview.clone(),
+                timeline_frames: prior.timeline_frames,
+                can_undo: prior.can_undo,
+                can_redo: prior.can_redo,
+                revision: prior.revision,
+                unsaved: prior.unsaved,
+                document_path: prior.document_path.clone(),
+            }));
+        });
+    }
+    editor.update(&mut visual, |v, cx| {
+        let len = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .duration();
+        v.audio_detail.event.grid = SnapGrid::Off;
+        v.audio_detail.event.range = Some((len / 8, len / 4));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let lane = visual.debug_bounds("audio-events-waveform").unwrap();
+    let down = visual
+        .debug_bounds("audio-event-range-handle")
+        .unwrap()
+        .center();
+    let moved = point(down.x + lane.size.width * 0.5, down.y);
+    assert!(visual.debug_bounds("audio-event-waveform-1").is_some());
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    // Require a fresh, nonempty paint for the moving selection and every
+    // surviving fragment. An empty canvas at the correct bounds is insufficient.
+    let check = |visual: &mut gpui::VisualTestContext| {
+        editor.update(visual, |v, cx| {
+            v.audio_detail
+                .waveform_geometry_cache
+                .borrow_mut()
+                .clear_paint_samples();
+            cx.notify();
+        });
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        editor.read_with(visual, |v, _| {
+            let cache = v.audio_detail.waveform_geometry_cache.borrow();
+            for x in [
+                lane.left() + lane.size.width / 16.,
+                lane.left() + lane.size.width * 7. / 16.,
+                moved.x,
+                lane.left() + lane.size.width * 7. / 8.,
+            ] {
+                let paint = cache
+                    .painted_waveforms()
+                    .iter()
+                    .find(|p| (p.bounds.center().x - x).abs() < px(2.))
+                    .unwrap_or_else(|| panic!("missing waveform at {x:?}"));
+                assert!(paint.envelope_points > 0);
+                // The fixture is positive constant PCM, so a valid flat line
+                // sits above the zero axis and can have zero vertical span.
+                let zero = f32::from(paint.bounds.top())
+                    + f32::from(paint.bounds.size.height) / (2. * paint.lane_count as f32);
+                assert!(
+                    paint.ordinates[0].0 < zero,
+                    "missing positive signal at {x:?}"
+                );
+            }
+        });
+    };
+    check(&mut visual);
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    check(&mut visual);
+    pump(&editor, &mut visual);
+    check(&mut visual);
+}

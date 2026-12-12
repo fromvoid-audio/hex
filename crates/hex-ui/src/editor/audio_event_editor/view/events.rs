@@ -224,7 +224,7 @@ pub(super) fn add_event_elements(
             );
         } else if let Some(placement) = frame.placement {
             if let Some(waveform) = placement.waveform(
-                event.id,
+                *event,
                 visible_start,
                 visible_end,
                 Rc::clone(&view.audio_detail.waveform_geometry_cache),

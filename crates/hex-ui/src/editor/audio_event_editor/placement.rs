@@ -3,7 +3,7 @@
 //! the captured canonical bounds still limit actual retained-root growth.
 use super::*;
 use crate::editor::{
-    waveform,
+    waveform, waveform_frame,
     waveform_geometry::{WaveformMapping, WaveformViewCache},
 };
 use hex_project::{AudioDomainClock, AudioEventPlacementPreview, AudioEvents, Clip, TempoMap};
@@ -87,12 +87,90 @@ impl MusicalEventWaveform {
 
 enum Source {
     Processed(Arc<CachedWaveform>),
+    Frame {
+        waveform: Arc<CachedWaveform>,
+        projection: Arc<waveform_frame::Projection>,
+        clock: FrameClock,
+    },
     Original {
         waveform: Arc<CachedWaveform>,
         clip: Clip,
         first: u64,
     },
 }
+
+enum FrameClock {
+    Destination,
+    Original(Option<Arc<AudioEvents>>),
+}
+
+// A streamed edit may only have asset peaks. A faded clip's processed
+// peaks already include the old container fade. In both cases freeze the
+// projection alongside its source until the placement receipt arrives.
+fn range_source(
+    state: &ViewState,
+    original: &Clip,
+    candidate: &Clip,
+    before: &AudioClipEdit,
+    after: &AudioClipEdit,
+) -> Option<Source> {
+    if !matches!(before.domain.clock, AudioDomainClock::Frames(_)) {
+        return None;
+    }
+    let (events, clock) = if before.domain.clock == after.domain.clock {
+        // Re-evaluate the container fade at the destination.
+        (
+            Some(std::borrow::Cow::Owned(range_events(original, candidate)?)),
+            FrameClock::Destination,
+        )
+    } else {
+        // An expanded timeline cannot be validated against the old extent.
+        // Use only intervals the placement model proves can be translated.
+        (None, FrameClock::Original(before.domain.events.clone()))
+    };
+    let (waveform, projection) = waveform_frame::Projection::for_display_with_detail(
+        &state.project,
+        original,
+        waveform_frame::DisplaySources {
+            original: state.waveforms.get(&original.asset()),
+            detail: None,
+            prepared: state.audio_clip_waveforms.get(&original.id()),
+        },
+        waveform_frame::DisplayOverrides {
+            fade: None,
+            events,
+            gain: None,
+        },
+    )?;
+    Some(Source::Frame {
+        waveform,
+        projection,
+        clock,
+    })
+}
+
+fn range_events(original: &Clip, candidate: &Clip) -> Option<AudioEvents> {
+    let mut events = candidate.audio_events();
+    if !original.has_retained_audio_roots() && !events.sources.is_empty() {
+        // PlaceRange promotes a direct root to one retained source without
+        // changing its source coordinates. Bind that one source back to the
+        // accepted asset for display only. Never flatten an existing group.
+        let [root] = events.sources.as_slice() else {
+            return None;
+        };
+        if root.clip.asset() != original.asset()
+            || events.events.iter().any(|e| e.source != root.id)
+        {
+            return None;
+        }
+        for e in &mut events.events {
+            e.source = 0;
+        }
+        events.sources.clear();
+    }
+    Some(events)
+}
+
 impl Preview {
     fn capture(
         state: &ViewState,
@@ -101,30 +179,38 @@ impl Preview {
         model: AudioEventPlacementPreview,
     ) -> Option<Self> {
         let original = state.project.clip(clip)?;
-        let source = state
+        let before = original.audio_event_root();
+        let after = model.clip().audio_event_root();
+        let prepared = state
             .audio_clip_waveforms
             .get(&clip)
-            .and_then(|p| {
-                let waveform = prepared_event_root_waveform(original, p)?;
-                Some(Source::Processed(Arc::clone(waveform)))
-            })
+            .and_then(|p| prepared_event_root_waveform(original, p));
+        let needs_projection = matches!(operation, AudioEventEdit::PlaceRange { .. })
+            && ((prepared.is_none() && original.audio_edit().is_some())
+                || after.domain.events.as_ref().is_some_and(|events| {
+                    events
+                        .events
+                        .iter()
+                        .any(|e| model.waveform_destination(e.id).is_none())
+                }));
+        let source = needs_projection
+            .then(|| range_source(state, original, model.clip(), &before, &after))
+            .flatten()
+            .or_else(|| prepared.map(|w| Source::Processed(Arc::clone(w))))
             .or_else(|| {
                 if original.audio_edit().is_some() {
                     return None;
                 }
-                let waveform = state.waveforms.get(&original.asset())?;
                 Some(Source::Original {
-                    waveform: Arc::clone(waveform),
+                    waveform: Arc::clone(state.waveforms.get(&original.asset())?),
                     clip: original.clone(),
-                    first: original.audio_event_root().view_start,
+                    first: before.view_start,
                 })
             });
         let origin_shift = model
             .clip()
             .audio_event_coordinate_shift_from(original)
             .unwrap_or(0);
-        let before = original.audio_event_root();
-        let after = model.clip().audio_event_root();
         let tempo = state.project.tempo_map();
         let frame_shift = i128::from(after.root_frame_at(after.view_start, tempo).ok()?)
             - i128::from(before.root_frame_at(before.view_start, tempo).ok()?);
@@ -246,7 +332,7 @@ impl Preview {
 
     pub(super) fn waveform(
         &self,
-        event: u64,
+        fragment: AudioEvent,
         first: u64,
         end: u64,
         cache: Rc<WaveformViewCache>,
@@ -257,6 +343,7 @@ impl Preview {
         ink: u32,
     ) -> Option<gpui::Div> {
         use gpui::prelude::*;
+        let event = fragment.id;
         if let Some(clock) = &self.musical {
             let (start, end_raw) = self.model.waveform_destination(event)?;
             let original_start = self.model.original_waveform_position(event, start)?;
@@ -284,25 +371,68 @@ impl Preview {
                 .debug_selector(move || format!("audio-event-waveform-{event}")),
             );
         }
-        let a = self.model.original_waveform_position(event, first)?;
-        let b = self.model.original_waveform_position(event, end)?;
+        let original_window = || {
+            Some(
+                self.model.original_waveform_position(event, first)?
+                    ..self.model.original_waveform_position(event, end)?,
+            )
+        };
         let element = match self.source.as_ref()? {
             Source::Processed(waveform) => waveform::waveform_source_segment_gain_view_cached(
                 Arc::clone(waveform),
                 0,
-                a..b,
+                original_window()?,
                 self.clip().gain().linear(),
                 true,
                 cache,
                 ink,
             ),
+            Source::Frame {
+                waveform,
+                projection,
+                clock,
+            } => {
+                let (id, visible) = match clock {
+                    FrameClock::Destination => (
+                        event,
+                        waveform_frame::event_source_window(fragment, first..end)?,
+                    ),
+                    FrameClock::Original(None) => (1, original_window()?),
+                    FrameClock::Original(Some(events)) => {
+                        // New fragments can have different IDs from the original.
+                        let window = original_window()?;
+                        let index = events.events.partition_point(|e| e.end <= window.start);
+                        let original = *events.events.get(index)?;
+                        (
+                            original.id,
+                            waveform_frame::event_source_window(original, window)?,
+                        )
+                    }
+                };
+                waveform::waveform_canvas(
+                    Arc::clone(waveform),
+                    WaveformMapping::Frame {
+                        projection: Arc::clone(projection),
+                        clock: waveform_frame::Clock::Event(id),
+                        fallback: None,
+                    },
+                    visible.start,
+                    visible.end,
+                    Some(cache),
+                    None,
+                    ink,
+                )
+            }
             Source::Original {
                 waveform,
                 clip,
                 first,
             } => {
-                let a = clip.start().checked_add(a.checked_sub(*first)?)?;
-                let b = clip.start().checked_add(b.checked_sub(*first)?)?;
+                let window = original_window()?;
+                let a = clip
+                    .start()
+                    .checked_add(window.start.checked_sub(*first)?)?;
+                let b = clip.start().checked_add(window.end.checked_sub(*first)?)?;
                 if waveform.bounded_samples(0..1, 1).is_none()
                     && let Some((identity, detail_cache)) = detail_cache
                     && let Some((src_start, src_end)) =
