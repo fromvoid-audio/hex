@@ -424,6 +424,14 @@ fn audio_and_midi_drag_fixture(
             },
         )))
         .unwrap();
+    next(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "target".into(),
+            },
+        )))
+        .unwrap();
     let event = next(&service);
     let initial_selection = selection(audio, midi);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -657,5 +665,87 @@ fn multitrack_time_selection_option_drag_to_tail_copies_into_new_tracks_and_hand
             .normalized_time_selection()
             .expect("selection on appended tracks");
         assert_eq!(selection.tracks(), &[first, last]);
+    });
+}
+
+#[gpui::test]
+fn tab_during_range_drag_copies_only_selected_audio_and_midi_to_console(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    use hex_project::SessionCellContent;
+    let (_files, editor, mut visual, audio, midi) =
+        audio_and_midi_drag_fixture(cx, "console-range.wav", |audio, midi| TimeSelection {
+            anchor_track: Some(audio),
+            end_track: Some(midi),
+            anchor_frame: 24_000,
+            end_frame: 72_000,
+        });
+    let (grab, scene, before) = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let viewport = view.visible_viewport(state.timeline_frames);
+        let lane = view.timeline_caches.drag_lanes[&audio];
+        let x = lane.left + (36_000 - viewport.start) as f32 / viewport.length as f32 * lane.width;
+        (
+            point(px(x), px(lane.top + header_hit_height(lane.height) * 0.5)),
+            state.project.scenes()[0].id(),
+            state.project.clone(),
+        )
+    });
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(grab, MouseButton::Left, mods);
+    visual.simulate_mouse_move(grab + point(px(14.), px(0.)), MouseButton::Left, mods);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.time_range_move_gesture.is_some())
+    });
+    for mode in [
+        crate::editor::EditorMode::Session,
+        crate::editor::EditorMode::Arrangement,
+        crate::editor::EditorMode::Session,
+    ] {
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.mode, mode);
+            assert!(
+                view.interaction.time_range_move_gesture.is_some(),
+                "tick retired the held range"
+            );
+        });
+    }
+    let at = visual
+        .debug_bounds(Box::leak(
+            format!("console-cell-{}-{}", audio.value(), scene.value()).into_boxed_str(),
+        ))
+        .expect("Console after Tab")
+        .center();
+    visual.simulate_mouse_move(at, MouseButton::Left, mods);
+    visual.simulate_mouse_up(at, MouseButton::Left, mods);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.edit_pending(), "release missed cell: {:?}", view.error);
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.interaction.time_range_move_gesture.is_none());
+        let project = &view.state.as_ref().unwrap().project;
+        let Some(SessionCellContent::Audio(copy)) = project.session_cell(audio, scene) else {
+            panic!("missing audio copy: {:?}", view.error)
+        };
+        assert_eq!((copy.source_start(), copy.source_end()), (24_000, 72_000));
+        let Some(SessionCellContent::Midi(copy)) = project.session_cell(midi, scene) else {
+            panic!("missing midi copy")
+        };
+        assert_eq!(
+            copy.source().source_length(),
+            BeatTime::from_quarters(2).unwrap()
+        );
+        assert_eq!(project.tracks(), before.tracks());
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.session_cell(audio, scene).is_none());
+        assert!(project.session_cell(midi, scene).is_none());
     });
 }

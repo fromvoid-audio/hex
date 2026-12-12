@@ -536,6 +536,12 @@ pub enum ClipCommand {
         section: crate::SectionId,
         before: Option<crate::SceneId>,
     },
+    /// Copy finite time-selection fragments to empty cells starting at `track`.
+    CopyTimeRangeToConsole {
+        range: crate::TimeRange,
+        track: TrackId,
+        scene: crate::SceneId,
+    },
     /// Copy an Arrangement audio or MIDI clip into an empty Console cell.
     CopyArrangementClipToConsoleCell {
         clip: ClipId,

@@ -10,7 +10,62 @@ use hex_project::Command;
 use hex_session::service::{Event, Request};
 use hex_widgets::RangeSelectionTarget;
 
+impl TimeRangeMoveGesture {
+    pub(in crate::editor) fn clear_workspace_preview(&mut self) {
+        self.preview = None;
+        self.last_tick = Instant::now();
+    }
+}
+
 impl EditorView {
+    pub(in crate::editor) fn drop_console_range(
+        &mut self,
+        track: TrackId,
+        scene: hex_project::SceneId,
+    ) {
+        let Some(gesture) = self.interaction.time_range_move_gesture.take() else {
+            return;
+        };
+        self.interaction.suppress_cursor_click = false;
+        self.disarm_merge_bounce_in_drag();
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if self.mode != EditorMode::Session
+            || gesture.generation != self.project_generation
+            || gesture.revision != state.revision
+            || self.edit_pending()
+            || self.has_blocking_overlay()
+            || self.any_recording_blocks_edits()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.is_time_range_locked_by_bounce(&gesture.range)
+        {
+            return;
+        }
+        let tracks = state.project.tracks();
+        let Some(first) = tracks
+            .iter()
+            .position(|row| row.id() == track)
+            .and_then(|index| index.checked_sub(gesture.grab_track_offset))
+            .and_then(|index| tracks.get(index))
+        else {
+            self.error = Some("not enough tracks for this time selection".into());
+            return;
+        };
+        self.enqueue(Request::MoveExistingClips {
+            project_generation: gesture.generation,
+            revision: gesture.revision,
+            command: Command::from(hex_project::ClipCommand::CopyTimeRangeToConsole {
+                range: gesture.range,
+                track: first.id(),
+                scene,
+            }),
+        });
+    }
+
     /// Existing Main range handle has priority over an empty-lane point click.
     /// Capture and section-lane arbitration share this exact geometry query.
     pub(in super::super) fn main_time_range_grab(
@@ -186,6 +241,11 @@ impl EditorView {
         y: f32,
         free: bool,
     ) -> bool {
+        // A held selection can cross to Console and back. Its pointer no
+        // longer projects onto Arrangement lanes while Console is showing.
+        if self.mode == EditorMode::Session {
+            return false;
+        }
         let Some(mut gesture) = self.interaction.time_range_move_gesture.take() else {
             return false;
         };

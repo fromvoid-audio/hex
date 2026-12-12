@@ -415,6 +415,11 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
+        ClipCommand::CopyTimeRangeToConsole {
+            range,
+            track,
+            scene,
+        } => scene_capture::copy_range(project, &range, track, scene),
         ClipCommand::CopyArrangementSceneToConsole { section, before } => {
             scene_capture::copy(project, section, before)
         }

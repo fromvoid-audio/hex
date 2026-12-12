@@ -3,6 +3,46 @@
 use super::{Created, Invalid, SceneId, SessionCellContent, commands};
 use crate::{ClipCommand, ClipId, Project, SectionId, TrackId};
 
+/// One edit for all populated lanes. A cell cannot encode a leading gap or
+/// multiple placements, so fail the transaction instead of shifting or losing audio.
+pub(super) fn copy_range(
+    project: &mut Project,
+    range: &crate::TimeRange,
+    track: TrackId,
+    scene: SceneId,
+) -> Result<Created, Invalid> {
+    use crate::{ClipGroupContent, time_range};
+    let clipboard = project.capture_time_range(range)?;
+    let rows = time_range::adjacent_rows(project, &clipboard, track, "paste")?;
+    let clips = time_range::materialize_rows(project, &clipboard, &rows, range.start())?;
+    if clips.is_empty() {
+        return Err(Invalid("no clips in the selected time range"));
+    }
+    let mut populated = std::collections::BTreeSet::new();
+    for placement in clips {
+        let target = placement.track;
+        if !populated.insert(target) {
+            return Err(Invalid("console cells require one clip per track"));
+        }
+        match placement.content {
+            ClipGroupContent::Audio(clip) => {
+                if clip.start() != range.start() {
+                    return Err(Invalid("console cells cannot retain leading silence"));
+                }
+                let end = commands::console_audio_copy_end(&clip)?;
+                commands::insert_arrangement_audio_cell(project, &clip, target, scene, end)?;
+            }
+            ClipGroupContent::Midi(clip) => {
+                if clip.start() != project.tempo_map().frame_to_beat(range.start())? {
+                    return Err(Invalid("console cells cannot retain leading silence"));
+                }
+                commands::insert_arrangement_midi_cell(project, &clip, target, scene)?;
+            }
+        }
+    }
+    Ok(Created::None)
+}
+
 pub(super) fn copy(
     project: &mut Project,
     section: SectionId,
@@ -103,6 +143,71 @@ mod tests {
         BeatTime, ClipCommand, Command, Created, Editor, ElementColor, MidiCommand, Project,
         SectionCommand, TrackCommand,
     };
+
+    #[test]
+    fn range_copy_refuses_an_occupied_second_cell_without_a_partial_copy() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Scene(scene) = editor
+            .execute(
+                ClipCommand::AddScene {
+                    name: "scene".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let tracks = ["first", "second"].map(|name| {
+            let Created::Track(track) = editor
+                .execute(TrackCommand::AddTrack { name: name.into() }.into())
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            editor
+                .execute(
+                    MidiCommand::PlaceMidiClip {
+                        track,
+                        start: BeatTime::ZERO,
+                        length: BeatTime::from_quarters(4).unwrap(),
+                    }
+                    .into(),
+                )
+                .unwrap();
+            track
+        });
+        editor
+            .execute(
+                ClipCommand::SetSessionStopCell {
+                    track: tracks[1],
+                    scene,
+                }
+                .into(),
+            )
+            .unwrap();
+        let before = editor.project().snapshot();
+        let copy = ClipCommand::CopyTimeRangeToConsole {
+            range: crate::TimeRange::new(tracks.to_vec(), 24_000, 72_000).unwrap(),
+            track: tracks[0],
+            scene,
+        };
+        assert!(editor.execute(copy.clone().into()).is_err());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.undo());
+        editor.execute(copy.into()).unwrap();
+        assert!(
+            tracks
+                .iter()
+                .all(|track| editor.project().session_cell(*track, scene).is_some())
+        );
+        assert!(editor.undo());
+        assert!(
+            tracks
+                .iter()
+                .all(|track| editor.project().session_cell(*track, scene).is_none())
+        );
+    }
 
     #[test]
     fn copying_a_scene_with_later_clips_refuses_without_changing_the_project() {

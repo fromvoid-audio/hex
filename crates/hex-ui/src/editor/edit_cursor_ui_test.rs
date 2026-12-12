@@ -836,7 +836,7 @@ fn main_cursor_keeps_track_overlays_but_section_lane_gap_refuses_e(cx: &mut Test
         assert!(
             view.error
                 .as_ref()
-                .is_some_and(|e| e.contains("strictly inside a section"))
+                .is_some_and(|e| e.contains("strictly inside a scene"))
         );
     });
 }
@@ -4497,10 +4497,18 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     // 4. Focus blur, window deactivation, zoom/viewport invalidation, ruler bounds shift,
     //    and mode switch cancel RulerPlace and restore prior state without stopping playback.
     visual.simulate_keystrokes("space");
-    render(&mut fixture, &mut visual);
-    editor.read_with(&visual, |view, _| {
-        assert!(view.audio_status().unwrap().playing.load(Acquire));
-    });
+    // The worker can admit playback after the first rendered block.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        render(&mut fixture, &mut visual);
+        if editor.read_with(&visual, |view, _| {
+            view.audio_status().unwrap().playing.load(Acquire)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "playback did not start");
+        std::thread::yield_now();
+    }
 
     // 4a. Arranger focus blur while locked & playing.
     visual.simulate_mouse_down(ruler_at(0.25), MouseButton::Left, opt);

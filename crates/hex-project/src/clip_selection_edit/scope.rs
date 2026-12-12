@@ -134,7 +134,8 @@ impl Command {
                 | ClipCommand::CopyArrangementMidiToNewSessionTrack { source, .. } => {
                     ClipCommandScope::Geometry { clip: *source }
                 }
-                ClipCommand::CopyArrangementSceneToConsole { .. } => ClipCommandScope::Unrelated,
+                ClipCommand::CopyTimeRangeToConsole { .. }
+                | ClipCommand::CopyArrangementSceneToConsole { .. } => ClipCommandScope::Unrelated,
                 ClipCommand::SetTimeRangeActive { .. }
                 | ClipCommand::ClearMutedClips { .. }
                 | ClipCommand::EditClips { .. }

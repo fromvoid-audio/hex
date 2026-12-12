@@ -22,17 +22,36 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let active = self.sample_drop_target() == Some(BrowserDropDestination::Console(target));
         let entity = cx.entity();
-        let empty_cell = self.interaction.active_clip_drag.is_some()
+        let range_drag = self.interaction.time_range_move_gesture.is_some();
+        let empty_cell = (range_drag || self.interaction.active_clip_drag.is_some())
             && matches!(target, ConsoleDestination::Cell { track, scene }
-            if self.state.as_ref().is_some_and(|state| state.project.session_cell(track, scene).is_none()));
+                if self.state.as_ref().is_some_and(|state| state.project.session_cell(track, scene).is_none()));
+        let highlight = rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary));
+        let surface = if range_drag && let ConsoleDestination::Cell { track, scene } = target {
+            surface
+                .when(empty_cell, |surface| {
+                    surface
+                        .hover(move |style| style.bg(highlight).cursor(gpui::CursorStyle::DragCopy))
+                })
+                .capture_any_mouse_up(cx.listener(
+                    move |view, event: &gpui::MouseUpEvent, _, cx| {
+                        if event.button == gpui::MouseButton::Left
+                            && view.interaction.time_range_move_gesture.is_some()
+                        {
+                            view.drop_console_range(track, scene);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    },
+                ))
+        } else {
+            surface
+        };
         surface
             .when(empty_cell, |surface| {
                 surface.drag_over::<ClipDrag>(move |style, drag, _, _| {
                     if drag.group.borrow().ids.len() == 1 {
-                        style.bg(rgb(theme::color_in(
-                            active_theme,
-                            theme::PaletteRole::Secondary,
-                        )))
+                        style.bg(highlight)
                     } else {
                         style
                     }
@@ -40,10 +59,7 @@ impl EditorView {
             })
             .when(active, |surface| {
                 surface
-                    .bg(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Secondary,
-                    )))
+                    .bg(highlight)
                     .debug_selector(|| "console-sample-drop-preview".to_owned())
             })
             .on_drag_move::<BrowserAudioDrag>(move |event, _, cx| {

@@ -200,7 +200,18 @@ impl EditorView {
 
     // A release over an occluding surface misses the root's hovered capture.
     // In either case let child drop receivers run before retiring this payload.
-    fn defer_sample_drag_cleanup(&self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+    fn defer_drop_cleanup(&self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        if self.mode == super::super::EditorMode::Session
+            && self.interaction.time_range_move_gesture.is_some()
+        {
+            cx.defer_in(window, |view, _, cx| {
+                if view.interaction.time_range_move_gesture.is_some()
+                    && view.cancel_time_selection_gesture()
+                {
+                    cx.notify();
+                }
+            });
+        }
         if let Some(drag) = self.browser.active_audio_drag.clone() {
             cx.defer_in(window, move |view, _, cx| {
                 view.clear_browser_audio_drag(&drag);
@@ -320,7 +331,7 @@ impl EditorView {
                 });
             }
             if event.button == MouseButton::Left {
-                view.defer_sample_drag_cleanup(window, cx);
+                view.defer_drop_cleanup(window, cx);
             }
             if view.finish_trim_pointer_release(event, false, window, cx) {
                 cx.stop_active_drag(window);
@@ -501,7 +512,7 @@ impl EditorView {
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(|view, _, window, cx| {
-                view.defer_sample_drag_cleanup(window, cx);
+                view.defer_drop_cleanup(window, cx);
                 if view.interaction.pointer_down.take().is_some() {
                     cx.notify();
                 }
