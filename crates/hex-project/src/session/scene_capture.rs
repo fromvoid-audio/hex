@@ -1,0 +1,166 @@
+//! Exact Arrangement-to-Console imports within the current single-clip cell model.
+
+use super::{Created, Invalid, SceneId, SessionCellContent, commands};
+use crate::{ClipCommand, ClipFade, ClipId, Project, SectionId, TrackId};
+
+pub(super) fn copy(
+    project: &mut Project,
+    section: SectionId,
+    before: Option<SceneId>,
+) -> Result<Created, Invalid> {
+    let source = project
+        .arrangement_section(section)
+        .ok_or(Invalid("arrangement scene no longer exists"))?;
+    let (start, end) = (source.start(), source.end());
+    let name = source.name().to_owned();
+    let tempo = project.tempo_map();
+    let start_frame = tempo.beat_to_frame(start)?;
+    let end_frame = tempo.beat_to_frame(end)?;
+    let mut cells: Vec<(TrackId, ClipId, bool)> = Vec::new();
+    for track in project.tracks() {
+        let audio = track.clips().iter().filter(|clip| {
+            clip.start() < end_frame && clip.start().saturating_add(clip.duration()) > start_frame
+        });
+        let midi = track.midi_clips().iter().filter(|clip| {
+            clip.start() < end
+                && clip.start().raw().saturating_add(clip.length().raw()) > start.raw()
+        });
+        let mut cell = None;
+        for clip in audio {
+            if cell.is_some() {
+                return Err(Invalid(
+                    "console scene cannot yet hold multiple clips on one track",
+                ));
+            }
+            if clip.start() != start_frame
+                || clip.start().saturating_add(clip.duration()) > end_frame
+            {
+                return Err(Invalid(
+                    "console scene cannot yet retain offset or crossing clips",
+                ));
+            }
+            if clip.audio_edit().is_some()
+                || clip.repeats()
+                || clip.duration() != clip.source_length()
+                || clip.fade() != ClipFade::neutral(clip.duration())?
+            {
+                return Err(Invalid(
+                    "console scene cannot yet retain processed arrangement audio",
+                ));
+            }
+            cell = Some((track.id(), clip.id(), true));
+        }
+        for clip in midi {
+            if cell.is_some() {
+                return Err(Invalid(
+                    "console scene cannot yet hold multiple clips on one track",
+                ));
+            }
+            if clip.start() != start
+                || clip.start().raw().saturating_add(clip.length().raw()) > end.raw()
+            {
+                return Err(Invalid(
+                    "console scene cannot yet retain offset or crossing clips",
+                ));
+            }
+            cell = Some((track.id(), clip.id(), false));
+        }
+        if let Some(cell) = cell {
+            cells
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve scene cells"))?;
+            cells.push(cell);
+        }
+    }
+
+    let Created::Scene(scene) = super::apply(project, ClipCommand::InsertScene { before, name })?
+    else {
+        return Err(Invalid("scene copy did not create a scene"));
+    };
+    for (track, clip, audio) in cells {
+        if audio {
+            commands::copy_arrangement_audio_to_session(project, clip, scene, Some(track))?;
+        } else {
+            commands::copy_arrangement_midi_to_session(project, clip, scene, Some(track))?;
+            let original = project
+                .midi_clip(clip)
+                .ok_or(Invalid("source clip no longer exists"))?;
+            let Some(SessionCellContent::Midi(copy)) = project.session_cell(track, scene) else {
+                return Err(Invalid("scene copy did not create a midi cell"));
+            };
+            if crate::console_to_arrangement::arrangement_midi_duration(copy)?
+                != original.length().raw()
+            {
+                return Err(Invalid(
+                    "console scene cannot yet retain this finite midi clip length",
+                ));
+            }
+        }
+    }
+    if project.console_scene_copy_end(scene, start)? != end {
+        return Err(Invalid(
+            "console scene cannot yet retain trailing empty time",
+        ));
+    }
+    Ok(Created::Scene(scene))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        BeatTime, ClipCommand, Command, Created, Editor, ElementColor, MidiCommand, Project,
+        SectionCommand, TrackCommand,
+    };
+
+    #[test]
+    fn copying_a_scene_with_later_clips_refuses_without_changing_the_project() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "test".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::ArrangementSection(section) = editor
+            .execute(Command::from(SectionCommand::AddArrangementSection {
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(4).unwrap(),
+                color: ElementColor::Amber,
+                name: "offset clip".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("section");
+        };
+        for (start, expected) in [
+            (
+                BeatTime::ONE,
+                "console scene cannot yet retain offset or crossing clips",
+            ),
+            (
+                BeatTime::ZERO,
+                "console scene cannot yet retain trailing empty time",
+            ),
+        ] {
+            editor
+                .execute(Command::from(MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length: BeatTime::ONE,
+                }))
+                .unwrap();
+            let before = editor.project().snapshot();
+            let error = editor
+                .execute(Command::from(ClipCommand::CopyArrangementSceneToConsole {
+                    section,
+                    before: None,
+                }))
+                .unwrap_err();
+            assert_eq!(error.0, expected);
+            assert_eq!(editor.project().snapshot(), before);
+            assert!(editor.undo());
+        }
+    }
+}

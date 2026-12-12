@@ -594,6 +594,7 @@ impl EditorView {
                         cx.notify();
                     })),
             );
+        let scene_column = self.console_scene_drop_surface(scene_column, Some(scene_id), cx);
         #[cfg(feature = "ui-test-support")]
         let scene_column = scene_column.debug_selector(|| "session-scene-column".into());
         let tail = self.console_column_surface(

@@ -236,7 +236,9 @@ impl EditorView {
                                     cx,
                                 );
                             }
-                            if view.pointer_hits_section_launch(x, y) {
+                            if view.pointer_hits_section_launch(x, y)
+                                || view.pointer_hits_arrangement_scene_drag(x, y, event.modifiers)
+                            {
                                 return false;
                             }
                             if view.interaction.time_selection_key_held {

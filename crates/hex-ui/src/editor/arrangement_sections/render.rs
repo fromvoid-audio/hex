@@ -253,7 +253,7 @@ impl EditorView {
                 .w_full()
                 .tooltip(|_, cx| {
                     cx.new(|_| crate::editor::waveform::ClipTooltip { kind: crate::tooltips::Kind::Help,
-                        name: "header: select/reorder · click lane: place cursor · body drag: time selection · inner edge: resize one · seam: resize both · option: copy · option-command: markers only · command: snap · shift-click: select range · cmd-shift-click: toggle · g: merge · cmd-x/c/v: cut/copy/paste · cmd-d: duplicate · e: split"
+                        name: "header: select/reorder · shift-option-drag to console · click lane: place cursor · body drag: time selection · inner edge: resize one · seam: resize both · option: copy · option-command: markers only · command: snap · shift-click: select range · cmd-shift-click: toggle · g: merge · cmd-x/c/v: cut/copy/paste · cmd-d: duplicate · e: split"
                             .into(),
                     })
                     .into()
@@ -307,6 +307,13 @@ impl EditorView {
                 } else {
                     m.name.clone()
                 }));
+            }
+            if name_edit.is_none()
+                && let Some(id) = m.id
+                && self.sections_available()
+            {
+                header =
+                    self.arrangement_scene_drag_source(header, id, m.name.clone(), m.color, cx);
             }
             if focused {
                 element = element.children([crate::section_surface::focus::overlay(

@@ -121,6 +121,8 @@ impl EditorView {
             cx,
         );
         let main = div()
+            .id("console-append-scene-drop")
+            .debug_selector(|| "console-append-scene-drop".into())
             .w(px(SCENE_HEADER_WIDTH))
             .flex_shrink_0()
             .px_2()
@@ -132,6 +134,7 @@ impl EditorView {
                 theme::PaletteRole::Muted,
             )))
             .child(theme::text("add scene"));
+        let main = self.console_scene_drop_surface(main, None, cx);
         crate::editor::console_columns::pinned_row(
             row.child(tail),
             return_width,
