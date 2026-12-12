@@ -155,9 +155,11 @@ class SyncManualTests(unittest.TestCase):
 
     def test_auto_uses_only_codex(self):
         with patch.dict("os.environ", {}, clear=True), patch.object(sync_manual.shutil, "which") as which:
-            which.side_effect = lambda name: "/bin/" + name
+            which.side_effect = lambda name: name if name.startswith("/") else "/bin/" + name
+            self.assertIn("ChatGPT.app/", sync_manual.detect_provider("auto", None)[1])
+            which.side_effect = lambda name: None if name.startswith("/") else "/bin/" + name
             self.assertEqual(sync_manual.detect_provider("auto", None), ("codex", "/bin/codex"))
-            which.side_effect = lambda name: None if name == "codex" else "/bin/" + name
+            which.side_effect = lambda name: None if name.endswith("codex") else "/bin/" + name
             with self.assertRaisesRegex(sync_manual.SyncError, "codex"):
                 sync_manual.detect_provider("auto", None)
 
@@ -169,6 +171,8 @@ class SyncManualTests(unittest.TestCase):
         }
 
         def fake_codex(cmd, **_kwargs):
+            self.assertEqual(cmd[cmd.index("--model") + 1], "gpt-6.3-astra")
+            self.assertEqual(cmd[cmd.index("-c") + 1], "model_reasoning_effort=medium")
             out_idx = cmd.index("--output-last-message") + 1
             Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
             return SimpleNamespace(returncode=0, stdout="", stderr="")

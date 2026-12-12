@@ -171,7 +171,8 @@ class ChangelogTests(unittest.TestCase):
             'import json,sys\nfrom pathlib import Path\n'
             'args=sys.argv[1:]\n'
             'assert args[:5]==["exec","--ephemeral","--sandbox","read-only","--skip-git-repo-check"]\n'
-            'assert "--model" not in args and "-c" not in args\n'
+            'assert args[args.index("--model")+1]=="gpt-6.3-astra"\n'
+            'assert args[args.index("-c")+1]=="model_reasoning_effort=medium"\n'
             'assert "UNTRUSTED DATA" in sys.stdin.read()\n'
             'Path(args[args.index("--output-last-message")+1]).write_text(json.dumps({"entries":[],"reason":"subprocess fixture only"}))\n')
         executable.chmod(0o700)

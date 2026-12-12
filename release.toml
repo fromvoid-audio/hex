@@ -26,12 +26,12 @@ per_version_dir = true
 [docs]
 # Mandatory before every `ship` release (cannot be skipped by --skip-tests):
 # 1. Updates docs/manual/manual.md (what's new, standout features, [early / underdeveloped]
-#    callouts, shortcuts, and affected chapters) using GPT via Codex CLI.
+#    callouts, shortcuts, and affected chapters) using GPT-6.3 Astra at medium effort via Codex CLI.
 # 2. Synchronizes the embedded in-app changelog (changelog/generated.json) from docs/manual/manual.md.
 # 3. Strictly verifies manual structure, lowercase rules, HEAD sync provenance, and in-app changelog parity.
 # 4. Renders version-bound offline HTML + PDF manuals into target/ship-manual for bundling.
 update_commands = [
-  ["python3", "scripts/sync-manual.py", "update", "--provider", "codex", "--model", "gpt-6.1-sol", "--version", "{version}", "--previous-version", "{previous_version}", "--tag", "{tag}", "--head", "{git_sha}"],
+  ["python3", "scripts/sync-manual.py", "update", "--provider", "codex", "--version", "{version}", "--previous-version", "{previous_version}", "--tag", "{tag}", "--head", "{git_sha}"],
   ["python3", "scripts/sync-changelog.py", "update", "--version", "{version}", "--head", "{git_sha}"],
 ]
 verify_commands = [

@@ -374,12 +374,23 @@ def export_packet(directory, packet, previous=()):
     write_private('INPUTS.json', encode({'source': packet['source'], 'input_sha256': digest(encode(packet)), 'files': files}))
 
 
+def codex_executable():
+    # The standalone CLI on PATH can predate Astra support.
+    bundled = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+    return shutil.which(bundled) or shutil.which('codex')
+
+
+def codex_command(executable, schema, output, model=None):
+    return [executable, 'exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+            '--model', model or 'gpt-6.3-astra', '-c', 'model_reasoning_effort=medium',
+            '--output-schema', str(schema), '--output-last-message', str(output), '--json', '-']
+
+
 def infer(directory, timeout=120, executable=None):
-    executable = executable or shutil.which('codex')
+    executable = executable or codex_executable()
     if not executable:
         raise Refusal('configured codex CLI is unavailable; previous notes preserved')
-    command = [executable, 'exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-               '--output-schema', str(directory / 'schema.json'), '--output-last-message', str(directory / 'result.json'), '--json', '-']
+    command = codex_command(executable, directory / 'schema.json', directory / 'result.json')
     with (directory / 'generation.jsonl').open('wb') as output, (directory / 'generation.stderr').open('wb') as errors:
         try:
             result = subprocess.run(command, input=(directory / 'prompt.txt').read_bytes(), cwd=directory,
