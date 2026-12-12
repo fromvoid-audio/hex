@@ -161,6 +161,15 @@ impl EditorView {
                     SamplerLoadSlot::New(placement) => {
                         track.instrument().map(hex_project::Device::id) == placement.replacement()
                     }
+                    SamplerLoadSlot::DrumPad {
+                        device,
+                        expected_state,
+                        ..
+                    } => track.instrument().is_some_and(|current| {
+                        current.id() == *device
+                            && current.state() == expected_state.as_ref()
+                            && !current.bypassed()
+                    }),
                     SamplerLoadSlot::Existing {
                         device,
                         expected_state,
@@ -394,6 +403,37 @@ impl EditorView {
         self.finish_browser_sampler_drop(drag, target, cx);
     }
 
+    pub(super) fn drop_browser_sample_on_drum_pad(
+        &mut self,
+        drag: &drag::BrowserAudioDrag,
+        track: TrackId,
+        device: hex_project::DeviceId,
+        pad: std::num::NonZeroU64,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .state
+            .as_ref()
+            .filter(|_| {
+                self.browser_sampler_drag_current(drag)
+                    && self.sampler_replacement_pending_id().is_none()
+            })
+            .and_then(|s| s.project.device(device))
+            .map(|entry| Target {
+                generation: drag.project_generation,
+                revision: drag.revision,
+                owner: hex_project::InstrumentAssetOwner::Track(track),
+                path: drag.path.clone(),
+                slot: SamplerLoadSlot::DrumPad {
+                    device,
+                    expected_state: Box::new(entry.state().clone()),
+                    pad,
+                },
+            })
+            .ok_or("sample drop canceled · project or browser changed");
+        self.finish_browser_sampler_drop(drag, target, cx);
+    }
+
     fn finish_browser_sampler_drop(
         &mut self,
         drag: &drag::BrowserAudioDrag,
@@ -549,6 +589,15 @@ impl EditorView {
                 "sampler load refused"
             }
             .into();
+            return;
+        }
+        if self
+            .state
+            .as_ref()
+            .and_then(|s| s.project.track(done.track?)?.instrument())
+            .is_some_and(|d| d.state().type_id().as_str() == Ok("hex.rack.drum"))
+        {
+            self.status = "sample loaded into drum rack".into();
             return;
         }
         // Display canonical identity, not the path retained by the request. Do

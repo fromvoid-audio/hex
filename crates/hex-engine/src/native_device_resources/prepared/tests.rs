@@ -791,7 +791,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             .unwrap();
         let bound = resources.factory_inline_bound(track).unwrap();
         assert_eq!(
-            inline_resource_factory_bytes(factory, bound).unwrap(),
+            resource_factory_storage_bytes(factory, bound).unwrap(),
             std::mem::size_of_val(factory)
         );
         let proof = revision.session().mutable_history_retarget(track).unwrap();
@@ -814,11 +814,11 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
                 declared,
             };
             assert_eq!(
-                inline_resource_factory_bytes(&bad, usize::MAX),
+                resource_factory_storage_bytes(&bad, usize::MAX),
                 Err(AudioStorageError::UnknownStorage)
             );
         }
-        assert!(inline_resource_factory_bytes(factory, bound - 1).is_err());
+        assert!(resource_factory_storage_bytes(factory, bound - 1).is_err());
         let mut book = DeviceResourcePublication::reserve_on_control(limits, 8, 8).unwrap();
         let first = crate::playback::Playback::try_from_prepared_with_device_resources(
             Arc::clone(&revision),

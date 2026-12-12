@@ -377,10 +377,10 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
         if "device_composition::" not in code:
             errors.append(f"{body_path}::render_body: use the shared production composition seam")
         # Every effect consumer must be reachable through both owner dispatches.
-        if module == "operator_panel":
+        if module in {"operator_panel", "drum_panel"}:
             owner = TRACK_INSTRUMENT
             body = functions(read(owner)).get("render_instrument", [])
-            errors.extend(require_calls(body, ("operator_panel::render_body",), f"{owner}::render_instrument"))
+            errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::render_instrument"))
         else:
             for owner in [TRACK_EFFECT, PANEL / "return_view.rs"]:
                 fn = "render_effect" if owner == TRACK_EFFECT else "render_return_effect"

@@ -682,3 +682,82 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
     drop(resources);
     drop(store);
 }
+
+#[test]
+fn analytic_pad_releases_overlapping_notes_independently_without_callback_allocation() {
+    use hex_lattice::{EMPTY_DEVICE_RESOURCES as resources, NativeInstrumentEvent as Event};
+    let catalog = hex_devices::native_instrument_registry().unwrap();
+    let rack = catalog
+        .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
+        .unwrap();
+    let state = hex_devices::drum_rack_drop::build_pad_instrument_state(
+        &rack,
+        id(1),
+        hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        None,
+    )
+    .unwrap();
+    let prepared = catalog
+        .prepare_instrument(
+            &state,
+            &hex_lattice::DevicePreparationContext {
+                sample_rate: RATE,
+                tuning: &hex_lattice::TuningTable::default(),
+                resources: &resources,
+            },
+        )
+        .unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let mut runtime = factory.create_runtime();
+    assert_eq!(runtime.fixed_storage_bytes(), factory.declared_twin_bytes());
+    let events = [
+        Event::NoteOn {
+            frame_offset: 17,
+            occurrence_id: 1,
+            pitch: 36,
+            velocity: 85,
+        },
+        Event::NoteOn {
+            frame_offset: 131,
+            occurrence_id: 2,
+            pitch: 36,
+            velocity: 127,
+        },
+        Event::NoteOff {
+            frame_offset: 270,
+            occurrence_id: 1,
+        },
+    ];
+    let mut frames = vec![[0.0; 2]; 512 + factory.max_release_tail_frames() as usize];
+    let mut ids = [0; 64];
+    let mut active = 0;
+    let counts = measure(|| {
+        runtime
+            .preflight_events(&events, frames.len(), &resources)
+            .unwrap();
+        runtime.process_block(&events, &mut frames, &resources);
+        active = runtime.active_occurrence_ids(&mut ids).unwrap();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(&ids[..active], &[2]);
+    assert!(frames[..17].iter().all(|f| *f == [0.0; 2]));
+    assert!(frames[17..131].iter().any(|f| f[0] != 0.0));
+    assert!(frames[frames.len() - 64..].iter().any(|f| f[0] != 0.0));
+    runtime.process_block(
+        &[Event::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 2,
+        }],
+        &mut frames,
+        &resources,
+    );
+    assert!(runtime.is_quiescent());
+}

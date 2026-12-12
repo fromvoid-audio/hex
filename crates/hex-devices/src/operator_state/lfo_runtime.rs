@@ -227,6 +227,10 @@ impl PreparedInstrumentHistoryRetarget for Retarget {
 }
 
 impl PreparedMutableInstrumentRuntime for OperatorLfoFactory {
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(size_of::<Self>())
+    }
+
     fn algorithmic_latency_frames(&self) -> Option<u32> {
         Some(0)
     }

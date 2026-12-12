@@ -317,3 +317,54 @@ fn ordinary_export_scope_budget_and_failed_dispatch_refuse_without_publishing() 
     assert_eq!(session.project(), &before);
     assert!(!files.output().exists());
 }
+
+#[test]
+fn drum_rack_sample_load_keeps_the_rack_and_undo_restores_the_empty_pad() {
+    let files = sampler_export::tests::Files::new(true);
+    let s = service();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.rack.drum"),
+    )
+    .unwrap();
+    let before = run(
+        &s,
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        )),
+    );
+    let track = &before.state.project.tracks()[0];
+    let device = track.instrument().unwrap();
+    let loaded = run(
+        &s,
+        Request::LoadFirstSampler {
+            request_id: 1,
+            project_generation: 0,
+            revision: before.state.revision,
+            target: crate::service::SamplerLoadTarget::Track {
+                track: track.id(),
+                slot: SamplerLoadSlot::DrumPad {
+                    device: device.id(),
+                    expected_state: Box::new(device.state().clone()),
+                    pad: std::num::NonZeroU64::MIN,
+                },
+            },
+            path: files.source().to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    );
+    let rack = loaded.state.project.device(device.id()).unwrap();
+    let pads = hex_engine::drum_rack_drop::pad_summaries(rack.state()).unwrap();
+    assert!(pads[0].has_sample_asset);
+    assert!(pads[1..].iter().all(|p| p.occupied_type.is_none()));
+    let undone = run(&s, Request::Undo);
+    assert_eq!(undone.state.project.device(device.id()), Some(device));
+    assert_eq!(undone.state.project.assets().count(), 0);
+    let redone = run(&s, Request::Redo);
+    assert_eq!(redone.state.project.device(device.id()), Some(rack));
+}

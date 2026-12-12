@@ -259,7 +259,9 @@ pub(in crate::editor) fn render_instrument(
                         modulation,
                     )
                 } else {
-                    let body = if let Some(schema) =
+                    let body = if device_view.type_id.as_str() == Ok("hex.rack.drum") {
+                        drum_panel::render_body(view, cx, device, device_view, Some(track))
+                    } else if let Some(schema) =
                         view.device_panel.package_schemas.get(&device_id).cloned()
                     {
                         let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();

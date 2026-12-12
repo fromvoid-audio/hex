@@ -686,3 +686,53 @@ fn sampler_track_drop_refuses_bad_source_then_saves_and_reopens() {
     );
     assert_eq!(reopened.state.project.as_ref(), &stored);
 }
+
+#[test]
+fn drum_rack_sample_load_refuses_legacy_sampler_only_export_without_mutation() {
+    let files = Files::new(true);
+    let service = Service::with_native_reservation(16000, 16, 1024, reservation()).unwrap();
+    let (track, _) = authored(&service);
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: hex_engine::NativeDeviceClass::Instrument,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+                "hex.rack.drum",
+            )),
+            before: None,
+        })
+        .unwrap();
+    let before = event(&service);
+    assert!(before.error.is_none(), "{:?}", before.error);
+    let device = before
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let mut load = request(&before, track, files.source.clone());
+    let Request::LoadFirstSampler {
+        target: crate::service::SamplerLoadTarget::Track { slot, .. },
+        ..
+    } = &mut load
+    else {
+        panic!("track target")
+    };
+    *slot = SamplerLoadSlot::DrumPad {
+        device: device.id(),
+        expected_state: Box::new(device.state().clone()),
+        pad: std::num::NonZeroU64::MIN,
+    };
+    service.submit(load).unwrap();
+    let loaded = event(&service);
+    assert!(
+        loaded
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("resident device resources")),
+        "{:?}",
+        loaded.error
+    );
+    assert_eq!(loaded.state.project, before.state.project);
+}

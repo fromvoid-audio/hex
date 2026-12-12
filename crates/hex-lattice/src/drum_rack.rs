@@ -35,6 +35,7 @@
 //!   buffers are allocated on control. Callback processing performs zero heap
 //!   allocations, locks, I/O, or final drops.
 
+mod analytic;
 mod definition;
 mod delay;
 mod multi_output;

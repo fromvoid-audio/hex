@@ -107,6 +107,14 @@ pub(in crate::editor) fn render_source(
                         ),
                 )
         }
+    } else if metadata.type_id.as_str() == Ok("hex.rack.drum") {
+        div()
+            .id("source-drum-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_x_scroll()
+            .child(drum_panel::render_body(view, cx, device, &metadata, None))
     } else if metadata.type_id.as_str() == Ok("hex.instrument.operator") {
         let body = operator_panel::render_body(view, cx, device.id(), &metadata);
         let width = operator_panel::frame_width(

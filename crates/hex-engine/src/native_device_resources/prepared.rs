@@ -386,26 +386,27 @@ impl PreparedDeviceResources {
             .find(|configuration| configuration.track == track)
             .map(|configuration| configuration.factory_inline_bound)
     }
-    /// Finite compiler scratch overlap from each resource definition's inline-only factory bound.
-    /// Registry preparation, its mutable-factory copy and the audited sampler
-    /// proof may coexist. Retained owners are selected separately from the
-    /// actual compiled revision in the same control union.
+    /// Registry and mutable factory copies can coexist with the scalar proof.
+    /// Both rack copies share one immutable pad table. Retained owners are
+    /// charged separately from the actual revision in the same control union.
     pub fn compiler_construction_allowance_bytes(&self) -> Result<usize, ResourcePreparationError> {
+        use hex_lattice::drum_rack::{DRUM_RACK_TYPE_ID, DrumRackRuntime};
+
         self.configurations
             .iter()
-            .try_fold(0usize, |bytes, configuration| {
-                bytes
-                    .checked_add(
-                        configuration
-                            .factory_inline_bound
-                            .checked_mul(2)
-                            .and_then(|bytes| bytes.checked_add(
-                                if configuration.type_id == hex_devices::sampler::state::TYPE_ID {
-                                    hex_devices::sampler::PreparedSamplerRuntime::history_retarget_inline_bound()
-                                } else { 0 }
-                            ))
-                            .ok_or(AudioStorageError::Overflow)?,
-                    )
+            .try_fold(0usize, |total, configuration| {
+                let extra = if configuration.type_id == hex_devices::sampler::state::TYPE_ID {
+                    hex_devices::sampler::PreparedSamplerRuntime::history_retarget_inline_bound()
+                } else if configuration.type_id == DRUM_RACK_TYPE_ID {
+                    DrumRackRuntime::RETARGET_BYTES + DrumRackRuntime::FACTORY_BACKING_LIMIT
+                } else {
+                    0
+                };
+                configuration
+                    .factory_inline_bound
+                    .checked_mul(2)
+                    .and_then(|bytes| bytes.checked_add(extra))
+                    .and_then(|bytes| total.checked_add(bytes))
                     .ok_or(AudioStorageError::Overflow.into())
             })
     }
@@ -670,7 +671,7 @@ mod tests;
 
 mod publication;
 use self::publication::DeviceResourceLeaseObligation;
-pub(crate) use self::publication::inline_resource_factory_bytes;
+pub(crate) use self::publication::resource_factory_storage_bytes;
 pub use self::publication::{
     DeviceResourceAdmission, DeviceResourcePublication, DeviceResourcePublishError,
     MAX_PLAYBACK_DEVICE_RESOURCE_LEASES,

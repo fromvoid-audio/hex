@@ -35,6 +35,12 @@ impl SamplerLoadTarget {
 pub enum SamplerLoadSlot {
     /// A new sampler replaces the exact current instrument, if any.
     New(hex_project::InstrumentLoadPlacement),
+    /// Import one sample into the captured rack without replacing the track instrument.
+    DrumPad {
+        device: hex_project::DeviceId,
+        expected_state: Box<hex_lattice_contract::NativeDeviceState>,
+        pad: std::num::NonZeroU64,
+    },
     /// Preserve the identity and settings of an exact empty sampler.
     Existing {
         device: hex_project::DeviceId,
@@ -64,6 +70,17 @@ pub(in crate::service) fn validate_sampler_load_target(
         SamplerLoadSlot::New(placement) => {
             track.instrument().map(hex_project::Device::id) == placement.replacement()
         }
+        SamplerLoadSlot::DrumPad {
+            device,
+            expected_state,
+            pad,
+        } => track.instrument().is_some_and(|instrument| {
+            instrument.id() == *device
+                && instrument.state() == expected_state.as_ref()
+                && !instrument.bypassed()
+                && hex_engine::drum_rack_drop::pad_summaries(expected_state)
+                    .is_ok_and(|pads| pads.iter().any(|entry| entry.pad_id == *pad))
+        }),
         SamplerLoadSlot::Existing {
             device,
             expected_state,

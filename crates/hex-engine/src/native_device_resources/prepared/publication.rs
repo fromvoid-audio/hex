@@ -36,10 +36,15 @@ impl DeviceResourceLeaseObligation {
     }
 }
 
-pub(crate) fn inline_resource_factory_bytes(
+pub(crate) fn resource_factory_storage_bytes(
     factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
     bound: usize,
 ) -> Result<usize, AudioStorageError> {
+    if let Some(bytes) =
+        hex_lattice::drum_rack::DrumRackRuntime::resource_factory_bytes(factory, bound)
+    {
+        return Ok(bytes);
+    }
     factory
         .resource_factory_inline_bytes()
         .filter(|bytes| *bytes != 0 && *bytes == std::mem::size_of_val(factory) && *bytes <= bound)

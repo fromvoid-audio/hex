@@ -466,6 +466,10 @@ impl PreparedInstrumentHistoryRetarget for Target {
     }
 }
 impl PreparedMutableInstrumentRuntime for Factory {
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(size_of::<Self>())
+    }
+
     fn configure_modulation_target(&mut self, parameter: ParameterId) {
         let Some(index) =
             automation::target_index(parameter).and_then(|i| i.checked_sub(automation::CORE_COUNT))

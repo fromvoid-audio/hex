@@ -24,6 +24,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     return Err(SessionError::Invalid("sampler load target changed"));
                 }
                 validate_sampler_load_target(ctx.worker.doc.session.project(), &target)?;
+                // The legacy export-only sidecar can bind a top-level sampler only.
+                // Rack assets require the ordinary staged device-resource graph.
+                if matches!(
+                    &target,
+                    SamplerLoadTarget::Track {
+                        slot: SamplerLoadSlot::DrumPad { .. },
+                        ..
+                    }
+                ) && !ctx.worker.io.events.resident_publication_enabled()
+                {
+                    return Err(SessionError::Invalid(
+                        "drum rack sample loading requires resident device resources",
+                    ));
+                }
                 if ctx.meta.private_sampler && !ctx.worker.io.events.resident_publication_enabled()
                 {
                     return Err(SessionError::Invalid(
@@ -51,6 +65,31 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 });
                 let frames = decoded.audio().frames().len();
                 let destination = match target {
+                    SamplerLoadTarget::Track {
+                        slot:
+                            SamplerLoadSlot::DrumPad {
+                                device,
+                                expected_state,
+                                pad,
+                            },
+                        ..
+                    } => {
+                        let expected_asset =
+                            ctx.worker.doc.session.project().peek_next_asset_id()?;
+                        let next_state = hex_engine::drum_rack_drop::build_pad_sampler_state(
+                            &expected_state,
+                            pad,
+                            expected_asset,
+                            frames as u64,
+                            decoded.path().file_stem().and_then(|n| n.to_str()),
+                        )?;
+                        crate::native_assets::NativeAssetDestination::DeviceStateUpdate {
+                            device,
+                            expected_state: *expected_state,
+                            expected_asset,
+                            next_state,
+                        }
+                    }
                     SamplerLoadTarget::Track {
                         track,
                         slot: SamplerLoadSlot::New(placement),

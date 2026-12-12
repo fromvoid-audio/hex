@@ -253,7 +253,8 @@ impl Action {
                                 definition.instrument().state().type_id().as_str(),
                                 Ok("hex.instrument.fm4"
                                     | "hex.instrument.operator"
-                                    | "hex.instrument.sampler")
+                                    | "hex.instrument.sampler"
+                                    | "hex.rack.drum")
                             )
                         })
                         && !state
@@ -498,7 +499,10 @@ fn details(
     ];
     if matches!(
         definition.instrument().state().type_id().as_str(),
-        Ok("hex.instrument.fm4" | "hex.instrument.operator" | "hex.instrument.sampler")
+        Ok("hex.instrument.fm4"
+            | "hex.instrument.operator"
+            | "hex.instrument.sampler"
+            | "hex.rack.drum")
     ) && !state
         .project
         .tracks()
