@@ -908,7 +908,7 @@ fn drop_actual_arrangement_midi(
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     let submitted = editor.read_with(&visual, |view, _| {
         assert!(view.interaction.active_clip_drag.is_none(), "drop retires the visible clip ghost");
-        matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::CopyArrangementMidiToSession { source: id, scene: target }) if id == source && target == scene)
+        matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::CopyArrangementClipToConsoleCell { clip, track: target_track, scene: target_scene }) if clip == source && target_track == track && target_scene == scene)
     });
     assert!(
         !visual.update(|_, app| app.has_active_drag()),
@@ -916,6 +916,44 @@ fn drop_actual_arrangement_midi(
     );
     receive_worker(editor, cx);
     submitted
+}
+
+#[gpui::test]
+fn arranger_clip_can_drop_into_another_console_track(cx: &mut TestAppContext) {
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let source = arrangement_midi_source(cx, &editor, track);
+    history(
+        &editor,
+        cx,
+        Request::Edit(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            }
+            .into(),
+        ),
+    );
+    let before = project(&editor, cx);
+    let destination = before.tracks()[1].id();
+    assert!(drop_actual_arrangement_midi(
+        cx,
+        handle,
+        &editor,
+        source,
+        destination,
+        scene
+    ));
+    let after = project(&editor, cx);
+    let Some(hex_project::SessionCellContent::Midi(copy)) = after.session_cell(destination, scene)
+    else {
+        panic!("copied midi clip");
+    };
+    let original = before.midi_clip(source).unwrap();
+    assert_eq!(copy.name(), original.name());
+    assert_eq!(copy.source().notes().len(), original.source().notes().len());
+    assert!(after.session_cell(track, scene).is_none());
+    assert_eq!(after.midi_clip(source), Some(original));
+    history(&editor, cx, Request::Undo);
+    restored(&project(&editor, cx), &before, after.next_identity());
 }
 
 #[gpui::test]

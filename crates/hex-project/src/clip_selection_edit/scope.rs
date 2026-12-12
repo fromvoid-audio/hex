@@ -116,6 +116,7 @@ impl Command {
                 | ClipCommand::MoveClipToNewTrack { clip, .. }
                 | ClipCommand::CopyClipTo { clip, .. }
                 | ClipCommand::CopyClipToNewTrack { clip, .. }
+                | ClipCommand::CopyArrangementClipToConsoleCell { clip, .. }
                 | ClipCommand::CopyConsoleClipToArrangement { clip, .. }
                 | ClipCommand::TrimClip { clip, .. }
                 | ClipCommand::StretchAudioClipEdge { clip, .. }
