@@ -896,6 +896,15 @@ fn horizontal_macro_and_modulator_slot_panels_expand_uniformly_with_rings_and_ke
     assert!(macro_panel.right() <= mod_panel.left());
     assert!(mod_panel.right() <= body_both.left());
 
+    // Each grid leaves room for its own outline, including both sides of the seam.
+    for (panel, grid_id) in [(macro_panel, "macros-grid"), (mod_panel, "mods-grid")] {
+        let grid = visual.debug_bounds(grid_id).unwrap();
+        assert_eq!(grid.left() - panel.left(), px(1.0));
+        assert_eq!(panel.right() - grid.right(), px(1.0));
+        assert_eq!(grid.top() - panel.top(), px(1.0));
+        assert_eq!(panel.bottom() - grid.bottom(), px(1.0));
+    }
+
     // 3-high uniform square modulator slots.
     let s1 = visual.debug_bounds("host-slot-mod-1").unwrap();
     let s2 = visual.debug_bounds("host-slot-mod-2").unwrap();

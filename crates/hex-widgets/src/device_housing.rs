@@ -16,6 +16,9 @@ use gpui::{
 pub const DEVICE_HOST_PANEL_HEIGHT: f32 = 200.0;
 /// Canonical width of the optional right-end nested-device widget strip inside a device frame.
 pub const DEVICE_NESTED_SLOT_WIDTH: f32 = 16.0;
+const HOST_PANEL_BORDER: f32 = 1.0;
+const HOST_GRID_HEIGHT: f32 =
+    DEVICE_HOST_PANEL_HEIGHT - 2.0 * (DEVICE_FRAME_BORDER_WIDTH + HOST_PANEL_BORDER);
 const HOST_PANEL_PADDING: f32 = 4.0;
 const HOST_PANEL_GAP: f32 = 3.0;
 const HOST_SLOT_MIN_SIZE: f32 = 24.0;
@@ -57,7 +60,7 @@ impl HostSlotGridLayout {
         let safe_height = if available_height.is_finite() {
             available_height.max(64.0)
         } else {
-            DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH
+            HOST_GRID_HEIGHT
         };
         let grid_height = (safe_height - 2.0 * padding).max(32.0);
         let slot_size = ((grid_height - gap * rows.saturating_sub(1) as f32) / rows as f32)
@@ -150,7 +153,7 @@ impl HostSlotPanelConfig {
             add_slots: Vec::new(),
             detail: None,
             style,
-            available_height: DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH,
+            available_height: HOST_GRID_HEIGHT,
         }
     }
 
@@ -762,7 +765,7 @@ impl RenderOnce for Housing {
                     .h_full()
                     .flex()
                     .flex_shrink_0()
-                    .border_l_1()
+                    .border(px(HOST_PANEL_BORDER))
                     .border_color(rgb(accents[0].0))
                     .bg(rgb(style.rail))
                     .overflow_hidden()
@@ -784,7 +787,7 @@ impl RenderOnce for Housing {
                     .h_full()
                     .flex()
                     .flex_shrink_0()
-                    .border_l_1()
+                    .border(px(HOST_PANEL_BORDER))
                     .border_color(rgb(accents[1].0))
                     .bg(rgb(style.rail))
                     .overflow_hidden()
@@ -849,7 +852,7 @@ mod tests {
 
     #[test]
     fn slot_grid_layout_uses_uniform_2_3_and_4_high_square_progression() {
-        let h = DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH;
+        let h = HOST_GRID_HEIGHT;
         let zero = HostSlotGridLayout::compute(0, h);
         let one = HostSlotGridLayout::compute(1, h);
         let two = HostSlotGridLayout::compute(2, h);
