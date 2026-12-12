@@ -655,8 +655,9 @@ mod tests {
         for stream in [&output, &diagnostic, &cancel] {
             stream.set_nonblocking(true).unwrap();
         }
+        // Replace the shell so the wedged fixture has no descendant holding its sockets.
         let mut child = Command::new("/bin/sh")
-            .args(["-c", "trap '' TERM INT; sleep 30"])
+            .args(["-c", "trap '' TERM INT; exec /bin/sleep 30"])
             .stdin(Stdio::from(OwnedFd::from(child_cancel)))
             .stdout(Stdio::from(OwnedFd::from(child_output)))
             .stderr(Stdio::from(OwnedFd::from(child_diagnostic)))
