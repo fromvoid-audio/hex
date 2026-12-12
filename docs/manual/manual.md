@@ -125,7 +125,7 @@ released 2026-11-26.
 ### highlights
 
 - **initial signed and notarized macos apple silicon release**: native rust + gpui desktop architecture with compact lowercase interface and bundled ioskeley mono typography.
-- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex pro`).
+- **core workspaces**: hybrid audio/midi tracks, arrangement view, console (session) clip/scene launcher, first-class arrangement sections, linked clip aliases (`command+d`), non-destructive event-container clip grouping (`g`), and 6 audio warp modes (`beats`, `re-pitch`, `tones`, `texture`, `complex`, `complex+`).
 - **fluid bouncing and capture**: per-track, muted-source, mixed-range, group-submix, in-place, and hold-`b` drag-drop bouncing with up to 30 seconds of automatic release-tail detection; always-on rolling audio recorder and retrospective **capture midi** (`command+option+c`).
 - **built-in sound engine**: 14 native audio effects (`mix`, `eq`, `eq8`, `compressor`, `limiter`, `gate`, `filter`, `saturator`, `overdrive`, `rattle`, `reverb`, `delay`, `chorus`, `pan`), 5 native instruments (`vector`, `sampler`, `fm4`, `subtractive`, `sine`), 16 device-local modulators, live pre/post fft spectra, universal a/b compare, and out-of-process vst3 plug-in hosting.
 - **microtonal tuning**: built-in repeating-scale tuning editor (`command+option+t`) with ji lattice snapping, harmonic analysis, audition synth, and live mts-esp master broadcasting.
@@ -402,6 +402,8 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - drag the vertical **play-start marker** (arrow at top of the ruler) to slip where playback begins inside the clip without moving its arrangement bounds.
 
 - to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live. use plain `g` to keep audio sources editable inside an event container.
+- drag the divider beside the waveform to resize the audio inspector. narrow it to stack the controls or widen it to see sample and clip settings side by side. press `escape` during a drag to restore the previous width.
+- hover over a time field to see its frame count. enter seconds with an `s` suffix, such as `7.5s`, or type a whole number for frames.
 - use the audio editor's loop brace, play-start marker, and clip-end handle to edit those bounds independently.
 
 ## event fades and clip gain
@@ -411,7 +413,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 
 ## warping, warp pins, and audio clip pitch
 
-hex provides six warp modes: **`beats`**, **`re-pitch`**, **`tones`**, **`texture`**, **`complex`**, and **`complex pro`**.
+hex provides six warp modes: **`beats`**, **`re-pitch`**, **`tones`**, **`texture`**, **`complex`**, and **`complex+`**.
 
 - hold `shift` and drag a clip's header edge in arrangement to time-stretch it (a freshly imported unwarped clip switches to `tones` when stretched; warped clips keep their mode).
 - in the **events** tab, muted ticks mark detected transients. double-click a tick (or the top edge) to pin a warp marker and enable warp; drag a pin—or drag a tick directly when warp is active—to move that source frame to a new beat while adjacent pins stay locked. double-click an interior pin to remove it.

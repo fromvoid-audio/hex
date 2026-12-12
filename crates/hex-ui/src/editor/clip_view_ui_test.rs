@@ -374,7 +374,14 @@ fn audio_inspector_reflows_around_the_waveform(cx: &mut TestAppContext) {
             end.right() <= sidebar.right() && end.bottom() <= sidebar.bottom(),
             "source out {end:?} outside {sidebar:?}"
         );
-        assert!(position.size.width >= px(120.), "timing value {position:?}");
+        assert!(position.size.width >= px(84.), "timing value {position:?}");
+        assert_eq!(position.left(), end.left());
+        assert_eq!(position.right(), end.right());
+        assert!(
+            visual
+                .debug_bounds("audio-clip-position-bar-fill")
+                .is_none()
+        );
         assert_eq!(title.center().y, toolbar.center().y);
         assert!(toolbar.left() >= sidebar.right());
         if wide {
@@ -1429,4 +1436,77 @@ fn outside_click_clears_selected_audio_and_midi_detail(cx: &mut TestAppContext) 
         visual.run_until_parked();
         assert!(visual.debug_bounds(panel).is_some());
     }
+}
+
+#[gpui::test]
+fn audio_inspector_drag_clamps_reflows_and_restores_width(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (handle, editor, _, _) = audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(800.)));
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |view, _| view.state.clone().unwrap());
+    let width = |v: &mut VisualTestContext| {
+        v.debug_bounds("arrangement-audio-controls")
+            .unwrap()
+            .size
+            .width
+    };
+    let drag = |v: &mut VisualTestContext, dx: f32, cancel: bool| {
+        let start = v.debug_bounds("audio-inspector-resize").unwrap().center();
+        let end = start + point(px(dx), px(0.));
+        v.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        v.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        if cancel {
+            v.simulate_keystrokes("escape");
+        }
+        v.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    };
+    let original_field = visual
+        .debug_bounds("audio-clip-position")
+        .unwrap()
+        .size
+        .width;
+    drag(&mut visual, -300., false);
+    assert_eq!(width(&mut visual), px(218.));
+    assert!(
+        visual.debug_bounds("audio-clip-position").unwrap().top()
+            >= visual.debug_bounds("audio-clip-gain").unwrap().bottom()
+    );
+    drag(&mut visual, 222., false);
+    assert_eq!(width(&mut visual), px(440.));
+    assert!(
+        visual.debug_bounds("audio-clip-position").unwrap().left()
+            > visual.debug_bounds("audio-clip-gain").unwrap().right()
+    );
+    assert!(
+        visual
+            .debug_bounds("audio-clip-position")
+            .unwrap()
+            .size
+            .width
+            > original_field
+    );
+    drag(&mut visual, -160., true);
+    assert_eq!(width(&mut visual), px(440.));
+    visual.simulate_resize(gpui::size(px(880.), px(800.)));
+    visual.run_until_parked();
+    assert!(width(&mut visual) < px(440.));
+    visual.simulate_resize(gpui::size(px(1600.), px(800.)));
+    visual.run_until_parked();
+    assert_eq!(width(&mut visual), px(440.));
+    drag(&mut visual, 1800., false);
+    assert!(
+        visual
+            .debug_bounds("audio-editor-toolbar")
+            .unwrap()
+            .size
+            .width
+            >= px(300.)
+    );
+    assert!(editor.read_with(&visual, |view, _| Arc::ptr_eq(
+        &before,
+        view.state.as_ref().unwrap()
+    )));
 }

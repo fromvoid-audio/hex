@@ -28,7 +28,7 @@ pub(super) fn mode_name(mode: WarpMode) -> &'static str {
         WarpMode::Tones { .. } => "tones",
         WarpMode::Texture { .. } => "texture",
         WarpMode::Complex => "complex",
-        WarpMode::ComplexPro { .. } => "complex pro",
+        WarpMode::ComplexPro { .. } => "complex+",
     }
 }
 pub(super) fn modes() -> [WarpMode; 6] {
