@@ -47,6 +47,7 @@ pub mod filter;
 pub mod filter_delay;
 pub mod fm4;
 pub mod gate;
+pub mod kiln;
 pub mod limiter;
 pub mod midi_arpeggiator;
 pub mod midi_cc_control;
@@ -96,7 +97,7 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 26] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -123,6 +124,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 26] = 
     &multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION,
     &filter_delay::FILTER_DELAY_DEFINITION,
     &external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION,
+    &kiln::KILN_DEFINITION,
 ];
 static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
     &SINE_INSTRUMENT,

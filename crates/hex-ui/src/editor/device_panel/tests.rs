@@ -107,6 +107,7 @@ mod operator_voice_ui_tests;
 
 mod operator_waveform_editor_tests;
 
+mod kiln_ui_tests;
 mod overdrive_ui_tests;
 
 mod out_section_ui_tests;

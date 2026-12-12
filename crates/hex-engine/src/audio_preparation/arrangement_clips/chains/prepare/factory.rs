@@ -205,6 +205,8 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::redux::REDUX_DEFINITION)
     } else if migrated_type == hex_devices::erosion::EROSION_TYPE_ID {
         Ok(&hex_devices::erosion::EROSION_DEFINITION)
+    } else if migrated_type == hex_devices::kiln::KILN_TYPE_ID {
+        Ok(&hex_devices::kiln::KILN_DEFINITION)
     } else if migrated_type == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID {
         Ok(&hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION)
     } else if migrated_type == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {

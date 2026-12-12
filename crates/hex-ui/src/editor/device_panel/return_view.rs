@@ -314,6 +314,8 @@ pub(super) fn render_return_effect(
                 super::reverb_panel::render_body(view, cx, id, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.delay") {
                 super::delay_panel::render_body(view, cx, id, device.state(), device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.kiln") {
+                super::kiln_panel::render_body(view, cx, id, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
                 super::overdrive_panel::render_body(view, cx, id, device.state(), device_view)
             } else if device_view.type_id.as_str() == Ok("hex.rattle") {
