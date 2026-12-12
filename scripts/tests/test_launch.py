@@ -160,7 +160,7 @@ class LaunchTests(unittest.TestCase):
         result = self.run_launch("--diagnostics=off", "project with spaces.hex", APP_EXIT="24")
         self.assertEqual(result.returncode, 24, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [
-            "git", str(self.root), "pull", "--end--",
+            "git", str(self.root), "pull", "--ff-only", "--end--",
             "cargo", str(self.root), "build", "--release", "--locked", "-p", "hex-desktop",
             "--bin", "hex-desktop", "--message-format=json-render-diagnostics", "--end--",
         ])
@@ -223,7 +223,7 @@ class LaunchTests(unittest.TestCase):
         result = self.run_launch("--diagnostics=off", HOST_OS="Linux")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [
-            "git", str(self.root), "pull", "--end--",
+            "git", str(self.root), "pull", "--ff-only", "--end--",
             "cargo", str(self.root), "run", "-r", "--", "--diagnostics=off", "--end--",
         ])
         self.assertFalse(self.prepare_trace.exists())
@@ -232,7 +232,7 @@ class LaunchTests(unittest.TestCase):
         result = self.run_launch("--source", "--diagnostics=off", "path with spaces")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), [
-            "git", str(self.root), "pull", "--end--",
+            "git", str(self.root), "pull", "--ff-only", "--end--",
             "cargo", str(self.root), "run", "-r", "--", "--diagnostics=off", "path with spaces", "--end--",
         ])
         self.assertEqual(self.prepare_trace.read_text().splitlines(), [
@@ -255,14 +255,14 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.tools_trace.read_text().splitlines(), ["", str(self.instance_app)])
         self.assertEqual(self.trace.read_text().splitlines(), [
-            "git", str(self.root), "pull", "--end--",
+            "git", str(self.root), "pull", "--ff-only", "--end--",
             "cargo", str(self.root), "run", "-r", "--", "path with spaces", "--end--",
         ])
 
     def test_pull_failure_stops_before_running_cargo(self):
         result = self.run_launch("--source", GIT_EXIT="17")
         self.assertEqual(result.returncode, 17)
-        self.assertEqual(self.trace.read_text().splitlines(), ["git", str(self.root), "pull", "--end--"])
+        self.assertEqual(self.trace.read_text().splitlines(), ["git", str(self.root), "pull", "--ff-only", "--end--"])
         self.assertFalse(self.prepare_trace.exists())
 
     def test_prepare_failure_preserves_source_launch_and_clears_an_old_tools_path(self):

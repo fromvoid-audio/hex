@@ -21,6 +21,8 @@ cargo build --release --locked          # build release binary only
 ./launch --source                       # pull and run the bare optimized executable
 ```
 
+Source launches stop if updating the checkout requires merging or rebasing your commits.
+
 Run `python3 scripts/local-ci.py` to execute local checks.
 
 ## About
