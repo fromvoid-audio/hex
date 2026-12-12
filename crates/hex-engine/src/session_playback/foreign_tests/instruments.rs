@@ -3466,6 +3466,7 @@ fn selected_session_off_hosted_events_match_source_start_oracle_without_orphan_o
                 crate::NoteChase::Off => PlaybackCommand::PlayFromWithNoteChase {
                     frame: 0,
                     note_chase: choice,
+                    fade: crate::PlaybackStartFade::Audition,
                 },
             };
             playback

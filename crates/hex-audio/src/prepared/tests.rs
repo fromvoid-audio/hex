@@ -1225,7 +1225,8 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
             queued.action,
             PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 17,
-                note_chase
+                note_chase,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
         assert_eq!(queued.expected_source, Some(source));
@@ -1338,7 +1339,8 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
         client.play_from_with_note_chase_source_with_ticket(2, note_chase, source),
         Err(PlaybackCommand::PlayFromWithNoteChase {
             frame: 2,
-            note_chase
+            note_chase,
+            fade: hex_engine::PlaybackStartFade::Audition
         }),
     );
     publication.close();

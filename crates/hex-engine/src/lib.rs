@@ -650,8 +650,8 @@ pub use midi_template::{
 pub use playback::{
     MAX_TIMED_TRANSPORT_COMMANDS, NoteChase, PlaybackAction, PlaybackActionError,
     PlaybackActionRejection, PlaybackCommand, PlaybackHandoffError, PlaybackHandoffRejection,
-    SessionCapability, SessionCapabilityStatus, TimedTransportCommand, TimedTransportError,
-    TransportFadeCompletion,
+    PlaybackStartFade, SessionCapability, SessionCapabilityStatus, TimedTransportCommand,
+    TimedTransportError, TransportFadeCompletion,
 };
 pub use prepared_revision::assembly::{AudioPreparedRevisionMetadata, AudioRevisionRootCapacity};
 pub use prepared_revision::foreign_programs::ForeignProgramFrontier;

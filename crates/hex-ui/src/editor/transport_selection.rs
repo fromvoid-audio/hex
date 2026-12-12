@@ -192,7 +192,12 @@ impl EditorView {
     }
 
     pub(super) fn defer_toggle_play(&mut self, frame: u64, target: TogglePlayTarget) {
-        self.defer_toggle_play_with_retries(frame, target, super::MAX_PLAY_START_BUSY_RETRIES);
+        self.defer_toggle_play_with_retries(
+            frame,
+            target,
+            super::MAX_PLAY_START_BUSY_RETRIES,
+            hex_engine::PlaybackStartFade::Audition,
+        );
     }
 
     pub(super) fn defer_toggle_play_with_retries(
@@ -200,21 +205,28 @@ impl EditorView {
         frame: u64,
         target: TogglePlayTarget,
         busy_retries_remaining: u8,
+        fade: hex_engine::PlaybackStartFade,
     ) {
         self.audio_pub.deferred_toggle_play = Some(DeferredTogglePlay {
             frame,
             generation: self.project_generation,
             target,
             busy_retries_remaining,
+            fade,
         });
         self.status = "applying audio update · playback starts when ready".into();
         user_errors::clear_stale_playback_unavailable_error(&mut self.error);
         self.wake_poll();
     }
 
-    pub(super) fn record_play_start_retry(&mut self, ticket: u64, frame: u64) {
+    pub(super) fn record_play_start_retry(
+        &mut self,
+        ticket: u64,
+        frame: u64,
+        fade: hex_engine::PlaybackStartFade,
+    ) {
         self.audio_pub
-            .record_play_start_retry(ticket, self.project_generation, frame);
+            .record_play_start_retry(ticket, self.project_generation, frame, fade);
     }
 
     pub(super) fn pause_from_play_toggle(&mut self) {

@@ -94,6 +94,7 @@ pub(super) fn start(revision: Arc<PreparedRevision>) -> Playback {
             PlaybackCommand::PlayFromWithNoteChase {
                 frame: 0,
                 note_chase: crate::NoteChase::Off,
+                fade: crate::PlaybackStartFade::Audition,
             },
         ))
         .unwrap();

@@ -22,6 +22,7 @@ impl Callback {
         let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let block = self.scheduled_transport();
         let result = self.render_inner(output, block);
+        self.smooth_audition_stop(output, result.is_ok());
         self.release_current_quantum_pins();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if result.is_ok()

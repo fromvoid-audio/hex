@@ -82,7 +82,8 @@ fn real_loader_keeps_latest_captured_start_and_never_admits_placeholder_on(
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 456,
-                note_chase: NoteChase::Off
+                note_chase: NoteChase::Off,
+                fade: hex_engine::PlaybackStartFade::Audition
             },)
         );
     });
@@ -336,7 +337,8 @@ fn plugin_space_uses_saved_off_after_real_load_and_callback(cx: &mut TestAppCont
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 256,
-                note_chase: NoteChase::Off
+                note_chase: NoteChase::Off,
+                fade: hex_engine::PlaybackStartFade::Audition
             }),
         )
     });
@@ -914,8 +916,9 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
         let submitted = editor.update(cx, |view, cx| {
             view.tick(cx);
             // The installed graph can start a stopped section directly.
-            if let Some(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }) =
-                view.test_probes.last_transport_command
+            if let Some(PlaybackCommand::PlayFromWithNoteChase {
+                frame, note_chase, ..
+            }) = view.test_probes.last_transport_command
             {
                 assert_eq!(frame, region.start());
                 assert_eq!(note_chase, NoteChase::Off);
@@ -1169,6 +1172,7 @@ fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 0,
                 note_chase: NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
     });
@@ -1219,6 +1223,7 @@ fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_
                 PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
                     frame: 48_000,
                     note_chase: NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::Audition
                 }),
                 None,
                 view.project_generation,
@@ -1315,6 +1320,7 @@ fn non_vst3_restart_after_pause_never_triggers_stopped_restore(cx: &mut TestAppC
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 24_000,
                 note_chase: NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
     });
@@ -1435,6 +1441,7 @@ fn vst3_pause_proactively_flushes_buffers_so_next_spacebar_play_starts_immediate
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 48_000,
                 note_chase: NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
     });

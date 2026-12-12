@@ -213,6 +213,7 @@ fn shared_analytic_receiver_handoff_pause_and_live_off_allocate_and_free_nothing
             PlaybackCommand::PlayFromWithNoteChase {
                 frame: 0,
                 note_chase,
+                fade: hex_engine::PlaybackStartFade::Audition,
             },
         )?;
     }

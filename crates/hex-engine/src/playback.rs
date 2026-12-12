@@ -34,7 +34,7 @@ pub use types::{
     BrowserAuditionTiming, HostedInstrumentMove, HostedMoveRequest, HostedTrackEffectMove,
     HostedTrackEffectReorder, NoteChase, PlaybackAction, PlaybackActionError,
     PlaybackActionRejection, PlaybackCommand, PlaybackHandoffError, PlaybackHandoffRejection,
-    SessionCapability, SessionCapabilityStatus, StreamQuantumProjectionError,
+    PlaybackStartFade, SessionCapability, SessionCapabilityStatus, StreamQuantumProjectionError,
 };
 
 /// Exclusive playback engine owner for [`Playback`].

@@ -1030,10 +1030,10 @@ fn seek_pause_stop_case(grouped: bool) {
         std::thread::yield_now();
     }
     // PlayFrom settled the in-flight Pause fade before starting at 4096, so
-    // the first 8 target frames ramp in linearly from silence over F = 128.
+    // the first 8 target frames ramp in linearly from silence over 48 frames.
     let target_base = if grouped { 0.25 } else { 0.5 };
     let expected_ramp_in: [[f32; 2]; 8] = std::array::from_fn(|i| {
-        let gain = (i as u32 + 1) as f32 / 128.0;
+        let gain = (i + 1) as f32 * (1.0 / 48.0);
         [target_base * gain; 2]
     });
     assert_eq!(output, expected_ramp_in);
@@ -2624,12 +2624,12 @@ fn streamed_to_resident_and_resident_to_streamed_seeks_declick() {
 }
 
 #[test]
-fn streamed_stopped_play_from_nonzero_ramps_in_while_frame_zero_keeps_transient() {
+fn streamed_stopped_play_from_inside_audio_ramps_in_and_bridges_priority_stop() {
     let _serial = serial();
     if !hex_engine::audio_storage_constructor_layout_supported() {
         return;
     }
-    const F: f32 = 128.0;
+    const F: f32 = 48.0;
     let project = readiness::project_with_frames(12_288);
     let asset = project.assets().next().unwrap().id();
     let wav =
@@ -2731,51 +2731,64 @@ fn streamed_stopped_play_from_nonzero_ramps_in_while_frame_zero_keeps_transient(
         "stopped streamed PlayFrom(4096) step {step} exceeded 1/F"
     );
 
-    // 2. Stop immediately, then stopped PlayFrom(0) preserves frame 0's transient.
-    client.stop();
+    // 2. Stop resets the transport while the last PCM ramps out.
+    client.stop_with_declick();
     zero(allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|c, _| {
             c.begin_block();
             c.render(&mut chunk).unwrap();
         })
     }));
-    let from_zero = client
-        .command_with_ticket(PlaybackCommand::PlayFrom(0))
-        .unwrap();
-    let mut first_audio = None;
-    while first_audio.is_none() {
+    let mut stop_output = vec![[-1.0; 2]];
+    stop_output.extend_from_slice(&chunk);
+    assert!(max_adjacent_step(&stop_output) <= 1.0 / F + 1e-4);
+    assert_eq!(chunk[F as usize - 1], [0.0; 2]);
+    assert!(!client.status().unwrap().playing.load(Acquire));
+    assert_eq!(client.status().unwrap().position.load(Acquire), 0);
+
+    // Project and explicit section starts both keep their first sample.
+    for (command, expected) in [
+        (PlaybackCommand::PlayFrom(0), 1.0),
+        (
+            PlaybackCommand::PlayFromWithNoteChase {
+                frame: 4096,
+                note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::PreserveOnset,
+            },
+            -1.0,
+        ),
+    ] {
+        let start = client.command_with_ticket(command).unwrap();
+        let first = loop {
+            zero(allocation_counter::measure(|| {
+                data.owner_mut().unwrap().run(|c, _| {
+                    c.begin_block();
+                    c.render(&mut chunk).unwrap();
+                })
+            }));
+            if let Some(receipt) = reader.try_take() {
+                assert_eq!(
+                    receipt,
+                    ActionOutcomeReceipt {
+                        ticket: start,
+                        outcome: ActionOutcome::Applied,
+                    }
+                );
+                break chunk[0][0];
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert!((first - expected).abs() < 1e-3, "{command:?}: got {first}");
+
+        client.stop();
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
                 c.begin_block();
                 c.render(&mut chunk).unwrap();
             })
         }));
-        if let Some(receipt) = reader.try_take() {
-            assert_eq!(
-                receipt,
-                ActionOutcomeReceipt {
-                    ticket: from_zero,
-                    outcome: ActionOutcome::Applied,
-                }
-            );
-            first_audio = Some(chunk[0]);
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::yield_now();
     }
-    assert!(
-        (first_audio.unwrap()[0] - 1.0).abs() < 1e-3,
-        "stopped streamed PlayFrom(0) must keep its first transient, got {:?}",
-        first_audio
-    );
-
-    client.stop();
-    zero(allocation_counter::measure(|| {
-        data.owner_mut().unwrap().run(|c, _| {
-            c.begin_block();
-            c.render(&mut chunk).unwrap();
-        })
-    }));
     let mut backend = Some(());
     let mut dispose_pending = false;
     let mut disposed = false;

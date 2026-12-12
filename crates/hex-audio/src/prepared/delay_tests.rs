@@ -438,6 +438,7 @@ fn play_from_chases_vector_with_fresh_delay_without_callback_allocations() {
             hex_engine::NoteChase::Off => PlaybackCommand::PlayFromWithNoteChase {
                 frame: destination,
                 note_chase,
+                fade: hex_engine::PlaybackStartFade::Audition,
             },
         };
         control.command(command).unwrap();

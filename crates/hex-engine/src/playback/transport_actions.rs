@@ -18,10 +18,9 @@ impl Playback {
 
     /// Apply with the transport declick described in `transport_fade`: a
     /// Pause/Stop, Seek or PlayFrom while playing is admitted now and applied
-    /// after its fade, a Seek or PlayFrom then ramping in at its target; Play
-    /// from a paused, nonzero position or PlayFrom from a stopped, nonzero
-    /// position ramps in. Static refusals are reported here. A deferred action
-    /// that fails at its fade end falls back to Stop and is reported once by
+    /// after its fade, a Seek or PlayFrom then ramping in at its target.
+    /// Starting from rest ramps in briefly only inside Arrangement audio.
+    /// A deferred refusal falls back to Stop and is reported once by
     /// `take_transport_fade_failure`.
     pub fn try_apply_declicked_action(
         &mut self,
@@ -37,17 +36,75 @@ impl Playback {
         }
         let stopped = !self.playing();
         self.apply_now(action)?;
-        if stopped && self.playing() {
-            // Play or PlayFrom from frame zero keeps its first transient;
-            // starting or resuming at a nonzero position ramps in over F frames.
-            let frames = if transport_fade::starts_at_position(action) && self.position() != 0 {
-                transport_fade::fade_frames(self.sample_rate())
-            } else {
-                0
-            };
-            self.transport_fade.begin_in(frames);
+        if stopped
+            && self.playing()
+            && let Some(fade) = transport_fade::start_fade(action)
+        {
+            self.begin_arrangement_start(fade);
         }
         Ok(())
+    }
+
+    /// Apply the short start ramp after a stopped Arrangement transport starts,
+    /// including when a streamed start has waited for its pages to commit.
+    pub(crate) fn begin_arrangement_start(&mut self, fade: PlaybackStartFade) {
+        if fade == PlaybackStartFade::PreserveOnset {
+            self.transport_fade.begin_in(0);
+            return;
+        }
+        let position = self.position();
+        let starts_loop = self
+            .arrangement_loop_state()
+            .and_then(|state| state.active_region)
+            .is_some_and(|(start, _)| start == position);
+        let frames = if position != 0 && !starts_loop && self.cuts_arrangement_audio(position, true)
+        {
+            transport_fade::audition_frames(self.sample_rate())
+        } else {
+            0
+        };
+        self.transport_fade.begin_audition_in(frames);
+    }
+
+    /// Length of the output bridge for a priority Stop through Arrangement audio.
+    /// The host can smooth the last emitted PCM without running the stopped graph.
+    pub fn priority_stop_fade_frames(&self) -> u32 {
+        if self.playing() && self.cuts_arrangement_audio(self.position(), false) {
+            transport_fade::audition_frames(self.sample_rate())
+        } else {
+            0
+        }
+    }
+
+    fn cuts_arrangement_audio(&self, position: u64, preserve_onsets: bool) -> bool {
+        let mut interior = false;
+        for (index, track) in self.project.tracks().iter().enumerate() {
+            if !track.audio_content_enabled()
+                || track.mix().muted()
+                || self.session_route_status(index).is_some_and(|route| {
+                    !matches!(route.owner, crate::SessionPlaybackOwner::Arrangement)
+                })
+            {
+                continue;
+            }
+            let mut onset = false;
+            crate::clip_index::visit(
+                &track.clip_index,
+                &track.clips,
+                position,
+                position.saturating_add(1),
+                |clip| {
+                    if clip.active && position < clip.end {
+                        onset |= clip.start == position;
+                        interior |= clip.start < position;
+                    }
+                },
+            );
+            if preserve_onsets && onset {
+                return false;
+            }
+        }
+        interior
     }
 
     /// Apply a pending declicked Pause/Stop now, at the current frame, so
@@ -327,7 +384,9 @@ impl Playback {
                                 .play_from(frame)
                                 .map_err(PlaybackActionError::Session);
                         }
-                        PlaybackCommand::PlayFromWithNoteChase { frame, note_chase } => {
+                        PlaybackCommand::PlayFromWithNoteChase {
+                            frame, note_chase, ..
+                        } => {
                             return runtime
                                 .play_from_with_note_chase(frame, note_chase)
                                 .map_err(PlaybackActionError::Session);

@@ -15,6 +15,7 @@ pub struct Callback {
     pub(in crate::prepared) plugins: NativePluginBank,
     pub(in crate::prepared) capture: CaptureAndPreview,
     pub(in crate::prepared) transport: TransportAndDiagnostics,
+    pub(in crate::prepared) audition_stop: transport_fade::AuditionStop,
     #[cfg(test)]
     pub(in crate::prepared) test_hooks: CallbackTestHooks,
 }
@@ -170,6 +171,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             },
         },
         Callback {
+            audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
             plugins: NativePluginBank::new(
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

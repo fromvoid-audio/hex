@@ -613,6 +613,7 @@ struct DeferredTogglePlay {
     generation: u64,
     target: TogglePlayTarget,
     busy_retries_remaining: u8,
+    fade: hex_engine::PlaybackStartFade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -621,6 +622,7 @@ pub(in crate::editor) struct PendingPlayStartRetry {
     pub(in crate::editor) generation: u64,
     pub(in crate::editor) frame: u64,
     pub(in crate::editor) retries_remaining: u8,
+    pub(in crate::editor) fade: hex_engine::PlaybackStartFade,
 }
 
 #[derive(Clone, Copy)]

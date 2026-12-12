@@ -27,6 +27,7 @@ pub struct Status {
     pub(super) _pad_control: CacheLinePad,
     pub(super) diagnostics_flags: AtomicU32,
     pub(super) pending_stop_marker: AtomicU64,
+    pub(super) audition_stop_marker: AtomicU64,
     pub(super) admitted_ticket: AtomicU64,
     pub(crate) closing: AtomicBool,
     pub(super) publication_pending: admission::PublicationAdmission,
@@ -149,6 +150,15 @@ impl Default for Status {
 }
 
 impl Status {
+    /// Publish the optional audible bridge under the same queue prefix as
+    /// the priority Stop. The marker still uses the full ticket range.
+    pub(super) fn request_priority_stop(&self, ticket: u64, audition: bool) {
+        let marker = ticket.saturating_add(1);
+        self.audition_stop_marker
+            .store(if audition { marker } else { 0 }, Relaxed);
+        self.pending_stop_marker.store(marker, Release);
+    }
+
     /// Nominal rate of this native output's interface, captured at open.
     /// Headless endpoints do not have an interface.
     pub fn interface_sample_rate(&self) -> Option<u32> {
@@ -330,6 +340,7 @@ impl Status {
             keyboard_activation: Arc::default(),
             project_spectrum: Default::default(),
             pending_stop_marker: AtomicU64::new(0),
+            audition_stop_marker: AtomicU64::new(0),
             consumed_stop_generation: AtomicU64::new(0),
             admitted_ticket: AtomicU64::new(0),
             closing: AtomicBool::new(false),

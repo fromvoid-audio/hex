@@ -995,6 +995,7 @@ fn play_uses_applied_successor_while_both_section_receipts_wait(cx: &mut TestApp
                 hex_engine::playback::PlaybackCommand::PlayFromWithNoteChase {
                     frame: expected,
                     note_chase: hex_engine::NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::PreserveOnset
                 }
             )
         );

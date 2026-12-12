@@ -118,6 +118,11 @@ impl ClaimedAudioCandidateRuntime {
         self.current_playback()
             .map(Playback::device_insert_fade_frames)
     }
+    /// Output bridge length for a priority Stop on the installed graph.
+    pub fn priority_stop_fade_frames(&self) -> u32 {
+        self.current_playback()
+            .map_or(0, Playback::priority_stop_fade_frames)
+    }
     pub fn transport_fade_frames(&self) -> Option<u32> {
         self.current_playback().map(Playback::transport_fade_frames)
     }

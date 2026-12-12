@@ -441,6 +441,7 @@ impl AudioPublicationState {
         ticket: u64,
         generation: u64,
         frame: u64,
+        fade: hex_engine::PlaybackStartFade,
     ) {
         let retries_remaining = self
             .next_play_start_retries
@@ -451,6 +452,7 @@ impl AudioPublicationState {
             generation,
             frame,
             retries_remaining,
+            fade,
         });
     }
 }
