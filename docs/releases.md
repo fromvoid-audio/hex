@@ -24,8 +24,10 @@ that two commits represent the same change. Reverts remain distinct inputs.
 On the first run, existing validated notes provide the baseline. For a repository
 without those notes, specify `--base FULL_SHA`; no historical release is guessed.
 The recoverable ledger discovers actual first-parent changes, including missed
-collection events. Notes are prepared through the configured Codex CLI; there is
-no API-billed fallback. Ordinary merges and app startup never invoke generation.
+collection events. Release notes and manuals use GPT-6.3 Astra at medium
+reasoning effort. Both generators prefer the Codex CLI bundled with ChatGPT
+on macOS and otherwise use `codex` on `PATH`. There is no API-billed fallback.
+Ordinary merges and app startup never invoke generation.
 Inference timeouts receive at most two automatic retries, with completed records
 and failed-attempt diagnostics preserved. Invalid output and other failures stop
 without retry. `--generation-timeout` sets the per-input deadline (1–600 seconds).
@@ -56,11 +58,11 @@ python3 scripts/manual.py verify --output artifacts/manual-preview
 
 For `ship` releases configured in `release.toml`, the `[docs]` stage is
 mandatory (and cannot be bypassed with `--skip-tests`). Before checks, version
-bumping, and packaging, `ship` runs `scripts/sync-manual.py update` with GPT
-via Codex CLI (`gpt-6.1-sol`) to keep `docs/manual/manual.md`, including versioned `what's new`
-entries, standout features, and `[early / underdeveloped]` notices, synchronized
-with `HEAD`, then runs `scripts/sync-changelog.py update` to synchronize the
-embedded in-app changelog (`changelog/generated.json`) from `docs/manual/manual.md`.
+bumping, and packaging, `ship` runs `scripts/sync-manual.py update` to sync
+`docs/manual/manual.md` with `HEAD`. This includes versioned `what's new` entries,
+standout features, and `[early / underdeveloped]` notices. Next it runs
+`scripts/sync-changelog.py update` to generate the embedded in-app changelog
+(`changelog/generated.json`) from the manual.
 It verifies both via `scripts/sync-manual.py verify`, `scripts/sync-changelog.py verify`,
 and `scripts/changelog.py validate --if-present`, renders offline HTML and PDF
 manuals into `target/ship-manual` for sealing into `hex.app` and uploading

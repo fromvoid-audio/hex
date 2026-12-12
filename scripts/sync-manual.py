@@ -17,6 +17,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from changelog import codex_command, codex_executable  # noqa: E402
 from sync_manual_content import (  # noqa: E402, F401
     CODE_SPAN_RE,
     FORBIDDEN_DAW_BRAND_RE,
@@ -63,9 +64,9 @@ def detect_provider(requested: str, ai_cmd: str | None) -> tuple[str, str]:
         choice = "codex"
     if choice not in ("codex", "claude"):
         raise SyncError(f"unsupported manual provider: {choice}")
-    binary = shutil.which(choice)
+    binary = codex_executable() if choice == "codex" else shutil.which(choice)
     if not binary:
-        raise SyncError(f"manual generation requires {choice} on PATH")
+        raise SyncError(f"manual generation requires {choice}")
     return (choice, binary)
 
 
@@ -88,22 +89,7 @@ def invoke_ai(
         prompt_path.write_text(prompt_text, encoding="utf-8")
 
         if provider == "codex":
-            cmd = [
-                executable,
-                "exec",
-                "--ephemeral",
-                "--sandbox",
-                "read-only",
-                "--skip-git-repo-check",
-                "--output-schema",
-                str(schema_path),
-                "--output-last-message",
-                str(result_path),
-                "--json",
-                "-",
-            ]
-            if model:
-                cmd.extend(["-m", model])
+            cmd = codex_command(executable, schema_path, result_path, model)
             proc = subprocess.run(
                 cmd,
                 input=prompt_text,
@@ -429,7 +415,9 @@ def run_status(root: Path) -> dict:
     head_sha = resolve_head(root, None)
     state = load_state(root)
     synced = state is not None and state.get("last_synced_commit") == head_sha
-    available_providers = [name for name in ("codex", "claude") if shutil.which(name)]
+    available_providers = ["codex"] if codex_executable() else []
+    if shutil.which("claude"):
+        available_providers.append("claude")
     pending_commits = 0
     if state and isinstance(state.get("last_synced_commit"), str):
         base = state["last_synced_commit"]
