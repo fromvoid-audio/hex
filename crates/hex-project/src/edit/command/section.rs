@@ -10,6 +10,12 @@ pub enum SectionCommand {
         start: crate::BeatTime,
         end: crate::BeatTime,
     },
+    /// Copy the scene and all its clips independently to the Arrangement.
+    CopyConsoleSceneToArrangement {
+        scene: crate::SceneId,
+        start: crate::BeatTime,
+        color: crate::ElementColor,
+    },
     /// Place a linked Arrangement section referencing a canonical Console scene.
     PlaceLinkedScene {
         scene: crate::SceneId,

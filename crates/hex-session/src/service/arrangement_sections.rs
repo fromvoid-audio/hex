@@ -11,6 +11,7 @@ pub(super) fn is_command(command: &Command) -> bool {
         command.as_section(),
         Some(
             SectionCommand::AddArrangementSection { .. }
+                | SectionCommand::CopyConsoleSceneToArrangement { .. }
                 | SectionCommand::PlaceLinkedScene { .. }
                 | SectionCommand::UnlinkSectionScene(_)
                 | SectionCommand::SetArrangementSectionRange { .. }

@@ -14,7 +14,6 @@ pub(in crate::editor) struct ConsoleSceneDrag {
     pub(in crate::editor) revision: u64,
     pub(in crate::editor) scene: SceneId,
     pub(in crate::editor) name: String,
-    pub(in crate::editor) duration: BeatTime,
     pub(in crate::editor) color: ElementColor,
 }
 
@@ -113,25 +112,10 @@ impl EditorView {
         let Some(start) = self.section_pointer(x, y, free) else {
             return Err("drop onto the arrangement main track to place scene");
         };
-        let end = BeatTime::from_raw(
-            start
-                .raw()
-                .checked_add(drag.duration.raw())
-                .ok_or("scene placement exceeds timeline range")?,
-        );
-        if start >= end {
-            return Err("scene duration must be positive");
-        }
-        state
+        let end = state
             .project
-            .tempo_map()
-            .beat_to_frame(start)
-            .map_err(|_| "scene start exceeds timeline range")?;
-        state
-            .project
-            .tempo_map()
-            .beat_to_frame(end)
-            .map_err(|_| "scene end exceeds timeline range")?;
+            .console_scene_copy_end(drag.scene, start)
+            .map_err(|error| error.0)?;
         if state.project.arrangement_sections().len() >= hex_project::MAX_ARRANGEMENT_SECTIONS {
             return Err("arrangement scene limit reached");
         }
@@ -239,10 +223,9 @@ impl EditorView {
             return false;
         };
         self.error = None;
-        let command = Command::from(hex_project::SectionCommand::PlaceLinkedScene {
+        let command = Command::from(hex_project::SectionCommand::CopyConsoleSceneToArrangement {
             scene: drag.scene,
             start,
-            end,
             color: drag.color,
         });
         self.submit_section(command, display, drag.project_generation, drag.revision);

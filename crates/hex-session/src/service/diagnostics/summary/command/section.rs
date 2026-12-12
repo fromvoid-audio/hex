@@ -22,6 +22,9 @@ pub(super) fn section_command(value: &SectionCommand) -> Description {
         } => {
             describe!("add_arrangement_section"; ["name_redacted_bytes" => name.len(), "start_beats_q32" => start.raw(), "end_beats_q32" => end.raw()]; omitted="color")
         }
+        SectionCommand::CopyConsoleSceneToArrangement { scene, start, .. } => {
+            describe!("copy_console_scene_to_arrangement"; ["scene" => scene.value(), "start" => start.raw()]; omitted="color")
+        }
         SectionCommand::PlaceLinkedScene {
             scene, start, end, ..
         } => {

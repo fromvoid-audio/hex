@@ -624,6 +624,18 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             SectionCommand::SplitArrangementSection { section: b, at: ba },
         ) => (a, aa) == (b, ba),
         (
+            SectionCommand::CopyConsoleSceneToArrangement {
+                scene: a,
+                start: as_,
+                color: ac,
+            },
+            SectionCommand::CopyConsoleSceneToArrangement {
+                scene: b,
+                start: bs,
+                color: bc,
+            },
+        ) => (a, as_, ac) == (b, bs, bc),
+        (
             SectionCommand::PlaceLinkedScene {
                 scene: a,
                 start: as_,

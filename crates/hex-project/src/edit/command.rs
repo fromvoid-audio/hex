@@ -397,6 +397,7 @@ impl Command {
                     | SectionCommand::DeleteArrangementTime { .. }
                     | SectionCommand::DuplicateArrangementSection(_)
                     | SectionCommand::DuplicateArrangementTime { .. }
+                    | SectionCommand::CopyConsoleSceneToArrangement { .. }
                     | SectionCommand::InsertArrangementTime { .. }
                     | SectionCommand::DuplicateArrangementSectionAt { .. }
                     | SectionCommand::AppendArrangementSectionCopy { .. }
