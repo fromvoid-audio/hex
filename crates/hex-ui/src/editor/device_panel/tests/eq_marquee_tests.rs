@@ -371,7 +371,7 @@ fn eq_curve_hover_preview_and_plain_grab_creates_node_without_command(cx: &mut T
 }
 
 #[gpui::test]
-fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut TestAppContext) {
+fn eq_group_drag_and_node_scroll_survive_mismatched_and_nested_events(cx: &mut TestAppContext) {
     let (handle, editor, _root, device, before) = three_nodes(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let plain = Modifiers::default();
@@ -448,7 +448,7 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
         );
     });
 
-    // 2. Create a LowCut node at the left edge and verify nested Begin does not wipe active slope_scroll.
+    // 2. Create a LowCut node at the left edge and verify nested Begin does not wipe active node_scroll.
     let low_cut_pt = plot(&mut visual, device, 0.04, 0.5);
     eq_double_click(&mut visual, low_cut_pt);
     pump_until(&editor, cx, |view| {
@@ -471,6 +471,7 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
             phase: hex_widgets::ResponseGraphScrollPhase::Begin,
             gesture_id: 1,
             node_id: cut.id.value(),
+            shift: true,
             steps: 0,
         };
         eq_panel::gestures::scroll_event_core(view, device, generation, begin);
@@ -478,12 +479,13 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
             view.device_panel
                 .eq_panels
                 .get(&device)
-                .is_some_and(|p| p.slope_scroll.is_some())
+                .is_some_and(|p| p.node_scroll.is_some())
         );
         let nested = hex_widgets::ResponseGraphScrollEvent {
             phase: hex_widgets::ResponseGraphScrollPhase::Begin,
             gesture_id: 2,
             node_id: cut.id.value(),
+            shift: true,
             steps: 0,
         };
         eq_panel::gestures::scroll_event_core(view, device, generation, nested);
@@ -491,13 +493,14 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
             view.device_panel
                 .eq_panels
                 .get(&device)
-                .is_some_and(|p| p.slope_scroll.is_some_and(|s| s.stream == 1)),
-            "nested Begin must not wipe active slope_scroll"
+                .is_some_and(|p| p.node_scroll.is_some_and(|s| s.stream == 1)),
+            "nested Begin must not wipe active node_scroll"
         );
         let commit = hex_widgets::ResponseGraphScrollEvent {
             phase: hex_widgets::ResponseGraphScrollPhase::Commit,
             gesture_id: 1,
             node_id: cut.id.value(),
+            shift: true,
             steps: 1,
         };
         eq_panel::gestures::scroll_event_core(view, device, generation, commit);
@@ -509,7 +512,7 @@ fn eq_group_drag_and_slope_scroll_survive_mismatched_and_nested_events(cx: &mut 
             view.device_panel
                 .eq_panels
                 .get(&device)
-                .is_some_and(|p| p.slope_scroll.is_none())
+                .is_some_and(|p| p.node_scroll.is_none())
         );
     });
 }

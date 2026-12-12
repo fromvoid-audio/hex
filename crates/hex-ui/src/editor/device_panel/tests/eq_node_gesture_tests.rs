@@ -94,6 +94,12 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
     });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+    // Mirror the worker's initial scene before predicting track and device IDs.
+    model
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "scene 1".into(),
+        }))
+        .unwrap();
     let Created::Track(track) = model.execute(insert.clone()).unwrap() else {
         panic!("expected an audio track");
     };
@@ -407,6 +413,7 @@ fn wheel(
         position,
         delta,
         touch_phase: phase,
+        modifiers: Modifiers::shift(),
         direction_inverted_from_device: inverted,
         ..Default::default()
     });
@@ -561,9 +568,60 @@ fn eq_cut_wheel_escape_restores_and_mouse_wheel_quiet_commits_without_end_event(
 }
 
 #[gpui::test]
-fn eq_wheel_over_bell_blank_or_modified_input_never_invents_a_shape_or_edit(
-    cx: &mut TestAppContext,
-) {
+fn eq_wheel_changes_only_bell_q(cx: &mut TestAppContext) {
+    check_q_wheel(cx, 0.5, false);
+}
+
+#[gpui::test]
+fn eq_shift_switches_from_q_to_a_separate_cut_edit(cx: &mut TestAppContext) {
+    check_q_wheel(cx, 0.02, true);
+}
+
+fn check_q_wheel(cx: &mut TestAppContext, x: f32, switch_to_slope: bool) {
+    let (handle, editor, _root, device) = node_window(cx, x);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let before = editor.read_with(cx, |view, _| read(view, device));
+    let position = plot(&mut visual, device, x, 0.5);
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(point(0.0, 1.0)),
+        touch_phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    if switch_to_slope {
+        // macOS may report Shift-wheel on the horizontal axis.
+        wheel(
+            &mut visual,
+            position,
+            gpui::ScrollDelta::Lines(point(1.0, 0.0)),
+            gpui::TouchPhase::Moved,
+            false,
+        );
+    }
+    end_wheel(&mut visual, position);
+    pump_until(&editor, cx, settled);
+    let after = editor.read_with(cx, |view, _| read(view, device));
+    let mut expected = before.clone();
+    assert!(after.nodes[0].q > before.nodes[0].q);
+    expected.nodes[0].q = after.nodes[0].q;
+    if switch_to_slope {
+        expected.nodes[0].slope = 1;
+        assert_eq!(after, expected);
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, settled);
+        expected.nodes[0].slope = 0;
+    }
+    assert_eq!(editor.read_with(cx, |view, _| read(view, device)), expected);
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) == before
+    });
+}
+
+#[gpui::test]
+fn eq_shift_wheel_over_bell_or_blank_does_not_edit(cx: &mut TestAppContext) {
     let (handle, editor, _root, device) = node_window(cx, 0.5);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -675,6 +733,7 @@ fn eq_cut_wheel_preserves_modified_input_and_active_numeric_text_focus(cx: &mut 
         },
         Modifiers {
             shift: true,
+            alt: true,
             ..Default::default()
         },
     ] {
@@ -921,13 +980,12 @@ fn eq_review_horizontal_cut_wheel_bubbles_while_fractional_vertical_still_coales
     let position = plot(&mut visual, device, 0.02, 0.5);
     let before = editor.read_with(cx, |view, _| read(view, device));
     let offset = editor.read_with(cx, |view, _| view.device_panel.chain_window.scroll.offset());
-    wheel(
-        &mut visual,
+    visual.simulate_event(gpui::ScrollWheelEvent {
         position,
-        gpui::ScrollDelta::Pixels(point(px(-24.0), px(0.0))),
-        gpui::TouchPhase::Moved,
-        false,
-    );
+        delta: gpui::ScrollDelta::Pixels(point(px(-24.0), px(0.0))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
     let moved = editor.read_with(cx, |view, _| view.device_panel.chain_window.scroll.offset());
     assert_ne!(
         moved, offset,

@@ -382,13 +382,76 @@ pub(in crate::editor::device_panel) fn group_event(
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::editor::device_panel) struct SlopeScroll {
+pub(in crate::editor::device_panel) struct NodeScroll {
     pub(super) key: GestureKey,
     pub(in crate::editor::device_panel) stream: u64,
-    pub(super) node: NodeId,
     pub(super) parameter: ParameterId,
-    pub(super) value: u32,
-    pub(super) last_steps: i32,
+    pub(super) motion: WheelMotion,
+    initial: Node,
+}
+
+/// A bounded sequence of clamped translations. Moving both endpoints keeps
+/// reversals after saturation even when the initial value awaits a worker ACK.
+#[derive(Clone, Copy)]
+pub(super) struct WheelMotion {
+    pub(super) shift: bool,
+    pub(super) steps: i32,
+    low: i32,
+    high: i32,
+}
+
+impl WheelMotion {
+    // One tick moves one percent of the logarithmic Q axis.
+    const Q_STEPS: i32 = 100;
+
+    fn limit(shift: bool) -> i32 {
+        if shift { 3 } else { Self::Q_STEPS }
+    }
+
+    pub(super) fn new(shift: bool) -> Self {
+        Self {
+            shift,
+            steps: 0,
+            low: 0,
+            high: Self::limit(shift),
+        }
+    }
+
+    pub(super) fn update(&mut self, steps: i32) {
+        let delta = steps.saturating_sub(self.steps);
+        let limit = Self::limit(self.shift);
+        self.low = self.low.saturating_add(delta).clamp(0, limit);
+        self.high = self.high.saturating_add(delta).clamp(0, limit);
+        self.steps = steps;
+    }
+
+    fn value(self, initial: Node) -> ParameterValue {
+        let WheelMotion {
+            shift,
+            steps,
+            low,
+            high,
+        } = self;
+        if shift {
+            ParameterValue::Choice(
+                slope::advance(u32::from(initial.slope), steps).clamp(low as u32, high as u32),
+            )
+        } else {
+            let axis = |n: i32| n as f32 / WheelMotion::Q_STEPS as f32;
+            let q = group_move::relative_q(initial.q, axis(steps));
+            ParameterValue::Float(q.clamp(q_from_y(axis(low)), q_from_y(axis(high))))
+        }
+    }
+}
+
+impl NodeScroll {
+    pub(super) fn value(&self) -> ParameterValue {
+        self.motion.value(self.initial)
+    }
+}
+
+fn supports_slope(node: &Node) -> bool {
+    matches!(node.kind, eq::NodeKind::LowCut | eq::NodeKind::HighCut)
 }
 
 pub(super) fn scroll_nodes(
@@ -396,21 +459,23 @@ pub(super) fn scroll_nodes(
     device: DeviceId,
     state: &EqState,
     cx: &App,
-) -> Vec<u32> {
+) -> (Vec<u32>, Vec<u32>) {
     let Some(panel) = view.device_panel.eq_panels.get(&device) else {
-        return Vec::new();
+        return Default::default();
     };
     let editing = view.device_panel.controls.values().any(|control| matches!(control,
         ParameterControl::Float {entity,..} if entity.read(cx).is_editing() || entity.read(cx).is_interacting()));
     if editing || panel.creation.is_some() {
-        return Vec::new();
+        return Default::default();
     }
-    state
+    let all = state.nodes.iter().map(|node| node.id.value()).collect();
+    let cuts = state
         .nodes
         .iter()
-        .filter(|node| matches!(node.kind, eq::NodeKind::LowCut | eq::NodeKind::HighCut))
+        .filter(|node| supports_slope(node))
         .map(|node| node.id.value())
-        .collect()
+        .collect();
+    (all, cuts)
 }
 
 pub(super) fn scroll_event(
@@ -426,7 +491,10 @@ pub(super) fn scroll_event(
     if event.phase == hex_widgets::ResponseGraphScrollPhase::Begin
         && !current(view, device)
             .and_then(|s| EqState::decode(&s).ok())
-            .is_some_and(|state| scroll_nodes(view, device, &state, cx).contains(&event.node_id))
+            .is_some_and(|state| {
+                let (all, cuts) = scroll_nodes(view, device, &state, cx);
+                if event.shift { cuts } else { all }.contains(&event.node_id)
+            })
     {
         return;
     }
@@ -447,18 +515,18 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
         return;
     }
     if event.phase == Phase::Begin {
-        // Never wipe an active, non-terminal slope scroll on a nested Begin.
+        // Never wipe an active, non-terminal node scroll on a nested Begin.
         if let Some(active) = view
             .device_panel
             .eq_panels
             .get(&device)
-            .and_then(|panel| panel.slope_scroll)
+            .and_then(|panel| panel.node_scroll)
             && live_gesture_matches(view, active.key)
         {
             return;
         }
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.slope_scroll = None;
+            panel.node_scroll = None;
         }
         let Some(expected) = current(view, device) else {
             return;
@@ -470,12 +538,14 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
             return;
         };
         let Ok(node) = state.node(id) else { return };
-        if !matches!(node.kind, eq::NodeKind::LowCut | eq::NodeKind::HighCut)
-            || !view
-                .device_panel
-                .eq_panels
-                .get(&device)
-                .is_some_and(|panel| panel.authored_state == expected)
+        if event.shift && !supports_slope(node) {
+            return;
+        }
+        if !view
+            .device_panel
+            .eq_panels
+            .get(&device)
+            .is_some_and(|panel| panel.authored_state == expected)
             || view.worker_requests_pending != 0
             || !view.pending_requests.is_empty()
             || !view.device_panel.gesture_barriers.is_empty()
@@ -484,30 +554,35 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
             view.device_panel.message = Some("wait for the current device edit, then retry".into());
             return;
         }
-        let Ok(parameter) = id.parameter(NodeParameter::Slope) else {
+        let (field, value) = if event.shift {
+            (
+                NodeParameter::Slope,
+                ParameterValue::Choice(u32::from(node.slope)),
+            )
+        } else {
+            (NodeParameter::Q, ParameterValue::Float(node.q))
+        };
+        let Ok(parameter) = id.parameter(field) else {
             return;
         };
-        let value = u32::from(node.slope);
-        if let Err(error) = view.begin_device_gesture(
-            GestureTarget::DeviceParameter { device, parameter },
-            ParameterValue::Choice(value),
-        ) {
+        if let Err(error) =
+            view.begin_device_gesture(GestureTarget::DeviceParameter { device, parameter }, value)
+        {
             view.device_panel.message = Some(error.into());
             return;
         }
         let Some(snapshot) = view.device_panel.gesture.snapshot() else {
             return;
         };
-        let scroll = SlopeScroll {
+        let scroll = NodeScroll {
             key: snapshot.key,
             stream: event.gesture_id,
-            node: id,
             parameter,
-            value,
-            last_steps: 0,
+            initial: *node,
+            motion: WheelMotion::new(event.shift),
         };
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.slope_scroll = Some(scroll);
+            panel.node_scroll = Some(scroll);
             panel.selected = Some(id);
         }
         return;
@@ -516,7 +591,7 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
         .device_panel
         .eq_panels
         .get(&device)
-        .and_then(|panel| panel.slope_scroll)
+        .and_then(|panel| panel.node_scroll)
     else {
         return;
     };
@@ -526,7 +601,11 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
             && matches!(snapshot.target, GestureTarget::DeviceParameter { device: d, parameter: p }
                 if d == device && p == scroll.parameter)
     });
-    if scroll.node.value() != event.node_id || scroll.stream != event.gesture_id || !owns_key {
+    if scroll.initial.id.value() != event.node_id
+        || scroll.stream != event.gesture_id
+        || scroll.motion.shift != event.shift
+        || !owns_key
+    {
         return;
     }
     if event.phase == Phase::Cancel {
@@ -536,7 +615,7 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
             parameter: scroll.parameter,
         });
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.slope_scroll = None;
+            panel.node_scroll = None;
         }
         return;
     }
@@ -544,24 +623,22 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
         .and_then(|state| EqState::decode(&state).ok())
         .is_some_and(|state| {
             state
-                .node(scroll.node)
-                .is_ok_and(|node| matches!(node.kind, eq::NodeKind::LowCut | eq::NodeKind::HighCut))
+                .node(scroll.initial.id)
+                .is_ok_and(|node| !event.shift || supports_slope(node))
         })
     {
         return;
     }
-    let delta = event.steps.saturating_sub(scroll.last_steps);
-    scroll.value = slope::advance(scroll.value, delta);
-    scroll.last_steps = event.steps;
-    let value = ParameterValue::Choice(scroll.value);
+    scroll.motion.update(event.steps);
+    let value = scroll.value();
     let result = if event.phase == Phase::Commit {
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.slope_scroll = None;
+            panel.node_scroll = None;
         }
         view.finish_device_gesture(value)
     } else {
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.slope_scroll = Some(scroll);
+            panel.node_scroll = Some(scroll);
         }
         view.change_device_gesture(value)
     };
@@ -584,6 +661,21 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
+    #[test]
+    fn q_wheel_reverses_immediately_at_both_limits() {
+        let node = Node::new(NodeId::new(1).unwrap(), 1_000.0, 0.0, 0).unwrap();
+        let mut motion = WheelMotion::new(false);
+        for (steps, expected) in [
+            (150, 18.0),
+            (149, q_from_y(0.99)),
+            (-150, 0.1),
+            (-149, q_from_y(0.01)),
+        ] {
+            motion.update(steps);
+            assert_eq!(motion.value(node), ParameterValue::Float(expected));
+        }
+    }
+
     #[test]
     fn grouped_node_limit_matches_the_host_snapshot_capacity() {
         assert_eq!(

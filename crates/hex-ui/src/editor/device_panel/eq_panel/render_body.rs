@@ -129,7 +129,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 focus_subscription: None,
                 graph_focus_subscription: None,
                 pair_drag: None,
-                slope_scroll: None,
+                node_scroll: None,
                 scroll_queue: Default::default(),
                 scroll_blur_subscription: None,
                 bank: 0,
@@ -161,7 +161,7 @@ pub(in crate::editor::device_panel) fn render_body(
             .as_ref()
             .is_none_or(|creation| creation.terminal.is_some())
             && panel.pair_drag.is_none()
-            && panel.slope_scroll.is_none()
+            && panel.node_scroll.is_none()
         {
             panel.entity.update(cx, |graph, cx| graph.cancel(cx));
         }
@@ -207,7 +207,7 @@ pub(in crate::editor::device_panel) fn render_body(
             owner,
         },
     );
-    let scroll_nodes = gestures::scroll_nodes(view, device, &displayed, cx);
+    let (scroll_nodes, slope_nodes) = gestures::scroll_nodes(view, device, &displayed, cx);
     let relative_command_y_nodes = displayed
         .nodes
         .iter()
@@ -230,7 +230,7 @@ pub(in crate::editor::device_panel) fn render_body(
             );
             let _ = graph.set_axes(Some(axes::frequency_axes(sample_rate)), cx);
             let _ = graph.set_analyzer_style(theme::device_analyzer_style(active_theme), cx);
-            let _ = graph.set_scroll_nodes(scroll_nodes, cx);
+            let _ = graph.set_scroll_nodes(scroll_nodes, slope_nodes, cx);
             let _ = graph.set_relative_command_y_nodes(relative_command_y_nodes, cx);
             let _ = graph.set_model_with_node_policies(
                 model,

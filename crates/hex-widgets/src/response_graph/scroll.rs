@@ -15,6 +15,8 @@ pub enum ResponseGraphScrollPhase {
 pub struct ResponseGraphScrollEvent {
     pub phase: ResponseGraphScrollPhase,
     pub node_id: u32,
+    /// Fixed for the stream. Changing Shift starts a separate gesture.
+    pub shift: bool,
     /// Monotonic stream identity within this graph entity.
     pub gesture_id: u64,
     /// Accumulated whole steps since Begin, not an event-local delta.
@@ -24,6 +26,7 @@ pub struct ResponseGraphScrollEvent {
 #[derive(Default)]
 pub(super) struct State {
     eligible: Vec<u32>,
+    shifted: Vec<u32>,
     next_token: u64,
     gesture: Option<Gesture>,
     quiet: Option<Task<()>>,
@@ -34,37 +37,45 @@ pub(super) struct State {
 struct Gesture {
     token: u64,
     node_id: u32,
+    shift: bool,
     remainder: f32,
     steps: i32,
     begun: bool,
 }
 
 impl State {
+    fn accepts(&self, id: u32, shift: bool) -> bool {
+        if shift { &self.shifted } else { &self.eligible }.contains(&id)
+    }
+
     pub(super) fn active(&self) -> bool {
         self.gesture.is_some()
     }
 }
 
 impl ResponseGraph {
-    /// Defaults empty. Only these existing model nodes consume bare wheel input.
+    /// Opt existing nodes into bare and Shift-wheel input independently.
     pub fn set_scroll_nodes(
         &mut self,
-        mut nodes: Vec<u32>,
+        nodes: Vec<u32>,
+        shifted: Vec<u32>,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        if nodes.len() > MAX_NODES || nodes.contains(&0) {
+        if [&nodes, &shifted]
+            .iter()
+            .any(|ids| ids.len() > MAX_NODES || ids.contains(&0))
+        {
             return Err("invalid scroll nodes");
         }
-        nodes.sort_unstable();
-        nodes.dedup();
+        self.scroll.eligible = nodes;
+        self.scroll.shifted = shifted;
         if self
             .scroll
             .gesture
-            .is_some_and(|gesture| !nodes.contains(&gesture.node_id))
+            .is_some_and(|gesture| !self.scroll.accepts(gesture.node_id, gesture.shift))
         {
             self.finish_scroll(true, cx);
         }
-        self.scroll.eligible = nodes;
         Ok(())
     }
 
@@ -102,6 +113,7 @@ impl ResponseGraph {
                     ResponseGraphScrollPhase::Commit
                 },
                 node_id: gesture.node_id,
+                shift: gesture.shift,
                 gesture_id: gesture.token,
                 steps: gesture.steps,
             });
@@ -156,7 +168,6 @@ impl ResponseGraph {
             || event.modifiers.alt
             || event.modifiers.platform
             || event.modifiers.control
-            || event.modifiers.shift
         {
             return;
         }
@@ -181,7 +192,8 @@ impl ResponseGraph {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id);
         let Some(node_id) = node else { return };
-        if !self.scroll.eligible.contains(&node_id)
+        let shift = event.modifiers.shift;
+        if !self.scroll.accepts(node_id, shift)
             || !self
                 .node_policy(node_id)
                 .is_none_or(|policy| policy.selectable && policy.editable)
@@ -191,10 +203,18 @@ impl ResponseGraph {
         }
         // This is a parameter wheel, not content scrolling. Undo the platform's
         // preference inversion exactly once so physical up means increasing.
-        let units = event.physical_wheel_ticks().map_or_else(
-            || f32::from(event.physical_delta().pixel_delta(px(24.0)).y) / 24.0,
-            |ticks| ticks.y,
-        );
+        // Some platforms transpose Shift-wheel to the horizontal axis.
+        let delta = event.physical_wheel_ticks().unwrap_or_else(|| {
+            event
+                .physical_delta()
+                .pixel_delta(px(24.0))
+                .map(|d| f32::from(d) / 24.0)
+        });
+        let units = if shift && delta.y == 0.0 {
+            delta.x
+        } else {
+            delta.y
+        };
         if !units.is_finite() {
             return;
         }
@@ -205,7 +225,7 @@ impl ResponseGraph {
             self.scroll.quiet = None;
         }
         if units == 0.0 {
-            // A horizontal-only wheel belongs to the outer content scroller.
+            // An unmodified horizontal-only wheel belongs to the outer content scroller.
             // Keep nonzero fractional vertical intent for deliberate coalescing.
             return;
         }
@@ -220,7 +240,7 @@ impl ResponseGraph {
         if self
             .scroll
             .gesture
-            .is_some_and(|gesture| gesture.node_id != node_id)
+            .is_some_and(|gesture| gesture.node_id != node_id || gesture.shift != shift)
         {
             self.finish_scroll(false, cx);
         }
@@ -235,6 +255,7 @@ impl ResponseGraph {
             Gesture {
                 token,
                 node_id,
+                shift,
                 remainder: 0.0,
                 steps: 0,
                 begun: false,
@@ -249,6 +270,7 @@ impl ResponseGraph {
                 cx.emit(ResponseGraphScrollEvent {
                     phase: ResponseGraphScrollPhase::Begin,
                     node_id,
+                    shift: gesture.shift,
                     gesture_id: gesture.token,
                     steps: 0,
                 });
@@ -260,6 +282,7 @@ impl ResponseGraph {
             cx.emit(ResponseGraphScrollEvent {
                 phase: ResponseGraphScrollPhase::Change,
                 node_id,
+                shift: gesture.shift,
                 gesture_id: gesture.token,
                 steps: gesture.steps,
             });

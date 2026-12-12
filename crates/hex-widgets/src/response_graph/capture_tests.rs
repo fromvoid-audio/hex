@@ -66,7 +66,7 @@ fn fixture(cx: &mut TestAppContext, creation: bool) -> Fixture {
                     selected: true,
                 }];
                 g.set_model(model, crate::tests::STYLE, cx).unwrap();
-                g.set_scroll_nodes(vec![1], cx).unwrap();
+                g.set_scroll_nodes(vec![1], vec![], cx).unwrap();
             }
             g
         }),
@@ -414,7 +414,7 @@ fn release_pointer_capture_clears_drag_marquee_and_scroll_without_cancel(cx: &mu
     });
     graph.update(cx, |g, cx| {
         g.set_blank_marquee_enabled(true, cx);
-        g.set_scroll_nodes(vec![1], cx).unwrap();
+        g.set_scroll_nodes(vec![1], vec![], cx).unwrap();
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(440.), px(150.)));

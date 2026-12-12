@@ -383,7 +383,7 @@ fn invalid_paths_are_omitted_and_wheel_capture_cannot_reveal_a_hint(cx: &mut Tes
     );
     f.graph.update(&mut f.visual, |graph, cx| {
         graph.set_creation_hint_resolver(Some(resolve), cx);
-        graph.set_scroll_nodes(vec![3], cx).unwrap();
+        graph.set_scroll_nodes(vec![3], vec![], cx).unwrap();
     });
     let node = position(&f, 0.5, 0.5);
     f.visual.simulate_event(gpui::ScrollWheelEvent {

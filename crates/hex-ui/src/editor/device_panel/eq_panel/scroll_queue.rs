@@ -30,10 +30,7 @@ struct Retiring {
 struct Stream {
     id: u64,
     node: u32,
-    steps: i32,
-    // Compose the four possible initial choices. This retains saturation and
-    // immediate reversal without storing one event per wheel delta.
-    choices: [u32; 4],
+    motion: gestures::WheelMotion,
     ended: bool,
 }
 
@@ -85,29 +82,25 @@ pub(super) fn intercept(view: &mut EditorView, device: DeviceId, event: Event) -
         queue.streams.push_back(Stream {
             id: event.gesture_id,
             node: event.node_id,
-            steps: 0,
-            choices: [0, 1, 2, 3],
+            motion: gestures::WheelMotion::new(event.shift),
             ended: false,
         });
         return true;
     }
-    let Some(stream) = queue
-        .streams
-        .back_mut()
-        .filter(|s| s.id == event.gesture_id && s.node == event.node_id && !s.ended)
-    else {
+    let Some(stream) = queue.streams.back_mut().filter(|s| {
+        s.id == event.gesture_id
+            && s.node == event.node_id
+            && s.motion.shift == event.shift
+            && !s.ended
+    }) else {
         return false;
     };
-    let delta = event.steps.saturating_sub(stream.steps);
-    for choice in &mut stream.choices {
-        *choice = (i64::from(*choice) + i64::from(delta)).clamp(0, 3) as u32;
-    }
-    stream.steps = event.steps;
+    stream.motion.update(event.steps);
     stream.ended = event.phase == Phase::Commit;
     true
 }
 
-pub(super) fn retiring(view: &mut EditorView, device: DeviceId, scroll: gestures::SlopeScroll) {
+pub(super) fn retiring(view: &mut EditorView, device: DeviceId, scroll: gestures::NodeScroll) {
     let Some(state) = view.state.as_ref() else {
         return;
     };
@@ -115,11 +108,9 @@ pub(super) fn retiring(view: &mut EditorView, device: DeviceId, scroll: gestures
         return;
     };
     let before = entry.state().clone();
-    let Ok(expected) = hex_engine::patch_native_device_parameter(
-        &before,
-        scroll.parameter,
-        ParameterValue::Choice(scroll.value),
-    ) else {
+    let Ok(expected) =
+        hex_engine::patch_native_device_parameter(&before, scroll.parameter, scroll.value())
+    else {
         return;
     };
     // Match the existing Service revision law, including its saturated limit.
@@ -232,42 +223,31 @@ pub(in crate::editor) fn after_worker_event(
             phase: Phase::Begin,
             node_id: stream.node,
             gesture_id: stream.id,
+            shift: stream.motion.shift,
             steps: 0,
         };
         gestures::scroll_event_core(view, device, generation, event);
         let Some(scroll) = view
             .device_panel
             .eq_panels
-            .get(&device)
-            .and_then(|p| p.slope_scroll)
+            .get_mut(&device)
+            .and_then(|p| p.node_scroll.as_mut())
             .filter(|s| s.stream == stream.id)
         else {
             cancel_queued(view, device);
             continue;
         };
-        let Some(value) = stream.choices.get(scroll.value as usize).copied() else {
-            cancel_queued(view, device);
-            let _ = view.cancel_device_gesture();
-            continue;
-        };
+        scroll.motion = stream.motion;
         gestures::scroll_event_core(
             view,
             device,
             generation,
             Event {
                 phase: Phase::Change,
-                steps: value as i32 - scroll.value as i32,
+                steps: stream.motion.steps,
                 ..event
             },
         );
-        if let Some(scroll) = view
-            .device_panel
-            .eq_panels
-            .get_mut(&device)
-            .and_then(|p| p.slope_scroll.as_mut())
-        {
-            scroll.last_steps = stream.steps;
-        }
         if stream.ended {
             gestures::scroll_event_core(
                 view,
@@ -275,7 +255,7 @@ pub(in crate::editor) fn after_worker_event(
                 generation,
                 Event {
                     phase: Phase::Commit,
-                    steps: stream.steps,
+                    steps: stream.motion.steps,
                     ..event
                 },
             );

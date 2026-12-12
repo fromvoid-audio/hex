@@ -8,6 +8,7 @@
 //! and positions a node.
 //! Command-clicking an existing node deletes it in one atomic edit; Command-dragging
 //! a bell node vertically adjusts its Q factor without moving frequency or gain.
+//! The wheel edits the hovered node’s Q. Shift-wheel edits low/high cut slope.
 //! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped
 //! node moves the group as one parameter-snapshot gesture, and removal deletes
@@ -87,7 +88,7 @@ pub(super) struct Panel {
     focus_subscription: Option<Subscription>,
     graph_focus_subscription: Option<Subscription>,
     pair_drag: Option<gestures::PairDrag>,
-    pub(in crate::editor::device_panel) slope_scroll: Option<gestures::SlopeScroll>,
+    pub(in crate::editor::device_panel) node_scroll: Option<gestures::NodeScroll>,
     scroll_queue: scroll_queue::Queue,
     scroll_blur_subscription: Option<Subscription>,
     bank: u8,
@@ -124,7 +125,7 @@ impl Panel {
         let had_active = self.pair_drag.take().is_some()
             | self.group_drag.take().is_some()
             | self.command_delete.take().is_some()
-            | self.slope_scroll.take().is_some();
+            | self.node_scroll.take().is_some();
         self.scroll_queue.clear_pending();
         let had_graph = self
             .entity
